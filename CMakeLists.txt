@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.24)
 # (a 14.0 build warns about macOS 14.4, 15.0 and 26.4 APIs, a 26.4 build about none). Only macOS 27.0 is tested.
 if(NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET AND NOT DEFINED ENV{MACOSX_DEPLOYMENT_TARGET})
   if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
-    set(CMAKE_OSX_DEPLOYMENT_TARGET "15.0" CACHE STRING "Minimum iOS version")
+    set(CMAKE_OSX_DEPLOYMENT_TARGET "18.0" CACHE STRING "Minimum iOS version (MTLResidencySet is iOS 18; the target iPhones run iOS 26)")
   else()
     set(CMAKE_OSX_DEPLOYMENT_TARGET "26.4" CACHE STRING "Minimum macOS version")
   endif()

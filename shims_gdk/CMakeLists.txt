@@ -33,13 +33,23 @@ set(GDK_SHIM_SOURCES
   src/silent_audio.cpp
   src/gdk_register.cpp
   src/gdk_platform_darwin.cpp)
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  # No IOKit power assertions or AppKit on iOS: the display deferral is UIApplication.idleTimerDisabled.
+  list(TRANSFORM GDK_SHIM_SOURCES REPLACE "src/gdk_platform_darwin.cpp" "src/gdk_platform_ios.mm")
+  set_source_files_properties(src/gdk_platform_ios.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+endif()
 add_library(gta6rt_shims_gdk STATIC ${GDK_SHIM_SOURCES})
 target_include_directories(gta6rt_shims_gdk PRIVATE shared support src ../portable/src)
 find_package(ZLIB REQUIRED)
 target_link_libraries(gta6rt_shims_gdk PRIVATE gta6rt_portable gta6rt_dxheaders ZLIB::ZLIB)
 target_link_libraries(gta6rt_shims_gdk PUBLIC gta6rt_interfaces gta6rt_xtaskqueue PRIVATE gta6rt_wincompat gta6rt_os)
-target_link_libraries(gta6rt_shims_gdk PRIVATE "-framework IOKit" "-framework CoreFoundation" "-framework Foundation"
-  "-framework AppKit" "-framework GameController" "-framework CoreHaptics")
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  target_link_libraries(gta6rt_shims_gdk PRIVATE "-framework UIKit" "-framework CoreFoundation" "-framework Foundation"
+    "-framework GameController" "-framework CoreHaptics")
+else()
+  target_link_libraries(gta6rt_shims_gdk PRIVATE "-framework IOKit" "-framework CoreFoundation" "-framework Foundation"
+    "-framework AppKit" "-framework GameController" "-framework CoreHaptics")
+endif()
 set_source_files_properties(src/gameinput_gc.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 if(TARGET gta6rt_audio_out)
   target_link_libraries(gta6rt_shims_gdk PRIVATE gta6rt_audio_out)

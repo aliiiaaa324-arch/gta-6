@@ -36,7 +36,6 @@
 #include <optional>
 #include <set>
 #include <shared_mutex>
-#include <stop_token>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -739,34 +738,40 @@ private:
     void ensure_worker_and_wake() {
         std::lock_guard lock(worker_mutex_);
         if (!worker_.joinable()) {
-            worker_ = std::jthread([this](std::stop_token stop) { worker_loop(stop); });
+            auto stop = std::make_shared<std::atomic<bool>>(false);
+            worker_stop_ = stop;
+            worker_ = std::thread([this, stop] { worker_loop(*stop); });
         }
         wake_requested_ = true;
         worker_cv_.notify_one();
     }
 
-    // Each worker owns its stop_token, so a stop only ever reaches the thread it was
-    // sent to; a worker started after this call is unaffected by it.
+    // Each worker owns its stop flag, so a stop only ever reaches the thread it was
+    // sent to; a worker started after this call is unaffected by it. (A flag and a plain
+    // condition variable instead of std::jthread/std::stop_token, which Apple's libc++
+    // only provides with -fexperimental-library before Xcode 26.)
     void stop_worker() {
-        std::jthread to_join;
+        std::thread to_join;
         {
             std::lock_guard lock(worker_mutex_);
             if (!worker_.joinable()) return;
-            worker_.request_stop();
+            worker_stop_->store(true, std::memory_order_release);  // under the mutex: no lost wake-up
+            worker_stop_.reset();
             worker_cv_.notify_all();
             to_join = std::move(worker_);
         }
         if (to_join.joinable()) to_join.join();
     }
 
-    void worker_loop(std::stop_token stop) {
+    void worker_loop(const std::atomic<bool>& stop) {
+        const auto stopped = [&stop]() { return stop.load(std::memory_order_acquire); };
         for (;;) {
             {
                 std::unique_lock lock(worker_mutex_);
-                if (stop.stop_requested()) return;
+                if (stopped()) return;
                 if (active_count_.load(std::memory_order_relaxed) == 0 && !wake_requested_) {
-                    worker_cv_.wait(lock, stop, [this]() { return wake_requested_; });
-                    if (stop.stop_requested()) return;
+                    worker_cv_.wait(lock, [this, &stopped]() { return wake_requested_ || stopped(); });
+                    if (stopped()) return;
                 }
                 wake_requested_ = false;
             }
@@ -774,11 +779,11 @@ private:
             pump_all();
 
             std::unique_lock lock(worker_mutex_);
-            if (stop.stop_requested()) return;
+            if (stopped()) return;
             if (!wake_requested_ && active_count_.load(std::memory_order_relaxed) > 0) {
                 // One 256-byte output block lasts ~2.67 ms at 48 kHz mono.
-                worker_cv_.wait_for(lock, stop, std::chrono::milliseconds(2),
-                                    [this]() { return wake_requested_; });
+                worker_cv_.wait_for(lock, std::chrono::milliseconds(2),
+                                    [this, &stopped]() { return wake_requested_ || stopped(); });
             }
         }
     }
@@ -789,8 +794,9 @@ private:
     std::atomic<uint32_t> active_count_{0};
 
     std::mutex worker_mutex_;
-    std::condition_variable_any worker_cv_;
-    std::jthread worker_;
+    std::condition_variable worker_cv_;
+    std::thread worker_;
+    std::shared_ptr<std::atomic<bool>> worker_stop_;
     bool wake_requested_ = false;
 };
 

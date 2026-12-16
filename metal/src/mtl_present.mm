@@ -1,6 +1,11 @@
 #include "mtl_internal.h"
 
+#include <TargetConditionals.h>
+#if TARGET_OS_IPHONE
+#import <UIKit/UIKit.h>
+#else
 #import <AppKit/AppKit.h>
+#endif
 #import <QuartzCore/QuartzCore.h>
 
 #include <chrono>
@@ -117,10 +122,19 @@ void FramePacer::start() {
             CADisplayLink* link = nil;
             GTA6RTLinkTarget* target = [GTA6RTLinkTarget new];
             target.pacer = this;
+#if TARGET_OS_IPHONE
+            // iOS has no NSScreen; CADisplayLink works from any thread's run loop (this thread's, added below).
+            link = [CADisplayLink displayLinkWithTarget:target selector:@selector(step:)];
+            if (@available(iOS 15.0, *)) {
+                const float hz = static_cast<float>(hz_);
+                link.preferredFrameRateRange = CAFrameRateRangeMake(hz, hz, hz);
+            }
+#else
             if (@available(macOS 14.0, *)) {
                 NSScreen* screen = NSScreen.mainScreen;
                 if (screen) link = [screen displayLinkWithTarget:target selector:@selector(step:)];
             }
+#endif
             {
                 std::lock_guard l(m);
                 display_link_ = link != nil;

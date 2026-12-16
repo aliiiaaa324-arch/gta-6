@@ -22,7 +22,7 @@ jobs:
         run: |
           cmake -S audio_out -B build/audio_out-ios -G Xcode \
             -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=18.0 \
             -DGTA6RT_AUDIO_OUT_TESTS=OFF \
             -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO
 
@@ -84,7 +84,7 @@ jobs:
         run: |
           cmake -S ios -B build/ios-app -G Xcode \
             -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=18.0
       - name: Build PortBeta.app
         run: |
           cmake --build build/ios-app --config Release --target PortBeta -- \
