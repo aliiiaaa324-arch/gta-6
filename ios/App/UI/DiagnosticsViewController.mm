@@ -5,7 +5,35 @@
 #import "EngineBridge.h"
 #import "GameFolder.h"
 #import "LogBuffer.h"
+#import "MemoryProbe.h"
 #import "Theme.h"
+
+static NSString* NS(const std::string& s) { return [NSString stringWithUTF8String:s.c_str()] ?: @""; }
+
+// Where the execute test keeps its marker and results (survives the app being ended by the system).
+static NSString* ProbeStateDir() {
+    NSString* caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
+    NSString* dir = [caches stringByAppendingPathComponent:@"PortBeta"];
+    [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    return dir;
+}
+
+static VIaStatus StatusFor(via::app::ProbeStatus s) {
+    switch (s) {
+        case via::app::ProbeStatus::Ok: return VIaStatusOK;
+        case via::app::ProbeStatus::Refused: return VIaStatusBad;
+        default: return VIaStatusInfo;
+    }
+}
+
+static VIaStatus StatusFor(via::app::ExecuteAttempt::Outcome o) {
+    using O = via::app::ExecuteAttempt::Outcome;
+    switch (o) {
+        case O::Ran: return VIaStatusOK;
+        case O::Skipped: return VIaStatusInfo;
+        default: return VIaStatusBad;
+    }
+}
 
 @implementation VIaDiagnosticsViewController {
     NSTimer* _timer;
@@ -68,6 +96,37 @@
                                              detail:[NSString stringWithFormat:@"GPU memory in use right now: %@. GPU and CPU memory share the same pool on iPhone.", [VIaTheme formatBytes:[VIaDeviceInfo gpuAllocatedBytes]]]]];
     [c addArrangedSubview:ready];
 
+    // ---- memory and JIT, measured by doing it (nothing is guessed)
+    VIaCardView* mem = [[VIaCardView alloc] initWithTitle:@"Memory and JIT checks" symbol:@"memorychip"];
+    const std::vector<via::app::ProbeRow> probeRows = via::app::run_memory_probe();
+    for (const auto& r : probeRows)
+        [mem.stack addArrangedSubview:[VIaRows status:StatusFor(r.status) text:NS(r.title) detail:NS(r.detail)]];
+    [mem.stack addArrangedSubview:[VIaRows separator]];
+    const std::vector<via::app::ExecuteAttempt> attempts = via::app::load_execute_results(ProbeStateDir().UTF8String);
+    if (attempts.empty()) {
+        [mem.stack addArrangedSubview:[VIaRows status:VIaStatusInfo
+                                                   text:@"Code execution test: not run yet"
+                                                 detail:@"Makes a few bytes of machine code and runs them, in up to four ways. Only you start it."]];
+    } else {
+        for (const auto& a : attempts)
+            [mem.stack addArrangedSubview:[VIaRows status:StatusFor(a.outcome)
+                                                       text:[NSString stringWithFormat:@"%@: %s", NS(a.scheme), via::app::outcome_name(a.outcome)]
+                                                     detail:NS(a.detail)]];
+    }
+    VIaGradientButton* run = [VIaGradientButton buttonWithTitle:@"Run code execution test" symbol:@"play.circle" style:VIaButtonStyleSecondary];
+    [run addTarget:self action:@selector(runExecuteTapped:) forControlEvents:UIControlEventTouchUpInside];
+    [mem.stack addArrangedSubview:run];
+    VIaGradientButton* copy = [VIaGradientButton buttonWithTitle:@"Copy this report" symbol:@"doc.on.doc" style:VIaButtonStyleSecondary];
+    [copy addTarget:self action:@selector(copyReportTapped:) forControlEvents:UIControlEventTouchUpInside];
+    [mem.stack addArrangedSubview:copy];
+    if (!attempts.empty()) {
+        VIaGradientButton* forget = [VIaGradientButton buttonWithTitle:@"Forget the stored results" symbol:@"arrow.counterclockwise" style:VIaButtonStyleSecondary];
+        [forget addTarget:self action:@selector(forgetExecuteTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [mem.stack addArrangedSubview:forget];
+    }
+    [mem.stack addArrangedSubview:[VIaRows caption:@"If iOS ends the app while a way runs, reopen it: that way is then reported as having ended the app and is not tried again."]];
+    [c addArrangedSubview:mem];
+
     // ---- device
     VIaCardView* dev = [[VIaCardView alloc] initWithTitle:@"This device" symbol:@"iphone"];
     [dev.stack addArrangedSubview:[VIaRows key:@"Model" value:[VIaDeviceInfo modelIdentifier]]];
@@ -115,6 +174,56 @@
     th.text = [VIaDeviceInfo thermalStateName];
     th.textColor = [VIaDeviceInfo thermalLevel] == 0 ? VIaTheme.ok : VIaTheme.warn;
     _live[@"Low Power Mode"].text = [VIaDeviceInfo lowPowerMode] ? @"on" : @"off";
+}
+
+- (NSString*)probeReportText {
+    NSMutableString* head = [NSMutableString stringWithString:@"PORT BETA memory and JIT report\n"];
+    [head appendFormat:@"device: %@, iOS %@%@\n", [VIaDeviceInfo modelIdentifier], [VIaDeviceInfo systemVersion],
+                       [VIaDeviceInfo isSimulator] ? @" (Simulator)" : @""];
+    [head appendFormat:@"memory: %@, still allowed for this app: %@\n", [VIaTheme formatBytes:[VIaDeviceInfo physicalMemory]],
+                       [VIaTheme formatBytes:[VIaDeviceInfo availableMemory]]];
+    [head appendFormat:@"engine linked: %@, debugger attached (CS_DEBUGGED): %@", [VIaEngineBridge state] == VIaEngineStateLinked ? @"yes" : @"no",
+                       [VIaEngineBridge jitAvailable] ? @"yes" : @"no"];
+    const std::string text = via::app::format_report(head.UTF8String, via::app::run_memory_probe(),
+                                                     via::app::load_execute_results(ProbeStateDir().UTF8String));
+    return NS(text);
+}
+
+- (void)copyReportTapped:(UIView*)sender {
+    NSString* report = [self probeReportText];
+    UIPasteboard.generalPasteboard.string = report;
+    [VIaLog add:@"%@", report];
+    [VIaLog add:@"Report copied to the clipboard"];
+}
+
+- (void)forgetExecuteTapped:(UIView*)sender {
+    via::app::reset_execute_results(ProbeStateDir().UTF8String);
+    [VIaLog add:@"Stored execute-test results forgotten"];
+    [self rebuild];
+}
+
+- (void)runExecuteTapped:(UIView*)sender {
+    UIAlertController* a = [UIAlertController
+        alertControllerWithTitle:@"Run the code execution test?"
+                         message:@"The app makes a few bytes of machine code and runs them, in up to four different ways. If iOS does "
+                                 @"not allow one of them it may close the app; reopen it and the result shows which way did. "
+                                 @"Nothing on your phone is changed."
+                  preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    __weak VIaDiagnosticsViewController* weakSelf = self;
+    [a addAction:[UIAlertAction actionWithTitle:@"Run" style:UIAlertActionStyleDestructive handler:^(UIAlertAction*) {
+        NSString* dir = ProbeStateDir();
+        [VIaLog add:@"Code execution test started"];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            const auto attempts = via::app::run_execute_probe(dir.UTF8String);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                for (const auto& at : attempts)
+                    [VIaLog add:@"execute test %@: %s: %@", NS(at.scheme), via::app::outcome_name(at.outcome), NS(at.detail)];
+                [weakSelf rebuild];
+            });
+        });
+    }]];
+    [self presentViewController:a animated:YES completion:nil];
 }
 
 - (void)shareTapped:(UIView*)sender {

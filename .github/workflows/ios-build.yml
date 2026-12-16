@@ -88,6 +88,24 @@ jobs:
           /tmp/game_folder_test
       - name: Mach-O verifier tests (the checker the iOS jobs run on the linked app)
         run: python3 -I -B tools/ios/test_verify_binary.py
+      - name: Simulator test runner tests (discovery, classification, summary)
+        run: python3 -I -B tools/ios/test_run_sim_tests.py
+      - name: Memory probe test (the Device tab's memory and JIT checks; logic, guarded call, marker file)
+        run: |
+          clang++ -std=c++17 -Wall -Wextra ios/App/tests/memory_probe_test.cpp ios/App/MemoryProbe.cpp -o /tmp/memory_probe_test
+          /tmp/memory_probe_test
+      - name: Memory probe on this runner, generated code included (informational, shows what macOS arm64 allows)
+        continue-on-error: true
+        run: |
+          clang++ -std=c++17 -Wall -Wextra ios/App/tests/memory_probe_cli.cpp ios/App/MemoryProbe.cpp -o /tmp/memory_probe_cli
+          rm -rf /tmp/probe-state && mkdir /tmp/probe-state
+          # The system may end the process when a way of getting executable memory is refused late; the marker file then
+          # makes the next run report that way as "ended_the_app" and go on with the others.
+          for i in 1 2 3; do
+            echo "=== run $i"; set +e
+            /tmp/memory_probe_cli /tmp/probe-state --execute; echo "exit status: $?"; set -e
+          done | tee probe-runner.txt
+          { echo "### Memory probe on the macOS runner (not an iPhone)"; echo '```'; tail -n 45 probe-runner.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   sweep:
     name: iOS arm64 compile sweep (real iPhoneOS SDK, syntax only)
@@ -165,6 +183,64 @@ jobs:
             build.log
             build/engine-ios/third_party/fex-build/gta6rt-configure.log
             build/engine-ios/third_party/fex-build/gta6rt-build.log
+          if-no-files-found: ignore
+
+  sim-tests:
+    name: Engine test programs run inside the iOS Simulator (the iOS SDK build, executed)
+    runs-on: macos-15
+    needs: [libs, ipa, screenshots, host-tests, sweep]   # heavy: queued behind the quick jobs so it never delays them
+    if: ${{ !cancelled() }}
+    continue-on-error: true   # informational: the table shows which engine tests pass on the iOS build
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          which ninja || brew install ninja
+          rustup target add aarch64-apple-ios-sim
+          ninja --version; cargo --version; cmake --version
+      - name: Configure the whole tree for the iOS Simulator
+        id: configure
+        run: |
+          set -o pipefail
+          cmake -S . -B build/sim -G Ninja \
+            -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release \
+            -DGTA6RT_METAL_TESTS=OFF -DGTA6RT_GDK_TESTS=OFF -DGTA6RT_MEDIA_TESTS=OFF -DGTA6RT_AUDIO_OUT_TESTS=OFF \
+            2>&1 | tee sim-configure.log
+      - name: Build every target, keep going
+        if: steps.configure.conclusion == 'success'
+        run: |
+          cmake --build build/sim -- -k 0 2>&1 | tee sim-build.log || true
+          { echo "### iOS Simulator build"; echo '```'; grep -E "^FAILED:|error:" sim-build.log | head -40; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Boot an iPhone simulator
+        if: steps.configure.conclusion == 'success'
+        run: |
+          UDID=$(xcrun simctl list devices available | grep -E "iPhone 16 Pro Max" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          [ -n "$UDID" ] || UDID=$(xcrun simctl list devices available | grep -E "iPhone" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+      - name: Run every test program inside the simulator
+        if: steps.configure.conclusion == 'success'
+        run: |
+          # present_clear needs a GPU window and a game package; everything else is plain logic and system calls.
+          python3 -I -B tools/ios/run_sim_tests.py build/sim --udid "$UDID" --timeout 180 --codesign \
+            --skip present_clear --summary "$GITHUB_STEP_SUMMARY" --json sim-tests.json | tee sim-tests.txt
+      - name: Summary of a failed configure
+        if: failure() && steps.configure.conclusion == 'failure'
+        run: |
+          { echo "### iOS Simulator configure FAILED"; echo '```'; tail -40 sim-configure.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sim-tests-logs
+          path: |
+            sim-configure.log
+            sim-build.log
+            sim-tests.txt
+            sim-tests.json
+            build/sim/third_party/fex-build/gta6rt-configure.log
+            build/sim/third_party/fex-build/gta6rt-build.log
           if-no-files-found: ignore
 
   moltenvk:
@@ -432,6 +508,7 @@ jobs:
           git checkout --orphan ci-screenshots-new
           git rm -rf . -q
           cp /tmp/pub/* .
-          git add -A
+          # Only the screenshots and the README: "git add -A" also took the untracked build/ directory (CMake caches, objects)
+          git add -- ./*.png README.txt
           git commit -q -m "UI screenshots for $GITHUB_SHA"
           git push -f origin HEAD:ci-screenshots

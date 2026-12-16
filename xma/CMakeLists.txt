@@ -28,7 +28,15 @@ if(_xma_arch STREQUAL "x86_64")
   set(_xma_rust_target x86_64-apple-darwin)
 elseif(_xma_arch MATCHES "^(arm64|aarch64)$")
   if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
-    set(_xma_rust_target aarch64-apple-ios)
+    # The device and the simulator are different platforms (LC_BUILD_VERSION), and ld refuses to mix them in one binary:
+    # "building for 'iOS-simulator', but linking in object file built for 'iOS'". CMAKE_OSX_SYSROOT is "iphonesimulator"
+    # or the path of iPhoneSimulator.sdk.
+    string(TOLOWER "${CMAKE_OSX_SYSROOT}" _xma_sysroot)
+    if(_xma_sysroot MATCHES "simulator")
+      set(_xma_rust_target aarch64-apple-ios-sim)
+    else()
+      set(_xma_rust_target aarch64-apple-ios)
+    endif()
   else()
     set(_xma_rust_target aarch64-apple-darwin)
   endif()
