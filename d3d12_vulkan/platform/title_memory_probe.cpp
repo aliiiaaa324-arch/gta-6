@@ -5,7 +5,7 @@
 #include <gta6rt/os.h>
 
 #include <mach/mach.h>
-#include <mach/mach_vm.h>
+#include "mach_vm_compat.h"
 
 #include <atomic>
 #include <cstdio>
@@ -33,14 +33,10 @@ bool probe(std::uint64_t va, std::uint64_t& lo, std::uint64_t& hi) {
         note("is in a guest allocation", va, lo, hi);
         return true;
     }
-    mach_vm_address_t address = va;
-    mach_vm_size_t size = 0;
+    std::uint64_t address = 0, size = 0;
     vm_region_basic_info_data_64_t info{};
-    mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
-    mach_port_t object = MACH_PORT_NULL;
-    const kern_return_t kr = mach_vm_region(mach_task_self(), &address, &size, VM_REGION_BASIC_INFO_64,
-                                            reinterpret_cast<vm_region_info_t>(&info), &count, &object);
-    if (kr == KERN_SUCCESS && address <= va && va < address + size &&
+    const bool found = rthost::machvm::region(va, address, size, info);
+    if (found && address <= va && va < address + size &&
         (info.protection & (VM_PROT_READ | VM_PROT_WRITE)) == (VM_PROT_READ | VM_PROT_WRITE) && !info.shared) {
         lo = address;
         hi = address + size;

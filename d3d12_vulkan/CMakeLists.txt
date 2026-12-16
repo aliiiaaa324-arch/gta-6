@@ -48,14 +48,16 @@ set(D3D12VK_LEONIDA_SOURCES
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
   set(_presentation_window platform/ios_window.mm)
   set(_presentation_framework "-framework UIKit")
+  set(_display_info platform/display_info_ios.mm)
 else()
   set(_presentation_window platform/metal_window.mm)
   set(_presentation_framework "-framework Cocoa")
+  set(_display_info platform/display_info.cpp)
 endif()
 set(D3D12VK_PLATFORM_SOURCES
   platform/vk_driver.cpp
   platform/image_decode.cpp
-  platform/display_info.cpp
+  ${_display_info}
   ${_presentation_window}
   platform/metal_memory.mm
   platform/win32_host.cpp
@@ -82,6 +84,9 @@ target_link_libraries(gta6rt_d3d12_vulkan PUBLIC
 set_source_files_properties(${D3D12VK_LEONIDA_SOURCES} PROPERTIES
   COMPILE_OPTIONS "-include;${CMAKE_CURRENT_SOURCE_DIR}/platform/win32_host.h")
 set_source_files_properties(${_presentation_window} platform/metal_memory.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  set_source_files_properties(platform/display_info_ios.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+endif()
 target_compile_options(gta6rt_d3d12_vulkan PRIVATE
   $<$<COMPILE_LANGUAGE:CXX>:-Wno-deprecated-declarations -Wno-unused-parameter>)
 

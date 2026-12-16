@@ -13,7 +13,7 @@
 #include <mach-o/dyld.h>
 #include <mach/mach.h>
 #include <mach/mach_time.h>
-#include <mach/mach_vm.h>
+#include "mach_vm_compat.h"
 #include <pthread.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -252,16 +252,11 @@ std::mutex g_regions_mutex;
 std::map<std::uintptr_t, std::size_t> g_reservations;
 std::map<std::uintptr_t, std::size_t> g_views;
 
-// mach_vm_region from `address`: the region holding it or the next one above.
+// The region holding `address` or the next one above (mach_vm_region; vm_region_64 on iOS).
 bool mach_region(std::uintptr_t address, std::uintptr_t& start, std::uintptr_t& size, vm_prot_t& prot) {
-    mach_vm_address_t a = address;
-    mach_vm_size_t s = 0;
+    std::uint64_t a = 0, s = 0;
     vm_region_basic_info_data_64_t info{};
-    mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
-    mach_port_t object = MACH_PORT_NULL;
-    if (mach_vm_region(mach_task_self(), &a, &s, VM_REGION_BASIC_INFO_64, reinterpret_cast<vm_region_info_t>(&info),
-                       &count, &object) != KERN_SUCCESS)
-        return false;
+    if (!rthost::machvm::region(address, a, s, info)) return false;
     start = std::uintptr_t(a);
     size = std::uintptr_t(s);
     prot = info.protection;
@@ -547,10 +542,7 @@ bool safe_copy(void* to, const void* from, std::size_t bytes) {
     constexpr std::size_t by_value = 32 * 1024;
     for (std::size_t done = 0; done < bytes;) {
         const std::size_t piece = std::min(by_value, bytes - done);
-        mach_vm_size_t copied = 0;
-        if (mach_vm_read_overwrite(mach_task_self(), mach_vm_address_t(static_cast<const char*>(from) + done), piece,
-                                   mach_vm_address_t(static_cast<char*>(to) + done), &copied) != KERN_SUCCESS ||
-            copied != piece)
+        if (!rthost::machvm::read_overwrite(static_cast<char*>(to) + done, static_cast<const char*>(from) + done, piece))
             return false;
         done += piece;
     }

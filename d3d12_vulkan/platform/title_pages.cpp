@@ -1,7 +1,10 @@
 #include "title_pages.h"
 
+#include <TargetConditionals.h>
 #include <mach/mach.h>
+#if !TARGET_OS_IPHONE
 #include <mach/mach_vm.h>
+#endif
 
 #include <algorithm>
 
@@ -10,6 +13,12 @@ namespace gta6rt::title_pages {
 namespace {
 
 bool page(std::uint64_t va, std::uint64_t& object, std::uint64_t& offset) {
+#if TARGET_OS_IPHONE
+    // mach_vm_page_info is not in the iOS SDK and there is no public call that names the VM object behind a page, so
+    // iOS cannot tell which pages share memory: every caller of physical() then takes its path for "unknown".
+    (void)va; (void)object; (void)offset;
+    return false;
+#else
     vm_page_info_basic_data_t info{};
     mach_msg_type_number_t count = VM_PAGE_INFO_BASIC_COUNT;
     if (mach_vm_page_info(mach_task_self(), va, VM_PAGE_INFO_BASIC, reinterpret_cast<vm_page_info_t>(&info), &count) !=
@@ -19,6 +28,7 @@ bool page(std::uint64_t va, std::uint64_t& object, std::uint64_t& offset) {
     object = info.object_id;
     offset = info.offset;
     return true;
+#endif
 }
 
 }  // namespace
