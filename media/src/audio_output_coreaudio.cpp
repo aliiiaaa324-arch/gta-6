@@ -1,10 +1,16 @@
 #include "audio_output.h"
 #include "media_common.h"
 
+#include <TargetConditionals.h>
+
 #include <AudioToolbox/AudioToolbox.h>
 #include <AudioUnit/AudioUnit.h>
-#include <CoreAudio/CoreAudio.h>
 #include <dispatch/dispatch.h>
+#if TARGET_OS_IPHONE
+#include "audio_session_ios.h"  // no CoreAudio HAL on iOS: the AVAudioSession answers for buffer size and latency
+#else
+#include <CoreAudio/CoreAudio.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -25,10 +31,16 @@ public:
         rate_ = rate;
         channels_ = channels;
         quantum_ = quantum;
-        AudioComponentDescription desc{kAudioUnitType_Output, kAudioUnitSubType_DefaultOutput,
-                                       kAudioUnitManufacturer_Apple, 0, 0};
+#if TARGET_OS_IPHONE
+        rt_xa2_ios_session session{};
+        if (!rt_xa2_ios_activate_session(rate, quantum, &session)) return fail("AVAudioSession activation", 0);
+        const OSType output_subtype = kAudioUnitSubType_RemoteIO;
+#else
+        const OSType output_subtype = kAudioUnitSubType_DefaultOutput;
+#endif
+        AudioComponentDescription desc{kAudioUnitType_Output, output_subtype, kAudioUnitManufacturer_Apple, 0, 0};
         AudioComponent comp = AudioComponentFindNext(nullptr, &desc);
-        if (!comp) return fail("AudioComponentFindNext(DefaultOutput) found nothing", 0);
+        if (!comp) return fail("AudioComponentFindNext(output) found nothing", 0);
         OSStatus st = AudioComponentInstanceNew(comp, &unit_);
         if (st != noErr) return fail("AudioComponentInstanceNew", st);
 
@@ -51,6 +63,12 @@ public:
         if (st != noErr) return fail("AudioUnitInitialize", st);
         initialized_ = true;
 
+#if TARGET_OS_IPHONE
+        device_rate_ = session.device_rate;
+        io_frames_ = session.io_buffer_frames;
+        latency_ = session.latency_frames;
+        safety_ = 0;
+#else
         AudioDeviceID dev = 0;
         UInt32 sz = sizeof dev;
         if (AudioUnitGetProperty(unit_, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &dev, &sz) ==
@@ -65,6 +83,7 @@ public:
             UInt32 n = sizeof nominal;
             if (AudioObjectGetPropertyData(device_, &a, 0, nullptr, &n, &nominal) == noErr) device_rate_ = nominal;
         }
+#endif
         if (io_frames_ == 0) io_frames_ = 512;
         const double scale = device_rate_ > 0 ? rate_ / device_rate_ : 1.0;
         target_ = static_cast<uint32_t>(io_frames_ * scale) + quantum_;
@@ -158,12 +177,14 @@ private:
         return noErr;
     }
 
+#if !TARGET_OS_IPHONE
     uint32_t device_u32(AudioObjectPropertySelector sel, AudioObjectPropertyScope scope) const {
         AudioObjectPropertyAddress a{sel, scope, kAudioObjectPropertyElementMain};
         UInt32 v = 0, n = sizeof v;
         if (AudioObjectGetPropertyData(device_, &a, 0, nullptr, &n, &v) != noErr) return 0;
         return v;
     }
+#endif
 
     bool fail(const char* what, OSStatus st) {
         MLOG(ERROR, "xaudio2", "CoreAudio output unavailable: %s failed (OSStatus %d)", what, static_cast<int>(st));
@@ -172,7 +193,9 @@ private:
     }
 
     AudioUnit unit_ = nullptr;
+#if !TARGET_OS_IPHONE
     AudioDeviceID device_ = 0;
+#endif
     bool initialized_ = false, started_ = false;
     uint32_t rate_ = 48000, channels_ = 2, quantum_ = 480;
     double device_rate_ = 0;

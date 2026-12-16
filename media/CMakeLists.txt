@@ -14,8 +14,16 @@ target_include_directories(gta6rt_media PRIVATE src "${GTA6RT_MEDIA_PORT_ROOT}/s
 target_link_libraries(gta6rt_media PUBLIC gta6rt_interfaces PRIVATE gta6rt_build_options gta6rt_os gta6rt_isa gta6rt_wincompat)
 target_compile_features(gta6rt_media PUBLIC cxx_std_20)
 target_compile_options(gta6rt_media PRIVATE -Wall -Wextra -Wno-unused-parameter)
-target_link_libraries(gta6rt_media PUBLIC "-framework AudioToolbox" "-framework AudioUnit" "-framework CoreAudio"
-  "-framework CoreFoundation")
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  # RemoteIO + AVAudioSession instead of the macOS default output device and the CoreAudio HAL.
+  target_sources(gta6rt_media PRIVATE src/audio_session_ios.mm)
+  set_source_files_properties(src/audio_session_ios.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  target_link_libraries(gta6rt_media PUBLIC "-framework AudioToolbox" "-framework AudioUnit" "-framework AVFoundation"
+    "-framework CoreFoundation" "-framework Foundation")
+else()
+  target_link_libraries(gta6rt_media PUBLIC "-framework AudioToolbox" "-framework AudioUnit" "-framework CoreAudio"
+    "-framework CoreFoundation")
+endif()
 
 option(GTA6RT_MEDIA_TESTS "Build the gta6rt_media tests" ON)
 if(GTA6RT_MEDIA_TESTS)
