@@ -1,0 +1,88 @@
+#import "PageViewController.h"
+
+#import "Components.h"
+#import "Theme.h"
+
+@implementation VIaPageViewController {
+    UIScrollView* _scroll;
+    UIStackView* _content;
+}
+
+- (UIScrollView*)scroll { return _scroll; }
+- (UIStackView*)content { return _content; }
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = VIaTheme.background;
+    _scroll = [UIScrollView new];
+    _scroll.alwaysBounceVertical = YES;
+    _scroll.showsVerticalScrollIndicator = NO;
+    _scroll.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentAlways;
+    _scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:_scroll];
+    _content = [UIStackView new];
+    _content.axis = UILayoutConstraintAxisVertical;
+    _content.spacing = 16;
+    _content.translatesAutoresizingMaskIntoConstraints = NO;
+    [_scroll addSubview:_content];
+    UILayoutGuide* g = self.view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [_scroll.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [_scroll.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+        [_scroll.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [_scroll.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [_content.topAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.topAnchor constant:12],
+        [_content.bottomAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.bottomAnchor constant:-28],
+        [_content.leadingAnchor constraintEqualToAnchor:g.leadingAnchor constant:20],
+        [_content.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-20],
+    ]];
+}
+
+- (void)resetContentWithTitle:(NSString*)title subtitle:(NSString*)subtitle logo:(BOOL)logo {
+    for (UIView* v in [_content.arrangedSubviews copy]) {
+        [_content removeArrangedSubview:v];
+        [v removeFromSuperview];
+    }
+    UILabel* t = [UILabel new];
+    t.text = title;
+    t.font = [VIaTheme font:logo ? 30 : 32 weight:UIFontWeightHeavy];
+    t.textColor = VIaTheme.textPrimary;
+    UILabel* s = nil;
+    if (subtitle.length) {
+        s = [VIaRows caption:subtitle];
+        s.font = [VIaTheme font:14 weight:UIFontWeightMedium];
+    }
+    UIStackView* texts = [[UIStackView alloc] initWithArrangedSubviews:s ? @[ t, s ] : @[ t ]];
+    texts.axis = UILayoutConstraintAxisVertical;
+    texts.spacing = 2;
+    UIView* header = texts;
+    if (logo) {
+        UIView* mark = [UIView new];
+        mark.layer.cornerRadius = 16;
+        mark.layer.cornerCurve = kCACornerCurveContinuous;
+        mark.clipsToBounds = YES;
+        CAGradientLayer* gl = [CAGradientLayer layer];
+        gl.colors = @[ (id)VIaTheme.accentA.CGColor, (id)VIaTheme.accentB.CGColor ];
+        gl.startPoint = CGPointMake(0, 0);
+        gl.endPoint = CGPointMake(1, 1);
+        gl.frame = CGRectMake(0, 0, 56, 56);
+        [mark.layer addSublayer:gl];
+        UIImageView* icon = [[UIImageView alloc]
+            initWithImage:[UIImage systemImageNamed:@"gamecontroller.fill"
+                                  withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:26
+                                                                                                   weight:UIImageSymbolWeightBold]]];
+        icon.tintColor = UIColor.whiteColor;
+        icon.contentMode = UIViewContentModeCenter;
+        icon.frame = CGRectMake(0, 0, 56, 56);
+        [mark addSubview:icon];
+        [mark.widthAnchor constraintEqualToConstant:56].active = YES;
+        [mark.heightAnchor constraintEqualToConstant:56].active = YES;
+        UIStackView* h = [[UIStackView alloc] initWithArrangedSubviews:@[ mark, texts ]];
+        h.spacing = 14;
+        h.alignment = UIStackViewAlignmentCenter;
+        header = h;
+    }
+    [_content addArrangedSubview:header];
+    [_content setCustomSpacing:20 afterView:header];
+}
+@end

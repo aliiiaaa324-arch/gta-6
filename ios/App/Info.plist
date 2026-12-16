@@ -21,7 +21,7 @@
         <string>UIInterfaceOrientationPortrait</string>
     </array>
     <key>UIRequiresFullScreen</key><true/>
-    <key>UIStatusBarHidden</key><true/>
+    <key>UIUserInterfaceStyle</key><string>Dark</string>
     <key>UILaunchScreen</key><dict/>
     <key>UIFileSharingEnabled</key><true/>
     <key>LSSupportsOpeningDocumentsInPlace</key><true/>

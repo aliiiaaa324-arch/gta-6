@@ -27,14 +27,16 @@ target_link_libraries(via_ios_surface PUBLIC via_ios_shader)
 # ---- The app: PORT BETA (launcher + game surface). The engine is linked here once the host builds for iOS. -----------
 option(VIA_IOS_BUILD_APP "Build the PortBeta app bundle" ON)
 if(VIA_IOS_BUILD_APP)
-  set(VIA_APP_SOURCES App/main.mm App/AppDelegate.mm App/LauncherViewController.mm App/EngineBridge.mm App/GameFolder.cpp)
+  file(GLOB VIA_UI_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/App/UI/*.mm)
+  set(VIA_APP_SOURCES App/main.mm App/AppDelegate.mm App/EngineBridge.mm App/GameFolder.cpp ${VIA_UI_SOURCES})
   add_executable(PortBeta MACOSX_BUNDLE ${VIA_APP_SOURCES})
-  set_source_files_properties(App/main.mm App/AppDelegate.mm App/LauncherViewController.mm App/EngineBridge.mm
+  set_source_files_properties(App/main.mm App/AppDelegate.mm App/EngineBridge.mm ${VIA_UI_SOURCES}
                               PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
   target_compile_features(PortBeta PRIVATE cxx_std_20)
-  target_include_directories(PortBeta PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/App)
+  target_include_directories(PortBeta PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/App ${CMAKE_CURRENT_SOURCE_DIR}/App/UI)
   target_link_libraries(PortBeta PRIVATE via_ios_surface
-    "-framework UIKit" "-framework Foundation" "-framework UniformTypeIdentifiers" "-framework Metal" "-framework QuartzCore")
+    "-framework UIKit" "-framework Foundation" "-framework UniformTypeIdentifiers" "-framework Metal" "-framework QuartzCore"
+    "-framework GameController")
   # Inside the whole-tree build the engine (host/, a static library on iOS) is linked into the app; the standalone
   # `cmake -S ios` build has no gta6rt target and produces the launcher only.
   target_link_libraries(PortBeta PRIVATE $<TARGET_NAME_IF_EXISTS:gta6rt>)

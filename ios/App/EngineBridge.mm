@@ -1,5 +1,7 @@
 #import "EngineBridge.h"
 
+#import "UI/Settings.h"
+
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -34,6 +36,10 @@ static const uint32_t kCsDebugged = 0x10000000;
                    @"attached) and try again.");
         return;
     }
+    // The engine reads its tunables from the environment (PORTBETA_TARGET_FPS, PORTBETA_RENDER_SCALE, PORTBETA_HUD).
+    [[VIaSettings shared].engineEnvironment enumerateKeysAndObjectsUsingBlock:^(NSString* k, NSString* v, BOOL*) {
+        setenv(k.UTF8String, v.UTF8String, 1);
+    }];
     NSString* pkg = [packageDir copy];
     NSString* path = [exe copy];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{

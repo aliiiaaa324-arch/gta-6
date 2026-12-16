@@ -166,3 +166,78 @@ jobs:
         with:
           name: PortBeta-unsigned-ipa
           path: PortBeta-unsigned.ipa
+
+  screenshots:
+    name: PORT BETA UI on the iOS Simulator (real screenshots of the real app)
+    runs-on: macos-15
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build PortBeta.app for the simulator
+        run: |
+          cmake -S ios -B build/ios-sim -G Xcode \
+            -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=18.0
+          cmake --build build/ios-sim --config Release --target PortBeta -- \
+            -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+          APP=$(find build/ios-sim -name PortBeta.app -type d | head -1)
+          echo "APP=$PWD/$APP" >> "$GITHUB_ENV"
+          codesign --force --sign - "$APP"
+          file "$APP/PortBeta"
+
+      - name: Boot an iPhone simulator and install the app
+        run: |
+          xcrun simctl list devices available | grep -i iphone | head -30
+          UDID=$(xcrun simctl list devices available | grep -E "iPhone 16 Pro Max" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          [ -n "$UDID" ] || UDID=$(xcrun simctl list devices available | grep -E "Pro Max" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3 || true
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl list devices | grep "$UDID"
+
+      - name: Run the app and take the screenshots
+        run: |
+          BID=com.portbeta.app
+          mkdir -p shots fixture/ExamplePackage
+          # Placeholder files with the layout the scanner looks for. They are NOT game files: 1 MiB of zeros and two bytes.
+          head -c 1048576 /dev/zero > fixture/ExamplePackage/shaders.rpf
+          printf 'MZ' > fixture/ExamplePackage/ExampleGame.exe
+          shot() {
+            name=$1; shift
+            xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
+            xcrun simctl launch "$UDID" "$BID" "$@" || true
+            sleep 6
+            xcrun simctl io "$UDID" screenshot "shots/$name.png" || true
+          }
+          shot 01-library-empty
+          shot 02-library-with-test-folder -via-fixture "$PWD/fixture"
+          shot 03-controls -via-tab 1
+          shot 04-controls-edit-layout -via-edit 1
+          shot 05-graphics -via-tab 2
+          shot 06-device -via-tab 3
+          shot 07-game-screen -via-game 1
+          ls -l shots
+          xcrun simctl spawn "$UDID" log show --last 3m --predicate 'process == "PortBeta"' --style compact 2>/dev/null | tail -40 || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portbeta-ui-screenshots
+          path: shots/*.png
+
+      - name: Publish the screenshots to the ci-screenshots branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          rm -rf /tmp/pub && mkdir /tmp/pub && cp shots/*.png /tmp/pub/
+          printf 'Screenshots of the PORT BETA app running in the iOS Simulator (iPhone Pro Max), taken by CI for commit %s.\nThe game folder shown in 02 is a placeholder (1 MiB of zeros), not game data.\n' "$GITHUB_SHA" > /tmp/pub/README.txt
+          git checkout --orphan ci-screenshots-new
+          git rm -rf . -q
+          cp /tmp/pub/* .
+          git add -A
+          git commit -q -m "UI screenshots for $GITHUB_SHA"
+          git push -f origin HEAD:ci-screenshots
