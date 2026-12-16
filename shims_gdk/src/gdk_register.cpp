@@ -3,6 +3,7 @@
 #include <gta6rt/abi.h>
 #include <gta6rt/shims.h>
 
+#include <cstdio>
 #include <cstdlib>
 #include <map>
 #include <mutex>
@@ -10,6 +11,7 @@
 #include <vector>
 
 #include "com_shim.h"
+#include "guest_vtable.h"
 #include "shims.h"
 #include "silent_audio.h"
 
@@ -57,7 +59,11 @@ gta6rt_status register_all() {
     static std::once_flag once;
     static gta6rt_status result = GTA6RT_OK;
     std::call_once(once, [] {
+        size_t unadapted = 0;
+        (void)unadapted;
         register_com_classes();
+        // arm64: the COM vtables the title is handed must hold guest-callable thunks, not host pointers.
+        materialize_guest_vtables();
         struct Dll {
             std::vector<std::string> names;
             std::vector<gta6rt_shim_export> exports;
@@ -66,13 +72,23 @@ gta6rt_status register_all() {
         for (const auto& t : tables())
             for (size_t i = 0; i < t.count; ++i) {
                 const auto& e = t.entries[i];
-                Dll& d = (*dlls)[e.dll];
-                d.names.emplace_back(e.name);
                 gta6rt_shim_export x{};
                 x.ordinal = 0;
                 if (e.name[0] == '#') x.ordinal = static_cast<uint16_t>(std::strtoul(e.name + 1, nullptr, 10));
+#if defined(__x86_64__)
                 x.kind = GTA6RT_SHIM_CODE_NATIVE;
                 x.target = e.fn;
+#else
+                if (!e.frame) {
+                    ++unadapted;
+                    std::fprintf(stderr, "[rt] gdk: %s!%s has no arm64 frame adapter; not registered\n", e.dll, e.name);
+                    continue;
+                }
+                x.kind = GTA6RT_SHIM_CODE_FRAME;
+                x.target = reinterpret_cast<const void*>(e.frame);
+#endif
+                Dll& d = (*dlls)[e.dll];
+                d.names.emplace_back(e.name);
                 d.exports.push_back(x);
             }
         for (auto& [name, d] : *dlls) {
@@ -89,13 +105,6 @@ gta6rt_status register_all() {
 
 }  // namespace rt::gdk
 
-// The tables hold ms_abi function pointers, which only the x86_64 build can hand out as CODE_NATIVE exports. arm64
-// needs a frame adapter per entry (see STATUS.md) and reports GTA6RT_E_UNSUPPORTED.
-extern "C" gta6rt_status gta6rt_shims_gdk_register(void) {
-#if defined(__x86_64__)
-    return rt::gdk::register_all();
-#else
-    rt::gdk::register_com_classes();
-    return GTA6RT_E_UNSUPPORTED;
-#endif
-}
+// x86_64 hands the tables out as CODE_NATIVE exports (ms_abi function pointers). arm64 registers each row's frame
+// adapter as a CODE_FRAME export and swaps the COM vtables' host pointers for thunks (support/guest_vtable.h).
+extern "C" gta6rt_status gta6rt_shims_gdk_register(void) { return rt::gdk::register_all(); }

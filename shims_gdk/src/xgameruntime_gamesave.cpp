@@ -52,6 +52,8 @@
 #include <XAsyncProvider.h>
 #include <XTaskQueue.h>
 
+#include "guest_vtable.h"
+
 #include "gdk_env.h"
 
 namespace {
@@ -1180,9 +1182,9 @@ HRESULT STDMETHODCALLTYPE object_query_interface(void*, REFIID iid, void** out) 
 ULONG STDMETHODCALLTYPE object_add_ref(void*) { return 2; }
 ULONG STDMETHODCALLTYPE object_release(void*) { return 1; }
 
-#define FN(f) reinterpret_cast<const void*>(&f)
+#define FN(f) GDK_SLOT(f)
 
-const void* const kSaveVtable[] = {
+const ::rt::gdk::GuestVtable kSaveVtable{
     FN(object_query_interface), FN(object_add_ref), FN(object_release),   // 0-2  IUnknown
     FN(save_init),                      // 3  XGameSaveInitializeProvider
     FN(save_init_async),                // 4  XGameSaveInitializeProviderAsync

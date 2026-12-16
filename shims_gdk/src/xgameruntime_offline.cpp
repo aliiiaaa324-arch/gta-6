@@ -44,6 +44,8 @@
 #include <XAsyncProvider.h>
 #include <XTaskQueue.h>
 
+#include "guest_vtable.h"
+
 #include "gdk_platform.h"
 
 namespace rt::shims {
@@ -59,7 +61,7 @@ constexpr HRESULT E_GAMESTREAMING_NOT_INITIALIZED = static_cast<HRESULT>(0x89245
 
 constexpr GUID kIUnknown = {0x00000000, 0x0000, 0x0000, {0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}};
 
-#define FN(f) reinterpret_cast<const void*>(&f)
+#define FN(f) GDK_SLOT(f)
 
 // A process-wide singleton per class, as the other runtime classes: AddRef and Release don't free.
 ULONG STDMETHODCALLTYPE object_add_ref(void*) { return 2; }
@@ -134,7 +136,7 @@ HRESULT STDMETHODCALLTYPE event_write(void*, XUserHandle, const char*, const cha
 }
 
 HRESULT STDMETHODCALLTYPE event_query_interface(void*, REFIID iid, void** out);
-const void* const kEventVtable[] = {
+const ::rt::gdk::GuestVtable kEventVtable{
     FN(event_query_interface), FN(object_add_ref), FN(object_release),   // 0-2 IUnknown
     FN(event_write),                                                     // 3 XGameEventWrite
 };
@@ -230,7 +232,7 @@ template <int Slot> HRESULT STDMETHODCALLTYPE ui_offline(void* self) { return of
 template <int Slot> HRESULT STDMETHODCALLTYPE ui_unknown(void* self) { return unknown_slot<kUiName, Slot>(self); }
 
 HRESULT STDMETHODCALLTYPE ui_query_interface(void*, REFIID iid, void** out);
-const void* const kUiVtable[] = {
+const ::rt::gdk::GuestVtable kUiVtable{
     FN(ui_query_interface), FN(object_add_ref), FN(object_release),   // 0-2 IUnknown
     FN(ui_message_dialog_async),       // 3  XGameUiShowMessageDialogAsync
     FN(ui_message_dialog_result),      // 4  XGameUiShowMessageDialogResult
@@ -342,7 +344,7 @@ static_assert((static_cast<uint32_t>(E_GAMESTREAMING_NOT_INITIALIZED) & 0xFF) ==
 uint32_t STDMETHODCALLTYPE streaming_connection_state(void*) { return 0; }
 
 HRESULT STDMETHODCALLTYPE streaming_query_interface(void*, REFIID iid, void** out);
-const void* const kStreamingVtable[] = {
+const ::rt::gdk::GuestVtable kStreamingVtable{
     FN(streaming_query_interface), FN(object_add_ref), FN(object_release),   // 0-2 IUnknown
     FN(streaming_initialize),              // 3  XGameStreamingInitialize
     FN(streaming_uninitialize),            // 4  XGameStreamingUninitialize
@@ -426,7 +428,7 @@ uint32_t STDMETHODCALLTYPE display_try_enable_hdr(void*, XDisplayHdrModePreferen
 template <int Slot> HRESULT STDMETHODCALLTYPE display_unknown(void* self) { return unknown_slot<kDisplayName, Slot>(self); }
 
 HRESULT STDMETHODCALLTYPE display_query_interface(void*, REFIID iid, void** out);
-const void* const kDisplayVtable[] = {
+const ::rt::gdk::GuestVtable kDisplayVtable{
     FN(display_query_interface), FN(object_add_ref), FN(object_release),   // 0-2 IUnknown
     FN(display_unknown<3>),                 // 3 (unknown in the docs)
     FN(display_try_enable_hdr),             // 4 XDisplayTryEnableHdrMode
@@ -572,7 +574,7 @@ HRESULT STDMETHODCALLTYPE device_find_controller_result(void*, XAsyncBlock* asyn
 }
 
 HRESULT STDMETHODCALLTYPE device_query_interface(void*, REFIID iid, void** out);
-const void* const kUserDeviceVtable[] = {
+const ::rt::gdk::GuestVtable kUserDeviceVtable{
     FN(device_query_interface), FN(object_add_ref), FN(object_release),   // 0-2 IUnknown
     FN(device_find_user),                   // 3  XUserFindForDevice
     FN(device_register<DeviceEvent::Association>),     // 4  XUserRegisterForDeviceAssociationChanged
@@ -750,7 +752,7 @@ template <int Slot> HRESULT STDMETHODCALLTYPE accessibility_offline(void* self) 
 }
 
 HRESULT STDMETHODCALLTYPE accessibility_query_interface(void*, REFIID iid, void** out);
-const void* const kAccessibilityVtable[] = {
+const ::rt::gdk::GuestVtable kAccessibilityVtable{
     FN(accessibility_query_interface), FN(object_add_ref), FN(object_release),   // 0-2 IUnknown
     FN(accessibility_offline<3>),            // 3  XClosedCaptionGetProperties
     FN(accessibility_captions_set_enabled),  // 4  XClosedCaptionSetEnabled
@@ -801,7 +803,7 @@ void STDMETHODCALLTYPE launcher_close_deferral(void*, void* handle) {
 }
 
 HRESULT STDMETHODCALLTYPE launcher_query_interface(void*, REFIID iid, void** out);
-const void* const kLauncherVtable[] = {
+const ::rt::gdk::GuestVtable kLauncherVtable{
     FN(launcher_query_interface), FN(object_add_ref), FN(object_release),   // 0-2 IUnknown
     FN((offline_failure<kLauncherName, 3>)),   // 3 XLaunchUri
     FN(launcher_acquire_deferral),             // 4 XDisplayAcquireTimeoutDeferral

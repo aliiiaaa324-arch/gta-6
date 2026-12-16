@@ -35,6 +35,8 @@
 #include <XAsyncProvider.h>
 #include <XTaskQueue.h>
 
+#include "guest_vtable.h"
+
 namespace {
 
 // ---- Public GDK types (XUser.h, as the GDK reference documents them) ----
@@ -557,9 +559,9 @@ HRESULT STDMETHODCALLTYPE object_query_interface(void*, REFIID iid, void** out) 
 ULONG STDMETHODCALLTYPE object_add_ref(void*) { return 2; }
 ULONG STDMETHODCALLTYPE object_release(void*) { return 1; }
 
-#define FN(f) reinterpret_cast<const void*>(&f)
+#define FN(f) GDK_SLOT(f)
 
-const void* const kUserVtable[] = {
+const ::rt::gdk::GuestVtable kUserVtable{
     FN(object_query_interface), FN(object_add_ref), FN(object_release),          // 0-2  IUnknown
     FN(user_duplicate),                                                         // 3  XUserDuplicateHandle
     FN(user_close),                                                             // 4  XUserCloseHandle
@@ -612,7 +614,7 @@ const void* const kUserVtable[] = {
 static_assert(std::size(kUserVtable) == 50, "IUnknown + IXUserImpl's 34 methods + 2 + 3 + 1 + 4 + 3");
 
 // The gamertag face's IUnknown slots get `this` = &gamertag_vtable; the object is a singleton, so they ignore it.
-const void* const kGamertagVtable[] = {
+const ::rt::gdk::GuestVtable kGamertagVtable{
     FN(object_query_interface), FN(object_add_ref), FN(object_release),
     FN(user_get_gamertag),                                                      // 3 XUserGetGamertag
 };

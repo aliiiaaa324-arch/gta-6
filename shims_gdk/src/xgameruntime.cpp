@@ -40,6 +40,7 @@
 #include "console_identity.h"
 #include "file_system.h"
 #include "gdk_env.h"
+#include "guest_vtable.h"
 #include "shims.h"
 
 namespace rt::shims {
@@ -209,16 +210,16 @@ HRESULT STDMETHODCALLTYPE thread_set_time_sensitive(void*, bool value) {
 void STDMETHODCALLTYPE thread_assert_not_time_sensitive(void*) {}
 bool STDMETHODCALLTYPE thread_is_time_sensitive(void*) { return t_time_sensitive; }
 
-#define XM(fn) reinterpret_cast<const void*>(&Method<&fn>::call)
-const void* const kThreadingVtable[] = {
-    reinterpret_cast<const void*>(&object_query_interface), reinterpret_cast<const void*>(&object_add_ref),
-    reinterpret_cast<const void*>(&object_release),
+#define XM(fn) GDK_SLOT(Method<&fn>::call)
+const ::rt::gdk::GuestVtable kThreadingVtable{
+    GDK_SLOT(object_query_interface), GDK_SLOT(object_add_ref),
+    GDK_SLOT(object_release),
     XM(XAsyncGetStatus),                    // 3
     XM(XAsyncGetResultSize),                // 4
     XM(XAsyncCancel),                       // 5
     XM(XAsyncRun),                          // 6
     XM(XAsyncBegin),                        // 7
-    reinterpret_cast<const void*>(&begin_alloc_not_provided),  // 8  XAsyncBeginAlloc (private, not called by the package)
+    GDK_SLOT(begin_alloc_not_provided),  // 8  XAsyncBeginAlloc (private, not called by the package)
     XM(XAsyncSchedule),                     // 9
     XM(XAsyncComplete),                     // 10
     XM(XAsyncGetResult),                    // 11
@@ -237,10 +238,10 @@ const void* const kThreadingVtable[] = {
     XM(XTaskQueueUnregisterMonitor),        // 24
     XM(XTaskQueueGetCurrentProcessTaskQueue),  // 25
     XM(XTaskQueueSetCurrentProcessTaskQueue),  // 26
-    reinterpret_cast<const void*>(&thread_set_time_sensitive),         // 27
-    reinterpret_cast<const void*>(&private_slot<28>),                  // 28 XTaskQueueIsEmpty (private; no arguments)
-    reinterpret_cast<const void*>(&thread_assert_not_time_sensitive),  // 29
-    reinterpret_cast<const void*>(&thread_is_time_sensitive),          // 30
+    GDK_SLOT(thread_set_time_sensitive),         // 27
+    GDK_SLOT(private_slot<28>),                  // 28 XTaskQueueIsEmpty (private; no arguments)
+    GDK_SLOT(thread_assert_not_time_sensitive),  // 29
+    GDK_SLOT(thread_is_time_sensitive),          // 30
 };
 #undef XM
 static_assert(std::size(kThreadingVtable) == 31, "IUnknown + IXThreadingImpl's 28 methods");
@@ -276,12 +277,12 @@ void STDMETHODCALLTYPE error_set_callback(void*, XErrorCallback callback, void* 
 // void XErrorSetOptions(XErrorOptions, XErrorOptions), as Microsoft documents it: nothing to configure offline.
 void STDMETHODCALLTYPE error_set_options(void*, uint32_t, uint32_t) {}
 
-const void* const kErrorVtable[] = {
-    reinterpret_cast<const void*>(&object_query_interface), reinterpret_cast<const void*>(&object_add_ref),
-    reinterpret_cast<const void*>(&object_release),
-    reinterpret_cast<const void*>(&error_report),        // 3
-    reinterpret_cast<const void*>(&error_set_callback),  // 4
-    reinterpret_cast<const void*>(&error_set_options),   // 5
+const ::rt::gdk::GuestVtable kErrorVtable{
+    GDK_SLOT(object_query_interface), GDK_SLOT(object_add_ref),
+    GDK_SLOT(object_release),
+    GDK_SLOT(error_report),        // 3
+    GDK_SLOT(error_set_callback),  // 4
+    GDK_SLOT(error_set_options),   // 5
 };
 
 // ---- XNetworkingImpl (IXNetworkingImpl, IXNetworkingImpl2), offline ----
@@ -442,8 +443,8 @@ bool STDMETHODCALLTYPE net_unregister(void*, XTaskQueueRegistrationToken token, 
 }
 HRESULT STDMETHODCALLTYPE net_not_implemented(void*) { return E_NOTIMPL; }
 
-#define NM(fn) reinterpret_cast<const void*>(&fn)
-const void* const kNetworkingVtable[] = {
+#define NM(fn) GDK_SLOT(fn)
+const ::rt::gdk::GuestVtable kNetworkingVtable{
     NM(object_query_interface), NM(object_add_ref), NM(object_release),
     NM(net_query_port),            // 3  XNetworkingQueryPreferredLocalUdpMultiplayerPort
     NM(net_query_port_async),      // 4  ...Async
@@ -582,8 +583,8 @@ HRESULT STDMETHODCALLTYPE pls_mount_for_package(void*, const char*, void** mount
     return E_NOTIMPL;
 }
 
-#define PLS(fn) reinterpret_cast<const void*>(&fn)
-const void* const kPersistentStorageVtable[] = {
+#define PLS(fn) GDK_SLOT(fn)
+const ::rt::gdk::GuestVtable kPersistentStorageVtable{
     PLS(object_query_interface), PLS(object_add_ref), PLS(object_release),
     PLS(pls_get_path_size),      // 3 XPersistentLocalStorageGetPathSize
     PLS(pls_get_path),           // 4 XPersistentLocalStorageGetPath
@@ -811,15 +812,15 @@ HRESULT STDMETHODCALLTYPE sys_handle_track(void*, void*, void*) { return S_OK; }
 bool STDMETHODCALLTYPE sys_is_handle_valid(void*, void* handle) { return handle != nullptr; }
 void STDMETHODCALLTYPE sys_allow_full_download_bandwidth(void*, bool) {}
 
-const void* const kSystemVtable[] = {
-    reinterpret_cast<const void*>(&object_query_interface), reinterpret_cast<const void*>(&object_add_ref),
-    reinterpret_cast<const void*>(&object_release),
-    reinterpret_cast<const void*>(&sys_console_id),                     // 3 XSystemGetConsoleId
-    reinterpret_cast<const void*>(&sys_sandbox_id),                     // 4 XSystemGetXboxLiveSandboxId
-    reinterpret_cast<const void*>(&sys_app_device_id),                  // 5 XSystemGetAppSpecificDeviceId
-    reinterpret_cast<const void*>(&sys_handle_track),                   // 6 XSystemHandleTrack (IXSystemImpl3)
-    reinterpret_cast<const void*>(&sys_is_handle_valid),                // 7 XSystemIsHandleValid
-    reinterpret_cast<const void*>(&sys_allow_full_download_bandwidth),  // 8 XSystemAllowFullDownloadBandwidth (4)
+const ::rt::gdk::GuestVtable kSystemVtable{
+    GDK_SLOT(object_query_interface), GDK_SLOT(object_add_ref),
+    GDK_SLOT(object_release),
+    GDK_SLOT(sys_console_id),                     // 3 XSystemGetConsoleId
+    GDK_SLOT(sys_sandbox_id),                     // 4 XSystemGetXboxLiveSandboxId
+    GDK_SLOT(sys_app_device_id),                  // 5 XSystemGetAppSpecificDeviceId
+    GDK_SLOT(sys_handle_track),                   // 6 XSystemHandleTrack (IXSystemImpl3)
+    GDK_SLOT(sys_is_handle_valid),                // 7 XSystemIsHandleValid
+    GDK_SLOT(sys_allow_full_download_bandwidth),  // 8 XSystemAllowFullDownloadBandwidth (4)
 };
 static_assert(std::size(kSystemVtable) == 9, "IUnknown + the six methods IXSystemImpl5 is known to have");
 
@@ -1565,41 +1566,41 @@ HRESULT STDMETHODCALLTYPE pkg_mount_with_ui_result(void*, XAsyncBlock* async, XP
     return hr;
 }
 
-#define PN(n) reinterpret_cast<const void*>(&package_not_implemented<n>)
-const void* const kPackageVtable[] = {
-    reinterpret_cast<const void*>(&object_query_interface), reinterpret_cast<const void*>(&object_add_ref),
-    reinterpret_cast<const void*>(&object_release),
-    reinterpret_cast<const void*>(&pkg_identifier),   // 3  XPackageGetCurrentProcessPackageIdentifier
-    reinterpret_cast<const void*>(&pkg_is_packaged),  // 4  XPackageIsPackagedProcess
-    reinterpret_cast<const void*>(&pkg_create_monitor),         // 5  XPackageCreateInstallationMonitor
-    reinterpret_cast<const void*>(&pkg_close_monitor),          // 6  XPackageCloseInstallationMonitorHandle (void)
-    reinterpret_cast<const void*>(&pkg_installation_progress),  // 7  XPackageGetInstallationProgress (void, writes)
-    reinterpret_cast<const void*>(&pkg_update_monitor),         // 8  XPackageUpdateInstallationMonitor (bool)
-    reinterpret_cast<const void*>(&pkg_register_progress),      // 9  XPackageRegisterInstallationProgressChanged
-    reinterpret_cast<const void*>(&pkg_unregister_progress),    // 10 ...UnregisterInstallationProgressChanged (bool)
-    reinterpret_cast<const void*>(&pkg_user_locale),  // 11 XPackageGetUserLocale
-    reinterpret_cast<const void*>(&pkg_find_chunk_availability),       // 12 XPackageFindChunkAvailability
-    reinterpret_cast<const void*>(&pkg_enumerate_chunk_availability),  // 13 XPackageEnumerateChunkAvailability
-    reinterpret_cast<const void*>(&pkg_change_chunk_install_order),    // 14 XPackageChangeChunkInstallOrder
-    reinterpret_cast<const void*>(&pkg_install_chunks),                // 15 XPackageInstallChunks
-    reinterpret_cast<const void*>(&pkg_install_chunks_async),          // 16 XPackageInstallChunksAsync
-    reinterpret_cast<const void*>(&pkg_install_chunks_result),         // 17 XPackageInstallChunksResult
-    reinterpret_cast<const void*>(&pkg_estimate_download_size),        // 18 XPackageEstimateDownloadSize
-    reinterpret_cast<const void*>(&pkg_uninstall_chunks),              // 19 XPackageUninstallChunks
+#define PN(n) GDK_SLOT(package_not_implemented<n>)
+const ::rt::gdk::GuestVtable kPackageVtable{
+    GDK_SLOT(object_query_interface), GDK_SLOT(object_add_ref),
+    GDK_SLOT(object_release),
+    GDK_SLOT(pkg_identifier),   // 3  XPackageGetCurrentProcessPackageIdentifier
+    GDK_SLOT(pkg_is_packaged),  // 4  XPackageIsPackagedProcess
+    GDK_SLOT(pkg_create_monitor),         // 5  XPackageCreateInstallationMonitor
+    GDK_SLOT(pkg_close_monitor),          // 6  XPackageCloseInstallationMonitorHandle (void)
+    GDK_SLOT(pkg_installation_progress),  // 7  XPackageGetInstallationProgress (void, writes)
+    GDK_SLOT(pkg_update_monitor),         // 8  XPackageUpdateInstallationMonitor (bool)
+    GDK_SLOT(pkg_register_progress),      // 9  XPackageRegisterInstallationProgressChanged
+    GDK_SLOT(pkg_unregister_progress),    // 10 ...UnregisterInstallationProgressChanged (bool)
+    GDK_SLOT(pkg_user_locale),  // 11 XPackageGetUserLocale
+    GDK_SLOT(pkg_find_chunk_availability),       // 12 XPackageFindChunkAvailability
+    GDK_SLOT(pkg_enumerate_chunk_availability),  // 13 XPackageEnumerateChunkAvailability
+    GDK_SLOT(pkg_change_chunk_install_order),    // 14 XPackageChangeChunkInstallOrder
+    GDK_SLOT(pkg_install_chunks),                // 15 XPackageInstallChunks
+    GDK_SLOT(pkg_install_chunks_async),          // 16 XPackageInstallChunksAsync
+    GDK_SLOT(pkg_install_chunks_result),         // 17 XPackageInstallChunksResult
+    GDK_SLOT(pkg_estimate_download_size),        // 18 XPackageEstimateDownloadSize
+    GDK_SLOT(pkg_uninstall_chunks),              // 19 XPackageUninstallChunks
     PN(20), PN(21),                                   // 20-21 _unknown_ (older enumerate / register installed)
-    reinterpret_cast<const void*>(&pkg_unregister_installed),  // 22 XPackageUnregisterPackageInstalled (bool)
-    reinterpret_cast<const void*>(&pkg_mount),            // 23 XPackageMount
-    reinterpret_cast<const void*>(&pkg_mount_path_size),  // 24 XPackageGetMountPathSize
-    reinterpret_cast<const void*>(&pkg_mount_path),       // 25 XPackageGetMountPath
-    reinterpret_cast<const void*>(&pkg_close_mount),      // 26 XPackageCloseMountHandle
+    GDK_SLOT(pkg_unregister_installed),  // 22 XPackageUnregisterPackageInstalled (bool)
+    GDK_SLOT(pkg_mount),            // 23 XPackageMount
+    GDK_SLOT(pkg_mount_path_size),  // 24 XPackageGetMountPathSize
+    GDK_SLOT(pkg_mount_path),       // 25 XPackageGetMountPath
+    GDK_SLOT(pkg_close_mount),      // 26 XPackageCloseMountHandle
     PN(27), PN(28), PN(29), PN(30), PN(31),           // 27 _unknown_, 28 EnumeratePackages, 29 RegisterPackageInstalled,
                                                       // 30 GetWriteStats, 31 _unknown_
     PN(32), PN(33),                                   // 32 UninstallUWPInstance, 33 EnumerateFeatures
-    reinterpret_cast<const void*>(&pkg_uninstall_package),     // 34 XPackageUninstallPackage (bool)
+    GDK_SLOT(pkg_uninstall_package),     // 34 XPackageUninstallPackage (bool)
     PN(35), PN(36),                                   // IXPackageImpl2: EnumeratePackages, RegisterPackageInstalled,
-    reinterpret_cast<const void*>(&pkg_mount_with_ui_async),   // 37 XPackageMountWithUiAsync
-    reinterpret_cast<const void*>(&pkg_mount_with_ui_result),  // 38 XPackageMountWithUiResult
-    reinterpret_cast<const void*>(&pkg_enumerate_packages),  // 39 XPackageEnumeratePackages (IXPackageImpl3)
+    GDK_SLOT(pkg_mount_with_ui_async),   // 37 XPackageMountWithUiAsync
+    GDK_SLOT(pkg_mount_with_ui_result),  // 38 XPackageMountWithUiResult
+    GDK_SLOT(pkg_enumerate_packages),  // 39 XPackageEnumeratePackages (IXPackageImpl3)
     PN(40),                                           // 40 RegisterPackageInstalled (IXPackageImpl3)
     PN(41),                                           // IXPackageImpl4: XPackageGetPackageKind
 };
@@ -1679,12 +1680,12 @@ HRESULT STDMETHODCALLTYPE game_restart_on_crash(void*, const char*, uint32_t) {
     return S_OK;
 }
 
-const void* const kGameVtable[] = {
-    reinterpret_cast<const void*>(&object_query_interface), reinterpret_cast<const void*>(&object_add_ref),
-    reinterpret_cast<const void*>(&object_release),
-    reinterpret_cast<const void*>(&game_get_title_id),      // 3 XGameGetXboxTitleId (IXGameImpl)
-    reinterpret_cast<const void*>(&game_launch_new),        // 4 XLaunchNewGame (IXGameImpl2, void)
-    reinterpret_cast<const void*>(&game_restart_on_crash),  // 5 XLaunchRestartOnCrash (IXGameImpl3)
+const ::rt::gdk::GuestVtable kGameVtable{
+    GDK_SLOT(object_query_interface), GDK_SLOT(object_add_ref),
+    GDK_SLOT(object_release),
+    GDK_SLOT(game_get_title_id),      // 3 XGameGetXboxTitleId (IXGameImpl)
+    GDK_SLOT(game_launch_new),        // 4 XLaunchNewGame (IXGameImpl2, void)
+    GDK_SLOT(game_restart_on_crash),  // 5 XLaunchRestartOnCrash (IXGameImpl3)
 };
 static_assert(std::size(kGameVtable) == 6, "IUnknown + IXGameImpl3's 3 methods");
 
@@ -1705,7 +1706,7 @@ RuntimeObject& game_object() {
 // The thunks are in libHttpClient.GDK.dll but nothing there calls them; a title linked with the same xgameruntime.lib
 // reaches these classes through the same thunks. docs/runtime_imports.md has the table.
 
-#define VT(fn) reinterpret_cast<const void*>(&fn)
+#define VT(fn) GDK_SLOT(fn)
 
 // XSystemAnalyticsImpl (IXSystemAnalyticsImpl, whose id is the class id): slot 3 is
 //   XSystemAnalyticsInfo XSystemGetAnalyticsInfo()   (xsystem/xsystemgetanalyticsinfo)
@@ -1719,7 +1720,7 @@ XSystemAnalyticsInfo* STDMETHODCALLTYPE system_analytics_info(void*, XSystemAnal
     return result;
 }
 
-const void* const kSystemAnalyticsVtable[] = {
+const ::rt::gdk::GuestVtable kSystemAnalyticsVtable{
     VT(object_query_interface), VT(object_add_ref), VT(object_release),
     VT(system_analytics_info),  // 3
 };
@@ -1786,7 +1787,7 @@ bool STDMETHODCALLTYPE runtime_is_feature_available(void*, uint32_t feature) {
     return !f.console_only && class_served(*f.class_id);
 }
 
-const void* const kGameRuntimeFeatureVtable[] = {
+const ::rt::gdk::GuestVtable kGameRuntimeFeatureVtable{
     VT(object_query_interface), VT(object_add_ref), VT(object_release),
     VT(runtime_is_feature_available),  // 3
 };

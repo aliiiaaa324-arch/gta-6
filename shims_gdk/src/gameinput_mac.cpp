@@ -37,6 +37,7 @@
 #include "gameinput_backend.h"
 #include "gameinput_script.h"
 #include "gdk_thread.h"
+#include "guest_vtable.h"
 #include "shims.h"
 
 using namespace gi;
@@ -77,13 +78,21 @@ HRESULT __stdcall stub_method(GameInputStub*) {
     return E_NOTIMPL;
 }
 
-template <size_t... Slot>
-constexpr auto make_vtable(std::index_sequence<Slot...>) {
-    return std::array<void*, sizeof...(Slot)>{
-        (Slot == 0   ? reinterpret_cast<void*>(&stub_qi)
-         : Slot == 1 ? reinterpret_cast<void*>(&stub_add_ref)
-         : Slot == 2 ? reinterpret_cast<void*>(&stub_release)
-                     : reinterpret_cast<void*>(&stub_method<Slot>))...};
+template <size_t S>
+rt::gdk::Slot stub_slot() {
+    if constexpr (S == 0)
+        return GDK_SLOT(stub_qi);
+    else if constexpr (S == 1)
+        return GDK_SLOT(stub_add_ref);
+    else if constexpr (S == 2)
+        return GDK_SLOT(stub_release);
+    else
+        return GDK_SLOT(stub_method<S>);
+}
+
+template <size_t... S>
+auto make_vtable(std::index_sequence<S...>) {
+    return rt::gdk::GuestVtable<sizeof...(S)>{stub_slot<S>()...};
 }
 
 const auto kVtable = make_vtable(std::make_index_sequence<kSlots>{});
