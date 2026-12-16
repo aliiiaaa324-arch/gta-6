@@ -136,3 +136,169 @@ st_avx2:
         vzeroupper
         xor     eax, eax
         ret
+
+// ---- structured exception handling (run through seh/ on the phone only; the native Linux harness has no Windows unwinder) ----
+// The host builds RUNTIME_FUNCTION / UNWIND_INFO for these at run time (host/src/ios_selftest.cpp), so the code below is the
+// compiled shape of  __try { RaiseException } __except { return 0x55; }  and  __try { } __finally { counter++ }.
+// `tbl` (rcx of the entry points) is a 64-byte table in host memory:
+//   +0 RaiseException thunk  +16 count of termination-handler runs  +24 last exception code seen by the handler
+//   +32 ExceptionInformation[1] of that record  +40 count of handler runs
+
+// EXCEPTION_ROUTINE st_seh_handler(rec, establisher_frame, context, dispatcher): the language handler of st_seh_catch and
+// st_seh_fault. Its handler data (dispatcher + 0x38 points at it) is { landing address, RtlUnwindEx thunk, tbl }.
+// While unwinding it only says "continue the search"; otherwise it records the exception and unwinds to the landing address.
+        .p2align 4, 0xcc
+        .globl st_seh_handler
+st_seh_handler:
+        test    dword ptr [rcx + 4], 6
+        jnz     3f
+        sub     rsp, 0x38
+        mov     r10, qword ptr [r9 + 0x38]
+        mov     rax, qword ptr [r10 + 16]
+        mov     r11d, dword ptr [rcx]
+        mov     qword ptr [rax + 24], r11
+        mov     r11, qword ptr [rcx + 0x28]
+        mov     qword ptr [rax + 32], r11
+        inc     qword ptr [rax + 40]
+        mov     r11, qword ptr [r9 + 0x28]
+        mov     qword ptr [rsp + 0x20], r11
+        mov     r11, qword ptr [r9 + 0x40]
+        mov     qword ptr [rsp + 0x28], r11
+        mov     rax, qword ptr [r10 + 8]
+        mov     r8, rcx
+        mov     rcx, rdx
+        mov     rdx, qword ptr [r10]
+        mov     r9d, 0x55
+        call    rax
+        add     rsp, 0x38
+3:      mov     eax, 1
+        ret
+
+// EXCEPTION_ROUTINE st_seh_finally(...): the termination handler of st_seh_mid. Handler data: { tbl }.
+        .p2align 4, 0xcc
+        .globl st_seh_finally
+st_seh_finally:
+        test    dword ptr [rcx + 4], 6
+        jz      1f
+        mov     rax, qword ptr [r9 + 0x38]
+        mov     rax, qword ptr [rax]
+        inc     qword ptr [rax + 16]
+1:      mov     eax, 1
+        ret
+
+// LONG st_seh_veh(EXCEPTION_POINTERS*): a vectored handler that sets the context's rax to 0x100 for exception 0xE0000003 and
+// continues execution (-1); any other exception is left alone (0).
+        .p2align 4, 0xcc
+        .globl st_seh_veh
+st_seh_veh:
+        mov     rdx, qword ptr [rcx]
+        cmp     dword ptr [rdx], 0xE0000003
+        jne     1f
+        mov     rax, qword ptr [rcx + 8]
+        mov     qword ptr [rax + 0x78], 0x100
+        mov     eax, -1
+        ret
+1:      xor     eax, eax
+        ret
+
+// uint64 st_seh_catch(tbl, mode): mode 0 raises 0xE0000001 here, mode 1 calls st_seh_mid (which raises 0xE0000002 under a
+// termination handler). The handler unwinds to st_seh_catch_land with rax = 0x55; falling through means nothing was caught (1).
+        .p2align 4, 0xcc
+        .globl st_seh_catch
+st_seh_catch:
+.Lcatch:
+        sub     rsp, 0x38
+        test    edx, edx
+        jnz     1f
+        mov     rax, qword ptr [rcx]
+        mov     ecx, 0xE0000001
+        xor     edx, edx
+        xor     r8d, r8d
+        xor     r9d, r9d
+        call    rax
+        jmp     2f
+1:      call    .Lmid
+2:      mov     eax, 1
+        add     rsp, 0x38
+        ret
+st_seh_catch_land:
+        add     rsp, 0x38
+        ret
+
+// uint64 st_seh_mid(tbl): raises 0xE0000002; has a termination handler (st_seh_finally) but no exception handler.
+        .p2align 4, 0xcc
+        .globl st_seh_mid
+st_seh_mid:
+.Lmid:
+        sub     rsp, 0x38
+        mov     rax, qword ptr [rcx]
+        mov     ecx, 0xE0000002
+        xor     edx, edx
+        xor     r8d, r8d
+        xor     r9d, r9d
+        call    rax
+        mov     eax, 2
+        add     rsp, 0x38
+        ret
+
+// uint64 st_seh_fault(tbl): writes to address 0x10 (a hardware access violation, not a RaiseException call); the handler
+// unwinds to st_seh_fault_land with rax = 0x55.
+        .p2align 4, 0xcc
+        .globl st_seh_fault
+st_seh_fault:
+        sub     rsp, 0x38
+        mov     eax, 0x10
+        mov     qword ptr [rax], 1
+        mov     eax, 1
+        add     rsp, 0x38
+        ret
+st_seh_fault_land:
+        add     rsp, 0x38
+        ret
+
+// uint64 st_seh_veh_call(tbl): raises 0xE0000003 and returns rax as the vectored handler left it in the context (0x100).
+        .p2align 4, 0xcc
+        .globl st_seh_veh_call
+st_seh_veh_call:
+        sub     rsp, 0x28
+        mov     rax, qword ptr [rcx]
+        mov     ecx, 0xE0000003
+        xor     edx, edx
+        xor     r8d, r8d
+        xor     r9d, r9d
+        call    rax
+        add     rsp, 0x28
+        ret
+
+// uint64 st_seh_loop(tbl, n): n times st_seh_catch (mode = n & 1); returns the sum of what they returned. One guest call
+// that raises, unwinds and resumes n times in a row: a leak of guest stack or of call levels shows as a crash or a wrong sum.
+        .p2align 4, 0xcc
+        .globl st_seh_loop
+st_seh_loop:
+        push    rbx
+        push    rsi
+        push    rdi
+        sub     rsp, 0x20
+        mov     rsi, rcx
+        mov     rdi, rdx
+        xor     ebx, ebx
+1:      test    rdi, rdi
+        jz      2f
+        mov     rcx, rsi
+        mov     edx, edi
+        and     edx, 1
+        call    .Lcatch
+        add     rbx, rax
+        dec     rdi
+        jmp     1b
+2:      mov     rax, rbx
+        add     rsp, 0x20
+        pop     rdi
+        pop     rsi
+        pop     rbx
+        ret
+
+        .p2align 4, 0xcc
+        .globl st_seh_end
+st_seh_end:
+        int3

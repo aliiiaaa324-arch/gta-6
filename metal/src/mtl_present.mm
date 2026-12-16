@@ -285,6 +285,17 @@ Status MetalSwapchain::encode_present(MetalQueue* queue, const PresentDesc& desc
         }
         std::weak_ptr<std::atomic<bool>> alive = alive_;
         MetalSwapchain* self = this;
+#if TARGET_OS_SIMULATOR
+        // The Simulator SDK does not declare presentedTime / addPresentedHandler: / presentDrawable:afterMinimumDuration: (the first
+        // CI build of this file for it failed on them): present at the next vsync, and take "presented" to be "the GPU finished".
+        (void)alive;
+        (void)self;
+        [cb presentDrawable:drawable];
+        [cb addCompletedHandler:^(id<MTLCommandBuffer>) {
+          auto a = alive.lock();
+          if (a && a->load()) self->on_presented(CACurrentMediaTime());
+        }];
+#else
         const double hud_present_at = CACurrentMediaTime();
         [drawable addPresentedHandler:^(id<MTLDrawable> d) {
           if (d.presentedTime > hud_present_at && gta6rt_hud_active())
@@ -297,6 +308,7 @@ Status MetalSwapchain::encode_present(MetalQueue* queue, const PresentDesc& desc
             [cb presentDrawable:drawable afterMinimumDuration:double(desc.sync_interval) / hz];
         else
             [cb presentDrawable:drawable];
+#endif
         [cb addCompletedHandler:^(id<MTLCommandBuffer>) {
           [kept removeAllObjects];
         }];

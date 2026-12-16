@@ -126,9 +126,12 @@ class ConsistencyTests(unittest.TestCase):
         self.assertGreaterEqual(len(self.functions()), 10)
 
     def test_every_function_is_used_by_a_case(self):
-        core = read(os.path.join(SRC, "selftest_core.h"))
+        # The portable cases (also run natively) are in selftest_core.h; the exception handling cases only make sense under
+        # seh/ and live in ios_selftest.cpp, beside the unwind data they need.
+        cases = read(os.path.join(SRC, "selftest_core.h")) + read(os.path.join(SRC, "ios_selftest.cpp"))
         for name in self.functions():
-            self.assertIn("kGuestOff_" + name, core, name + " is in the blob but no case calls it")
+            self.assertIn("kGuestOff_" + name, cases.replace('{kGuestOff_%s, "%s"}' % (name, name), ""),
+                          name + " is in the blob but no case uses it")
 
     def test_every_function_has_a_name_for_the_crash_marker(self):
         ios = read(os.path.join(SRC, "ios_selftest.cpp"))

@@ -112,6 +112,17 @@ class RunAll(unittest.TestCase):
             self.assertEqual(r["tail"].splitlines()[0], "line 86")
             self.assertEqual(r["tail"].splitlines()[-1], "line 99")
 
+    def test_tail_also_keeps_earlier_failure_lines(self):
+        with tempfile.TemporaryDirectory() as d:
+            make_app(d, "m", "a_test")
+            out = "".join("line %d\n" % i for i in range(100))
+            out = out.replace("line 20\n", "FAIL x.cpp:7: got 1 wanted 2\n")
+            run, _ = self.fake({"a_test": (1, out, False)})
+            tail = rt.run_all(rt.discover(d), run, 5)[0]["tail"].splitlines()
+            self.assertEqual(tail[0], "FAIL x.cpp:7: got 1 wanted 2")
+            self.assertEqual(tail[-1], "line 99")
+            self.assertIn("line 86", tail)
+
     def test_main_writes_summary_and_json_and_always_returns_zero(self):
         with tempfile.TemporaryDirectory() as d:
             make_app(d, "m", "a_test")

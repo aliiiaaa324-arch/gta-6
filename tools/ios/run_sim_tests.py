@@ -64,6 +64,18 @@ def simctl_runner(udid, codesign=False):
     return run
 
 
+_FAIL_WORDS = re.compile(r"FAIL|fail|assert|Assert|error|ERROR|wanted|expected|mismatch|abort|Abort|fatal|Fatal")
+
+
+def summarize_output(lines, head=18, last=14):
+    """The last `last` lines, preceded by up to `head` earlier lines that look like a failure (the reason is often not at the end)."""
+    tail = lines[-last:]
+    earlier = [l for l in lines[:-last] if _FAIL_WORDS.search(l)][:head]
+    if not earlier:
+        return "\n".join(tail)
+    return "\n".join(earlier + ["   ..."] + tail)
+
+
 def run_all(tests, runner, timeout, skip=()):
     results = []
     for name, path in tests:
@@ -74,7 +86,7 @@ def run_all(tests, runner, timeout, skip=()):
         rc, out, timed_out = runner(path, timeout)
         lines = [l for l in out.splitlines() if l.strip()]
         results.append({"name": name, "status": classify(rc, timed_out), "seconds": round(time.time() - t0, 2), "rc": rc,
-                        "tail": "\n".join(lines[-14:])})
+                        "tail": summarize_output(lines)})
     return results
 
 

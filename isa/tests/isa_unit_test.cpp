@@ -9,7 +9,9 @@
 #include "x86_patch.h"
 #include "test_common.h"
 
+#include <errno.h>
 #include <pthread.h>
+#include <unistd.h>
 
 #include <atomic>
 
@@ -285,6 +287,11 @@ static void test_teb_tls() {
 }
 
 static void test_fixups(const char* exe) {
+    // The title's own executable is not part of the repository: without it (CI, a fresh clone) this one case has nothing to patch.
+    if (access(exe, R_OK) != 0 && errno == ENOENT) {
+        std::printf("fixups: skipped, %s does not exist\n", exe);
+        return;
+    }
     MappedImage img;
     if (!map_pe(exe, &img)) {
         CHECK(false, "cannot map %s", exe);

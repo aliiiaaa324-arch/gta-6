@@ -30,6 +30,7 @@
 #include <string>
 
 #include <gta6rt/isa.h>
+#include <gta6rt/seh.h>
 
 #include "selftest_core.h"
 
@@ -43,6 +44,9 @@ using namespace gta6rt::selftest;
 constexpr size_t kBlobRegion = 1u << 16;
 constexpr size_t kScratchRegion = 1u << 14;
 constexpr uint32_t kCsDebugged = 0x10000000;
+constexpr uint32_t kSehTableOff = 0x4000;  // RUNTIME_FUNCTION array inside the blob region
+constexpr uint32_t kSehInfoOff = 0x4100;   // UNWIND_INFO records
+static_assert(kGuestOff_st_seh_end < kSehTableOff && sizeof kSelfTestGuest <= kSehTableOff, "the unwind records must not overlap the code");
 
 #if TARGET_OS_IPHONE && !TARGET_OS_SIMULATOR
 constexpr bool kDevice = true;
@@ -126,6 +130,12 @@ const FnName kFnNames[] = {
     {kGuestOff_st_bits, "st_bits"},         {kGuestOff_st_copy, "st_copy"},         {kGuestOff_st_cmpxchg, "st_cmpxchg"},
     {kGuestOff_st_xadd, "st_xadd"},         {kGuestOff_st_call_host, "st_call_host"}, {kGuestOff_st_vec, "st_vec"},
     {kGuestOff_st_fib, "st_fib"},           {kGuestOff_st_avx2, "st_avx2"},
+    {kGuestOff_st_seh_handler, "st_seh_handler"},     {kGuestOff_st_seh_finally, "st_seh_finally"},
+    {kGuestOff_st_seh_veh, "st_seh_veh"},             {kGuestOff_st_seh_catch, "st_seh_catch"},
+    {kGuestOff_st_seh_catch_land, "st_seh_catch_land"}, {kGuestOff_st_seh_mid, "st_seh_mid"},
+    {kGuestOff_st_seh_fault, "st_seh_fault"},         {kGuestOff_st_seh_fault_land, "st_seh_fault_land"},
+    {kGuestOff_st_seh_veh_call, "st_seh_veh_call"},   {kGuestOff_st_seh_loop, "st_seh_loop"},
+    {kGuestOff_st_seh_end, "st_seh_end"},
 };
 
 class FexRunner final : public Runner {
@@ -180,6 +190,162 @@ public:
         out->xmm0 = r.xmm0_lo;
         return true;
     }
+    // ---- structured exception handling (seh/ on FEXCore) --------------------------------------------------------------------
+    // The blob's st_seh_* functions are the compiled form of __try/__except/__finally; their RUNTIME_FUNCTION and UNWIND_INFO
+    // records are made here, inside the blob's own region (RVAs relative to it), and registered like a loader does for an image.
+    bool setup_seh(std::string* why) {
+        if (gta6rt_status st = gta6rt_seh_init(GTA6RT_SEH_DISPATCH); st != GTA6RT_OK) {
+            *why = strf("gta6rt_seh_init: %s", gta6rt_status_name(st));
+            return false;
+        }
+        const gta6rt_seh_frame_export* ex = nullptr;
+        const uint32_t n = gta6rt_seh_frame_exports(&ex);
+        for (uint32_t i = 0; i < n; ++i) {
+            const bool is_raise = std::strcmp(ex[i].name, "RaiseException") == 0;
+            const bool is_unwind = std::strcmp(ex[i].name, "RtlUnwindEx") == 0;
+            if (!is_raise && !is_unwind) continue;
+            gta6rt_thunk_desc d{};
+            d.kind = GTA6RT_THUNK_FRAME;
+            d.fn = reinterpret_cast<const void*>(ex[i].fn);
+            d.debug_name = ex[i].name;
+            if (gta6rt_status st = gta6rt_isa_make_thunk(&d, is_raise ? &raise_ : &unwind_ex_); st != GTA6RT_OK) {
+                *why = strf("gta6rt_isa_make_thunk(%s): %s", ex[i].name, gta6rt_status_name(st));
+                return false;
+            }
+        }
+        if (!raise_ || !unwind_ex_) {
+            *why = "seh offers no RaiseException / RtlUnwindEx frame export";
+            return false;
+        }
+        tbl_ = reinterpret_cast<uint64_t*>(scratch_ + 2048);
+        const uint64_t base = reinterpret_cast<uint64_t>(blob_);
+        uint8_t* cur = blob_ + kSehInfoOff;
+        auto put32 = [](uint8_t* p, uint32_t v) { std::memcpy(p, &v, 4); };
+        // UNWIND_INFO of a function that is `sub rsp, size` and nothing else, optionally with a language handler and its data.
+        auto info = [&](uint8_t flags, unsigned size, uint32_t handler_off, std::initializer_list<uint64_t> data) -> uint32_t {
+            uint8_t* p = cur;
+            std::memset(p, 0, 64);
+            p[0] = static_cast<uint8_t>(1 | (flags << 3));  // version 1
+            p[1] = 4;                                       // the prolog is the 4 bytes of `sub rsp, imm8`
+            p[2] = 1;                                       // one unwind code (the slot after it pads to an even count)
+            p[4] = 4;                                       // the allocation is in effect after those 4 bytes
+            p[5] = static_cast<uint8_t>((((size - 8) / 8) << 4) | 2);  // UWOP_ALLOC_SMALL
+            size_t len = 8;
+            if (flags) {
+                put32(p + 8, handler_off);
+                len = 12;
+                for (uint64_t v : data) {
+                    std::memcpy(p + len, &v, 8);
+                    len += 8;
+                }
+            }
+            cur += (len + 7) & ~size_t{7};
+            return static_cast<uint32_t>(p - blob_);
+        };
+        const uint64_t tbl = reinterpret_cast<uint64_t>(tbl_);
+        const uint32_t catch_info = info(1, 0x38, kGuestOff_st_seh_handler,
+                                         {base + kGuestOff_st_seh_catch_land, unwind_ex_, tbl});  // UNW_FLAG_EHANDLER
+        const uint32_t mid_info = info(2, 0x38, kGuestOff_st_seh_finally, {tbl});                    // UNW_FLAG_UHANDLER
+        const uint32_t fault_info = info(1, 0x38, kGuestOff_st_seh_handler, {base + kGuestOff_st_seh_fault_land, unwind_ex_, tbl});
+        const uint32_t veh_info = info(0, 0x28, 0, {});
+        auto* table = reinterpret_cast<gta6rt_runtime_function*>(blob_ + kSehTableOff);
+        table[0] = {kGuestOff_st_seh_catch, kGuestOff_st_seh_mid, catch_info};
+        table[1] = {kGuestOff_st_seh_mid, kGuestOff_st_seh_fault, mid_info};
+        table[2] = {kGuestOff_st_seh_fault, kGuestOff_st_seh_veh_call, fault_info};
+        table[3] = {kGuestOff_st_seh_veh_call, kGuestOff_st_seh_loop, veh_info};
+        if (gta6rt_status st = gta6rt_seh_add_function_table(base, table, 4, kBlobRegion); st != GTA6RT_OK) {
+            *why = strf("gta6rt_seh_add_function_table: %s", gta6rt_status_name(st));
+            return false;
+        }
+        seh_table_ = table;
+        return true;
+    }
+    void teardown_seh() {
+        if (seh_table_) gta6rt_seh_remove_function_table(seh_table_);
+        seh_table_ = nullptr;
+    }
+
+    // The cases. Each starts from a zeroed table: +0 RaiseException thunk, +16 termination handler runs, +24 last exception code,
+    // +32 ExceptionInformation[1], +40 handler runs (see selftest_guest.S).
+    void run_seh_cases(Report& rep) {
+        using detail::Ctx;
+        auto finish = [&](const char* name, const Ctx& c) {
+            CaseResult cr;
+            cr.name = name;
+            cr.status = c.failed ? Status::Fail : Status::Pass;
+            cr.detail = c.detail;
+            rep.cases.push_back(std::move(cr));
+        };
+        const uint64_t tbl = reinterpret_cast<uint64_t>(tbl_);
+        auto reset = [&] {
+            std::memset(tbl_, 0, 64);
+            tbl_[0] = raise_;
+        };
+        {
+            Ctx c(*this);
+            reset();
+            GuestRet a;
+            if (c.call(kGuestOff_st_seh_catch, {tbl, 0}, &a)) {
+                c.expect("landing pad result", a.rax, 0x55, true);
+                c.expect("exception code", tbl_[3], 0xE0000001, true);
+                c.expect("handler runs", tbl_[5], 1);
+            }
+            finish("seh: __except catches RaiseException", c);
+        }
+        {
+            Ctx c(*this);
+            reset();
+            GuestRet a;
+            if (c.call(kGuestOff_st_seh_catch, {tbl, 1}, &a)) {
+                c.expect("landing pad result", a.rax, 0x55, true);
+                c.expect("exception code", tbl_[3], 0xE0000002, true);
+                c.expect("handler runs", tbl_[5], 1);
+                c.expect("__finally runs while unwinding", tbl_[2], 1);
+            }
+            finish("seh: __finally of the callee runs on the way", c);
+        }
+        {
+            Ctx c(*this);
+            reset();
+            void* cookie = nullptr;
+            const gta6rt_status st = gta6rt_seh_add_vectored_handler(1, reinterpret_cast<gta6rt_gva>(blob_) + kGuestOff_st_seh_veh, &cookie);
+            c.expect("vectored handler registered", st == GTA6RT_OK, true);
+            GuestRet a;
+            if (st == GTA6RT_OK && c.call(kGuestOff_st_seh_veh_call, {tbl}, &a))
+                c.expect("rax set by the handler, execution continued", a.rax, 0x100, true);
+            if (cookie) gta6rt_seh_remove_vectored_handler(cookie);
+            finish("seh: vectored handler continues execution", c);
+        }
+        {
+            Ctx c(*this);
+            reset();
+            GuestRet a;
+            if (c.call(kGuestOff_st_seh_fault, {tbl}, &a)) {
+                c.expect("landing pad result", a.rax, 0x55, true);
+                c.expect("exception code", tbl_[3], 0xC0000005, true);
+                c.expect("fault address", tbl_[4], 0x10, true);
+                c.expect("handler runs", tbl_[5], 1);
+            }
+            finish("seh: access violation (hardware fault) is handled", c);
+        }
+        {
+            Ctx c(*this);
+            reset();
+            const uint64_t n = 2000;
+            GuestRet a;
+            const double t0 = now_ms();
+            const bool ok = c.call(kGuestOff_st_seh_loop, {tbl, n}, &a);
+            const double ms = now_ms() - t0;
+            if (ok) {
+                c.expect("sum of the landing pad results", a.rax, n * 0x55);
+                c.expect("handler runs", tbl_[5], n);
+                c.expect("__finally runs", tbl_[2], n / 2);
+                rep.timings.push_back({"2000 exceptions in one guest call", ms, strf("%.1f us per raise, unwind and resume", ms * 1000.0 / n)});
+            }
+            finish("seh: 2000 exceptions in a row, no stack or call-level drift", c);
+        }
+    }
+
     uint64_t host_triple_plus_one() override { return triple_; }
     uint64_t host_reenter() override { return reenter_; }
     uint8_t* scratch() override { return scratch_; }
@@ -210,6 +376,9 @@ private:
     uint8_t* blob_ = nullptr;
     uint8_t* scratch_ = nullptr;
     gta6rt_gva triple_ = 0, reenter_ = 0;
+    gta6rt_gva raise_ = 0, unwind_ex_ = 0;
+    uint64_t* tbl_ = nullptr;
+    gta6rt_runtime_function* seh_table_ = nullptr;
 };
 
 // ---- the run ------------------------------------------------------------------------------------------------------------
@@ -283,7 +452,19 @@ void* run_on_thread(void* p) {
         return nullptr;
     }
 
-    const Report rep = run_cases(runner);
+    Report rep = run_cases(runner);
+    mk.stage("seh setup");
+    std::string seh_why;
+    if (runner.setup_seh(&seh_why)) {
+        runner.run_seh_cases(rep);
+        runner.teardown_seh();
+    } else {
+        CaseResult cr;
+        cr.name = "seh: setup";
+        cr.status = Status::Fail;
+        cr.detail = seh_why;
+        rep.cases.push_back(std::move(cr));
+    }
     out += format_report(rep);
     gta6rt_isa_thread_detach();
     finish(rep.ok() ? 0 : 1);
