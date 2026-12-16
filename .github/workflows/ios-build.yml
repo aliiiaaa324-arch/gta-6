@@ -74,6 +74,46 @@ jobs:
           name: ios-sweep
           path: sweep.txt
 
+  engine:
+    name: Engine libraries for iOS arm64 (whole tree, informational)
+    runs-on: macos-15
+    continue-on-error: true   # the engine is not ported yet: this job shows how far the real build gets
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          which ninja || brew install ninja
+          rustup target add aarch64-apple-ios
+          ninja --version; cargo --version; cmake --version
+      - name: Configure the whole tree for iOS
+        id: configure
+        run: |
+          set -o pipefail
+          cmake -S . -B build/engine-ios -G Ninja \
+            -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DGTA6RT_METAL_TESTS=OFF -DGTA6RT_GDK_TESTS=OFF -DGTA6RT_MEDIA_TESTS=OFF -DGTA6RT_AUDIO_OUT_TESTS=OFF \
+            2>&1 | tee configure.log
+      - name: Build every target, keep going
+        if: steps.configure.conclusion == 'success'
+        run: |
+          cmake --build build/engine-ios -- -k 0 2>&1 | tee build.log || true
+          { echo "### iOS engine build"; echo '```'; grep -E "^FAILED:|error:" build.log | head -60; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Summary of a failed configure
+        if: failure() && steps.configure.conclusion == 'failure'
+        run: |
+          { echo "### iOS engine configure FAILED"; echo '```'; tail -40 configure.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: engine-ios-logs
+          path: |
+            configure.log
+            build.log
+            build/engine-ios/third_party/fex-build/gta6rt-configure.log
+            build/engine-ios/third_party/fex-build/gta6rt-build.log
+          if-no-files-found: ignore
+
   ipa:
     name: PORT BETA unsigned IPA (sign it yourself, e.g. with ESign)
     runs-on: macos-15

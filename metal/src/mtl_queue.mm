@@ -897,9 +897,14 @@ void MetalQueue::end_command_buffer(id<MTLCommandBuffer> cb, std::span<const Eve
               const char* v = std::getenv("GTA6RT_METAL_GPU_ERRORS");
               return v && !std::strcmp(v, "continue");
           }();
+#if TARGET_OS_IPHONE
+          const bool device_removed = false;  // an eGPU can be unplugged on a Mac only
+#else
+          const bool device_removed = e && e.code == MTLCommandBufferErrorDeviceRemoved;
+#endif
           const bool lost = !victim && e &&
                             (!go_on || e.code == MTLCommandBufferErrorTimeout ||
-                             e.code == MTLCommandBufferErrorAccessRevoked || e.code == MTLCommandBufferErrorDeviceRemoved);
+                             e.code == MTLCommandBufferErrorAccessRevoked || device_removed);
           stats->command_buffer_errors++;
           if (victim) stats->command_buffer_victims++;
           errors->unreported.fetch_add(1);

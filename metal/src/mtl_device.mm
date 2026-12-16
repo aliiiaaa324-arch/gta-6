@@ -2,7 +2,12 @@
 
 #include <gta6rt_hud/stats.h>
 
+#include <TargetConditionals.h>
+#if TARGET_OS_IPHONE
+#import <UIKit/UIKit.h>
+#else
 #import <AppKit/AppKit.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -465,7 +470,11 @@ void MetalDevice::probe_caps() {
     gta6rt_hud_set_driver(device_.name.UTF8String ? device_.name.UTF8String : "Metal");
     caps_.host_page_size = std::uint64_t(getpagesize());
     caps_.linear_texture_alignment = std::uint32_t([device_ minimumLinearTextureAlignmentForPixelFormat:MTLPixelFormatR32Float]);
+#if TARGET_OS_IPHONE
+    caps_.display_refresh_hz = double(UIScreen.mainScreen.maximumFramesPerSecond);
+#else
     if (NSScreen* screen = NSScreen.mainScreen) caps_.display_refresh_hz = double(screen.maximumFramesPerSecond);
+#endif
 
     if (builtin_library_) {
         id<MTLFunction> fn = [builtin_library_ newFunctionWithName:@"simd_probe"];

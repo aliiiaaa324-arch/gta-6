@@ -215,7 +215,9 @@ Status MetalSwapchain::wait_frame_event(std::uint64_t timeout_ns) {
 
 Status MetalSwapchain::encode_present(MetalQueue* queue, const PresentDesc& desc, bool advance) {
     @autoreleasepool {
-        layer_.displaySyncEnabled = desc.sync_interval > 0;
+#if !TARGET_OS_IPHONE
+        layer_.displaySyncEnabled = desc.sync_interval > 0;  // iOS always presents on the display link's vsync
+#endif
         id<CAMetalDrawable> drawable = [layer_ nextDrawable];
         if (!drawable) return Status::timeout;
         id<MTLTexture> target = drawable.texture;
