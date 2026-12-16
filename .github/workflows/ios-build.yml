@@ -139,10 +139,87 @@ jobs:
             build/engine-ios/third_party/fex-build/gta6rt-build.log
           if-no-files-found: ignore
 
+  moltenvk:
+    name: MoltenVK for iOS (official source, pinned tag) + Vulkan capability probe in the iOS Simulator
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      MVK_TAG: v1.4.2
+      MVK_COMMIT: db66022459ffb663aa2b50f6b018bc2e124f5edf
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch the MoltenVK source at the pinned tag
+        run: |
+          git clone --depth 1 --branch "$MVK_TAG" https://github.com/KhronosGroup/MoltenVK.git mvk
+          test "$(git -C mvk rev-parse HEAD)" = "$MVK_COMMIT"
+          git -C mvk log -1 --format='%H %ci %s'
+      - name: Build MoltenVK's dependencies (device and simulator)
+        working-directory: mvk
+        run: ./fetchDependencies --ios --iossim
+      - name: Build MoltenVK (device and simulator)
+        working-directory: mvk
+        run: |
+          # The iOS packaging script produces a dynamic framework, not a naked dylib (App Store rule); its binary is a dylib.
+          for dest in "generic/platform=iOS" "generic/platform=iOS Simulator"; do
+            xcodebuild build -project MoltenVKPackaging.xcodeproj -scheme "MoltenVK Package (iOS only)" \
+              -destination "$dest" -configuration Release \
+              CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO -quiet
+          done
+          find Package -name MoltenVK -path '*MoltenVK.framework/*' -type f
+      - name: Pick the device and the simulator binaries
+        run: |
+          mkdir -p out/device out/sim
+          for f in $(find mvk/Package -path '*MoltenVK.framework/MoltenVK' -type f); do
+            plat=$(xcrun vtool -arch arm64 -show-build "$f" | awk '/platform/ {print $2; exit}')
+            echo "$f -> platform $plat"
+            case "$plat" in
+              IOS) cp "$f" out/device/libMoltenVK.dylib ;;
+              IOSSIMULATOR) cp "$f" out/sim/libMoltenVK.dylib ;;
+            esac
+          done
+          test -f out/device/libMoltenVK.dylib
+          for d in device sim; do
+            [ -f out/$d/libMoltenVK.dylib ] || continue
+            install_name_tool -id @rpath/libMoltenVK.dylib out/$d/libMoltenVK.dylib
+            cp mvk/LICENSE out/$d/LICENSE
+            echo "== $d"; file out/$d/libMoltenVK.dylib; xcrun lipo -info out/$d/libMoltenVK.dylib; ls -l out/$d/libMoltenVK.dylib
+            otool -L out/$d/libMoltenVK.dylib | head -30
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: moltenvk-ios-device
+          path: |
+            out/device/libMoltenVK.dylib
+            out/device/LICENSE
+      - name: Probe the driver in the iOS Simulator (what the GPU layer needs from Vulkan)
+        continue-on-error: true
+        run: |
+          [ -f out/sim/libMoltenVK.dylib ] || { echo "no simulator build"; exit 1; }
+          xcrun --sdk iphonesimulator clang -arch arm64 -mios-simulator-version-min=18.0 \
+            -Ithird_party/Vulkan-Headers/include tools/ios/vk_caps.c -o out/sim/vk_caps
+          codesign --force --sign - out/sim/libMoltenVK.dylib out/sim/vk_caps
+          UDID=$(xcrun simctl list devices available | grep -E "iPhone 16 Pro" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          [ -n "$UDID" ] || UDID=$(xcrun simctl list devices available | grep -E "iPhone" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          set +e
+          xcrun simctl spawn "$UDID" "$PWD/out/sim/vk_caps" "$PWD/out/sim/libMoltenVK.dylib" 2>&1 | tee vk_caps_report.txt
+          echo "exit status of vk_caps: ${PIPESTATUS[0]}" | tee -a vk_caps_report.txt
+          { echo "### MoltenVK $MVK_TAG in the iOS Simulator (CI runner GPU, not an iPhone)"; echo '```'; cat vk_caps_report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: moltenvk-probe
+          path: |
+            vk_caps_report.txt
+            mvk/dependenciesbuild.log
+          if-no-files-found: ignore
+
   ipa:
     name: PORT BETA unsigned IPA (sign it yourself, e.g. with ESign)
     runs-on: macos-15
-    needs: libs
+    needs: [libs, moltenvk]
+    if: ${{ !cancelled() && needs.libs.result == 'success' }}   # still builds when the MoltenVK job failed
     steps:
       - uses: actions/checkout@v4
       - name: Configure
@@ -154,6 +231,21 @@ jobs:
         run: |
           cmake --build build/ios-app --config Release --target PortBeta -- \
             -sdk iphoneos CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: moltenvk-ios-device
+          path: moltenvk
+      - name: Embed MoltenVK (only when the MoltenVK job produced it)
+        run: |
+          APP=$(find build/ios-app -name PortBeta.app -type d | head -1)
+          if [ -f moltenvk/libMoltenVK.dylib ]; then
+            cp moltenvk/libMoltenVK.dylib "$APP/libMoltenVK.dylib"
+            mkdir -p "$APP/Licenses" && cp moltenvk/LICENSE "$APP/Licenses/MoltenVK-LICENSE.txt"
+            echo "embedded: $(file "$APP/libMoltenVK.dylib")"
+          else
+            echo "MoltenVK was not built in this run: the IPA has no Vulkan driver"
+          fi
       - name: Package unsigned IPA
         run: |
           APP=$(find build/ios-app -name PortBeta.app -type d | head -1)

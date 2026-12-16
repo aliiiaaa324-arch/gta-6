@@ -20,6 +20,14 @@ NS_ASSUME_NONNULL_BEGIN
 + (uint64_t)freeDiskBytes;          // free space for important usage on the app's volume
 + (NSString*)screenDescription;     // "1320x2868 @3x, up to 120 Hz"
 + (CGSize)nativePixelSize;
+
+// ---- GPU / Vulkan layer. All values come from Metal or from the driver library itself.
++ (NSString*)metalDeviceName;                    // MTLDevice.name, or @"no Metal device"
++ (uint64_t)gpuAllocatedBytes;                    // MTLDevice.currentAllocatedSize (recommendedMaxWorkingSetSize is macOS-only)
++ (nullable NSString*)bundledVulkanDriverPath;   // libMoltenVK.dylib in the app bundle, if shipped
+// dlopen()s the bundled driver and asks it for its instance version and extension count.
+// Returns YES when the driver answered; `summary` says what it answered or why not.
++ (BOOL)probeVulkanDriver:(NSString* _Nullable* _Nonnull)summary;
 @end
 
 NS_ASSUME_NONNULL_END

@@ -58,6 +58,14 @@
     [ready.stack addArrangedSubview:[VIaRows status:free >= via::app::kRequiredFreeBytes ? VIaStatusOK : VIaStatusWarn
                                                text:[NSString stringWithFormat:@"%@ free storage", [VIaTheme formatBytes:free]]
                                              detail:[NSString stringWithFormat:@"%.0f GiB are needed next to the game for caches and translated shaders.", via::app::kRequiredFreeBytes / double(1ull << 30)]]];
+    NSString* vkSummary = nil;
+    const BOOL vkOK = [VIaDeviceInfo probeVulkanDriver:&vkSummary];
+    [ready.stack addArrangedSubview:[VIaRows status:vkOK ? VIaStatusOK : VIaStatusWarn
+                                               text:vkOK ? @"Vulkan-to-Metal layer loads" : @"Vulkan-to-Metal layer not available"
+                                             detail:vkSummary]];
+    [ready.stack addArrangedSubview:[VIaRows status:VIaStatusOK
+                                               text:[NSString stringWithFormat:@"GPU: %@", [VIaDeviceInfo metalDeviceName]]
+                                             detail:[NSString stringWithFormat:@"GPU memory in use right now: %@. GPU and CPU memory share the same pool on iPhone.", [VIaTheme formatBytes:[VIaDeviceInfo gpuAllocatedBytes]]]]];
     [c addArrangedSubview:ready];
 
     // ---- device
