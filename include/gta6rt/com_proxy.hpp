@@ -357,20 +357,29 @@ void method_invoke(gta6rt_guest_frame* f, std::index_sequence<K...>) {
     using Tr = MethodTraits<decltype(PMF)>;
     using Ret = typename Tr::Ret;
     using Args = typename Tr::Args;
-    static_assert(!::gta6rt::frame::HiddenReturn<Ret>::value,
-                  "a COM method returning a large struct by value takes its hidden pointer after `this`: not supported");
+    // A large struct comes back through a hidden pointer. For a member function the Win64 ABI passes `this` first and
+    // the result address second (rcx = this, rdx = result), which is the `T* GetDesc(T* RetVal)` form of the headers.
+    constexpr bool kHidden = ::gta6rt::frame::HiddenReturn<Ret>::value;
+    constexpr unsigned kBase = kHidden ? 2u : 1u;
     Leaf* self = unwrap<Leaf>(f->rcx);
     if (!self) {
         // `this` is not one of our proxies: fail the way COM does for a bad pointer instead of crashing the host.
-        ::gta6rt::frame::frame_return<uint64_t>(f, std::is_same_v<Ret, void> ? 0 : static_cast<uint32_t>(kEPointer));
+        ::gta6rt::frame::frame_return<uint64_t>(f, (std::is_same_v<Ret, void> || kHidden) ? 0 : static_cast<uint32_t>(kEPointer));
         return;
     }
     std::tuple<::gta6rt::frame::ArgHolder<std::tuple_element_t<K, Args>, typename ::gta6rt::frame::PrevArg<K, Args>::type>...>
         holders{::gta6rt::frame::ArgHolder<std::tuple_element_t<K, Args>, typename ::gta6rt::frame::PrevArg<K, Args>::type>(
-            f, static_cast<unsigned>(K) + 1u)...};
+            f, static_cast<unsigned>(K) + kBase)...};
     if constexpr (std::is_same_v<Ret, void>) {
         (self->*PMF)(std::get<K>(holders).get()...);
         (std::get<K>(holders).finish(), ...);
+    } else if constexpr (kHidden) {
+        static_assert(std::is_trivially_copyable_v<Ret>);
+        Ret r = (self->*PMF)(std::get<K>(holders).get()...);
+        (std::get<K>(holders).finish(), ...);
+        std::memcpy(reinterpret_cast<void*>(static_cast<uintptr_t>(f->rdx)), &r, sizeof(Ret));
+        f->rax = f->rdx;
+        f->ret_is_float = 0;
     } else if constexpr (std::is_pointer_v<Ret> && IsCom<std::remove_cv_t<std::remove_pointer_t<Ret>>>) {
         // A borrowed interface pointer (no AddRef): the proxy takes its own reference.
         Ret r = (self->*PMF)(std::get<K>(holders).get()...);

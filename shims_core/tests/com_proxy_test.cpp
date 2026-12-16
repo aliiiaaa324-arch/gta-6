@@ -32,6 +32,11 @@ int g_checks = 0, g_failed = 0;
 
 struct IBaz : IUnknown {
     virtual int Ping(int x) = 0;
+    struct Desc { uint64_t a, b, c; };          // 24 bytes: returned through a hidden pointer
+    struct Handle { uint64_t ptr; };            // 8 bytes: returned in rax
+    virtual Desc GetDesc() = 0;
+    virtual Handle GetHandle(int bias) = 0;
+    virtual Desc Describe(int x, float f) = 0;  // hidden pointer plus real arguments
 };
 struct IFoo : IUnknown {
     virtual int32_t Take(int a, IBaz* baz) = 0;
@@ -63,6 +68,9 @@ struct BazImpl final : IBaz {
     uint32_t AddRef() override { return ++refs; }
     uint32_t Release() override { const uint32_t r = --refs; if (!r) { --g_live_objects; delete this; } return r; }
     int Ping(int x) override { return x * 2; }
+    Desc GetDesc() override { return {1, 2, 3}; }
+    Handle GetHandle(int bias) override { return {0x1000u + static_cast<uint64_t>(bias)}; }
+    Desc Describe(int x, float f) override { return {static_cast<uint64_t>(x), static_cast<uint64_t>(f * 10), 99}; }
 };
 
 // One object that is both an IFoo2 and an IBaz: unwrap/QueryInterface must move between the two.
@@ -97,6 +105,9 @@ struct Combo final : IFoo2, IBaz {
     IBaz* Borrow() override { if (!borrowed) borrowed = new BazImpl; return borrowed; }
     int32_t Extra(int a) override { return a + 1000; }
     int Ping(int x) override { return x + 1; }
+    Desc GetDesc() override { return {7, 8, 9}; }
+    Handle GetHandle(int bias) override { return {0x2000u + static_cast<uint64_t>(bias)}; }
+    Desc Describe(int x, float f) override { return {static_cast<uint64_t>(x) + 1, 0, static_cast<uint64_t>(f)}; }
 };
 
 }  // namespace
@@ -111,6 +122,9 @@ struct InterfaceTraits<IBaz> {
     static void slots(SlotList& out) {
         InterfaceTraits<::IUnknown>::slots<Leaf>(out);
         GTA6RT_COM_SLOT(out, Leaf, IBaz, Ping, int (IBaz::*)(int));
+        GTA6RT_COM_SLOT(out, Leaf, IBaz, GetDesc, IBaz::Desc (IBaz::*)());
+        GTA6RT_COM_SLOT(out, Leaf, IBaz, GetHandle, IBaz::Handle (IBaz::*)(int));
+        GTA6RT_COM_SLOT(out, Leaf, IBaz, Describe, IBaz::Desc (IBaz::*)(int, float));
     }
 };
 template <>
@@ -144,7 +158,7 @@ namespace {
 using namespace gta6rt::com;
 
 constexpr unsigned kQI = 0, kAddRef = 1, kRelease = 2, kFooTake = 3, kFooMakeBaz = 4, kFooMakeAny = 5, kFooTick = 6,
-                   kFooBorrow = 7, kFoo2Extra = 8, kBazPing = 3;
+                   kFooBorrow = 7, kFoo2Extra = 8, kBazPing = 3, kBazGetDesc = 4, kBazGetHandle = 5, kBazDescribe = 6;
 
 gta6rt_guest_frame call_slot(const void* proxy, unsigned slot, uint64_t a1 = 0, uint64_t a2 = 0, uint64_t a3 = 0) {
     const auto* p = static_cast<const Proxy*>(proxy);
@@ -300,6 +314,40 @@ void test_foreign_pointer() {
     CHECK(call_slot(foo, kRelease).rax == 0);
 }
 
+void test_struct_returns() {
+    BazImpl* b = new BazImpl;
+    const void* baz = wrap<IBaz>(b, true);
+    // large struct: rcx = this, rdx = result buffer, rax = the buffer
+    IBaz::Desc out{0, 0, 0};
+    gta6rt_guest_frame f = call_slot(baz, kBazGetDesc, u(&out));
+    CHECK(out.a == 1 && out.b == 2 && out.c == 3);
+    CHECK(f.rax == u(&out));
+    // large struct plus real arguments (they start at r8)
+    IBaz::Desc d2{0, 0, 0};
+    gta6rt_guest_frame g{};
+    g.rcx = u(baz);
+    g.rdx = u(&d2);
+    g.r8 = 5;
+    float fl = 2.5f;
+    std::memcpy(&g.xmm2, &fl, 4);  // third parameter slot (this, result, x, f): f is slot 3 -> xmm3
+    g.xmm3 = g.xmm2;
+    g.xmm2 = 0;
+    reinterpret_cast<gta6rt_frame_handler>(const_cast<void*>(static_cast<const Proxy*>(baz)->vtable[kBazDescribe]))(&g, nullptr);
+    CHECK(d2.a == 5 && d2.b == 25 && d2.c == 99);
+    CHECK(g.rax == u(&d2));
+    // 8-byte struct: in rax
+    CHECK(call_slot(baz, kBazGetHandle, 0x34).rax == 0x1034);
+    // a `this` that is not ours with a hidden pointer does not write the buffer
+    uint64_t junk[4] = {1, 2, 3, 4};
+    IBaz::Desc untouched{5, 5, 5};
+    gta6rt_guest_frame h{};
+    h.rcx = u(junk);
+    h.rdx = u(&untouched);
+    reinterpret_cast<gta6rt_frame_handler>(const_cast<void*>(static_cast<const Proxy*>(baz)->vtable[kBazGetDesc]))(&h, nullptr);
+    CHECK(untouched.a == 5 && untouched.b == 5 && untouched.c == 5);
+    CHECK(call_slot(baz, kRelease).rax == 0);
+}
+
 void test_owned_twice() {
     BazImpl* b = new BazImpl;           // refs 1 (handed over)
     const void* p1 = wrap<IBaz>(b, true);
@@ -320,6 +368,7 @@ int main() {
     test_query_interface();
     test_borrowed_return();
     test_foreign_pointer();
+    test_struct_returns();
     test_owned_twice();
     std::printf("com_proxy_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
