@@ -9,6 +9,13 @@ if(NOT DEFINED CMAKE_OSX_DEPLOYMENT_TARGET AND NOT DEFINED ENV{MACOSX_DEPLOYMENT
   endif()
 endif()
 project(gta6rt_port LANGUAGES C CXX ASM)
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  # Several modules compile .mm files (media, audio_out, hud, ...) and not every one of them enables Objective-C++ itself. CMake keeps the
+  # compile rule of a language in the directory scope that enabled it, so a module that did not (media) fails at generate time with
+  # "Missing variable is: CMAKE_OBJCXX_COMPILE_OBJECT" as soon as any other directory has turned the language on (ios/ does).
+  # Enabling it here, once, gives every directory the rule. The macOS builds are left as they were.
+  enable_language(OBJCXX)
+endif()
 
 # One architecture per build tree: -DCMAKE_OSX_ARCHITECTURES=x86_64 (Rosetta host, shipped) or arm64 (escape route).
 
