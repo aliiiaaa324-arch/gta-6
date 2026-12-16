@@ -1,0 +1,43 @@
+name: iOS build
+
+on:
+  push:
+    branches: [ "claude/**", main ]
+  workflow_dispatch:
+
+jobs:
+  libs:
+    name: iOS arm64 libraries (no signing, no game data)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain versions
+        run: |
+          xcodebuild -version
+          cmake --version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Configure audio_out for iOS
+        run: |
+          cmake -S audio_out -B build/audio_out-ios -G Xcode \
+            -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DGTA6RT_AUDIO_OUT_TESTS=OFF \
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO
+
+      - name: Build audio_out
+        run: cmake --build build/audio_out-ios --config Release -- -sdk iphoneos CODE_SIGNING_ALLOWED=NO
+
+      - name: Configure iOS surface/shader libraries
+        run: |
+          cmake -S ios -B build/ios-surface -G Xcode \
+            -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO
+
+      - name: Build iOS surface/shader libraries
+        run: cmake --build build/ios-surface --config Release -- -sdk iphoneos CODE_SIGNING_ALLOWED=NO
+
+  # The signed IPA job is added once the host target links for iOS.
+  # Signing secrets (never committed): IOS_CERT_P12_BASE64, IOS_CERT_PASSWORD,
+  # IOS_PROVISION_PROFILE_BASE64, IOS_TEAM_ID.

@@ -14,9 +14,16 @@ else()
 endif()
 option(GTA6RT_AUDIO_OUT_TESTS "Build the gta6rt_audio_out tests and tools" ${_audio_out_default_tests})
 
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  enable_language(OBJCXX)
+  set(_audio_out_device src/device_ios.mm)
+else()
+  set(_audio_out_device src/device_coreaudio.cpp)
+endif()
+
 add_library(gta6rt_audio_out STATIC
   src/audio_out.cpp
-  src/device_coreaudio.cpp
+  ${_audio_out_device}
   src/downmix.cpp
   src/opus.cpp
   src/wav.cpp)
@@ -24,7 +31,12 @@ target_include_directories(gta6rt_audio_out PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/
   PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_features(gta6rt_audio_out PUBLIC cxx_std_20)
 target_compile_options(gta6rt_audio_out PRIVATE -Wall -Wextra -Wno-unused-parameter)
-target_link_libraries(gta6rt_audio_out PUBLIC "-framework AudioToolbox" "-framework CoreAudio" "-framework CoreFoundation")
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  set_source_files_properties(src/device_ios.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  target_link_libraries(gta6rt_audio_out PUBLIC "-framework AudioToolbox" "-framework AVFoundation" "-framework CoreFoundation" "-framework Foundation")
+else()
+  target_link_libraries(gta6rt_audio_out PUBLIC "-framework AudioToolbox" "-framework CoreAudio" "-framework CoreFoundation")
+endif()
 if(TARGET gta6rt_build_options)
   target_link_libraries(gta6rt_audio_out PRIVATE gta6rt_build_options)
 endif()
