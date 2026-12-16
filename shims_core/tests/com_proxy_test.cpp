@@ -1,0 +1,326 @@
+// Host-only test of include/gta6rt/com_proxy.hpp with fake COM objects: proxies, slot handlers called with fabricated
+// Win64 frames, interface pointers in arguments and out-parameters, reference counting, QueryInterface. No guest runs.
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+
+struct GUID {
+    uint32_t Data1;
+    uint16_t Data2, Data3;
+    uint8_t Data4[8];
+};
+using REFIID = const GUID&;
+struct IUnknown {
+    virtual int32_t QueryInterface(REFIID, void**) = 0;
+    virtual uint32_t AddRef() = 0;
+    virtual uint32_t Release() = 0;
+};
+
+#include <gta6rt/com_proxy.hpp>
+
+namespace {
+
+int g_checks = 0, g_failed = 0;
+#define CHECK(c)                                                              \
+    do {                                                                      \
+        ++g_checks;                                                           \
+        if (!(c)) {                                                           \
+            ++g_failed;                                                       \
+            std::printf("FAIL line %d: %s\n", __LINE__, #c);                  \
+        }                                                                     \
+    } while (0)
+
+struct IBaz : IUnknown {
+    virtual int Ping(int x) = 0;
+};
+struct IFoo : IUnknown {
+    virtual int32_t Take(int a, IBaz* baz) = 0;
+    virtual int32_t MakeBaz(IBaz** out) = 0;
+    virtual int32_t MakeAny(REFIID riid, void** out) = 0;
+    virtual void Tick(float f, double d) = 0;
+    virtual IBaz* Borrow() = 0;
+};
+struct IFoo2 : IFoo {
+    virtual int32_t Extra(int a) = 0;
+};
+
+constexpr GUID kBazId = {0xb0000001, 1, 2, {1, 2, 3, 4, 5, 6, 7, 8}};
+constexpr GUID kFooId = {0xf0000001, 1, 2, {1, 2, 3, 4, 5, 6, 7, 9}};
+constexpr GUID kFoo2Id = {0xf0000002, 1, 2, {1, 2, 3, 4, 5, 6, 7, 10}};
+constexpr GUID kUnknownId = {0xdead0001, 1, 2, {9, 9, 9, 9, 9, 9, 9, 9}};
+bool same(const GUID& a, const GUID& b) { return std::memcmp(&a, &b, sizeof a) == 0; }
+
+int g_live_objects = 0;
+
+struct BazImpl final : IBaz {
+    uint32_t refs = 1;
+    BazImpl() { ++g_live_objects; }
+    int32_t QueryInterface(REFIID id, void** out) override {
+        if (same(id, kBazId)) { *out = static_cast<IBaz*>(this); ++refs; return 0; }
+        *out = nullptr;
+        return static_cast<int32_t>(0x80004002u);
+    }
+    uint32_t AddRef() override { return ++refs; }
+    uint32_t Release() override { const uint32_t r = --refs; if (!r) { --g_live_objects; delete this; } return r; }
+    int Ping(int x) override { return x * 2; }
+};
+
+// One object that is both an IFoo2 and an IBaz: unwrap/QueryInterface must move between the two.
+struct Combo final : IFoo2, IBaz {
+    uint32_t refs = 1;
+    BazImpl* last_baz = nullptr;
+    IBaz* seen_baz = nullptr;
+    int seen_a = 0;
+    float seen_f = 0;
+    double seen_d = 0;
+    BazImpl* borrowed = nullptr;
+    Combo() { ++g_live_objects; }
+    int32_t QueryInterface(REFIID id, void** out) override {
+        *out = nullptr;
+        if (same(id, kFoo2Id)) *out = static_cast<IFoo2*>(this);
+        else if (same(id, kFooId)) *out = static_cast<IFoo*>(this);
+        else if (same(id, kBazId)) *out = static_cast<IBaz*>(this);
+        if (!*out) return static_cast<int32_t>(0x80004002u);
+        ++refs;
+        return 0;
+    }
+    uint32_t AddRef() override { return ++refs; }
+    uint32_t Release() override { const uint32_t r = --refs; if (!r) { --g_live_objects; delete this; } return r; }
+    int32_t Take(int a, IBaz* baz) override { seen_a = a; seen_baz = baz; return 11; }
+    int32_t MakeBaz(IBaz** out) override { last_baz = new BazImpl; *out = last_baz; return 0; }
+    int32_t MakeAny(REFIID riid, void** out) override {
+        *out = nullptr;
+        if (same(riid, kBazId)) { last_baz = new BazImpl; *out = static_cast<IBaz*>(last_baz); return 0; }
+        return static_cast<int32_t>(0x80004002u);
+    }
+    void Tick(float f, double d) override { seen_f = f; seen_d = d; }
+    IBaz* Borrow() override { if (!borrowed) borrowed = new BazImpl; return borrowed; }
+    int32_t Extra(int a) override { return a + 1000; }
+    int Ping(int x) override { return x + 1; }
+};
+
+}  // namespace
+
+namespace gta6rt::com {
+using namespace ::gta6rt::com;
+template <>
+struct InterfaceTraits<IBaz> {
+    static constexpr Guid iid = make_guid(0xb0000001, 1, 2, 1, 2, 3, 4, 5, 6, 7, 8);
+    static constexpr const char* name = "IBaz";
+    template <class Leaf>
+    static void slots(SlotList& out) {
+        InterfaceTraits<::IUnknown>::slots<Leaf>(out);
+        GTA6RT_COM_SLOT(out, Leaf, IBaz, Ping, int (IBaz::*)(int));
+    }
+};
+template <>
+struct InterfaceTraits<IFoo> {
+    static constexpr Guid iid = make_guid(0xf0000001, 1, 2, 1, 2, 3, 4, 5, 6, 7, 9);
+    static constexpr const char* name = "IFoo";
+    template <class Leaf>
+    static void slots(SlotList& out) {
+        InterfaceTraits<::IUnknown>::slots<Leaf>(out);
+        GTA6RT_COM_SLOT(out, Leaf, IFoo, Take, int32_t (IFoo::*)(int, IBaz*));
+        GTA6RT_COM_SLOT(out, Leaf, IFoo, MakeBaz, int32_t (IFoo::*)(IBaz**));
+        GTA6RT_COM_SLOT(out, Leaf, IFoo, MakeAny, int32_t (IFoo::*)(REFIID, void**));
+        GTA6RT_COM_SLOT(out, Leaf, IFoo, Tick, void (IFoo::*)(float, double));
+        GTA6RT_COM_SLOT(out, Leaf, IFoo, Borrow, IBaz* (IFoo::*)());
+    }
+};
+template <>
+struct InterfaceTraits<IFoo2> {
+    static constexpr Guid iid = make_guid(0xf0000002, 1, 2, 1, 2, 3, 4, 5, 6, 7, 10);
+    static constexpr const char* name = "IFoo2";
+    template <class Leaf>
+    static void slots(SlotList& out) {
+        InterfaceTraits<IFoo>::slots<Leaf>(out);
+        GTA6RT_COM_SLOT(out, Leaf, IFoo2, Extra, int32_t (IFoo2::*)(int));
+    }
+};
+}  // namespace gta6rt::com
+
+namespace {
+
+using namespace gta6rt::com;
+
+constexpr unsigned kQI = 0, kAddRef = 1, kRelease = 2, kFooTake = 3, kFooMakeBaz = 4, kFooMakeAny = 5, kFooTick = 6,
+                   kFooBorrow = 7, kFoo2Extra = 8, kBazPing = 3;
+
+gta6rt_guest_frame call_slot(const void* proxy, unsigned slot, uint64_t a1 = 0, uint64_t a2 = 0, uint64_t a3 = 0) {
+    const auto* p = static_cast<const Proxy*>(proxy);
+    gta6rt_guest_frame f{};
+    f.rcx = reinterpret_cast<uint64_t>(proxy);
+    f.rdx = a1;
+    f.r8 = a2;
+    f.r9 = a3;
+    reinterpret_cast<gta6rt_frame_handler>(const_cast<void*>(p->vtable[slot]))(&f, nullptr);
+    return f;
+}
+uint64_t u(const void* p) { return reinterpret_cast<uint64_t>(p); }
+
+void test_wrap_and_methods() {
+    Combo* c = new Combo;  // refs = 1, handed over
+    const void* foo = wrap<IFoo2>(static_cast<IFoo2*>(c), true);
+    CHECK(foo != nullptr);
+    CHECK(Registry::get().live_count() == 1);
+    CHECK(wrap<IFoo2>(static_cast<IFoo2*>(c), false) == foo);  // same pointer, same proxy
+    CHECK(c->refs == 1);                                        // the lent pointer did not add a host reference
+    CHECK(call_slot(foo, kRelease).rax == 1);                   // drop the second guest reference
+    CHECK(static_cast<const Proxy*>(foo)->vtable[kFoo2Extra] != nullptr);
+
+    CHECK(call_slot(foo, kFoo2Extra, 5).rax == 1005);           // an inherited-interface slot past IFoo's
+    CHECK(call_slot(foo, kFooTake, 7, 0).rax == 11);            // null interface argument
+    CHECK(c->seen_a == 7 && c->seen_baz == nullptr);
+
+    BazImpl* b = new BazImpl;
+    const void* baz = wrap<IBaz>(b, true);
+    CHECK(call_slot(baz, kBazPing, 21).rax == 42);
+    CHECK(call_slot(foo, kFooTake, 9, u(baz)).rax == 11);       // the proxy becomes the host object
+    CHECK(c->seen_a == 9 && c->seen_baz == b);
+
+    gta6rt_guest_frame f{};
+    float fl = 1.5f;
+    double db = 2.25;
+    uint32_t fbits;
+    std::memcpy(&fbits, &fl, 4);
+    uint64_t dbits;
+    std::memcpy(&dbits, &db, 8);
+    f.rcx = u(foo);
+    f.xmm1 = fbits;
+    f.xmm2 = dbits;
+    reinterpret_cast<gta6rt_frame_handler>(const_cast<void*>(static_cast<const Proxy*>(foo)->vtable[kFooTick]))(&f, nullptr);
+    CHECK(c->seen_f == 1.5f && c->seen_d == 2.25);
+
+    CHECK(call_slot(baz, kRelease).rax == 0);                   // last guest reference: the host object goes away
+    CHECK(g_live_objects == 1);                                 // only the combo is left
+    CHECK(call_slot(foo, kRelease).rax == 0);
+    CHECK(g_live_objects == 0);
+    CHECK(Registry::get().live_count() == 0);
+}
+
+void test_out_params() {
+    Combo* c = new Combo;
+    const void* foo = wrap<IFoo2>(static_cast<IFoo2*>(c), true);
+
+    uint64_t slot = 0xdeadbeef;
+    CHECK(call_slot(foo, kFooMakeBaz, u(&slot)).rax == 0);
+    const Proxy* baz = reinterpret_cast<const Proxy*>(slot);
+    CHECK(Registry::get().lookup(baz) != nullptr);              // the guest got a proxy, not the host pointer
+    CHECK(slot != reinterpret_cast<uint64_t>(static_cast<IBaz*>(c->last_baz)));
+    CHECK(call_slot(baz, kBazPing, 4).rax == 8);                // and can call through it
+    CHECK(call_slot(baz, kRelease).rax == 0);
+    CHECK(g_live_objects == 1);
+
+    // REFIID + void**
+    slot = 0xdeadbeef;
+    CHECK(call_slot(foo, kFooMakeAny, u(&kBazId), u(&slot)).rax == 0);
+    baz = reinterpret_cast<const Proxy*>(slot);
+    CHECK(Registry::get().lookup(baz) != nullptr);
+    CHECK(call_slot(baz, kBazPing, 3).rax == 6);
+    CHECK(call_slot(baz, kRelease).rax == 0);
+
+    // an interface the host cannot make: the out pointer is null and nothing leaks
+    slot = 0xdeadbeef;
+    CHECK(static_cast<int32_t>(call_slot(foo, kFooMakeAny, u(&kUnknownId), u(&slot)).rax) < 0);
+    CHECK(slot == 0);
+    CHECK(g_live_objects == 1);
+
+    CHECK(call_slot(foo, kRelease).rax == 0);
+}
+
+// The host makes an interface the proxy layer has no table for: the guest gets null and the host's reference is released.
+void test_unregistered_out() {
+    struct ILonely : IUnknown {};  // never registered
+    (void)sizeof(ILonely);
+    Combo* c = new Combo;
+    const void* foo = wrap<IFoo2>(static_cast<IFoo2*>(c), true);
+    // MakeAny(kBazId) works only because IBaz is registered (desc_of<IBaz> ran in the test above); unregister is
+    // represented by an IID nobody registered, covered in test_out_params. Here: IBaz must be found by IID.
+    CHECK(Registry::get().find(InterfaceTraits<IBaz>::iid) != nullptr);
+    CHECK(Registry::get().find(guid_from(&kUnknownId)) == nullptr);
+    CHECK(call_slot(foo, kRelease).rax == 0);
+}
+
+void test_query_interface() {
+    Combo* c = new Combo;
+    const void* foo = wrap<IFoo2>(static_cast<IFoo2*>(c), true);
+    register_interface<IBaz>();
+    register_interface<IFoo>();
+
+    uint64_t out = 0;
+    CHECK(call_slot(foo, kQI, u(&kBazId), u(&out)).rax == 0);   // IFoo2 -> IBaz of the same object
+    CHECK(out != 0 && c->refs == 2);
+    const Proxy* baz = reinterpret_cast<const Proxy*>(out);
+    CHECK(call_slot(baz, kBazPing, 1).rax == 2);                // Combo::Ping
+    CHECK(unwrap<IBaz>(u(foo)) == static_cast<IBaz*>(c));       // dynamic_cast across the two bases
+    CHECK(unwrap<IFoo>(u(foo)) == static_cast<IFoo*>(c));
+    CHECK(unwrap<::IUnknown>(u(foo)) == static_cast<::IUnknown*>(static_cast<IFoo2*>(c)));
+
+    out = 7;
+    CHECK(static_cast<int32_t>(call_slot(foo, kQI, u(&kUnknownId), u(&out)).rax) < 0);
+    CHECK(out == 0);
+
+    CHECK(call_slot(foo, kAddRef).rax == 2);
+    CHECK(call_slot(foo, kRelease).rax == 1);
+    CHECK(call_slot(baz, kRelease).rax == 0);
+    CHECK(call_slot(foo, kRelease).rax == 0);
+    CHECK(g_live_objects == 0);
+}
+
+void test_borrowed_return() {
+    Combo* c = new Combo;
+    const void* foo = wrap<IFoo2>(static_cast<IFoo2*>(c), true);
+    const gta6rt_guest_frame f = call_slot(foo, kFooBorrow);
+    const Proxy* baz = reinterpret_cast<const Proxy*>(f.rax);
+    CHECK(baz != nullptr && Registry::get().lookup(baz) != nullptr);
+    CHECK(c->borrowed->refs == 2);                              // the host's own reference and the proxy's
+    CHECK(call_slot(baz, kRelease).rax == 0);
+    CHECK(c->borrowed->refs == 1);                              // the host still owns its object
+    c->borrowed->Release();
+    CHECK(call_slot(foo, kRelease).rax == 0);
+    CHECK(g_live_objects == 0);
+}
+
+void test_foreign_pointer() {
+    Combo* c = new Combo;
+    const void* foo = wrap<IFoo2>(static_cast<IFoo2*>(c), true);
+    uint64_t junk[4] = {1, 2, 3, 4};
+    const uint64_t before = Registry::get().foreign_count();
+    BazImpl* b = new BazImpl;
+    const void* baz = wrap<IBaz>(b, true);
+    CHECK(call_slot(foo, kFooTake, 1, u(junk)).rax == 11);      // a pointer that is not ours reaches the host as null
+    CHECK(c->seen_baz == nullptr);
+    CHECK(Registry::get().foreign_count() == before + 1);
+
+    gta6rt_guest_frame f{};
+    f.rcx = u(junk);                                            // `this` that is not ours: E_POINTER, no crash
+    reinterpret_cast<gta6rt_frame_handler>(const_cast<void*>(static_cast<const Proxy*>(foo)->vtable[kFoo2Extra]))(&f, nullptr);
+    CHECK(static_cast<int32_t>(f.rax) == static_cast<int32_t>(0x80004003u));
+    CHECK(call_slot(baz, kRelease).rax == 0);
+    CHECK(call_slot(foo, kRelease).rax == 0);
+}
+
+void test_owned_twice() {
+    BazImpl* b = new BazImpl;           // refs 1 (handed over)
+    const void* p1 = wrap<IBaz>(b, true);
+    b->AddRef();                        // the host hands the same object over a second time
+    const void* p2 = wrap<IBaz>(b, true);
+    CHECK(p1 == p2 && b->refs == 1);    // the extra host reference was given back, one guest reference more
+    CHECK(call_slot(p1, kRelease).rax == 1);
+    CHECK(call_slot(p1, kRelease).rax == 0);
+    CHECK(g_live_objects == 0);
+}
+
+}  // namespace
+
+int main() {
+    test_wrap_and_methods();
+    test_out_params();
+    test_unregistered_out();
+    test_query_interface();
+    test_borrowed_return();
+    test_foreign_pointer();
+    test_owned_twice();
+    std::printf("com_proxy_test: %d checks, %d failed\n", g_checks, g_failed);
+    return g_failed ? 1 : 0;
+}

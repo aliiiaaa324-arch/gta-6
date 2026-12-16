@@ -47,6 +47,10 @@ jobs:
         run: |
           clang++ -std=c++17 -Iinclude shims_core/tests/frame_adapter_test.cpp -o /tmp/frame_adapter_test
           /tmp/frame_adapter_test
+      - name: COM proxy test
+        run: |
+          clang++ -std=c++17 -Wall -Wextra -Wno-unused-parameter -Iinclude shims_core/tests/com_proxy_test.cpp -o /tmp/com_proxy_test
+          /tmp/com_proxy_test
       - name: GuestVtable test
         run: |
           clang++ -std=c++20 -w -D__stdcall= -Iinclude -Ishims_gdk/shared -Ishims_gdk/support shims_gdk/tests/guest_vtable_test.cpp -o /tmp/guest_vtable_test

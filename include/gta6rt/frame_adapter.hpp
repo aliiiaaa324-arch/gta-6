@@ -181,21 +181,66 @@ GTA6RT_FRAME_TRAITS_MS(noexcept)
 #endif
 #undef GTA6RT_FRAME_TRAITS
 
+// ---- Argument holders -------------------------------------------------------------------------------------------
+// A parameter normally is the value frame_arg reads from its slot. A type whose guest form needs more than a bit copy
+// (a COM interface pointer is a proxy the guest holds, an interface out-parameter has to be wrapped after the call)
+// specialises ArgCodec<T, Prev>: `kCustom = true` and a `Holder` that is built from (frame, index), hands the host
+// function its argument with get(), and runs finish() after the call returns. `Prev` is the type of the parameter just
+// before this one (void for the first), which is how a `void**` that follows a REFIID is told from any other `void**`.
+template <class T, class Prev = void, class = void>
+struct ArgCodec {
+    static constexpr bool kCustom = false;
+};
+
+template <class T>
+struct DefaultHolder {
+    T value;
+    DefaultHolder(const gta6rt_guest_frame* f, unsigned index) : value(frame_arg<T>(f, index)) {}
+    T get() { return static_cast<T>(value); }
+    void finish() {}
+};
+
+template <class T, class Prev, bool = ArgCodec<T, Prev>::kCustom>
+struct ArgHolder : DefaultHolder<T> {
+    using DefaultHolder<T>::DefaultHolder;
+};
+template <class T, class Prev>
+struct ArgHolder<T, Prev, true> : ArgCodec<T, Prev>::Holder {
+    using ArgCodec<T, Prev>::Holder::Holder;
+};
+
+// The type of parameter I-1 of Args (void for I == 0).
+template <size_t I, class Args>
+struct PrevArg {
+    using type = std::tuple_element_t<I - 1, Args>;
+};
+template <class Args>
+struct PrevArg<0, Args> {
+    using type = void;
+};
+
 template <auto F, size_t... I>
 void frame_invoke(gta6rt_guest_frame* f, std::index_sequence<I...>) {
     using Tr = FrameTraits<decltype(F)>;
     using Ret = typename Tr::Ret;
+    using Args = typename Tr::Args;
     constexpr unsigned kBase = HiddenReturn<Ret>::value ? 1u : 0u;
+    std::tuple<ArgHolder<std::tuple_element_t<I, Args>, typename PrevArg<I, Args>::type>...> holders{
+        ArgHolder<std::tuple_element_t<I, Args>, typename PrevArg<I, Args>::type>(f, static_cast<unsigned>(I) + kBase)...};
     if constexpr (std::is_same_v<Ret, void>) {
-        F(frame_arg<std::tuple_element_t<I, typename Tr::Args>>(f, static_cast<unsigned>(I) + kBase)...);
+        F(std::get<I>(holders).get()...);
+        (std::get<I>(holders).finish(), ...);
     } else if constexpr (HiddenReturn<Ret>::value) {
         static_assert(std::is_trivially_copyable_v<Ret>);
-        Ret r = F(frame_arg<std::tuple_element_t<I, typename Tr::Args>>(f, static_cast<unsigned>(I) + kBase)...);
+        Ret r = F(std::get<I>(holders).get()...);
+        (std::get<I>(holders).finish(), ...);
         std::memcpy(reinterpret_cast<void*>(static_cast<uintptr_t>(f->rcx)), &r, sizeof(Ret));
         f->rax = f->rcx;
         f->ret_is_float = 0;
     } else {
-        frame_return<Ret>(f, F(frame_arg<std::tuple_element_t<I, typename Tr::Args>>(f, static_cast<unsigned>(I) + kBase)...));
+        Ret r = F(std::get<I>(holders).get()...);
+        (std::get<I>(holders).finish(), ...);
+        frame_return<Ret>(f, r);
     }
 }
 
