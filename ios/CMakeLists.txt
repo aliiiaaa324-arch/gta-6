@@ -23,3 +23,22 @@ add_library(via_ios_shader STATIC ShaderBridge.cpp ${SPVC}/spirv_cross.cpp ${SPV
 target_include_directories(via_ios_shader PRIVATE ${SPVC})
 target_compile_features(via_ios_shader PRIVATE cxx_std_17)
 target_link_libraries(via_ios_surface PUBLIC via_ios_shader)
+
+# ---- The app: PORT BETA (launcher + game surface). The engine is linked here once the host builds for iOS. -----------
+option(VIA_IOS_BUILD_APP "Build the PortBeta app bundle" ON)
+if(VIA_IOS_BUILD_APP)
+  set(VIA_APP_SOURCES App/main.mm App/AppDelegate.mm App/LauncherViewController.mm App/EngineBridge.mm App/GameFolder.cpp)
+  add_executable(PortBeta MACOSX_BUNDLE ${VIA_APP_SOURCES})
+  set_source_files_properties(App/main.mm App/AppDelegate.mm App/LauncherViewController.mm App/EngineBridge.mm
+                              PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  target_compile_features(PortBeta PRIVATE cxx_std_20)
+  target_include_directories(PortBeta PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/App)
+  target_link_libraries(PortBeta PRIVATE via_ios_surface
+    "-framework UIKit" "-framework Foundation" "-framework UniformTypeIdentifiers" "-framework Metal" "-framework QuartzCore")
+  set_target_properties(PortBeta PROPERTIES
+    MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/App/Info.plist
+    XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "com.portbeta.app"
+    XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS ${CMAKE_CURRENT_SOURCE_DIR}/App/Entitlements.plist
+    XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1"
+    XCODE_ATTRIBUTE_CLANG_ENABLE_OBJC_ARC "YES")
+endif()

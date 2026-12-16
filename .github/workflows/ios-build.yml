@@ -38,6 +38,48 @@ jobs:
       - name: Build iOS surface/shader libraries
         run: cmake --build build/ios-surface --config Release -- -sdk iphoneos CODE_SIGNING_ALLOWED=NO
 
-  # The signed IPA job is added once the host target links for iOS.
-  # Signing secrets (never committed): IOS_CERT_P12_BASE64, IOS_CERT_PASSWORD,
-  # IOS_PROVISION_PROFILE_BASE64, IOS_TEAM_ID.
+  host-tests:
+    name: Host-only tests (adapters, vtable, game-folder scan)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Frame adapter test
+        run: |
+          clang++ -std=c++17 -Iinclude shims_core/tests/frame_adapter_test.cpp -o /tmp/frame_adapter_test
+          /tmp/frame_adapter_test
+      - name: GuestVtable test
+        run: |
+          clang++ -std=c++20 -w -D__stdcall= -Iinclude -Ishims_gdk/shared -Ishims_gdk/support shims_gdk/tests/guest_vtable_test.cpp -o /tmp/guest_vtable_test
+          /tmp/guest_vtable_test
+      - name: Game folder scan test
+        run: |
+          clang++ -std=c++17 ios/App/tests/game_folder_test.cpp ios/App/GameFolder.cpp -o /tmp/game_folder_test
+          /tmp/game_folder_test
+
+  ipa:
+    name: PORT BETA unsigned IPA (sign it yourself, e.g. with ESign)
+    runs-on: macos-15
+    needs: libs
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: |
+          cmake -S ios -B build/ios-app -G Xcode \
+            -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+      - name: Build PortBeta.app
+        run: |
+          cmake --build build/ios-app --config Release --target PortBeta -- \
+            -sdk iphoneos CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+      - name: Package unsigned IPA
+        run: |
+          APP=$(find build/ios-app -name PortBeta.app -type d | head -1)
+          echo "app: $APP"
+          file "$APP/PortBeta"
+          mkdir -p ipa/Payload && cp -R "$APP" ipa/Payload/
+          (cd ipa && zip -qry ../PortBeta-unsigned.ipa Payload)
+          ls -l PortBeta-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PortBeta-unsigned-ipa
+          path: PortBeta-unsigned.ipa

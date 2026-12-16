@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- JIT for FEXCore: lets a debugger-enabled launch make code pages executable. -->
+    <key>get-task-allow</key><true/>
+    <!-- The title needs far more than the default per-process memory and address space. -->
+    <key>com.apple.developer.kernel.increased-memory-limit</key><true/>
+    <key>com.apple.developer.kernel.extended-virtual-addressing</key><true/>
+</dict>
+</plist>
