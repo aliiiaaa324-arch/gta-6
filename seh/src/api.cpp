@@ -130,27 +130,15 @@ void gta6rt_seh_raise(const gta6rt_x64_exception_record* rec, const gta6rt_x64_c
     seh::dispatch_exception(&r, &c);
     if (r.flags & seh::kNonContinuable)
         seh::fatal_exception(&r, &c, "a noncontinuable exception was continued (STATUS_NONCONTINUABLE_EXCEPTION)", -2);
-#if defined(__x86_64__)
     seh::restore_context(&c, nullptr);
-#else
-    seh::fatal("gta6rt_seh_raise: continuing a guest context is x86_64-only");
-#endif
 }
 
 void gta6rt_seh_unwind(uint64_t target_frame, uint64_t target_ip, gta6rt_x64_exception_record* rec,
                        uint64_t return_value, gta6rt_x64_context* ctx) {
     if (!ctx) seh::fatal("gta6rt_seh_unwind needs the guest context to start from");
-#if defined(__x86_64__)
     alignas(16) ctx_t start;
     memcpy(&start, ctx, sizeof start);
     seh::unwind(target_frame, target_ip, rec, return_value, ctx, nullptr, &start);
-#else
-    (void)target_frame;
-    (void)target_ip;
-    (void)rec;
-    (void)return_value;
-    seh::fatal("gta6rt_seh_unwind is x86_64-only");
-#endif
 }
 
 gta6rt_status gta6rt_seh_add_vectored_handler(int first, gta6rt_gva handler, void** out_cookie) {
@@ -180,19 +168,10 @@ BOOLEAN NTAPI RtlDeleteFunctionTable(PRUNTIME_FUNCTION table) { return seh::tabl
 
 BOOLEAN NTAPI RtlInstallFunctionTableCallback(DWORD64 id, DWORD64 base, DWORD length, PGET_RUNTIME_FUNCTION_CALLBACK cb,
                                               PVOID context, PCWSTR) {
-#if defined(__x86_64__)
     if ((id & 3) != 3) return FALSE;
     return seh::table_add_callback(id, base, length, reinterpret_cast<uint64_t>(cb), reinterpret_cast<uint64_t>(context))
                ? TRUE
                : FALSE;
-#else
-    (void)id;
-    (void)base;
-    (void)length;
-    (void)cb;
-    (void)context;
-    return FALSE;
-#endif
 }
 
 PRUNTIME_FUNCTION NTAPI RtlLookupFunctionEntry(DWORD64 pc, PDWORD64 image_base, PUNWIND_HISTORY_TABLE) {
@@ -393,9 +372,224 @@ extern "C" uint64_t gta6rt_seh_vcruntime_fallback(const char* name) {
     return find_export(table, sizeof table / sizeof table[0], name);
 }
 
+extern "C" uint32_t gta6rt_seh_frame_exports(const gta6rt_seh_frame_export** out) {
+    if (out) *out = nullptr;
+    return 0;
+}
+
 #else
+
+// ---- arm64: the same exports as FRAME thunk handlers --------------------------------------------------------------
+// The guest is x86-64 code under the ISA, so these cannot be bound as native Win64 functions. A handler reads the Win64
+// arguments from the thunk frame (rcx, rdx, r8, r9, then the stack at rsp + 0x28) and gets the caller's guest context
+// from gta6rt_isa_capture_guest_context, which is what RtlCaptureContext reports for the caller.
 
 extern "C" uint64_t gta6rt_seh_native_export(const char*) { return 0; }
 extern "C" uint64_t gta6rt_seh_vcruntime_fallback(const char*) { return 0; }
+
+namespace {
+
+using frame = gta6rt_guest_frame;
+
+struct exception_pointers_view {
+    rec_t* rec;
+    ctx_t* ctx;
+};
+
+inline const uint64_t* stack_args(const frame* f) { return reinterpret_cast<const uint64_t*>(f->rsp + 0x28); }
+
+void capture(ctx_t* c, const char* who) {
+    if (gta6rt_isa_capture_guest_context(c) != GTA6RT_OK) seh::fatal("%s: not called from a guest thunk", who);
+}
+
+// An exception that a handler continued: resume the caller with the (possibly modified) context.
+[[noreturn]] void continue_after(rec_t* r, ctx_t* c) {
+    if (r->flags & seh::kNonContinuable)
+        seh::fatal_exception(r, c, "a noncontinuable exception was continued (STATUS_NONCONTINUABLE_EXCEPTION)", -2);
+    seh::restore_context(c, nullptr);
+}
+
+void x_capture_context(frame* f, void*) {
+    if (auto* c = reinterpret_cast<ctx_t*>(f->rcx)) capture(c, "RtlCaptureContext");
+}
+
+void x_lookup_function_entry(frame* f, void*) {
+    uint64_t base = 0;
+    const rf_t* fn = seh::lookup(f->rcx, &base);
+    if (f->rdx) memcpy(reinterpret_cast<void*>(f->rdx), fn ? &base : reinterpret_cast<const uint64_t*>(&fn), 8);
+    f->rax = reinterpret_cast<uint64_t>(fn);
+}
+
+void x_virtual_unwind(frame* f, void*) {
+    const uint64_t* st = stack_args(f);
+    auto* ctx = reinterpret_cast<ctx_t*>(st[0]);
+    auto* handler_data = reinterpret_cast<void**>(st[1]);
+    auto* establisher = reinterpret_cast<uint64_t*>(st[2]);
+    auto* ptrs = reinterpret_cast<seh::nonvol_ptrs*>(st[3]);
+    const auto* fn = reinterpret_cast<const rf_t*>(f->r9);
+    f->rax = 0;
+    if (!fn || !ctx) return;
+    seh::unwind_out o;
+    const bool ok = seh::virtual_unwind(static_cast<uint32_t>(f->rcx), f->rdx, f->r8, fn, ctx, ptrs, false, &o);
+    if (!ok)
+        seh::log("RtlVirtualUnwind: bad unwind data for pc 0x%llx (image 0x%llx)", static_cast<unsigned long long>(f->r8),
+                 static_cast<unsigned long long>(f->rdx));
+    if (establisher) *establisher = o.establisher;
+    if (!ok) return;
+    if (o.handler && handler_data) *handler_data = o.handler_data;
+    f->rax = o.handler;
+}
+
+void x_unwind_ex(frame* f, void*) {
+    const uint64_t* st = stack_args(f);
+    alignas(16) ctx_t start;
+    capture(&start, "RtlUnwindEx");
+    seh::unwind(f->rcx, f->rdx, reinterpret_cast<rec_t*>(f->r8), f->r9, reinterpret_cast<ctx_t*>(st[0]),
+                reinterpret_cast<void*>(st[1]), &start);
+}
+
+void x_unwind(frame* f, void*) {
+    alignas(16) ctx_t start;
+    capture(&start, "RtlUnwind");
+    seh::unwind(f->rcx, f->rdx, reinterpret_cast<rec_t*>(f->r8), f->r9, nullptr, nullptr, &start);
+}
+
+void x_restore_context(frame* f, void*) {
+    seh::restore_context(reinterpret_cast<ctx_t*>(f->rcx), reinterpret_cast<rec_t*>(f->rdx));
+}
+
+void x_raise_exception(frame* f, void*) {
+    alignas(16) ctx_t c;
+    capture(&c, "RaiseException");
+    rec_t r;
+    memset(&r, 0, sizeof r);
+    r.code = static_cast<uint32_t>(f->rcx);
+    r.flags = static_cast<uint32_t>(f->rdx) & seh::kNonContinuable;
+    r.address = c.rip;
+    uint32_t count = static_cast<uint32_t>(f->r8);
+    if (count > GTA6RT_X64_EXCEPTION_MAX_PARAMS) count = GTA6RT_X64_EXCEPTION_MAX_PARAMS;
+    const auto* args = reinterpret_cast<const uint64_t*>(f->r9);
+    if (args && count) {
+        r.n_params = count;
+        memcpy(r.params, args, count * sizeof(uint64_t));
+    }
+    seh::set_cxx_fallback(false);
+    seh::dispatch_exception(&r, &c);
+    continue_after(&r, &c);
+}
+
+void x_rtl_raise_exception(frame* f, void*) {
+    auto* rec = reinterpret_cast<rec_t*>(f->rcx);
+    if (!rec) seh::fatal("RtlRaiseException(NULL)");
+    alignas(16) ctx_t c;
+    capture(&c, "RtlRaiseException");
+    rec->address = c.rip;
+    seh::set_cxx_fallback(false);
+    seh::dispatch_exception(rec, &c);
+    continue_after(rec, &c);
+}
+
+void x_cxx_throw_exception(frame* f, void*) {
+    alignas(16) ctx_t c;
+    capture(&c, "_CxxThrowException");
+    rec_t r;
+    fill_cxx_record(&r, f->rcx, f->rdx, c.rip);
+    seh::set_cxx_fallback(true);
+    seh::dispatch_exception(&r, &c);
+    seh::fatal_exception(&r, &c, "a C++ exception was continued", 0);
+}
+
+void x_capture_stack_back_trace(frame* f, void*) {
+    alignas(16) ctx_t c;
+    capture(&c, "RtlCaptureStackBackTrace");
+    uint64_t pcs[128];
+    const uint32_t n = seh::backtrace(&c, pcs, 128);
+    const uint32_t skip = static_cast<uint32_t>(f->rcx), count = static_cast<uint32_t>(f->rdx);
+    auto* trace = reinterpret_cast<uint64_t*>(f->r8);
+    uint32_t got = 0, sum = 0;
+    for (uint32_t i = skip; i < n && got < count && trace; ++i, ++got) {
+        trace[got] = pcs[i];
+        sum += static_cast<uint32_t>(pcs[i]);
+    }
+    if (f->r9) *reinterpret_cast<uint32_t*>(f->r9) = sum;
+    f->rax = got;
+}
+
+void x_pc_to_file_header(frame* f, void*) {
+    const uint64_t b = image_base_any(f->rcx);
+    if (f->rdx) memcpy(reinterpret_cast<void*>(f->rdx), &b, 8);
+    f->rax = b;
+}
+
+void x_add_function_table(frame* f, void*) {
+    seh::init_blob();
+    f->rax = seh::table_add(f->r8, reinterpret_cast<const rf_t*>(f->rcx), static_cast<uint32_t>(f->rdx), 0, false) ? 1 : 0;
+}
+
+void x_delete_function_table(frame* f, void*) {
+    f->rax = seh::table_remove(reinterpret_cast<const void*>(f->rcx)) ? 1 : 0;
+}
+
+void x_install_function_table_callback(frame* f, void*) {
+    const uint64_t* st = stack_args(f);
+    f->rax = ((f->rcx & 3) == 3 && seh::table_add_callback(f->rcx, f->rdx, static_cast<uint32_t>(f->r8), f->r9, st[0])) ? 1 : 0;
+}
+
+void x_add_vectored_exception_handler(frame* f, void*) { f->rax = seh::add_vectored(false, f->rcx != 0, f->rdx); }
+void x_remove_vectored_exception_handler(frame* f, void*) { f->rax = seh::remove_vectored(false, f->rcx) ? 1 : 0; }
+void x_add_vectored_continue_handler(frame* f, void*) { f->rax = seh::add_vectored(true, f->rcx != 0, f->rdx); }
+void x_remove_vectored_continue_handler(frame* f, void*) { f->rax = seh::remove_vectored(true, f->rcx) ? 1 : 0; }
+void x_set_unhandled_exception_filter(frame* f, void*) { f->rax = seh::set_top_filter(f->rcx); }
+
+void x_unhandled_exception_filter(frame* f, void*) {
+    const auto* info = reinterpret_cast<const exception_pointers_view*>(f->rcx);
+    f->rax = static_cast<uint32_t>(seh::unhandled_exception_filter(info ? info->rec : nullptr, info ? info->ctx : nullptr));
+}
+
+// Step-1 stand-ins for vcruntime140: language handlers that decline everything.
+std::atomic<uint32_t> g_fallback_logged{0};
+
+void fallback_handler(frame* f, uint32_t bit, const char* name) {
+    if (!(g_fallback_logged.fetch_or(bit) & bit))
+        seh::log("%s stand-in called (packaged vcruntime not mapped): code 0x%08x frame 0x%llx -> ContinueSearch", name,
+                 f->rcx ? reinterpret_cast<const rec_t*>(f->rcx)->code : 0, static_cast<unsigned long long>(f->rdx));
+    f->rax = ExceptionContinueSearch;
+}
+void x_fallback_fh3(frame* f, void*) { fallback_handler(f, 1, "__CxxFrameHandler3"); }
+void x_fallback_fh4(frame* f, void*) { fallback_handler(f, 2, "__CxxFrameHandler4"); }
+void x_fallback_c_specific(frame* f, void*) { fallback_handler(f, 4, "__C_specific_handler"); }
+
+const gta6rt_seh_frame_export kFrameExports[] = {
+    {"RtlCaptureContext", &x_capture_context, 0},
+    {"RtlLookupFunctionEntry", &x_lookup_function_entry, 0},
+    {"RtlVirtualUnwind", &x_virtual_unwind, 0},
+    {"RtlUnwindEx", &x_unwind_ex, 0},
+    {"RtlUnwind", &x_unwind, 0},
+    {"RtlPcToFileHeader", &x_pc_to_file_header, 0},
+    {"RtlAddFunctionTable", &x_add_function_table, 0},
+    {"RtlDeleteFunctionTable", &x_delete_function_table, 0},
+    {"RtlInstallFunctionTableCallback", &x_install_function_table_callback, 0},
+    {"RtlRestoreContext", &x_restore_context, 0},
+    {"RtlRaiseException", &x_rtl_raise_exception, 0},
+    {"RtlCaptureStackBackTrace", &x_capture_stack_back_trace, 0},
+    {"RaiseException", &x_raise_exception, 0},
+    {"AddVectoredExceptionHandler", &x_add_vectored_exception_handler, 0},
+    {"RemoveVectoredExceptionHandler", &x_remove_vectored_exception_handler, 0},
+    {"AddVectoredContinueHandler", &x_add_vectored_continue_handler, 0},
+    {"RemoveVectoredContinueHandler", &x_remove_vectored_continue_handler, 0},
+    {"SetUnhandledExceptionFilter", &x_set_unhandled_exception_filter, 0},
+    {"UnhandledExceptionFilter", &x_unhandled_exception_filter, 0},
+    {"_CxxThrowException", &x_cxx_throw_exception, 1},
+    {"__CxxFrameHandler3", &x_fallback_fh3, 1},
+    {"__CxxFrameHandler4", &x_fallback_fh4, 1},
+    {"__C_specific_handler", &x_fallback_c_specific, 1},
+};
+
+}  // namespace
+
+extern "C" uint32_t gta6rt_seh_frame_exports(const gta6rt_seh_frame_export** out) {
+    if (out) *out = kFrameExports;
+    return sizeof kFrameExports / sizeof kFrameExports[0];
+}
 
 #endif

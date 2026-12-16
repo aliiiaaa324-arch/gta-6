@@ -17,12 +17,13 @@
 
 GTA6RT_API_BEGIN
 
-#define GTA6RT_ISA_API_VERSION 7 /* 2: TLS images/slots, guest code ranges, image fixups, foreign threads;
+#define GTA6RT_ISA_API_VERSION 8 /* 2: TLS images/slots, guest code ranges, image fixups, foreign threads;
                                     3: advertised features, re-exec for Rosetta's cpuid;
                                     4: GTA6RT_ISA_FIXUP_ZEN and its report fields;
                                     5: MONITORX/MWAITX wait emulation (zen_wait), monitor wake, vshift check;
                                     6: NATIVE thunks with a signature (arm64/fexcore marshalling);
-                                    7: guest context capture/resume inside a thunk (fexcore) */
+                                    7: guest context capture/resume inside a thunk (fexcore);
+                                    8: host->guest call boundaries for stack walks, resume into an outer call (fexcore) */
 
 typedef enum gta6rt_isa_backend { GTA6RT_ISA_ROSETTA = 1, GTA6RT_ISA_FEXCORE = 2 } gta6rt_isa_backend;
 typedef enum gta6rt_teb_mode { GTA6RT_TEB_SHARE = 0, GTA6RT_TEB_SWAP = 1 } gta6rt_teb_mode;
@@ -308,5 +309,22 @@ gta6rt_status gta6rt_isa_make_native_thunk(const gta6rt_thunk_desc* desc, const 
  * it logs and aborts. Does not return. */
 gta6rt_status gta6rt_isa_capture_guest_context(gta6rt_x64_context* out);
 void gta6rt_isa_resume_guest_context(const gta6rt_x64_context* ctx) __attribute__((noreturn));
+
+/* ==== API 8 (additive) ====================================================== */
+/* gta6rt_isa_resume_guest_context may now resume a frame of an OUTER host->guest call: when ctx->rsp lies in the guest
+ * frames of call k (k < the current depth), the host frames of calls k+1.. and of the thunk handlers entered from guest
+ * code at level k or above are abandoned (no destructors run), and the guest continues in call k, which later returns to
+ * its own host caller normally. This is what RtlUnwindEx does when the language handler that calls it was itself entered
+ * through gta6rt_isa_call_guest by seh/'s dispatcher. A ctx->rsp above every call still logs and aborts.
+ *
+ * Host->guest calls nest, and each one ends in a return address that is not guest code. A stack walk (.pdata unwinder)
+ * that arrives at it has reached the end of that call and must continue from whatever guest context the host code
+ * stands for. depth: the calls active on the calling thread, 0 outside guest code. return_address: the address every
+ * call returns to (0 on a thread that was never attached). boundary_rsp(level), level 1..depth with 1 = the outermost
+ * call: the guest rsp a walker has right after popping return_address at the end of that call, 0 if there is no such
+ * level. rosetta (x86_64 seh walks real stacks) returns 0 from all three. */
+uint32_t gta6rt_isa_call_depth(void);
+uint64_t gta6rt_isa_call_return_address(void);
+uint64_t gta6rt_isa_call_boundary_rsp(uint32_t level);
 
 GTA6RT_API_END

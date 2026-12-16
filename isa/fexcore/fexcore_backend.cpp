@@ -785,6 +785,31 @@ uint64_t features_of(uint32_t l1c, uint32_t l7b, uint32_t l7c, uint32_t e1c) {
 
 }  // namespace
 
+// The host->guest call (1-based) whose guest frames contain `rsp`; 0 if rsp lies above the outermost call. Call i owns the
+// guest addresses in (level_guest_rsp[i + 1], level_guest_rsp[i]]: a nested call starts below the rsp of the thunk it was
+// made from.
+static uint32_t level_of_guest_rsp(const FexThread* ft, uint64_t rsp) {
+    for (uint32_t i = ft->depth; i-- > 0;)
+        if (rsp <= ft->level_guest_rsp[i]) return i + 1;
+    return 0;
+}
+
+// Prepares a resume of the guest in host->guest call `target` (1..depth). Resuming into an outer call abandons the host
+// frames of every call above it and of the thunk handlers entered from their guest code, the way longjmp does: this is
+// how RtlUnwindEx, called by a language handler that the dispatcher entered through gta6rt_isa_call_guest, ends in the
+// frame that caught the exception. Returns the stack pointer of that call's callback level, where the JIT loop is
+// re-entered.
+static uint64_t enter_level_for_resume(FexThread* ft, uint32_t target) {
+    if (target < ft->depth) {
+        ft->frame->ReturningStackLocation = ft->level_outer_rsl[target];
+        ft->frame->SignalHandlerRefCounter = ft->level_outer_refcount[target];
+        ft->depth = target;
+    }
+    // A thunk handler entered from guest code at this level or above has its host frames above the level being resumed.
+    while (ft->thunk_depth && ft->thunk_level[ft->thunk_depth - 1] >= target) --ft->thunk_depth;
+    return ft->frame->ReturningStackLocation;
+}
+
 extern "C" {
 
 Resume gta6rt_fex_exception_c(FEXCore::Core::CpuStateFrame* frame) {
@@ -827,14 +852,20 @@ Resume gta6rt_fex_exception_c(FEXCore::Core::CpuStateFrame* frame) {
         fflush(stderr);
         abort();
     }
-    if (ft->depth && ctx.rsp > ft->level_guest_rsp[ft->depth - 1]) {
-        dump_context("FATAL: resume context is above the current host->guest call (non-local exit through host code)",
-                     &rec, &ctx);
-        abort();
+    uint32_t target = ft->depth;
+    if (ft->depth) {
+        target = level_of_guest_rsp(ft, ctx.rsp);
+        if (!target) {
+            dump_context("FATAL: resume context is above every host->guest call (no host code to return through)", &rec,
+                         &ctx);
+            abort();
+        }
     }
+    // A handler that moved rsp into an outer call (a longjmp-style recovery) leaves the inner calls' host frames behind.
+    const uint64_t rsl = target && target < ft->depth ? enter_level_for_resume(ft, target) : frame->ReturningStackLocation;
     context_to_state(ft, &ctx);
     set_fpcr(guest_fpcr(ft));
-    return {g_cfg.AbsoluteLoopTopAddressFillSRA, frame->ReturningStackLocation};
+    return {g_cfg.AbsoluteLoopTopAddressFillSRA, rsl};
 }
 
 void gta6rt_fex_thunk_entry(void* p) {
@@ -904,17 +935,35 @@ void gta6rt_isa_resume_guest_context(const gta6rt_x64_context* ctx) {
         log_line("FATAL: gta6rt_isa_resume_guest_context outside a thunk handler (thread %u)", ft ? ft->rec->thread_id : 0);
         abort();
     }
-    if (ft->depth && ctx->rsp > ft->level_guest_rsp[ft->depth - 1]) {
+    const uint32_t target = level_of_guest_rsp(ft, ctx->rsp);
+    if (!target) {
         gta6rt_x64_exception_record r{};
         r.address = ctx->rip;
-        dump_context("FATAL: resume context is above the current host->guest call (non-local exit through host code)",
-                     &r, ctx);
+        dump_context("FATAL: resume context is above every host->guest call (no host code to return through)", &r, ctx);
         abort();
     }
+    const uint64_t rsl = enter_level_for_resume(ft, target);
     context_to_state(ft, ctx);
-    --ft->thunk_depth;
     set_fpcr(guest_fpcr(ft));
-    gta6rt_fex_resume(ft->frame, g_cfg.AbsoluteLoopTopAddressFillSRA, ft->frame->ReturningStackLocation);
+    gta6rt_fex_resume(ft->frame, g_cfg.AbsoluteLoopTopAddressFillSRA, rsl);
+}
+
+uint32_t gta6rt_isa_call_depth(void) {
+    const FexThread* ft = t_ft;
+    return ft ? ft->depth : 0;
+}
+
+uint64_t gta6rt_isa_call_return_address(void) {
+    const FexThread* ft = t_ft;
+    return ft ? ft->frame->Pointers.ThunkCallbackRet : 0;
+}
+
+uint64_t gta6rt_isa_call_boundary_rsp(uint32_t level) {
+    const FexThread* ft = t_ft;
+    if (!ft || level == 0 || level > ft->depth) return 0;
+    // call_guest starts the call with rsp = level_guest_rsp; FEX's callback entry pushes the 16-byte return slot below it
+    // (the address in the low 8 bytes), and the final ret pops 8 of them.
+    return ft->level_guest_rsp[level - 1] - 16 + 8;
 }
 
 gta6rt_isa_backend gta6rt_isa_backend_id(void) {
@@ -986,6 +1035,8 @@ gta6rt_status gta6rt_isa_call_guest(gta6rt_gva target, const gta6rt_guest_args* 
     }
     s.gregs[X::REG_RSP] = a + 8;
     ft->level_guest_rsp[ft->depth] = a + 8;
+    ft->level_outer_rsl[ft->depth] = saved_level;
+    ft->level_outer_refcount[ft->depth] = ft->frame->SignalHandlerRefCounter;
     ++ft->depth;
     const uint64_t host_fpcr = read_fpcr();
     set_fpcr(guest_fpcr(ft));

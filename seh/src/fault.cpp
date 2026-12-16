@@ -266,7 +266,42 @@ gta6rt_status gta6rt_seh_record_from_signal(int sig, const void* siginfo, const 
 #else
 
 namespace seh {
-void register_isa_fault_handler() {}
+
+namespace {
+
+// arm64: the ISA hands over synchronous faults in guest code (access violations, illegal instructions, int3, divide
+// errors, ...) as an exception record and a Windows CONTEXT, on the host stack. Dispatching runs guest handlers through
+// host->guest calls on top of the faulting frame; a handler that unwinds ends in resume_guest and never comes back.
+gta6rt_fault_action isa_fault_handler(gta6rt_x64_exception_record* rec, gta6rt_x64_context* ctx, void*) {
+    if (verbose())
+        log("guest fault 0x%08x at 0x%llx rsp 0x%llx", rec->code, static_cast<unsigned long long>(ctx->rip),
+            static_cast<unsigned long long>(ctx->rsp));
+    if (!pc_in_guest_image(ctx->rip)) return GTA6RT_FAULT_CONTINUE_SEARCH;
+    uint8_t insn[2] = {0, 0};
+    safe_read(ctx->rip, insn, 2);
+    if (insn[0] == 0xcd && insn[1] == 0x29) {  // int 0x29: __fastfail
+        memset(rec, 0, sizeof *rec);
+        rec->code = kStatusStackBufferOverrun;
+        rec->flags = kNonContinuable;
+        rec->address = ctx->rip;
+        rec->n_params = 1;
+        rec->params[0] = ctx->rcx;
+    }
+    if (dispatch_exception(rec, ctx)) {
+        if (rec->flags & kNonContinuable)
+            fatal_exception(rec, ctx, "a noncontinuable exception was continued (STATUS_NONCONTINUABLE_EXCEPTION)", -2);
+        return GTA6RT_FAULT_RESUME;
+    }
+    return GTA6RT_FAULT_CONTINUE_SEARCH;
+}
+
+}  // namespace
+
+void register_isa_fault_handler() {
+    const gta6rt_status s = gta6rt_isa_set_guest_fault_handler(isa_fault_handler, nullptr);
+    if (s != GTA6RT_OK && verbose()) log("isa fault handler registration: status %d", s);
+}
+
 }  // namespace seh
 
 extern "C" {

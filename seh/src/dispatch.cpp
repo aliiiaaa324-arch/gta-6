@@ -51,6 +51,7 @@ struct thread_state {
     int in_fatal;
     int in_filter;
     int cxx_fallback;
+    const call_boundary* hit;  // arm64: the call boundary the last dispatch_step crossed (see walk_boundary)
 };
 thread_local thread_state t_state;
 
@@ -60,6 +61,12 @@ struct stack_bounds {
 };
 
 stack_bounds current_stack() {
+#if !defined(__x86_64__)
+    // The guest runs on its own stack, which the TEB describes; this function's frame is on the host stack.
+    uint64_t lo, hi;
+    if (guest_stack_bounds(&lo, &hi)) return {lo, hi, true};
+    return {0, ~0ull, false};
+#else
     const uint64_t sp = reinterpret_cast<uint64_t>(__builtin_frame_address(0));
     if (void* teb = gta6rt_isa_current_teb()) {
         uint64_t base, limit;
@@ -72,6 +79,7 @@ stack_bounds current_stack() {
     const uint64_t lo = hi - pthread_get_stacksize_np(self);
     if (sp >= lo && sp < hi) return {lo, hi, true};
     return {0, ~0ull, false};
+#endif
 }
 
 bool valid_frame(uint64_t frame, const stack_bounds& sb) {
@@ -248,12 +256,6 @@ void describe_cxx(const rec_t* rec) {
     }
 }
 
-#if defined(__x86_64__)
-using host_veh = int32_t(__attribute__((ms_abi))*)(void*);
-#else
-using host_veh = int32_t (*)(void*);
-#endif
-
 struct exception_pointers {
     rec_t* rec;
     ctx_t* ctx;
@@ -267,10 +269,8 @@ int32_t call_filter_like(uint64_t fn, exception_pointers* ptrs, const ctx_t* fra
     a.frame_ctx = frame_ctx;
     return static_cast<int32_t>(seh_tramp_plain(&a));
 #else
-    (void)frame_ctx;
-    if (pc_in_guest_image(fn))
-        return static_cast<int32_t>(gta6rt_isa_call_guest4(fn, reinterpret_cast<uint64_t>(ptrs), 0, 0, 0));
-    return reinterpret_cast<host_veh>(fn)(ptrs);
+    const uint64_t a[4] = {reinterpret_cast<uint64_t>(ptrs), 0, 0, 0};
+    return static_cast<int32_t>(call_guest_handler(fn, a, kCallPlain, frame_ctx, nullptr));
 #endif
 }
 
@@ -295,6 +295,21 @@ int32_t call_vectored(bool cont, rec_t* rec, ctx_t* ctx) {
     return 0;
 }
 
+#if !defined(__x86_64__)
+// The fields seh_collided_handler_c copies from the previous dispatcher context.
+void adopt_dispatcher_state(dispatcher_context* d, const dispatcher_context* prev) {
+    d->control_pc = prev->control_pc;
+    d->image_base = prev->image_base;
+    d->function_entry = prev->function_entry;
+    d->establisher_frame = prev->establisher_frame;
+    d->context_record = prev->context_record;
+    d->language_handler = prev->language_handler;
+    d->handler_data = prev->handler_data;
+    d->history_table = prev->history_table;
+    d->scope_index = prev->scope_index;
+}
+#endif
+
 bool dispatch_step(uint32_t type, dispatcher_context* d, ctx_t* c) {
     d->image_base = 0;
     d->scope_index = 0;
@@ -302,6 +317,15 @@ bool dispatch_step(uint32_t type, dispatcher_context* d, ctx_t* c) {
     d->language_handler = 0;
     d->handler_data = nullptr;
     d->function_entry = nullptr;
+#if !defined(__x86_64__)
+    t_state.hit = walk_boundary(c);
+    if (t_state.hit) {
+        // The walk ran out of the frames of a guest function the dispatcher called; *c is now the state that call stood
+        // for. No frame, no handler: the caller decides what a nested exception means (see call_kind).
+        d->establisher_frame = c->rsp;
+        return true;
+    }
+#endif
     if (!c->rip) {
         d->establisher_frame = 0;
         return true;
@@ -347,9 +371,9 @@ uint32_t call_handler(rec_t* rec, ctx_t* orig, dispatcher_context* d) {
     a.user = d;
     return static_cast<uint32_t>(seh_tramp_exception(&a));
 #else
-    (void)rec;
-    (void)orig;
-    return kDispContinueSearch;
+    const uint64_t a[4] = {reinterpret_cast<uint64_t>(rec), d->establisher_frame, reinterpret_cast<uint64_t>(orig),
+                           reinterpret_cast<uint64_t>(d)};
+    return static_cast<uint32_t>(call_guest_handler(d->language_handler, a, kCallException, orig, d));
 #endif
 }
 
@@ -369,8 +393,9 @@ uint32_t call_unwind_handler(rec_t* rec, dispatcher_context* d) {
     a.user = d;
     return static_cast<uint32_t>(seh_tramp_unwind(&a));
 #else
-    (void)rec;
-    return kDispContinueSearch;
+    const uint64_t a[4] = {reinterpret_cast<uint64_t>(rec), d->establisher_frame,
+                           reinterpret_cast<uint64_t>(d->context_record), reinterpret_cast<uint64_t>(d)};
+    return static_cast<uint32_t>(call_guest_handler(d->language_handler, a, kCallUnwind, d->context_record, d));
 #endif
 }
 
@@ -393,6 +418,30 @@ uint32_t call_stack_handlers(rec_t* rec, ctx_t* orig) {
             break;
         }
         skip_step = false;
+#if !defined(__x86_64__)
+        if (const call_boundary* b = t_state.hit) {
+            t_state.hit = nullptr;
+            if (b->kind == kCallException && b->prev) {
+                // This exception was raised inside the handler of b->prev's frame: its search carries on through the
+                // frames of the first one, and handlers below that frame see EXCEPTION_NESTED_CALL.
+                flags |= kNestedCall;
+                if (b->prev->establisher_frame > nested_frame) nested_frame = b->prev->establisher_frame;
+            } else if (b->kind == kCallUnwind && b->prev) {
+                // ...inside an unwind handler: the dispatcher state is that of the frame being unwound, which now
+                // continues its search outward (what seh_collided_handler_c does on x86_64).
+                adopt_dispatcher_state(&d, b->prev);
+                memcpy(&context, d.context_record, sizeof context);
+                d.context_record = &context;
+                unwind_out o;
+                if (!virtual_unwind(0, d.image_base, d.control_pc, d.function_entry, &context, nullptr, false, &o)) {
+                    rec->flags = flags;
+                    return kStatusInvalidDisposition;
+                }
+                skip_step = true;
+            }
+            continue;
+        }
+#endif
         if (!d.establisher_frame) break;
         if (!valid_frame(d.establisher_frame, sb)) {
             log("phase 1: invalid frame 0x%llx (stack 0x%llx-0x%llx)", static_cast<unsigned long long>(d.establisher_frame),
@@ -705,9 +754,6 @@ bool dispatch_exception(rec_t* rec, ctx_t* ctx) {
         }
         fatal_exception(rec, ctx, "SEH policy LOG_AND_ABORT", -2);
     }
-#if !defined(__x86_64__)
-    fatal_exception(rec, ctx, "frame-based dispatch is x86_64-only; arm64 build aborts", -2);
-#endif
     const uint32_t st = call_stack_handlers(rec, ctx);
     if (st == kStatusSuccess) {
         call_vectored(true, rec, ctx);
@@ -757,6 +803,29 @@ void unwind(uint64_t end_frame, uint64_t target_ip, rec_t* rec, uint64_t retval,
         if (!skip_step && !dispatch_step(kFlagUHandler, &d, &new_context))
             fatal_exception(rec, context, "unwind: unreadable unwind data", -1);
         skip_step = false;
+#if !defined(__x86_64__)
+        if (const call_boundary* b = t_state.hit) {
+            t_state.hit = nullptr;
+            if (b->kind == kCallUnwind && b->prev) {
+                // An unwind inside an unwind handler: it takes over from the outer unwind (see kDispCollided below).
+                adopt_dispatcher_state(&d, b->prev);
+                memcpy(&new_context, d.context_record, sizeof new_context);
+                memcpy(context, &new_context, sizeof *context);
+                d.context_record = context;
+                unwind_out o;
+                if (!virtual_unwind(0, d.image_base, d.control_pc, d.function_entry, &new_context, nullptr, false, &o))
+                    fatal_exception(rec, context, "collided unwind: unreadable unwind data", -1);
+                rec->flags |= kCollidedUnwind;
+                skip_step = true;
+            } else {
+                // The frames of a handler the dispatcher called: carry on from the state it stood for (the original
+                // exception context, which is how phase 2 gets from the language handler's RtlUnwindEx back to the
+                // frames that raised the exception).
+                memcpy(context, &new_context, sizeof *context);
+            }
+            continue;
+        }
+#endif
         if (!d.establisher_frame) break;
         if (!valid_frame(d.establisher_frame, sb)) {
             rec->flags |= kStackInvalid;
@@ -815,19 +884,26 @@ void restore_context(ctx_t* c, rec_t* rec) {
         memcpy(c->fp.flt_save + 0, &fpcsr, 2);
         for (int i = 0; i < 10; ++i) memcpy(&c->fp.v.xmm[6 + i], jb + 0x60 + 16 * i, 16);
     } else if (rec && rec->code == kStatusUnwindConsolidate && rec->n_params >= 1) {
-#if defined(__x86_64__)
         if (verbose())
             log("consolidate callback 0x%llx", static_cast<unsigned long long>(rec->params[0]));
+#if defined(__x86_64__)
         tramp_args a{};
         a.fn = rec->params[0];
         a.a[0] = reinterpret_cast<uint64_t>(rec);
         a.frame_ctx = c;
         c->rip = seh_tramp_consolidate(&a);
+#else
+        const uint64_t a[4] = {reinterpret_cast<uint64_t>(rec), 0, 0, 0};
+        c->rip = call_guest_handler(rec->params[0], a, kCallConsolidate, c, nullptr);
 #endif
     }
     const uint32_t mx = c->mxcsr & 0xffffu;
     memcpy(c->fp.flt_save + 24, &mx, 4);
+#if defined(__x86_64__)
     seh_restore_raw(c);
+#else
+    resume_guest(c);
+#endif
 }
 
 uint64_t add_vectored(bool cont, bool first, uint64_t handler) {

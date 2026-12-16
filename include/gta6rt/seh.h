@@ -9,6 +9,7 @@
  */
 
 #include <gta6rt/abi.h>
+#include <gta6rt/isa.h>
 #include <gta6rt/x64_state.h>
 
 GTA6RT_API_BEGIN
@@ -81,6 +82,20 @@ uint64_t gta6rt_seh_native_export(const char* name);
  * thrown type, then dispatches under the current policy) and __CxxFrameHandler3, __CxxFrameHandler4,
  * __C_specific_handler (log once, return ExceptionContinueSearch). 0 for other names or on arm64. */
 uint64_t gta6rt_seh_vcruntime_fallback(const char* name);
+
+/* arm64 counterpart of gta6rt_seh_native_export / gta6rt_seh_vcruntime_fallback: the guest is x86-64 code under the ISA, so
+ * seh's Windows exports cannot be bound as native Win64 functions and are offered as FRAME thunk handlers instead. kind 0:
+ * ntdll/kernel32 exports (RaiseException, RtlUnwindEx, RtlCaptureContext, RtlVirtualUnwind, ...: the list above), kind 1:
+ * step-1 stand-ins for vcruntime140 (_CxxThrowException, __CxxFrameHandler3/4, __C_specific_handler), to bind only when the
+ * packaged DLL is not mapped. A handler must be bound to a gta6rt_isa_make_thunk(GTA6RT_THUNK_FRAME) thunk: it reads the
+ * caller's context with gta6rt_isa_capture_guest_context. Returns the number of entries (0 on x86_64, which binds the
+ * native exports instead); *out points at a static table. */
+typedef struct gta6rt_seh_frame_export {
+    const char* name;
+    gta6rt_frame_handler fn;
+    uint32_t kind;
+} gta6rt_seh_frame_export;
+uint32_t gta6rt_seh_frame_exports(const gta6rt_seh_frame_export** out);
 
 /* RtlPcToFileHeader for host callers: image base of the registered image containing addr, or 0. */
 uint64_t gta6rt_seh_image_base_of(uint64_t addr);

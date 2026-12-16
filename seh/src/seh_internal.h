@@ -110,7 +110,40 @@ void init_blob();
 // ---- fault.cpp -------------------------------------------------------------
 void register_isa_fault_handler();
 
-// ---- arch (seh_x86_64.S on x86_64, arch_stub.cpp elsewhere) ---------------
+// ---- arm64 (arm64.cpp): guest code runs under the ISA, on its own stack, and the dispatcher reaches it only through
+// host->guest calls -------------------------------------------------------------------------------------------------
+// The x86_64 build calls guest handlers through assembly trampolines whose unwind info lets a stack walk continue past
+// them. Here the equivalent is a call boundary: every guest function the dispatcher calls is entered through
+// gta6rt_isa_call_guest, whose return address is not guest code. A nested exception, or the RtlUnwindEx that the
+// language handler itself calls, walks the guest stack up to that return address and has to carry on from the guest
+// state the host code stands for (what the trampoline's frame_ctx is on x86_64).
+enum call_kind : uint8_t {
+    kCallPlain = 0,      // vectored handler, top-level filter, function table callback: the walk continues, nothing else
+    kCallException = 1,  // language handler in the search phase: a nested exception sets EXCEPTION_NESTED_CALL
+    kCallUnwind = 2,     // language handler in the unwind phase: a nested exception collides with the unwind
+    kCallConsolidate = 3 // STATUS_UNWIND_CONSOLIDATE callback (the C++ catch block): the walk continues in the target frame
+};
+struct call_boundary {
+    uint32_t level;                  // host->guest call depth the call ran at (1 = outermost)
+    call_kind kind;
+    const ctx_t* frame_ctx;          // the guest state the walk continues from
+    const dispatcher_context* prev;  // the dispatcher context of the frame whose handler runs (kCallException/kCallUnwind)
+};
+#if !defined(__x86_64__)
+// Calls the guest function fn (Win64 ABI, four integer arguments) and returns its rax. Aborts if it cannot be called.
+uint64_t call_guest_handler(uint64_t fn, const uint64_t a[4], call_kind kind, const ctx_t* frame_ctx,
+                            const dispatcher_context* prev);
+// If c is the state a stack walk reaches at the end of a call_guest_handler call (rip = the call return address,
+// rsp = that call's boundary), replaces *c with the state the walk continues from and returns the boundary; otherwise
+// nullptr. A guest call the dispatcher did not make (a title callback) ends the walk: *c is left alone.
+const call_boundary* walk_boundary(ctx_t* c);
+// Continues the guest with *c (RtlRestoreContext): forgets the boundaries of the calls it leaves behind. Never returns.
+[[noreturn]] void resume_guest(const ctx_t* c);
+// Guest stack bounds from the TEB of the calling thread (the host frame address is not on the guest stack).
+bool guest_stack_bounds(uint64_t* lo, uint64_t* hi);
+#endif
+
+// ---- arch (seh_x86_64.S on x86_64, arm64.cpp elsewhere) ---------------
 struct tramp_args {
     uint64_t fn;
     uint64_t a[4];

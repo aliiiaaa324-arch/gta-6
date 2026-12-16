@@ -592,36 +592,19 @@ const char* const kSehExports[] = {
 };
 
 #if !defined(__x86_64__)
-// arm64: seh/ has no Win64-ABI exports (gta6rt_seh_native_export returns 0), so the ones the title calls before
-// WinMain are served here as frame handlers over seh/'s public API.
-void seh_pc_to_file_header(gta6rt_guest_frame* f, void*) {
-    const uint64_t base = gta6rt_seh_image_base_of(f->rcx);
-    if (f->rdx) std::memcpy(reinterpret_cast<void*>(f->rdx), &base, 8);
-    f->rax = base;
-}
-
-void seh_set_unhandled_filter(gta6rt_guest_frame* f, void*) { f->rax = gta6rt_seh_set_unhandled_filter(f->rcx); }
-
-void seh_lookup_function_entry(gta6rt_guest_frame* f, void*) {
-    uint64_t base = 0;
-    const gta6rt_runtime_function* fn = gta6rt_seh_lookup(f->rcx, &base);
-    if (f->rdx) std::memcpy(reinterpret_cast<void*>(f->rdx), &base, 8);
-    f->rax = reinterpret_cast<uint64_t>(fn);
-}
-
+// arm64: seh/ has no Win64-ABI exports (gta6rt_seh_native_export returns 0); it offers the same functions as frame handlers
+// (gta6rt_seh_frame_exports). Kind 1 entries (stand-ins for vcruntime140) are for a title whose CRT is not mapped; they are
+// left unbound so that the real one is used.
 unsigned register_seh_frame_exports() {
-    const struct {
-        const char* name;
-        gta6rt_frame_handler fn;
-    } rows[] = {{"RtlPcToFileHeader", &seh_pc_to_file_header},
-                {"SetUnhandledExceptionFilter", &seh_set_unhandled_filter},
-                {"RtlLookupFunctionEntry", &seh_lookup_function_entry}};
+    const gta6rt_seh_frame_export* table = nullptr;
+    const uint32_t count = gta6rt_seh_frame_exports(&table);
     unsigned n = 0;
-    for (const auto& r : rows) {
+    for (uint32_t i = 0; i < count; ++i) {
+        if (table[i].kind != 0) continue;
         rt::shims::Found f;
-        f.frame = r.fn;
-        rt::shims::register_entry("kernel32.dll", r.name, f);
-        rt::shims::register_entry("ntdll.dll", r.name, f);
+        f.frame = table[i].fn;
+        rt::shims::register_entry("kernel32.dll", table[i].name, f);
+        rt::shims::register_entry("ntdll.dll", table[i].name, f);
         ++n;
     }
     return n;

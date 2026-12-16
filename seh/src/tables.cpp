@@ -151,6 +151,9 @@ const rf_t* lookup(uint64_t pc, uint64_t* out_base) {
             if (t.callback) {
 #if defined(__x86_64__)
                 f = reinterpret_cast<guest_callback>(t.callback)(pc, t.callback_ctx);
+#else
+                const uint64_t a[4] = {pc, t.callback_ctx, 0, 0};
+                f = reinterpret_cast<const rf_t*>(call_guest_handler(t.callback, a, kCallPlain, nullptr, nullptr));
 #endif
             } else {
                 f = search(t, pc);

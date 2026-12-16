@@ -614,6 +614,11 @@ void gta6rt_isa_resume_guest_context(const gta6rt_x64_context* ctx) {
     abort();
 }
 
+// API 8: x86_64 seh walks the real stack, which has no call boundaries that need help.
+uint32_t gta6rt_isa_call_depth(void) { return 0; }
+uint64_t gta6rt_isa_call_return_address(void) { return 0; }
+uint64_t gta6rt_isa_call_boundary_rsp(uint32_t) { return 0; }
+
 gta6rt_status gta6rt_isa_set_guest_fault_handler(gta6rt_guest_fault_handler fn, void* user) {
     g_fault_user = user;
     g_fault_handler.store(fn);

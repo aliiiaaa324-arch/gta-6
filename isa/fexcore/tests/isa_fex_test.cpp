@@ -855,6 +855,109 @@ void test_context_capture_resume() {
     CHECK(all, "100000 resumes from a thunk (host stack is not leaked)");
 }
 
+// ---- resume into an OUTER host->guest call -------------------------------------------------------------------
+// seh/ on arm64 calls the language handler of a frame through gta6rt_isa_call_guest from inside the thunk handler of
+// RaiseException (call 2 on top of call 1), and the handler ends the search by calling RtlUnwindEx, another thunk, which
+// must continue the guest in the frame that caught the exception: call 1. These tests build exactly that nesting.
+gta6rt_x64_context g_ml_outer, g_ml_mid;
+gta6rt_gva g_ml_t_mid = 0, g_ml_t_inner = 0;
+int g_ml_mode = 0;  // what the inner thunk does: 1 resume the outermost call, 2 resume the middle call
+uint32_t g_ml_depth_inner = 0, g_ml_depth_mid = 0, g_ml_depth_outer = 0;
+bool g_ml_after_inner = false, g_ml_after_mid = false;
+uint64_t g_ml_slot_ok = 0;
+
+void h_ml_inner(gta6rt_guest_frame*, void*) {
+    g_ml_depth_inner = gta6rt_isa_call_depth();
+    alignas(16) gta6rt_x64_context c;
+    if (g_ml_mode == 1) {
+        memcpy(&c, &g_ml_outer, sizeof c);
+        c.rip = fn(kOff_resume_landing);
+        c.rax = 0xC0DE;
+    } else {
+        memcpy(&c, &g_ml_mid, sizeof c);
+        c.rax = 0xBEEF;
+    }
+    gta6rt_isa_resume_guest_context(&c);
+}
+
+// Level 2: capture, check where the call boundary is, then go one level deeper.
+void h_ml_mid(gta6rt_guest_frame* f, void*) {
+    g_ml_depth_mid = gta6rt_isa_call_depth();
+    if (gta6rt_isa_capture_guest_context(&g_ml_mid) != GTA6RT_OK) return;
+    // The return slot FEX pushed for this call (the address every host->guest call returns to) sits right above call1's
+    // frame; boundary_rsp(2) is the rsp a stack walker has after popping it.
+    const uint64_t ra = gta6rt_isa_call_return_address();
+    const auto* p = reinterpret_cast<const uint64_t*>(g_ml_mid.rsp);
+    g_ml_slot_ok = 0;
+    for (int i = 0; i < 64; ++i)
+        if (p[i] == ra) {
+            g_ml_slot_ok = g_ml_mid.rsp + 8ull * i + 8 == gta6rt_isa_call_boundary_rsp(2);
+            break;
+        }
+    f->rax = call(fn(kOff_call1), {g_ml_t_inner, 0}).rax;
+    g_ml_after_mid = true;
+}
+
+void h_ml_outer_two(gta6rt_guest_frame* f, void*) {  // calls 1 -> 2
+    g_ml_depth_outer = gta6rt_isa_call_depth();
+    if (gta6rt_isa_capture_guest_context(&g_ml_outer) != GTA6RT_OK) return;
+    f->rax = call(fn(kOff_call1), {g_ml_t_inner, 0}).rax;
+    g_ml_after_inner = true;
+}
+
+void h_ml_outer_three(gta6rt_guest_frame* f, void*) {  // calls 1 -> 2 -> 3
+    g_ml_depth_outer = gta6rt_isa_call_depth();
+    if (gta6rt_isa_capture_guest_context(&g_ml_outer) != GTA6RT_OK) return;
+    f->rax = call(fn(kOff_call1), {g_ml_t_mid, 0}).rax;
+    g_ml_after_inner = true;
+}
+
+void test_resume_outer_call() {
+    CHECK(gta6rt_isa_call_depth() == 0 && gta6rt_isa_call_boundary_rsp(1) == 0, "no host->guest call active on the test thread");
+    CHECK(gta6rt_isa_call_return_address() != 0, "the call return address is known once the thread is attached");
+    g_ml_t_inner = frame_thunk(&h_ml_inner, "test!ml_inner");
+    g_ml_t_mid = frame_thunk(&h_ml_mid, "test!ml_mid");
+    const gta6rt_gva t_two = frame_thunk(&h_ml_outer_two, "test!ml_outer_two");
+    const gta6rt_gva t_three = frame_thunk(&h_ml_outer_three, "test!ml_outer_three");
+
+    // Two calls; the inner thunk resumes call 1 at g_resume_landing: resume_probe returns 0xC0DE + rbx (0x5151).
+    g_ml_mode = 1;
+    g_ml_after_inner = false;
+    CHECK(call(fn(kOff_resume_probe), {t_two}).rax == 0xC0DE + 0x5151, "resume the outermost call from a nested call");
+    CHECK(g_ml_depth_outer == 1 && g_ml_depth_inner == 2, "depths seen by the thunks: %u / %u", g_ml_depth_outer, g_ml_depth_inner);
+    CHECK(!g_ml_after_inner, "the host frames between the two calls were abandoned (no code after the nested call ran)");
+    CHECK(gta6rt_isa_call_depth() == 0, "depth is back to 0 after the outer call returned");
+    gta6rt_x64_context outside;
+    CHECK(gta6rt_isa_capture_guest_context(&outside) == GTA6RT_E_NOT_FOUND, "no thunk handler is considered active afterwards");
+    CHECK(call(fn(kOff_resume_probe), {g_resume_thunk}).rax == 0xC0DE + 0x5151, "an ordinary resume still works afterwards");
+
+    // Three calls; the inner thunk skips call 2 and resumes call 1.
+    g_ml_after_inner = g_ml_after_mid = false;
+    CHECK(call(fn(kOff_resume_probe), {t_three}).rax == 0xC0DE + 0x5151, "resume the outermost call across two calls");
+    CHECK(g_ml_depth_mid == 2 && g_ml_depth_inner == 3, "depths seen: mid %u inner %u", g_ml_depth_mid, g_ml_depth_inner);
+    CHECK(!g_ml_after_inner && !g_ml_after_mid, "nothing ran after the abandoned nested calls");
+    CHECK(g_ml_slot_ok, "the call return slot is where boundary_rsp(2) says it is");
+    CHECK(gta6rt_isa_call_boundary_rsp(1) == 0 && gta6rt_isa_call_depth() == 0, "boundaries are gone with the calls");
+
+    // Three calls; the inner thunk resumes call 2, which then returns to its host caller (the call 1 thunk handler) the
+    // normal way, so the thunk returns 0xBEEF + 1000 to call1, which adds 1000 once more.
+    g_ml_mode = 2;
+    g_ml_after_inner = g_ml_after_mid = false;
+    CHECK(call(fn(kOff_call1), {t_three, 0}).rax == 0xBEEF + 1000 + 1000, "resume the middle call, which then returns normally");
+    CHECK(!g_ml_after_mid && g_ml_after_inner, "only the call 3 frames were abandoned: the call 1 handler finished");
+    CHECK(gta6rt_isa_call_depth() == 0, "depth is back to 0");
+
+    // Neither the host stack nor FEX's callback bookkeeping may leak, whatever the number of unwinds.
+    g_ml_mode = 1;
+    bool all = true;
+    for (int i = 0; i < 20000 && all; ++i) all = call(fn(kOff_resume_probe), {t_three}).rax == 0xC0DE + 0x5151;
+    CHECK(all, "20000 resumes across two abandoned calls");
+    g_ml_mode = 2;
+    for (int i = 0; i < 20000 && all; ++i) all = call(fn(kOff_call1), {t_three, 0}).rax == 0xBEEF + 2000;
+    CHECK(all, "20000 resumes into the middle call");
+    CHECK(call(fn(kOff_add3), {1, 2, 3}).rax == 1 + 3 * 2 + 3, "the guest still runs normally afterwards");
+}
+
 void test_atomics() {
     alignas(64) static uint8_t buf[128];
     memset(buf, 0, sizeof buf);
@@ -1019,6 +1122,7 @@ int main(int argc, char** argv) {
     test_zen_and_sse4a();
     test_mxcsr();
     test_context_capture_resume();
+    test_resume_outer_call();
     if (!getenv("SKIP_ATOMICS")) test_atomics();
     test_faults();
     if (const char* e = exe ? exe : GTA6RT_ISA_TEST_EXE) test_chkstk(e);

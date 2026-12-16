@@ -27,6 +27,11 @@ struct FexThread {
     uint32_t thunk_depth = 0;     // thunk handlers active on this thread (all host->guest levels)
     uint32_t thunk_level[64] = {};  // host->guest level (depth) of each active thunk handler
     uint64_t level_guest_rsp[64] = {};
+    // What was current when host->guest call i began, so a resume into an outer call can put it back (see
+    // enter_level_for_resume): FEX's CpuStateFrame::ReturningStackLocation (the callback level's host stack pointer)
+    // and SignalHandlerRefCounter (+1 per callback level).
+    uint64_t level_outer_rsl[64] = {};
+    uint32_t level_outer_refcount[64] = {};
     bool pending = false;
     gta6rt_x64_exception_record pending_rec{};
 };
