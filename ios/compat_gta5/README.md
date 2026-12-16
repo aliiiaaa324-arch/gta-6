@@ -1,0 +1,1 @@
+Stage 4: MIT-licensed memory budget imported from supplied GTA V port. iOS adapter uses os_proc_available_memory. Standalone component only; engine streamer does not call it yet. BC decoder omitted: bcdec dependency missing. No game runtime or IPA built.
