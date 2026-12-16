@@ -148,7 +148,12 @@ namespace gi = rt::gameinput_mac;
         [known refresh];
         [next addObject:known];
     }
-    if (_simulated) [next addObject:_simulated];
+    // Demo run: only the simulated DualSense. (The Simulator has a built-in virtual "Gamepad" of its own; it would be listed first
+    // and the screenshot would show the Xbox layout.)
+    if (_simulated) {
+        [next removeAllObjects];
+        [next addObject:_simulated];
+    }
     // Engines of controllers that went away.
     NSMutableSet<NSString*>* alive = [NSMutableSet new];
     for (VIaPad* p in next)
@@ -239,9 +244,9 @@ namespace gi = rt::gameinput_mac;
         }
         for (const gi::SystemButton& b : gi::hand_system_buttons_to_app(c)) {
             if (!b.present) continue;
-            [report addObject:[NSString stringWithFormat:@"%s button: %s%s", b.name,
-                               b.handed_to_app ? "handed to PORT BETA" : "left to iOS",
-                               b.bound_to_system ? " (iOS binds it to screenshots / recording)" : " (no system gesture bound)"]];
+            [report addObject:[NSString stringWithFormat:@"%@ button: %@%@", [NSString stringWithUTF8String:b.name] ?: @"",
+                               b.handed_to_app ? @"handed to GTA VI Port" : @"left to iOS",
+                               b.bound_to_system ? @" (iOS binds it to screenshots / recording)" : @" (no system gesture bound)"]];
         }
     }
     if (on) _systemReport = report;

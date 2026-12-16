@@ -1,4 +1,4 @@
-// iOS entry of the engine. On iOS the host is not a process of its own: it is a static library linked into the PORT BETA
+// iOS entry of the engine. On iOS the host is not a process of its own: it is a static library linked into the GTA VI Port
 // app (ios/App), main.cpp's main() is compiled as gta6rt_host_main (see host/CMakeLists.txt) and this file is the one
 // door the app uses (ios/App/EngineBridge.h declares it weak, so an app built without the engine reports that).
 //

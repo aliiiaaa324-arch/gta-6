@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that a linked PORT BETA binary really is an iOS arm64 executable and that nothing macOS-only or unresolved is in it.
+"""Check that a linked GTA VI Port binary really is an iOS arm64 executable and that nothing macOS-only or unresolved is in it.
 
 Pure Python (no otool/nm), so it runs the same on the macOS CI runner and on a Linux box. It reads the Mach-O load commands and
 the symbol table, nothing more, and never executes the binary.

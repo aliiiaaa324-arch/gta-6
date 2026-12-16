@@ -27,7 +27,7 @@
     [_scroll addSubview:_content];
     UILayoutGuide* g = self.view.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
-        [_scroll.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [_scroll.topAnchor constraintEqualToAnchor:g.topAnchor],  // not under the status bar: scrolled text must not run into the clock
         [_scroll.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
         [_scroll.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [_scroll.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],

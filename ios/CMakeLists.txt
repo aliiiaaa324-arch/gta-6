@@ -24,7 +24,7 @@ target_include_directories(via_ios_shader PRIVATE ${SPVC})
 target_compile_features(via_ios_shader PRIVATE cxx_std_17)
 target_link_libraries(via_ios_surface PUBLIC via_ios_shader)
 
-# ---- The app: PORT BETA (launcher + game surface). The engine is linked here once the host builds for iOS. -----------
+# ---- The app: GTA VI Port (launcher + game surface). The engine is linked here once the host builds for iOS. -----------
 option(VIA_IOS_BUILD_APP "Build the PortBeta app bundle" ON)
 if(VIA_IOS_BUILD_APP)
   file(GLOB VIA_UI_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/App/UI/*.mm)
@@ -43,14 +43,24 @@ if(VIA_IOS_BUILD_APP)
   # `cmake -S ios` build has no gta6rt target and produces the launcher only.
   target_link_libraries(PortBeta PRIVATE $<TARGET_NAME_IF_EXISTS:gta6rt>)
   # The engine entry point is weak-imported (App/EngineBridge.h); allow it to stay undefined until the host links.
-  target_link_options(PortBeta PRIVATE "LINKER:-U,_gta6rt_host_ios_main"
+  target_link_options(PortBeta PRIVATE "LINKER:-U,_gta6rt_host_ios_main" "LINKER:-U,_gta6rt_engine_selftest"
                       "LINKER:-U,_gta6rt_gameinput_touch_enable" "LINKER:-U,_gta6rt_gameinput_touch_state")
+  # The Ninja and Makefile generators copy Info.plist into the bundle when they generate, so an edit of it has to re-run CMake.
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/App/Info.plist)
   set_target_properties(PortBeta PROPERTIES
     MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/App/Info.plist
     XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "com.portbeta.app"
     XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS ${CMAKE_CURRENT_SOURCE_DIR}/App/Entitlements.plist
     XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1"
     XCODE_ATTRIBUTE_CLANG_ENABLE_OBJC_ARC "YES")
+  # The app icon: loose PNGs that CFBundleIcons in Info.plist names, copied next to the executable after the link (the same on the
+  # Xcode and the Ninja generators; code signing, where it happens, runs after this). tools/ios/check_bundle.py checks the result.
+  add_custom_command(TARGET PortBeta POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/App/Resources/AppIcon60x60@2x.png"
+            "${CMAKE_CURRENT_SOURCE_DIR}/App/Resources/AppIcon60x60@3x.png"
+            "$<TARGET_BUNDLE_DIR:PortBeta>"
+    COMMENT "Copying the app icon into the bundle" VERBATIM)
   # Unit tests of the app's plain C++ core. They are small iOS programs; CI's sim-tests job runs every *_test it finds
   # in the iOS Simulator (tools/ios/run_sim_tests.py), and the host-tests job compiles them with clang++ on macOS.
   add_executable(portbeta_pad_profile_test App/tests/pad_profile_test.cpp App/PadProfile.cpp)

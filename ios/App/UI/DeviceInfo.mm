@@ -83,7 +83,7 @@
     void* lib = dlopen(path.fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL);
     if (!lib) {
         const char* e = dlerror();
-        *summary = [NSString stringWithFormat:@"dlopen failed: %s", e ? e : "unknown"];
+        *summary = [NSString stringWithFormat:@"dlopen failed: %@", e ? ([NSString stringWithUTF8String:e] ?: @"unknown") : @"unknown"];
         return NO;
     }
     typedef void* (*GetProc)(void* instance, const char* name);

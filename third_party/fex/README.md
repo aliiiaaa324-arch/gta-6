@@ -20,10 +20,14 @@
   `CpuStateFrame::ReturningStackLocation`, so the embedder can re-enter that callback level at
   `AbsoluteLoopTopAddressFillSRA` after a guest exception. 7 lines, `__APPLE__` only.
 - `patches/0003-ios-jit.diff`: new here, iOS (`TARGET_OS_IPHONE`) only; macOS behaviour is unchanged. 3 files:
-  `pthread_jit_write_protect_np` is `API_UNAVAILABLE(ios)`, so `JITWriteGuard` is empty there and `ExecMapFlags` is 0
+  on an iOS *device*, `pthread_jit_write_protect_np` is `API_UNAVAILABLE(ios)`, so `JITWriteGuard` is empty there and `ExecMapFlags` is 0
   (code buffers are plain RWX anonymous mappings, which the kernel grants only to a debugged, `CS_DEBUGGED`, process;
   a device or OS version that needs another scheme replaces `FEXCore::Allocator::mmap`, which `VirtualAlloc` goes
   through); `Allocator.cpp` no longer includes `<sys/user.h>` (not in the iOS SDK, nothing from it is used).
+  The iOS *Simulator* (`TARGET_OS_SIMULATOR`) keeps the macOS scheme, because its processes run on the macOS kernel, which
+  refuses plain RWX (measured by the Device tab's memory probe in the Simulator: plain RWX EACCES, MAP_JIT allowed):
+  `ExecMapFlags` is `MAP_JIT` and `JITWriteGuard` toggles through `pthread_jit_write_protect_np`, looked up with `dlsym`
+  because the iOS SDK declares it unavailable. Compiled only; first run is CI's Simulator job.
   Measured with the real CMake compile commands for `arm64-apple-ios18.0` (syntax only, iPhoneOS 16.5 SDK headers with
   libc++ 18): 155/159 translation units before, 159/159 after (`Core.cpp`, `Dispatcher.cpp`, `JIT.cpp`: the unavailable
   call; `Allocator.cpp`: the missing header). Not run on a device: whether the kernel of a given iPhone and iOS version

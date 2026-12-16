@@ -12,6 +12,7 @@
 @implementation VIaRootViewController {
     VIaLibraryViewController* _library;
     VIaControlsViewController* _controls;
+    VIaDiagnosticsViewController* _diagnostics;
 }
 
 static UIViewController* Tab(UIViewController* vc, NSString* title, NSString* symbol) {
@@ -24,11 +25,12 @@ static UIViewController* Tab(UIViewController* vc, NSString* title, NSString* sy
     self.view.backgroundColor = VIaTheme.background;
     _library = [VIaLibraryViewController new];
     _controls = [VIaControlsViewController new];
+    _diagnostics = [VIaDiagnosticsViewController new];
     self.viewControllers = @[
         Tab(_library, @"Library", @"square.grid.2x2.fill"),
         Tab(_controls, @"Controls", @"gamecontroller.fill"),
         Tab([VIaGraphicsViewController new], @"Graphics", @"slider.horizontal.3"),
-        Tab([VIaDiagnosticsViewController new], @"Device", @"cpu.fill"),
+        Tab(_diagnostics, @"Device", @"cpu.fill"),
         Tab([VIaLayersViewController new], @"Layers", @"square.stack.3d.down.right.fill"),
     ];
     UITabBarAppearance* a = [UITabBarAppearance new];
@@ -43,14 +45,15 @@ static UIViewController* Tab(UIViewController* vc, NSString* title, NSString* sy
     }
     self.tabBar.standardAppearance = a;
     self.tabBar.scrollEdgeAppearance = a;
-    [VIaLog add:@"PORT BETA started"];
+    [VIaLog add:@"GTA VI Port started"];
 }
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
 #if TARGET_OS_SIMULATOR
     // Simulator-only hooks for the screenshot run: -via-tab N, -via-fixture PATH, -via-edit 1, -via-game 1, -via-scroll POINTS,
-    // -via-demo-pad 1 (a labelled SIMULATED DualSense on the Controls tab: the Simulator cannot attach a controller).
+    // -via-demo-pad 1 (a labelled SIMULATED DualSense on the Controls tab: the Simulator cannot attach a controller),
+    // -via-selftest 1 (the Device tab, and the engine self-test started on it, when the engine is part of the build).
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
@@ -62,6 +65,10 @@ static UIViewController* Tab(UIViewController* vc, NSString* title, NSString* sy
             [_controls setEditingLayout:YES];
         }
         if ([d boolForKey:@"via-game"]) [_library presentGameScreen];
+        if ([d boolForKey:@"via-selftest"]) {
+            self.selectedIndex = 3;
+            [_diagnostics runEngineSelfTest];
+        }
         const double scroll = [d doubleForKey:@"via-scroll"];  // -via-scroll POINTS: the selected tab, scrolled down
         if (scroll > 0)
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{

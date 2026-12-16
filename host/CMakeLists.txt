@@ -5,9 +5,9 @@ if(GTA6RT_ARCH STREQUAL "x86_64")
   list(APPEND _gta6rt_host_sources src/trace_x86_64.S)
 endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
-  # No separate process on iOS: the engine is a static library inside the PORT BETA app. main() becomes gta6rt_host_main
+  # No separate process on iOS: the engine is a static library inside the GTA VI Port app. main() becomes gta6rt_host_main
   # and ios_entry.cpp provides gta6rt_host_ios_main, the app's door (ios/App/EngineBridge.h).
-  add_library(gta6rt STATIC ${_gta6rt_host_sources} src/ios_entry.cpp)
+  add_library(gta6rt STATIC ${_gta6rt_host_sources} src/ios_entry.cpp src/ios_selftest.cpp)
   set_source_files_properties(src/main.cpp PROPERTIES COMPILE_DEFINITIONS "main=gta6rt_host_main")
 else()
   add_executable(gta6rt ${_gta6rt_host_sources})
@@ -62,6 +62,13 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
 endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  # The engine self-test (src/ios_selftest.cpp) as a program of its own: x86-64 code through FEXCore, nothing else linked. CI runs it
+  # inside the iOS Simulator (tools/ios/run_sim_tests.py runs every app bundle named *_selftest); the app calls the same function from
+  # the Device tab. Only the ISA layer is linked, so it stays small and does not need the title, a window or a GPU.
+  add_executable(gta6rt_engine_selftest src/ios_selftest_cli.cpp src/ios_selftest.cpp)
+  target_compile_features(gta6rt_engine_selftest PRIVATE cxx_std_20)
+  target_compile_options(gta6rt_engine_selftest PRIVATE -Wall -Wextra)
+  target_link_libraries(gta6rt_engine_selftest PRIVATE gta6rt_isa gta6rt_build_options)
   set(_gta6rt_hud_scope PUBLIC)
 else()
   set(_gta6rt_hud_scope PRIVATE)

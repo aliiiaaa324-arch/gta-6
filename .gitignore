@@ -40,6 +40,8 @@
 *.rmeta
 
 !metal/tests/shaders/*.metal
+# The app icon is a source file of the iOS app (the *.png rule above is for captures and textures)
+!ios/App/Resources/*.png
 !shaderc_msl/tools/soft_f64.metal
 io_bench/results/
 shaderc_msl/warmup/*

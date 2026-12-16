@@ -1,4 +1,4 @@
-// What GameInput's GameController backend and PORT BETA's Controls tab share, so the live test on screen shows exactly
+// What GameInput's GameController backend and GTA VI Port's Controls tab share, so the live test on screen shows exactly
 // what the title is given: GCExtendedGamepad -> PadState, and asking iOS to hand the menu buttons to the app.
 // Objective-C++ only (include from .mm files); system frameworks only.
 #pragma once

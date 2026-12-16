@@ -5,25 +5,44 @@
 #include <TargetConditionals.h>
 #endif
 
-// iOS has no per-thread write toggle: pthread_jit_write_protect_np is API_UNAVAILABLE(ios). Code buffers there are plain
-// RWX anonymous mappings (see ExecMapFlags in AllocatorHooks.h) that the kernel only grants to a process that is being
+// An iOS device has no per-thread write toggle: pthread_jit_write_protect_np is API_UNAVAILABLE(ios). Code buffers there are
+// plain RWX anonymous mappings (see ExecMapFlags in AllocatorHooks.h) that the kernel only grants to a process that is being
 // debugged (CS_DEBUGGED), and every thread of such a process may write them, so the guard has nothing to do.
-#if defined(__APPLE__) && defined(__aarch64__) && !TARGET_OS_IPHONE
+// The iOS Simulator is different: it runs on the macOS kernel, which refuses plain RWX and offers MAP_JIT with the toggle.
+#if defined(__APPLE__) && defined(__aarch64__) && (!TARGET_OS_IPHONE || TARGET_OS_SIMULATOR)
 #include <pthread.h>
+#if TARGET_OS_SIMULATOR
+#include <dlfcn.h>
+#endif
 
 namespace FEXCore::Utils {
+// The calling thread's MAP_JIT write protection: 0 = writable, 1 = executable.
+inline void SetJITWriteProtect(int Enabled) {
+#if TARGET_OS_SIMULATOR
+  // The iOS SDK declares pthread_jit_write_protect_np unavailable, Simulator included, although the Simulator's libsystem has
+  // it. It is looked up once instead of called directly. If it is missing, writing JIT memory will fault at once, loudly.
+  using ToggleFn = void (*)(int);
+  static const ToggleFn Toggle = reinterpret_cast<ToggleFn>(dlsym(RTLD_DEFAULT, "pthread_jit_write_protect_np"));
+  if (Toggle) {
+    Toggle(Enabled);
+  }
+#else
+  pthread_jit_write_protect_np(Enabled);
+#endif
+}
+
 // MAP_JIT memory on Apple silicon macOS is per-thread either writable or executable.
 // Code writers hold this guard; nesting is counted so only the outermost scope toggles.
 class JITWriteGuard final {
 public:
   JITWriteGuard() {
     if (Depth()++ == 0) {
-      pthread_jit_write_protect_np(0);
+      SetJITWriteProtect(0);
     }
   }
   ~JITWriteGuard() {
     if (--Depth() == 0) {
-      pthread_jit_write_protect_np(1);
+      SetJITWriteProtect(1);
     }
   }
   JITWriteGuard(const JITWriteGuard&) = delete;

@@ -71,7 +71,7 @@ static UIView* Layer(NSInteger n, VIaStatus st, NSString* name, NSString* detail
         @[ @"SPIRV-Cross", @"Apache-2.0" ],
         @[ @"bcdec", @"MIT / Unlicense" ],
         @[ @"D3D12 to Vulkan layer (from leonida)", @"GPL-3.0-or-later" ],
-        @[ @"PORT BETA app and glue", @"GPL-3.0" ],
+        @[ @"GTA VI Port app and glue", @"GPL-3.0" ],
     ];
     for (NSArray<NSString*>* it in items) [lic.stack addArrangedSubview:[VIaRows key:it[0] value:it[1]]];
     [lic.stack addArrangedSubview:[VIaRows separator]];

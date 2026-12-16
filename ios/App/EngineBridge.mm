@@ -5,6 +5,8 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include <vector>
+
 // Not in the public SDK headers; the same call every JIT-enabling tool uses to read the code-signing status.
 extern "C" int csops(pid_t pid, unsigned int ops, void* useraddr, size_t usersize);
 static const unsigned int kCsOpsStatus = 0;
@@ -14,6 +16,46 @@ static const uint32_t kCsDebugged = 0x10000000;
 
 + (VIaEngineState)state {
     return gta6rt_host_ios_main != nullptr ? VIaEngineStateLinked : VIaEngineStateNotLinked;
+}
+
++ (BOOL)selfTestAvailable {
+    return gta6rt_engine_selftest != nullptr;
+}
+
++ (NSString*)selfTestStateDir {
+    NSString* caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject;
+    NSString* dir = [caches stringByAppendingPathComponent:@"PortBeta"];
+    [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    return dir;
+}
+
++ (NSString*)selfTestLastReport {
+    NSString* path = [[self selfTestStateDir] stringByAppendingPathComponent:@"selftest.report"];
+    return [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+}
+
++ (NSString*)selfTestInterruptedStage {
+    NSString* path = [[self selfTestStateDir] stringByAppendingPathComponent:@"selftest.marker"];
+    NSString* stage = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+    return stage.length > 0 ? stage : nil;
+}
+
++ (void)runSelfTest:(void (^)(NSString* report, int status))completion {
+    if (![self selfTestAvailable]) {
+        completion(@"The engine self-test is not part of this build: the engine was not linked into the app (this is the "
+                   @"launcher-only build). Nothing was run.",
+                   -2);
+        return;
+    }
+    NSString* dir = [self selfTestStateDir];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        std::vector<char> buffer(1 << 16);
+        const int status = gta6rt_engine_selftest(dir.fileSystemRepresentation, buffer.data(), buffer.size());
+        NSString* text = [NSString stringWithUTF8String:buffer.data()] ?: @"(the report was not valid text)";
+        dispatch_async(dispatch_get_main_queue(), ^{
+            completion(text, status);
+        });
+    });
 }
 
 + (BOOL)jitAvailable {

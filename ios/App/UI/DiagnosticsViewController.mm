@@ -35,10 +35,25 @@ static VIaStatus StatusFor(via::app::ExecuteAttempt::Outcome o) {
     }
 }
 
+// The line of a self-test report that says how it ended ("13 passed, 0 failed, 0 skipped", or why the engine did not start).
+static NSString* SelfTestResultLine(NSString* report) {
+    NSString* found = nil;
+    for (NSString* line in [report componentsSeparatedByString:@"\n"])
+        if ([line hasPrefix:@"result: "]) found = [line substringFromIndex:8];
+    return found;
+}
+
+static BOOL SelfTestPassed(NSString* report) {
+    NSString* r = SelfTestResultLine(report);
+    return r != nil && [r containsString:@" passed, 0 failed"] && ![r hasPrefix:@"0 passed"];
+}
+
 @implementation VIaDiagnosticsViewController {
     NSTimer* _timer;
     UITextView* _log;
     NSMutableDictionary<NSString*, UILabel*>* _live;
+    BOOL _selfTestRunning;
+    NSString* _selfTestReport;  // the report of a run made in this launch; older ones are read from the state directory
 }
 
 - (void)viewDidLoad {
@@ -95,6 +110,7 @@ static VIaStatus StatusFor(via::app::ExecuteAttempt::Outcome o) {
                                                text:[NSString stringWithFormat:@"GPU: %@", [VIaDeviceInfo metalDeviceName]]
                                              detail:[NSString stringWithFormat:@"GPU memory in use right now: %@. GPU and CPU memory share the same pool on iPhone.", [VIaTheme formatBytes:[VIaDeviceInfo gpuAllocatedBytes]]]]];
     [c addArrangedSubview:ready];
+    [self addSelfTestCardTo:c];
 
     // ---- memory and JIT, measured by doing it (nothing is guessed)
     VIaCardView* mem = [[VIaCardView alloc] initWithTitle:@"Memory and JIT checks" symbol:@"memorychip"];
@@ -110,7 +126,7 @@ static VIaStatus StatusFor(via::app::ExecuteAttempt::Outcome o) {
     } else {
         for (const auto& a : attempts)
             [mem.stack addArrangedSubview:[VIaRows status:StatusFor(a.outcome)
-                                                       text:[NSString stringWithFormat:@"%@: %s", NS(a.scheme), via::app::outcome_name(a.outcome)]
+                                                       text:[NSString stringWithFormat:@"%@: %@", NS(a.scheme), NS(std::string(via::app::outcome_name(a.outcome)))]
                                                      detail:NS(a.detail)]];
     }
     VIaGradientButton* run = [VIaGradientButton buttonWithTitle:@"Run code execution test" symbol:@"play.circle" style:VIaButtonStyleSecondary];
@@ -162,6 +178,90 @@ static VIaStatus StatusFor(via::app::ExecuteAttempt::Outcome o) {
     [self refreshLive];
 }
 
+// ---- the engine self-test: real x86-64 code through FEXCore in this process (host/src/ios_selftest.cpp)
+
+- (void)addSelfTestCardTo:(UIStackView*)c {
+    VIaCardView* card = [[VIaCardView alloc] initWithTitle:@"Engine self-test" symbol:@"cpu"];
+    if (![VIaEngineBridge selfTestAvailable]) {
+        [card.stack addArrangedSubview:[VIaRows status:VIaStatusInfo
+                                                   text:@"Not part of this build"
+                                                 detail:@"This build has no engine linked in, so there is no x86-64 translation to test."]];
+        [c addArrangedSubview:card];
+        return;
+    }
+    NSString* stage = _selfTestRunning ? nil : [VIaEngineBridge selfTestInterruptedStage];
+    NSString* report = _selfTestReport ?: [VIaEngineBridge selfTestLastReport];
+    if (_selfTestRunning) {
+        [card.stack addArrangedSubview:[VIaRows status:VIaStatusInfo
+                                                   text:@"Running"
+                                                 detail:@"Real x86-64 code is being translated and run. This takes a few seconds."]];
+    } else if (stage) {
+        [card.stack addArrangedSubview:[VIaRows status:VIaStatusBad
+                                                   text:@"The last run ended the app"
+                                                 detail:[NSString stringWithFormat:@"It was in this step: %@. iOS ends an app that uses executable memory it was not given; start the app through a JIT-enabling tool and run it again.", stage]]];
+    } else if (report) {
+        NSString* line = SelfTestResultLine(report) ?: @"the report has no result line";
+        [card.stack addArrangedSubview:[VIaRows status:SelfTestPassed(report) ? VIaStatusOK : VIaStatusBad
+                                                   text:[@"Last run: " stringByAppendingString:line]
+                                                 detail:nil]];
+    } else {
+        [card.stack addArrangedSubview:[VIaRows status:VIaStatusInfo
+                                                   text:@"Not run yet"
+                                                 detail:@"Runs a few hundred bytes of x86-64 machine code through the engine's translator (FEXCore) inside this app, and checks the results and the speed."]];
+    }
+    VIaGradientButton* run = [VIaGradientButton buttonWithTitle:_selfTestRunning ? @"Running" : (stage ? @"Run it again" : @"Run engine self-test")
+                                                         symbol:@"play.circle"
+                                                          style:VIaButtonStylePrimary];
+    run.enabled = !_selfTestRunning;
+    [run addTarget:self action:@selector(runSelfTestTapped:) forControlEvents:UIControlEventTouchUpInside];
+    [card.stack addArrangedSubview:run];
+    if (report.length && !_selfTestRunning) {
+        UITextView* text = [UITextView new];
+        text.editable = NO;
+        text.backgroundColor = VIaTheme.background;
+        text.textColor = [UIColor colorWithWhite:1 alpha:0.82];
+        text.font = [VIaTheme mono:10];
+        text.layer.cornerRadius = 12;
+        text.textContainerInset = UIEdgeInsetsMake(10, 8, 10, 8);
+        text.text = report;
+        text.accessibilityIdentifier = @"selftest-report";
+        [text.heightAnchor constraintEqualToConstant:300].active = YES;
+        [card.stack addArrangedSubview:text];
+        VIaGradientButton* copy = [VIaGradientButton buttonWithTitle:@"Copy the self-test report" symbol:@"doc.on.doc" style:VIaButtonStyleSecondary];
+        [copy addTarget:self action:@selector(copySelfTestTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [card.stack addArrangedSubview:copy];
+    }
+    [card.stack addArrangedSubview:[VIaRows caption:@"It starts no game and loads no game data. Passing shows that x86-64 code can be translated and run in this app on this device; it does not show that GTA VI runs."]];
+    [c addArrangedSubview:card];
+}
+
+- (void)runEngineSelfTest {
+    if (_selfTestRunning) return;
+    _selfTestRunning = YES;
+    [VIaLog add:@"Engine self-test started"];
+    [self rebuild];
+    __weak VIaDiagnosticsViewController* weakSelf = self;
+    [VIaEngineBridge runSelfTest:^(NSString* report, int status) {
+        [VIaLog add:@"Engine self-test finished with status %d", status];
+        VIaDiagnosticsViewController* strongSelf = weakSelf;
+        if (!strongSelf) return;
+        strongSelf->_selfTestRunning = NO;
+        strongSelf->_selfTestReport = report;
+        [strongSelf rebuild];
+    }];
+}
+
+- (void)runSelfTestTapped:(UIView*)sender {
+    [self runEngineSelfTest];
+}
+
+- (void)copySelfTestTapped:(UIView*)sender {
+    NSString* report = _selfTestReport ?: [VIaEngineBridge selfTestLastReport];
+    if (!report.length) return;
+    UIPasteboard.generalPasteboard.string = report;
+    [VIaLog add:@"Engine self-test report copied to the clipboard"];
+}
+
 - (void)logChanged {
     _log.text = [VIaLog text];
     if (_log.text.length) [_log scrollRangeToVisible:NSMakeRange(_log.text.length - 1, 1)];
@@ -177,7 +277,7 @@ static VIaStatus StatusFor(via::app::ExecuteAttempt::Outcome o) {
 }
 
 - (NSString*)probeReportText {
-    NSMutableString* head = [NSMutableString stringWithString:@"PORT BETA memory and JIT report\n"];
+    NSMutableString* head = [NSMutableString stringWithString:@"GTA VI Port memory and JIT report\n"];
     [head appendFormat:@"device: %@, iOS %@%@\n", [VIaDeviceInfo modelIdentifier], [VIaDeviceInfo systemVersion],
                        [VIaDeviceInfo isSimulator] ? @" (Simulator)" : @""];
     [head appendFormat:@"memory: %@, still allowed for this app: %@\n", [VIaTheme formatBytes:[VIaDeviceInfo physicalMemory]],
@@ -218,7 +318,7 @@ static VIaStatus StatusFor(via::app::ExecuteAttempt::Outcome o) {
             const auto attempts = via::app::run_execute_probe(dir.UTF8String);
             dispatch_async(dispatch_get_main_queue(), ^{
                 for (const auto& at : attempts)
-                    [VIaLog add:@"execute test %@: %s: %@", NS(at.scheme), via::app::outcome_name(at.outcome), NS(at.detail)];
+                    [VIaLog add:@"execute test %@: %@: %@", NS(at.scheme), NS(std::string(via::app::outcome_name(at.outcome))), NS(at.detail)];
                 [weakSelf rebuild];
             });
         });

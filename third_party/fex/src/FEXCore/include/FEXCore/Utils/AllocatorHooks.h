@@ -116,8 +116,9 @@ FEX_DEFAULT_VISIBILITY extern void VirtualName(const char* Name, void* Ptr, size
 
 // All commit parameters are ignored here, they are unnecessary as Linux supports overcommit
 
-#if defined(__APPLE__) && !TARGET_OS_IPHONE
+#if defined(__APPLE__) && (!TARGET_OS_IPHONE || TARGET_OS_SIMULATOR)
 // Apple silicon macOS refuses RWX mappings unless they are MAP_JIT; writes are then gated per thread by JITWriteGuard.
+// The iOS Simulator is the same case: its processes run on the macOS kernel.
 inline constexpr int ExecMapFlags = MAP_JIT;
 #else
 // iOS: plain RWX anonymous mappings, granted only to a debugged (CS_DEBUGGED) process. There is no per-thread toggle,

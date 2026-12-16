@@ -493,19 +493,25 @@ void on_signal(int sig, siginfo_t* si, void* ucv) {
     mc->__ss.__pc = reinterpret_cast<uint64_t>(&gta6rt_fex_exception_entry);
 }
 
-std::once_flag g_sig_once;
+std::mutex g_sig_mu;
 
+// Makes `on_signal` the handler of the signals JIT code raises, chaining to whatever it replaced. Safe to call again and
+// again: it only acts on a signal whose handler is no longer ours. That happens when the host installs its own handlers
+// after the first call, which is the order of an app that runs the engine self-test first and the title later (the title's
+// startup installs its fatal-signal handlers before it calls gta6rt_isa_init, which is a no-op once the context exists).
 void install_signals() {
-    std::call_once(g_sig_once, [] {
-        for (int sig : {SIGILL, SIGTRAP, SIGSEGV, SIGBUS, SIGFPE}) {
-            struct sigaction sa;
-            memset(&sa, 0, sizeof sa);
-            sa.sa_sigaction = on_signal;
-            sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
-            sigemptyset(&sa.sa_mask);
-            sigaction(sig, &sa, &g_old[sig]);
-        }
-    });
+    std::lock_guard<std::mutex> lk(g_sig_mu);
+    for (int sig : {SIGILL, SIGTRAP, SIGSEGV, SIGBUS, SIGFPE}) {
+        struct sigaction cur;
+        memset(&cur, 0, sizeof cur);
+        if (sigaction(sig, nullptr, &cur) == 0 && (cur.sa_flags & SA_SIGINFO) && cur.sa_sigaction == on_signal) continue;
+        struct sigaction sa;
+        memset(&sa, 0, sizeof sa);
+        sa.sa_sigaction = on_signal;
+        sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+        sigemptyset(&sa.sa_mask);
+        sigaction(sig, &sa, &g_old[sig]);
+    }
 }
 
 bool is_host_code(gta6rt_gva fn) {
@@ -607,7 +613,10 @@ using namespace gta6rt::fex;
 namespace gta6rt::isa {
 
 gta6rt_status backend_init(const gta6rt_isa_config*) {
-    if (g_ctx) return GTA6RT_OK;
+    if (g_ctx) {
+        install_signals();  // a repeated init (self-test, then the title): the host's handlers may have replaced ours
+        return GTA6RT_OK;
+    }
     LogMan::Throw::InstallHandler(fex_assert);
     LogMan::Msg::InstallHandler(fex_msg);
     FEXCore::Config::Initialize();

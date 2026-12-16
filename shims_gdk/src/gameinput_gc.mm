@@ -161,7 +161,7 @@ void vendor_product_ids(NSString* category, NSString* vendor, uint16_t* vid, uin
 
 class GcBackend;
 std::atomic<GcBackend*> g_backend{nullptr};
-// PORT BETA's on-screen controls were asked for before the backend existed (the title creates GameInput later): the
+// GTA VI Port's on-screen controls were asked for before the backend existed (the title creates GameInput later): the
 // backend connects the touch pad when it starts.
 std::atomic<bool> g_touch_wanted{false};
 
@@ -399,7 +399,7 @@ private:
     }
 
 public:
-    // PORT BETA's on-screen controls: a gamepad the UI pushes into, present only while the touch controls are in use
+    // GTA VI Port's on-screen controls: a gamepad the UI pushes into, present only while the touch controls are in use
     // (the UI turns it off when a hardware pad is connected, so the title never sees both).
     void touch_enable(bool on) {
         uint64_t old = 0;
@@ -415,7 +415,7 @@ public:
         }
         mac::PadDesc desc;
         desc.key = "touch:portbeta";
-        desc.name = "PORT BETA touch controls";
+        desc.name = "GTA VI Port touch controls";
         const uint64_t handle = sink_->connect(desc);
         {
             std::lock_guard lock(mu_);
@@ -601,7 +601,7 @@ void gta6rt_gameinput_mouse_buttons(int left, int right) { rt::gameinput_mac::mo
 void gta6rt_gameinput_mouse_release(void) { rt::gameinput_mac::mouse_release(); }
 int gta6rt_gameinput_mouse_active(void) { return rt::gameinput_mac::mouse_pad_active() ? 1 : 0; }
 
-// PORT BETA's on-screen controls (iOS app): a virtual gamepad. `buttons` are GameInput's gamepad bits
+// GTA VI Port's on-screen controls (iOS app): a virtual gamepad. `buttons` are GameInput's gamepad bits
 // (rt::gameinput_mac::btn), sticks -1 ... 1 with up positive, triggers 0 ... 1. Values are clamped here.
 void gta6rt_gameinput_touch_enable(int on) { rt::gameinput_mac::touch_enable(on != 0); }
 void gta6rt_gameinput_touch_state(uint32_t buttons, float left_trigger, float right_trigger, float lx, float ly, float rx,

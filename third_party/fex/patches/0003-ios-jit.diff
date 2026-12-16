@@ -28,14 +28,15 @@
  #else
  #define NTDDI_VERSION 0x0A000005
  #include <memoryapi.h>
-@@ -113,10 +116,13 @@
+@@ -113,10 +116,14 @@
  
  // All commit parameters are ignored here, they are unnecessary as Linux supports overcommit
  
 -#ifdef __APPLE__
 -// Apple silicon refuses RWX mappings unless they are MAP_JIT; writes are then gated per thread by JITWriteGuard.
-+#if defined(__APPLE__) && !TARGET_OS_IPHONE
++#if defined(__APPLE__) && (!TARGET_OS_IPHONE || TARGET_OS_SIMULATOR)
 +// Apple silicon macOS refuses RWX mappings unless they are MAP_JIT; writes are then gated per thread by JITWriteGuard.
++// The iOS Simulator is the same case: its processes run on the macOS kernel.
  inline constexpr int ExecMapFlags = MAP_JIT;
  #else
 +// iOS: plain RWX anonymous mappings, granted only to a debugged (CS_DEBUGGED) process. There is no per-thread toggle,
@@ -46,7 +47,7 @@
  
 --- a/FEXCore/include/FEXCore/Utils/JITWriteGuard.h
 +++ b/FEXCore/include/FEXCore/Utils/JITWriteGuard.h
-@@ -1,11 +1,18 @@
+@@ -1,22 +1,48 @@
  // SPDX-License-Identifier: MIT
  #pragma once
  
@@ -55,19 +56,51 @@
 +#include <TargetConditionals.h>
 +#endif
 +
-+// iOS has no per-thread write toggle: pthread_jit_write_protect_np is API_UNAVAILABLE(ios). Code buffers there are plain
-+// RWX anonymous mappings (see ExecMapFlags in AllocatorHooks.h) that the kernel only grants to a process that is being
++// An iOS device has no per-thread write toggle: pthread_jit_write_protect_np is API_UNAVAILABLE(ios). Code buffers there are
++// plain RWX anonymous mappings (see ExecMapFlags in AllocatorHooks.h) that the kernel only grants to a process that is being
 +// debugged (CS_DEBUGGED), and every thread of such a process may write them, so the guard has nothing to do.
-+#if defined(__APPLE__) && defined(__aarch64__) && !TARGET_OS_IPHONE
++// The iOS Simulator is different: it runs on the macOS kernel, which refuses plain RWX and offers MAP_JIT with the toggle.
++#if defined(__APPLE__) && defined(__aarch64__) && (!TARGET_OS_IPHONE || TARGET_OS_SIMULATOR)
  #include <pthread.h>
++#if TARGET_OS_SIMULATOR
++#include <dlfcn.h>
++#endif
  
  namespace FEXCore::Utils {
 -// MAP_JIT memory on Apple silicon is per-thread either writable or executable.
++// The calling thread's MAP_JIT write protection: 0 = writable, 1 = executable.
++inline void SetJITWriteProtect(int Enabled) {
++#if TARGET_OS_SIMULATOR
++  // The iOS SDK declares pthread_jit_write_protect_np unavailable, Simulator included, although the Simulator's libsystem has
++  // it. It is looked up once instead of called directly. If it is missing, writing JIT memory will fault at once, loudly.
++  using ToggleFn = void (*)(int);
++  static const ToggleFn Toggle = reinterpret_cast<ToggleFn>(dlsym(RTLD_DEFAULT, "pthread_jit_write_protect_np"));
++  if (Toggle) {
++    Toggle(Enabled);
++  }
++#else
++  pthread_jit_write_protect_np(Enabled);
++#endif
++}
++
 +// MAP_JIT memory on Apple silicon macOS is per-thread either writable or executable.
  // Code writers hold this guard; nesting is counted so only the outermost scope toggles.
  class JITWriteGuard final {
  public:
-@@ -33,7 +40,11 @@
+   JITWriteGuard() {
+     if (Depth()++ == 0) {
+-      pthread_jit_write_protect_np(0);
++      SetJITWriteProtect(0);
+     }
+   }
+   ~JITWriteGuard() {
+     if (--Depth() == 0) {
+-      pthread_jit_write_protect_np(1);
++      SetJITWriteProtect(1);
+     }
+   }
+   JITWriteGuard(const JITWriteGuard&) = delete;
+@@ -33,7 +59,11 @@
  namespace FEXCore::Utils {
  class JITWriteGuard final {
  public:

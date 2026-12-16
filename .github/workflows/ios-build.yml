@@ -90,6 +90,15 @@ jobs:
         run: python3 -I -B tools/ios/test_verify_binary.py
       - name: Simulator test runner tests (discovery, classification, summary)
         run: python3 -I -B tools/ios/test_run_sim_tests.py
+      - name: App name and icon checker tests (including the real sources of the app)
+        run: python3 -I -B tools/ios/test_check_bundle.py
+      - name: UI string lint tests (no percent-s in NSString formats, which garbled the arrows on screen)
+        run: python3 -I -B tools/ios/test_lint_ui_strings.py
+      - name: Icon script tests (a custom icon picture becomes the two opaque iPhone sizes)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/iconenv"
+          "$RUNNER_TEMP/iconenv/bin/pip" install --quiet pillow
+          "$RUNNER_TEMP/iconenv/bin/python" -I -B tools/ios/test_make_app_icons.py
       - name: Pad profile test (DualSense and other controllers, button names, what the title receives, the engine element mapping)
         run: |
           clang++ -std=c++17 -Wall -Wextra -fsanitize=address,undefined ios/App/tests/pad_profile_test.cpp ios/App/PadProfile.cpp -o /tmp/pad_profile_test
@@ -129,10 +138,25 @@ jobs:
           name: ios-sweep
           path: sweep.txt
 
+  guest-native:
+    name: Engine self-test guest code checked on real x86-64 hardware (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The committed x86-64 blob is exactly what its assembly produces
+        run: python3 -I -B host/tools/gen_selftest_guest.py --check
+      - name: Run the self-test cases natively (the expected values the iPhone run is judged by)
+        run: |
+          g++ -std=c++17 -O1 -Wall -Wextra -Werror -I host/src host/tools/selftest_native_test.cpp -o selftest_native
+          ./selftest_native | tee selftest-native.txt
+          { echo "### Self-test guest code on real x86-64 hardware (Linux runner)"; echo '```'; tail -n 25 selftest-native.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Tests of the generator, the case list and the crash-marker names
+        run: python3 -I -B -W error host/tools/test_gen_selftest_guest.py
+
   engine:
     name: Engine libraries for iOS arm64 (whole tree, informational)
     runs-on: macos-15
-    needs: [libs, ipa, screenshots, host-tests, sweep]   # heavy: queued behind the quick jobs so it never delays them
+    needs: [libs, host-tests, sweep]   # heavy: starts after the three quick checks (the IPA and screenshot jobs run beside it)
     if: ${{ !cancelled() }}
     continue-on-error: true   # the engine is not ported yet: this job shows how far the real build gets
     timeout-minutes: 90
@@ -166,8 +190,15 @@ jobs:
             exit 1
           fi
           python3 -I -B tools/ios/verify_binary.py "$APP/PortBeta" --require-defined _gta6rt_host_ios_main \
+            --require-defined _gta6rt_engine_selftest \
             --require-defined _gta6rt_gameinput_touch_enable --require-defined _gta6rt_gameinput_touch_state \
             --require-defined-contains FEXCore --require-defined-contains d3d12 --summary "$GITHUB_STEP_SUMMARY"
+          # A Ninja build does not expand Xcode placeholders in Info.plist: this fails on an app that could not be installed.
+          python3 -I -B tools/ios/check_bundle.py "$APP" --summary "$GITHUB_STEP_SUMMARY"
+          ST=build/engine-ios/host/gta6rt_engine_selftest.app/gta6rt_engine_selftest
+          if [ -f "$ST" ]; then
+            python3 -I -B tools/ios/verify_binary.py "$ST" --require-defined _gta6rt_engine_selftest --require-defined-contains FEXCore --summary "$GITHUB_STEP_SUMMARY"
+          fi
           ditto -c -k --keepParent "$APP" PortBeta-engine-app.zip
           ls -l PortBeta-engine-app.zip
       - uses: actions/upload-artifact@v4
@@ -193,7 +224,7 @@ jobs:
   sim-tests:
     name: Engine test programs run inside the iOS Simulator (the iOS SDK build, executed)
     runs-on: macos-15
-    needs: [libs, ipa, screenshots, host-tests, sweep]   # heavy: queued behind the quick jobs so it never delays them
+    needs: [libs, host-tests, sweep]   # heavy: starts after the three quick checks (the IPA and screenshot jobs run beside it)
     if: ${{ !cancelled() }}
     continue-on-error: true   # informational: the table shows which engine tests pass on the iOS build
     timeout-minutes: 90
@@ -231,6 +262,54 @@ jobs:
           # present_clear needs a GPU window and a game package; everything else is plain logic and system calls.
           python3 -I -B tools/ios/run_sim_tests.py build/sim --udid "$UDID" --timeout 180 --codesign \
             --skip present_clear --summary "$GITHUB_STEP_SUMMARY" --json sim-tests.json | tee sim-tests.txt
+      - name: Run the engine self-test in the simulator and keep its report
+        if: steps.configure.conclusion == 'success'
+        continue-on-error: true
+        run: |
+          # x86-64 code through FEXCore inside an iOS Simulator process: the first real execution of the engine's translator on iOS.
+          ST=build/sim/host/gta6rt_engine_selftest.app/gta6rt_engine_selftest
+          if [ ! -f "$ST" ]; then
+            echo "The self-test program was not built (see the build summary above)." | tee selftest-sim.txt
+            { echo "### Engine self-test in the iOS Simulator"; echo; echo "The program was not built."; } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          codesign --force --sign - "$ST" || true
+          STATE="$RUNNER_TEMP/selftest-state"; rm -rf "$STATE"; mkdir -p "$STATE"
+          set +e
+          xcrun simctl spawn "$UDID" "$ST" "$STATE" 2>&1 | tee selftest-sim.txt
+          echo "exit status ${PIPESTATUS[0]}" | tee -a selftest-sim.txt
+          set -e
+          if [ -f "$STATE/selftest.marker" ]; then echo "ENDED THE PROCESS during: $(cat "$STATE/selftest.marker")" | tee -a selftest-sim.txt; fi
+          { echo "### Engine self-test in the iOS Simulator"; echo '```'; cat selftest-sim.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Run the engine-linked app in the simulator and screenshot its self-test card
+        if: steps.configure.conclusion == 'success'
+        continue-on-error: true
+        run: |
+          APP="$PWD/build/sim/ios/PortBeta.app"
+          if [ ! -d "$APP" ]; then echo "no engine-linked app bundle"; exit 0; fi
+          python3 -I -B tools/ios/check_bundle.py "$APP" --summary "$GITHUB_STEP_SUMMARY"
+          codesign --force --sign - "$APP"
+          xcrun simctl status_bar "$UDID" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3 || true
+          xcrun simctl install "$UDID" "$APP"
+          mkdir -p shots-engine
+          BID=com.portbeta.app
+          # -via-selftest 1 opens the Device tab and starts the self-test as if its button had been tapped.
+          xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
+          xcrun simctl launch "$UDID" "$BID" -via-tab 3 -via-selftest 1 || true
+          sleep 30
+          xcrun simctl io "$UDID" screenshot shots-engine/12-device-engine-linked.png || true
+          xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
+          xcrun simctl launch "$UDID" "$BID" -via-tab 3 -via-selftest 1 -via-scroll 520 || true
+          sleep 30
+          xcrun simctl io "$UDID" screenshot shots-engine/13-engine-self-test-card.png || true
+          xcrun simctl spawn "$UDID" log show --last 5m --predicate 'process == "PortBeta"' --style compact 2>/dev/null | tail -60 > app-log.txt || true
+          ls -l shots-engine
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sim-engine-app-screenshots
+          path: shots-engine/*.png
+          if-no-files-found: ignore
       - name: Summary of a failed configure
         if: failure() && steps.configure.conclusion == 'failure'
         run: |
@@ -244,6 +323,8 @@ jobs:
             sim-build.log
             sim-tests.txt
             sim-tests.json
+            selftest-sim.txt
+            app-log.txt
             build/sim/third_party/fex-build/gta6rt-configure.log
             build/sim/third_party/fex-build/gta6rt-build.log
           if-no-files-found: ignore
@@ -251,7 +332,7 @@ jobs:
   moltenvk:
     name: MoltenVK for iOS (official source, pinned tag) + Vulkan capability probe in the iOS Simulator
     runs-on: macos-15
-    needs: [libs, ipa, screenshots, host-tests, sweep]   # heavy: queued behind the quick jobs so it never delays them
+    needs: [libs, host-tests, sweep]   # heavy: starts after the three quick checks (the IPA and screenshot jobs run beside it)
     if: ${{ !cancelled() }}
     timeout-minutes: 90
     env:
@@ -343,11 +424,20 @@ jobs:
           if-no-files-found: ignore
 
   ipa:
-    name: PORT BETA unsigned IPA (sign it yourself, e.g. with ESign)
+    name: GTA VI Port unsigned IPA (sign it yourself, e.g. with ESign)
     runs-on: macos-15
     needs: libs
     steps:
       - uses: actions/checkout@v4
+      - name: Use the custom icon if one was added (ios/App/Resources/custom-icon.png)
+        run: |
+          if [ -f ios/App/Resources/custom-icon.png ]; then
+            python3 -m venv "$RUNNER_TEMP/iconenv"
+            "$RUNNER_TEMP/iconenv/bin/pip" install --quiet pillow
+            "$RUNNER_TEMP/iconenv/bin/python" -I tools/ios/make_app_icons.py ios/App/Resources/custom-icon.png ios/App/Resources
+          else
+            echo "No custom-icon.png: the built-in icon is used."
+          fi
       - name: Configure
         run: |
           cmake -S ios -B build/ios-app -G Xcode \
@@ -363,25 +453,29 @@ jobs:
           echo "app: $APP"
           file "$APP/PortBeta"
           mkdir -p ipa/Payload && cp -R "$APP" ipa/Payload/
-          (cd ipa && zip -qry ../PortBeta-unsigned.ipa Payload)
-          ls -l PortBeta-unsigned.ipa
+          (cd ipa && zip -qry ../GTA-VI-Port-unsigned.ipa Payload)
+          ls -l GTA-VI-Port-unsigned.ipa
           ditto -c -k --keepParent "$APP" PortBeta-app.zip
       - name: Verify the launcher binary (iOS platform, no macOS-only libraries, nothing unresolved)
         run: |
           APP=$(find build/ios-app -name PortBeta.app -type d | head -1)
           # The engine door is a weak, dynamic-lookup symbol here: this app is built without the engine.
-          python3 -I -B tools/ios/verify_binary.py "$APP/PortBeta" --allow-undefined _gta6rt_host_ios_main --allow-undefined _gta6rt_gameinput_touch_enable --allow-undefined _gta6rt_gameinput_touch_state --summary "$GITHUB_STEP_SUMMARY"
+          python3 -I -B tools/ios/verify_binary.py "$APP/PortBeta" --allow-undefined _gta6rt_host_ios_main --allow-undefined _gta6rt_engine_selftest --allow-undefined _gta6rt_gameinput_touch_enable --allow-undefined _gta6rt_gameinput_touch_state --summary "$GITHUB_STEP_SUMMARY"
+      - name: Check the app name and icon inside the built bundle
+        run: |
+          APP=$(find build/ios-app -name PortBeta.app -type d | head -1)
+          python3 -I -B tools/ios/check_bundle.py "$APP" --summary "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
-          name: PortBeta-unsigned-ipa
-          path: PortBeta-unsigned.ipa
+          name: GTA-VI-Port-unsigned-ipa
+          path: GTA-VI-Port-unsigned.ipa
       - uses: actions/upload-artifact@v4
         with:
           name: PortBeta-app-bundle
           path: PortBeta-app.zip
 
   ipa-vulkan:
-    name: PORT BETA unsigned IPA with MoltenVK (Vulkan driver) inside
+    name: GTA VI Port unsigned IPA with MoltenVK (Vulkan driver) inside
     runs-on: macos-15
     needs: [ipa, moltenvk]
     if: ${{ !cancelled() && needs.ipa.result == 'success' && needs.moltenvk.result == 'success' }}
@@ -403,15 +497,15 @@ jobs:
           mkdir -p "$APP/Licenses" && cp moltenvk/LICENSE "$APP/Licenses/MoltenVK-LICENSE.txt"
           file "$APP/libMoltenVK.dylib"
           mkdir -p ipa/Payload && cp -R "$APP" ipa/Payload/
-          (cd ipa && zip -qry ../PortBeta-with-MoltenVK-unsigned.ipa Payload)
-          ls -l PortBeta-with-MoltenVK-unsigned.ipa
+          (cd ipa && zip -qry ../GTA-VI-Port-with-MoltenVK-unsigned.ipa Payload)
+          ls -l GTA-VI-Port-with-MoltenVK-unsigned.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: PortBeta-with-MoltenVK-unsigned-ipa
-          path: PortBeta-with-MoltenVK-unsigned.ipa
+          name: GTA-VI-Port-with-MoltenVK-unsigned-ipa
+          path: GTA-VI-Port-with-MoltenVK-unsigned.ipa
 
   ipa-engine:
-    name: PORT BETA unsigned IPA with the engine linked in (experimental) and MoltenVK inside
+    name: GTA VI Port unsigned IPA with the engine linked in (experimental) and MoltenVK inside
     runs-on: macos-15
     needs: [engine, moltenvk]
     if: ${{ !cancelled() && needs.moltenvk.result == 'success' }}
@@ -434,21 +528,31 @@ jobs:
           mkdir -p "$APP/Licenses" && cp moltenvk/LICENSE "$APP/Licenses/MoltenVK-LICENSE.txt"
           file "$APP/PortBeta" "$APP/libMoltenVK.dylib"
           mkdir -p ipa/Payload && cp -R "$APP" ipa/Payload/
-          (cd ipa && zip -qry ../PortBeta-engine-unsigned.ipa Payload)
-          ls -l PortBeta-engine-unsigned.ipa
+          (cd ipa && zip -qry ../GTA-VI-Port-engine-unsigned.ipa Payload)
+          ls -l GTA-VI-Port-engine-unsigned.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: PortBeta-engine-unsigned-ipa
-          path: PortBeta-engine-unsigned.ipa
+          name: GTA-VI-Port-engine-unsigned-ipa
+          path: GTA-VI-Port-engine-unsigned.ipa
 
   screenshots:
-    name: PORT BETA UI on the iOS Simulator (real screenshots of the real app)
+    name: GTA VI Port UI on the iOS Simulator (real screenshots of the real app)
     runs-on: macos-15
     timeout-minutes: 45
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
+
+      - name: Use the custom icon if one was added (ios/App/Resources/custom-icon.png)
+        run: |
+          if [ -f ios/App/Resources/custom-icon.png ]; then
+            python3 -m venv "$RUNNER_TEMP/iconenv"
+            "$RUNNER_TEMP/iconenv/bin/pip" install --quiet pillow
+            "$RUNNER_TEMP/iconenv/bin/python" -I tools/ios/make_app_icons.py ios/App/Resources/custom-icon.png ios/App/Resources
+          else
+            echo "No custom-icon.png: the built-in icon is used."
+          fi
 
       - name: Build PortBeta.app for the simulator
         run: |
@@ -461,6 +565,7 @@ jobs:
           echo "APP=$PWD/$APP" >> "$GITHUB_ENV"
           codesign --force --sign - "$APP"
           file "$APP/PortBeta"
+          python3 -I -B tools/ios/check_bundle.py "$APP" --summary "$GITHUB_STEP_SUMMARY"
 
       - name: Boot an iPhone simulator and install the app
         run: |
@@ -514,7 +619,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           rm -rf /tmp/pub && mkdir /tmp/pub && cp shots/*.png /tmp/pub/
-          printf 'Screenshots of the PORT BETA app running in the iOS Simulator (iPhone Pro Max), taken by CI for commit %s.\nThe game folder shown in 02 is a placeholder (1 MiB of zeros), not game data.\nShots 09-11 show a SIMULATED DualSense (the Simulator cannot attach a controller): a fixed pose, to show how the live test is drawn. 03 shows the real no-controller state.\n' "$GITHUB_SHA" > /tmp/pub/README.txt
+          printf 'Screenshots of the GTA VI Port app running in the iOS Simulator (iPhone Pro Max), taken by CI for commit %s.\nThe game folder shown in 02 is a placeholder (1 MiB of zeros), not game data.\nShots 09-11 show a SIMULATED DualSense (the Simulator cannot attach a controller): a fixed pose, to show how the live test is drawn. Shot 03 shows the Simulator's own built-in virtual Gamepad (the Simulator has one even with nothing attached), not a physical controller.\n' "$GITHUB_SHA" > /tmp/pub/README.txt
           git checkout --orphan ci-screenshots-new
           git rm -rf . -q
           cp /tmp/pub/* .

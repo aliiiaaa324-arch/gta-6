@@ -9,6 +9,8 @@ host/src/governor/governor.cpp
 host/src/governor/gpu_metal.mm
 host/src/governor/title_hooks.cpp
 host/src/ios_entry.cpp
+host/src/ios_selftest.cpp
+host/src/ios_selftest_cli.cpp
 host/src/main.cpp
 host/src/title_watch.cpp
 host/src/trace.cpp

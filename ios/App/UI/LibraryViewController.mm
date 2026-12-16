@@ -116,7 +116,7 @@ static NSString* const kBookmarkKey = @"via.gameFolderBookmark";
 }
 
 - (void)rebuild {
-    [self resetContentWithTitle:@"PORT BETA" subtitle:@"Local runner  ·  ARM64  ·  Metal" logo:YES];
+    [self resetContentWithTitle:@"GTA VI Port" subtitle:@"Local runner  ·  ARM64  ·  Metal" logo:YES];
     UIStackView* c = self.content;
     [c addArrangedSubview:[self chipsRow]];
 
@@ -197,7 +197,7 @@ static NSString* const kBookmarkKey = @"via.gameFolderBookmark";
     [setup.stack addArrangedSubview:[VIaRows status:VIaStatusInfo text:@"Shader data is prepared on a Mac"
                                              detail:@"tools/setup.sh translates the title's shaders once (about 36 GiB written, many hours). The phone never builds them; the result is copied next to the game."]];
     [setup.stack addArrangedSubview:[VIaRows status:VIaStatusInfo text:@"No Torrent or download features"
-                                             detail:@"PORT BETA only opens a folder you already have. It does not fetch, unpack or unlock game packages."]];
+                                             detail:@"GTA VI Port only opens a folder you already have. It does not fetch, unpack or unlock game packages."]];
     [c addArrangedSubview:setup];
 }
 
@@ -252,7 +252,7 @@ static NSString* const kBookmarkKey = @"via.gameFolderBookmark";
     _scan = via::app::scan_game_folder(std::string(url.fileSystemRepresentation));
     _haveScan = YES;
     [VIaLog add:@"folder %@: %@", url.lastPathComponent, _scan.ready() ? @"ready" : @"not ready"];
-    for (const auto& p : _scan.problems) [VIaLog add:@"  problem: %s", p.c_str()];
+    for (const auto& p : _scan.problems) [VIaLog add:@"  problem: %@", [NSString stringWithUTF8String:p.c_str()] ?: @""];
     if (self.isViewLoaded) [self rebuild];
 }
 

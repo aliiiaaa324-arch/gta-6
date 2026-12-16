@@ -13,6 +13,9 @@
 #import "Theme.h"
 #import "TouchControlsView.h"
 
+// A std::string / C string as an NSString, read as UTF-8 (never nil).
+static NSString* U8(const char* c) { return (c ? [NSString stringWithUTF8String:c] : nil) ?: @""; }
+
 using via::app::PadFamily;
 
 // The detail line of a VIaRows status row (title above it), so the battery text can be refreshed in place.
@@ -211,7 +214,8 @@ static NSString* MappingText(PadFamily fam) {
         std::snprintf(left, sizeof left, "%-9s→ %-6s", rows[i].physical.c_str(), rows[i].title.c_str());
         if (i + half < rows.size())
             std::snprintf(right, sizeof right, "%-9s→ %s", rows[i + half].physical.c_str(), rows[i + half].title.c_str());
-        [lines addObject:[NSString stringWithFormat:@"%s%s", left, right]];
+        // UTF-8 in, UTF-8 out. (NSString's %s reads a C string in the system's legacy encoding, which turned the arrow into ",Üí".)
+        [lines addObject:[U8(left) stringByAppendingString:U8(right)]];
     }
     return [lines componentsJoinedByString:@"\n"];
 }
@@ -330,8 +334,8 @@ static UILabel* TitleLabel(NSString* text) {
         if (pad.hasHaptics) {
             if (pad.hasLight) [ex.stack addArrangedSubview:[VIaRows separator]];
             [ex.stack addArrangedSubview:TitleLabel(@"Vibration test")];
-            NSArray<NSString*>* titles = @[ @"Left grip", @"Right grip", [NSString stringWithFormat:@"%s trigger", names.left_trigger],
-                                            [NSString stringWithFormat:@"%s trigger", names.right_trigger] ];
+            NSArray<NSString*>* titles = @[ @"Left grip", @"Right grip", [NSString stringWithFormat:@"%@ trigger", U8(names.left_trigger)],
+                                            [NSString stringWithFormat:@"%@ trigger", U8(names.right_trigger)] ];
             NSArray<NSString*>* places = @[ GCHapticsLocalityLeftHandle, GCHapticsLocalityRightHandle, GCHapticsLocalityLeftTrigger,
                                             GCHapticsLocalityRightTrigger ];
             UIStackView* row = [UIStackView new];
@@ -390,15 +394,15 @@ static UILabel* TitleLabel(NSString* text) {
     const PadFamily fam = static_cast<PadFamily>(pad.family);
     via::app::PadState st;
     st.buttons = s.buttons, st.lx = s.lx, st.ly = s.ly, st.rx = s.rx, st.ry = s.ry, st.lt = s.lt, st.rt = s.rt;
-    NSMutableString* text = [NSMutableString stringWithFormat:@"%s\nL %s    R %s", via::app::describe_pressed(st, fam).c_str(),
-                                                              via::app::stick_text(s.lx, s.ly).c_str(),
-                                                              via::app::stick_text(s.rx, s.ry).c_str()];
+    NSMutableString* text = [NSMutableString stringWithFormat:@"%@\nL %@    R %@", U8(via::app::describe_pressed(st, fam).c_str()),
+                                                              U8(via::app::stick_text(s.lx, s.ly).c_str()),
+                                                              U8(via::app::stick_text(s.rx, s.ry).c_str())];
     NSMutableArray<NSString*>* extra = [NSMutableArray new];
     if (s.guide) [extra addObject:@"home button"];
     if (s.touchpadClick) [extra addObject:@"touchpad click"];
     if (s.finger[0].active || s.finger[1].active)
-        [extra addObject:[NSString stringWithFormat:@"touchpad %d finger%s", (s.finger[0].active ? 1 : 0) + (s.finger[1].active ? 1 : 0),
-                                                    s.finger[0].active && s.finger[1].active ? "s" : ""]];
+        [extra addObject:[NSString stringWithFormat:@"touchpad %d finger%@", (s.finger[0].active ? 1 : 0) + (s.finger[1].active ? 1 : 0),
+                                                    s.finger[0].active && s.finger[1].active ? @"s" : @""]];
     if (extra.count) [text appendFormat:@"\nnot sent: %@", [extra componentsJoinedByString:@", "]];
     if (![text isEqualToString:_lastReadout]) {
         _lastReadout = [text copy];
