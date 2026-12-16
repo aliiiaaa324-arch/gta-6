@@ -56,6 +56,24 @@ jobs:
           clang++ -std=c++17 ios/App/tests/game_folder_test.cpp ios/App/GameFolder.cpp -o /tmp/game_folder_test
           /tmp/game_folder_test
 
+  sweep:
+    name: iOS arm64 compile sweep (real iPhoneOS SDK, syntax only)
+    runs-on: macos-15
+    continue-on-error: true   # informational while the port is incomplete; lists what still fails to compile for iOS
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile-check every source on the port list
+        run: |
+          : > sweep.txt
+          while read -r f; do tools/ios/sweep.sh "$f" | tee -a sweep.txt; done < tools/ios/sweep_files.txt
+          ok=$(grep -c '^OK' sweep.txt || true); fail=$(grep -c '^FAIL' sweep.txt || true)
+          { echo "### iOS sweep: $ok OK, $fail FAIL"; echo '```'; grep '^FAIL' sweep.txt || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          echo "SWEEP RESULT: $ok OK, $fail FAIL"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-sweep
+          path: sweep.txt
+
   ipa:
     name: PORT BETA unsigned IPA (sign it yourself, e.g. with ESign)
     runs-on: macos-15

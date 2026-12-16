@@ -385,7 +385,7 @@ void enumerate_containers(const fs::path& user_dir, std::string_view prefix, voi
     for (const ContainerRecord& c : all) {
         const XGameSaveContainerInfo info{c.name.c_str(), c.display_name.c_str(), c.blob_count, c.total_size,
                                           c.modified, false};
-        if (!cb(&info, context)) break;
+        if (!GDK_INVOKE_CALLBACK(cb, &info, context)) break;
     }
 }
 
@@ -895,7 +895,7 @@ HRESULT STDMETHODCALLTYPE save_container_info(void*, XGameSaveProviderHandle p, 
              static_cast<unsigned long long>(c.total_size));
     const XGameSaveContainerInfo info{c.name.c_str(), c.display_name.c_str(), c.blob_count, c.total_size, c.modified,
                                       false};
-    cb(&info, context);
+    GDK_INVOKE_CALLBACK(cb, &info, context);
     return S_OK;
 }
 
@@ -961,7 +961,7 @@ HRESULT enumerate_blobs(XGameSaveContainerHandle c, std::string_view prefix, voi
         if (b.name.compare(0, prefix.size(), prefix) != 0) continue;
         log_call("  blob \"%s\" %llu bytes", b.name.c_str(), static_cast<unsigned long long>(b.size));
         const XGameSaveBlobInfo info{b.name.c_str(), static_cast<uint32_t>(b.size)};
-        if (!cb(&info, context)) break;
+        if (!GDK_INVOKE_CALLBACK(cb, &info, context)) break;
     }
     return S_OK;
 }

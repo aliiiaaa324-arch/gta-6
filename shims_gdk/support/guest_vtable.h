@@ -19,6 +19,12 @@
 
 #include "shims.h"
 
+// A function pointer the title handed to the host (a callback) is called through this: guest code on arm64 is
+// entered through the ISA, a host function (or any x86_64 call) is called directly. See gta6rt::guest::invoke.
+#ifndef GDK_INVOKE_CALLBACK
+#define GDK_INVOKE_CALLBACK(fn, ...) ::gta6rt::guest::invoke((fn), __VA_ARGS__)
+#endif
+
 namespace rt::gdk {
 
 struct Slot {

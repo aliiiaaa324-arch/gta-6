@@ -36,6 +36,11 @@
 #endif
 #define E_GAMERUNTIME_INVALID_HANDLE E_HANDLE
 
+// Function pointers the title hands to XTaskQueue/XAsync (callbacks, providers, work routines) are guest code on arm64
+// and must be entered through the ISA; host-registered ones are called directly (gta6rt::guest::invoke picks).
+#include <gta6rt/frame_adapter.hpp>
+#define GDK_INVOKE_CALLBACK(fn, ...) ::gta6rt::guest::invoke((fn), __VA_ARGS__)
+
 #include <XAsync.h>
 #include <XAsyncProvider.h>
 #include <XTaskQueue.h>

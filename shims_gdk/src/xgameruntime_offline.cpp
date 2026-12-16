@@ -648,7 +648,7 @@ HRESULT STDMETHODCALLTYPE speech_enumerate_voices(void*, void* context, Installe
     HRESULT host_result;
     if (callback && call_host_speech<8>(host_result, context, callback)) return host_result;
     if (!callback) return E_INVALIDARG;
-    callback(&kSilentVoice, context);
+    GDK_INVOKE_CALLBACK(callback, &kSilentVoice, context);
     return S_OK;
 }
 

@@ -407,4 +407,11 @@ gta6rt_status gta6rt_isa_register_guest_code(gta6rt_gva base, size_t size) {
     return GTA6RT_OK;
 }
 
+int gta6rt_isa_is_guest_code(gta6rt_gva addr) {
+    const int n = g_nranges.load(std::memory_order_acquire);
+    for (int i = 0; i < n; ++i)
+        if (addr >= g_ranges[i][0] && addr < g_ranges[i][1]) return 1;
+    return 0;
+}
+
 }  // extern "C"

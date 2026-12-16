@@ -1,6 +1,8 @@
 // Host-only test of include/gta6rt/frame_adapter.hpp: builds fake Win64 register frames and checks that the typed
 // host functions see the right arguments and that results land in the right registers. It also fakes
 // gta6rt_isa_call_guest to check how guest::call packs a Win64 call. No guest code runs.
+// guest::invoke dispatches host/guest pointers only on arm64; force it on so this x86_64 build covers it too.
+#define GTA6RT_GUEST_INVOKE_TEST 1
 #include <gta6rt/frame_adapter.hpp>
 
 #include <cmath>
@@ -209,6 +211,9 @@ gta6rt_guest_ret g_reply{};
 
 }  // namespace
 
+// "Guest code" for the invoke test: addresses in [0x8000, 0x10000), as if registered with gta6rt_isa_register_guest_code.
+extern "C" int gta6rt_isa_is_guest_code(gta6rt_gva addr) { return addr >= 0x8000 && addr < 0x10000; }
+
 extern "C" gta6rt_status gta6rt_isa_call_guest(gta6rt_gva target, const gta6rt_guest_args* args, gta6rt_guest_ret* out) {
     g_target = target;
     g_seen = *args;
@@ -291,11 +296,54 @@ void test_host_to_guest() {
     }
 }
 
+int host_add(int a, int b) { return a + b + 100; }
+bool host_flag(void* ctx, uint16_t port) { return ctx != nullptr && port == 7; }
+void host_scale(void*, float, double) {}
+
+// A pointer to guest code goes through the ISA, a pointer to host code is called directly.
+void test_invoke() {
+    using namespace gta6rt::guest;
+    const auto guest_ptr = [](auto fn_type, uintptr_t address) {
+        return reinterpret_cast<decltype(fn_type)>(address);
+    };
+    {
+        g_target = 0;
+        CHECK(invoke(&host_add, 2, 3) == 105);  // host: direct, the ISA is not entered
+        CHECK(g_target == 0);
+        int one = 1;
+        CHECK(invoke(&host_flag, &one, 7) == true);  // int literal 7 converts to uint16_t like a normal call
+        CHECK(g_target == 0);
+    }
+    {
+        g_reply = {};
+        g_reply.rax = 42;
+        CHECK(invoke(guest_ptr(&host_add, 0x9000), 2, 3) == 42);
+        CHECK(g_target == 0x9000);
+        CHECK(g_seen.count == 2 && g_seen.args[0] == 2 && g_seen.args[1] == 3);
+    }
+    {
+        g_reply = {};
+        g_reply.rax = 0xffffff01ull;  // bool comes back from al only
+        int one = 1;
+        CHECK(invoke(guest_ptr(&host_flag, 0x8000), &one, 9) == true);
+        CHECK(g_target == 0x8000 && g_seen.count == 2 && g_seen.args[1] == 9);
+        g_reply.rax = 0xffffff00ull;
+        CHECK(invoke(guest_ptr(&host_flag, 0xffff), &one, 9) == false);
+    }
+    {
+        g_reply = {};
+        invoke(guest_ptr(&host_scale, 0xa000), nullptr, 1.5f, 2.5);
+        CHECK(g_target == 0xa000 && g_seen.count == 3);
+        CHECK(g_seen.float_mask == ((1u << 1) | (1u << 2)));
+    }
+}
+
 }  // namespace
 
 int main() {
     test_guest_to_host();
     test_host_to_guest();
+    test_invoke();
     std::printf("frame_adapter_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

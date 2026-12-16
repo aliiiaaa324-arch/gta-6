@@ -202,6 +202,11 @@ gta6rt_status gta6rt_isa_set_foreign_thread_hook(gta6rt_foreign_thread_hook fn, 
  * With no range registered, faults on threads with a TEB are treated as guest faults. */
 gta6rt_status gta6rt_isa_register_guest_code(gta6rt_gva base, size_t size);
 
+/* 1 if `addr` lies in a range registered with gta6rt_isa_register_guest_code, else 0 (also 0 while none is registered).
+ * Host code that is handed a function pointer by the title uses it, through gta6rt::guest::invoke, to tell a guest
+ * function (which must be entered through gta6rt_isa_call_guest on arm64) from a host function (called directly). */
+int gta6rt_isa_is_guest_code(gta6rt_gva addr);
+
 /* ---- load-time fixups of the title image (S0.6 host obligations) ------------ */
 
 #define GTA6RT_ISA_FIXUP_CHKSTK (1u << 0)      /* __chkstk -> ret (gs:[0x10] is libc's under SHARE) */

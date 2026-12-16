@@ -353,4 +353,30 @@ private:
     gta6rt_gva address_ = 0;
 };
 
+// Calls a function pointer that the title handed to the host. On x86_64 that is a plain (ms_abi) call. On arm64 the
+// pointer is either a host function (the host registering its own callback through the same API: called directly) or
+// guest code (inside a range registered with gta6rt_isa_register_guest_code: entered through the ISA by the Win64
+// rules). `A...` come from the pointer's type; the arguments convert to them as in an ordinary call.
+#if defined(__aarch64__) || defined(GTA6RT_GUEST_INVOKE_TEST)
+namespace detail {
+template <class T>
+struct Identity {
+    using type = T;
+};
+}  // namespace detail
+
+template <class R, class... A>
+R invoke(R (*fn)(A...), typename detail::Identity<A>::type... args) {
+    const gta6rt_gva address = static_cast<gta6rt_gva>(reinterpret_cast<uintptr_t>(fn));
+    if (fn != nullptr && gta6rt_isa_is_guest_code(address) != 0)
+        return call<R, A...>(address, std::forward<typename detail::Identity<A>::type>(args)...);
+    return fn(std::forward<typename detail::Identity<A>::type>(args)...);
+}
+#else
+template <class F, class... A>
+decltype(auto) invoke(F fn, A&&... args) {
+    return fn(std::forward<A>(args)...);
+}
+#endif
+
 }  // namespace gta6rt::guest

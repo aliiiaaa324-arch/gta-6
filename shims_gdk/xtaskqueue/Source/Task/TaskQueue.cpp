@@ -282,7 +282,8 @@ void SubmitCallback::Invoke(_In_ XTaskQueuePort port)
     {
         if (m_buffers[bufferIdx][idx].Callback != nullptr)
         {
-            m_buffers[bufferIdx][idx].Callback(
+            GDK_INVOKE_CALLBACK(
+                m_buffers[bufferIdx][idx].Callback,
                 m_buffers[bufferIdx][idx].Context,
                 m_queue,
                 port);
@@ -856,7 +857,7 @@ bool TaskQueuePortImpl::DrainOneItem(
             {
                 status.MayRunLong();
             }
-            entry.callback(entry.callbackContext, IsCallCanceled(entry));
+            GDK_INVOKE_CALLBACK(entry.callback, entry.callbackContext, IsCallCanceled(entry));
         }
 
         m_processingCallback--;
@@ -1908,7 +1909,7 @@ void TaskQueuePortImpl::SignalTerminations()
         auto context = entry->portContext;
         context->AddRef();
         
-        entry->callback(entry->callbackContext);
+        GDK_INVOKE_CALLBACK(entry->callback, entry->callbackContext);
                 
         {
             std::lock_guard<std::mutex> lock(m_terminationLock);
@@ -2160,7 +2161,7 @@ bool TaskQueuePortImpl::DispatchWaitEntry(const QueueEntry& entry, OS::ThreadPoo
     const bool canceled = IsCallCanceled(entry);
     {
         WaitCallbackFrame frame(reg.get());
-        entry.callback(entry.callbackContext, canceled);
+        GDK_INVOKE_CALLBACK(entry.callback, entry.callbackContext, canceled);
     }
 
     {
@@ -2585,7 +2586,7 @@ void TaskQueueImpl::OnTerminationCallback(_In_ void* context)
         case TerminationLevel::Completion:
             if (entry->callback != nullptr)
             {
-                entry->callback(entry->context);
+                GDK_INVOKE_CALLBACK(entry->callback, entry->context);
             }
 
             {

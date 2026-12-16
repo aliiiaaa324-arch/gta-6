@@ -261,7 +261,7 @@ HRESULT STDMETHODCALLTYPE error_report(void*, HRESULT hr, const char* message) {
         std::fprintf(stderr, "[rt] xgameruntime: XErrorReport(0x%08x, %s)\n", static_cast<unsigned>(hr),
                      message ? message : "(null)");
     std::lock_guard<std::mutex> lock(g_error_mutex);
-    if (XErrorCallback cb = g_error_callback.load()) cb(hr, message, g_error_context.load());
+    if (XErrorCallback cb = g_error_callback.load()) GDK_INVOKE_CALLBACK(cb, hr, message, g_error_context.load());
     return S_OK;
 }
 
@@ -369,12 +369,12 @@ std::atomic<uint64_t> g_net_tokens{0};
 void notify(PortChangedCallback callback, void* context) {
     uint16_t port = 0;
     net_query_port(nullptr, &port);
-    callback(context, port);
+    GDK_INVOKE_CALLBACK(callback, context, port);
 }
 void notify(HintChangedCallback callback, void* context) {
     ConnectivityHint hint{};
     net_connectivity_hint(nullptr, &hint);
-    callback(context, &hint);
+    GDK_INVOKE_CALLBACK(callback, context, &hint);
 }
 
 template <class Callback> struct InitialNotification {
@@ -1397,7 +1397,7 @@ HRESULT STDMETHODCALLTYPE pkg_enumerate_chunk_availability(void*, const char* id
             selector.type = kSelectorLanguage;
             selector.text = locale.c_str();
             ++reported;
-            if (!callback(context, &selector, kChunkReady)) break;
+            if (!GDK_INVOKE_CALLBACK(callback, context, &selector, kChunkReady)) break;
         }
     }
     static std::atomic<bool> s_logged{false};

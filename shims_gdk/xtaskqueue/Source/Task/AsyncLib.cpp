@@ -94,7 +94,7 @@ private:
             ProviderCleanupLocation loc = providerCleanup.exchange(ProviderCleanupLocation::CleanedUp);
             if (loc != ProviderCleanupLocation::CleanedUp)
             {
-                (void)provider(XAsyncOp::Cleanup, &providerData);
+                (void)GDK_INVOKE_CALLBACK(provider, XAsyncOp::Cleanup, &providerData);
             }
         }
 
@@ -520,7 +520,7 @@ static void CleanupProviderForLocation(_Inout_ AsyncStateRef& state, _In_ Provid
 {
     if (state->providerCleanup.compare_exchange_strong(location, ProviderCleanupLocation::CleanedUp))
     {
-        (void)state->provider(XAsyncOp::Cleanup, &state->providerData);
+        (void)GDK_INVOKE_CALLBACK(state->provider, XAsyncOp::Cleanup, &state->providerData);
     }
 }
 
@@ -603,7 +603,7 @@ static void CALLBACK CompletionCallback(
     XAsyncBlock* asyncBlock = state->userAsyncBlock;
     if (state->providerAsyncBlock.callback != nullptr)
     {
-        state->providerAsyncBlock.callback(asyncBlock);
+        GDK_INVOKE_CALLBACK(state->providerAsyncBlock.callback, asyncBlock);
     }
 
     SignalWait(state);
@@ -642,7 +642,7 @@ static void CALLBACK WorkerCallback(
     }
     else
     {
-        HRESULT result = state->provider(XAsyncOp::DoWork, &state->providerData);
+        HRESULT result = GDK_INVOKE_CALLBACK(state->provider, XAsyncOp::DoWork, &state->providerData);
 
         // Work routine can return E_PENDING if there is more work to do.  Otherwise
         // it either needs to be a failure or it should have called XAsyncComplete, which
@@ -791,7 +791,7 @@ STDAPI_(void) XAsyncCancel(
 
         if (TrySetProviderCleanup(state, ProviderCleanupLocation::InCancel))
         {
-            (void)state->provider(XAsyncOp::Cancel, &state->providerData);
+            (void)GDK_INVOKE_CALLBACK(state->provider, XAsyncOp::Cancel, &state->providerData);
             RevertProviderCleanup(state, ProviderCleanupLocation::InCancel);
         }
     }
@@ -820,7 +820,7 @@ STDAPI XAsyncRun(
             case XAsyncOp::DoWork:
                 {
                     XAsyncWork* work = reinterpret_cast<XAsyncWork*>(data->context);
-                    HRESULT hr = work(data->async);
+                    HRESULT hr = GDK_INVOKE_CALLBACK(work, data->async);
                     XAsyncComplete(data->async, hr, 0);
                 }
                 break;
@@ -875,7 +875,7 @@ STDAPI XAsyncBegin(
     // necessary to ensure that the async call state is properly
     // cleaned up, both for us and for the user call.
 
-    HRESULT hr = provider(XAsyncOp::Begin, &state->providerData);
+    HRESULT hr = GDK_INVOKE_CALLBACK(provider, XAsyncOp::Begin, &state->providerData);
     if (FAILED(hr))
     {
         XAsyncComplete(asyncBlock, hr, 0);
@@ -950,7 +950,7 @@ STDAPI XAsyncBeginAlloc(
     // necessary to ensure that the async call state is properly
     // cleaned up, both for us and for the user call.
 
-    HRESULT hr = provider(XAsyncOp::Begin, &state->providerData);
+    HRESULT hr = GDK_INVOKE_CALLBACK(provider, XAsyncOp::Begin, &state->providerData);
 
     if (FAILED(hr))
     {
@@ -1166,7 +1166,7 @@ STDAPI XAsyncGetResult(
 
             state->providerData.bufferSize = bufferSize;
             state->providerData.buffer = buffer;
-            result = state->provider(XAsyncOp::GetResult, &state->providerData);
+            result = GDK_INVOKE_CALLBACK(state->provider, XAsyncOp::GetResult, &state->providerData);
         }
     }
 

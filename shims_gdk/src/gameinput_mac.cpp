@@ -869,15 +869,15 @@ void Hub::deliver() {
         if (found && c.fn) {
             switch (e.type) {
                 case CbType::Device:
-                    reinterpret_cast<GameInputDeviceCallback>(c.fn)(c.token, c.context, e.device, e.timestamp, e.current,
-                                                                    e.previous);
+                    GDK_INVOKE_CALLBACK(reinterpret_cast<GameInputDeviceCallback>(c.fn), c.token, c.context, e.device,
+                                        e.timestamp, e.current, e.previous);
                     break;
                 case CbType::Reading:
-                    reinterpret_cast<GameInputReadingCallback>(c.fn)(c.token, c.context, e.reading, e.pressed);
+                    GDK_INVOKE_CALLBACK(reinterpret_cast<GameInputReadingCallback>(c.fn), c.token, c.context, e.reading, e.pressed);
                     break;
                 case CbType::Guide:
-                    reinterpret_cast<GameInputGuideButtonCallback>(c.fn)(c.token, c.context, e.device, e.timestamp,
-                                                                         e.pressed);
+                    GDK_INVOKE_CALLBACK(reinterpret_cast<GameInputGuideButtonCallback>(c.fn), c.token, c.context, e.device,
+                                        e.timestamp, e.pressed);
                     break;
                 case CbType::KeyboardLayout:
                     break;
@@ -1140,7 +1140,8 @@ public:
         // Blocking enumeration: the devices are reported before this returns, on the caller's thread.
         if (enumeration == GameInputBlockingEnumeration)
             for (const auto& [d, status] : report)
-                reinterpret_cast<GameInputDeviceCallback>(fn)(c.token, context, d, now_us(), status, GameInputDeviceNoStatus);
+                GDK_INVOKE_CALLBACK(reinterpret_cast<GameInputDeviceCallback>(fn), c.token, context, d, now_us(), status,
+                                    GameInputDeviceNoStatus);
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE RegisterGuideButtonCallback(IGameInputDevice* device, void* context,

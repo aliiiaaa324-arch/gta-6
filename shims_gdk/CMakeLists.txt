@@ -16,7 +16,7 @@ target_include_directories(gta6rt_xtaskqueue
   PRIVATE xtaskqueue xtaskqueue/Source/Task xtaskqueue/Source/Common support
   PUBLIC xtaskqueue/Include)
 target_compile_options(gta6rt_xtaskqueue PRIVATE -w)
-target_link_libraries(gta6rt_xtaskqueue PUBLIC gta6rt_wincompat PRIVATE gta6rt_os)
+target_link_libraries(gta6rt_xtaskqueue PUBLIC gta6rt_wincompat PRIVATE gta6rt_os gta6rt_interfaces)
 
 set(GDK_SHIM_SOURCES
   src/xgameruntime.cpp
