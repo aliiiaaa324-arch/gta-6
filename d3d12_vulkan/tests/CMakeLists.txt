@@ -22,3 +22,11 @@ add_executable(d3d12vk_rts0_deserializer_test rts0_deserializer_test.cpp)
 target_link_libraries(d3d12vk_rts0_deserializer_test PRIVATE gta6rt_d3d12_vulkan gta6rt_d3d12_vulkan_headers
   gta6rt_shims_core gta6rt_isa gta6rt_os)
 target_include_directories(d3d12vk_rts0_deserializer_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../platform")
+
+add_executable(d3d12vk_jthread_compat_test jthread_compat_test.cpp)
+target_compile_features(d3d12vk_jthread_compat_test PRIVATE cxx_std_20)
+target_include_directories(d3d12vk_jthread_compat_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../platform")
+add_executable(d3d12vk_jthread_fallback_test jthread_compat_test.cpp)
+target_compile_features(d3d12vk_jthread_fallback_test PRIVATE cxx_std_20)
+target_compile_definitions(d3d12vk_jthread_fallback_test PRIVATE GTA6RT_JTHREAD_FORCE_COMPAT=1)
+target_include_directories(d3d12vk_jthread_fallback_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../platform")

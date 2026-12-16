@@ -20,6 +20,7 @@
 #include <thread>
 #include <vector>
 
+#include "jthread_compat.h"  // port/: std::jthread where libc++ has it only as experimental
 #include "vk_run_counters.h"
 
 namespace leonida::present_dump {
@@ -224,7 +225,7 @@ public:
             if (!n || (frame - 1) % n != 0) return;
             char name[48];
             std::snprintf(name, sizeof(name), "present_%06llu.png", static_cast<unsigned long long>(frame));
-            writer_ = std::jthread([this, frame, extent, format, pq, path = dir_ / name,
+            writer_ = rthost::jthread([this, frame, extent, format, pq, path = dir_ / name,
                                     bytes = std::vector<std::uint8_t>(src, src + size)] {
                 try {
                     if (publish(path, extent, format, pq, bytes.data())) {
@@ -331,7 +332,7 @@ private:
     std::atomic<std::uint64_t> first_lit_interval_{0};
     std::atomic<bool> first_lit_found_{false};
     std::uint64_t first_lit_black_ = 0;
-    std::jthread writer_;  // joined before the state it uses is destroyed
+    rthost::jthread writer_;  // joined before the state it uses is destroyed
 };
 
 }  // namespace leonida::present_dump

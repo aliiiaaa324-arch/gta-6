@@ -47,6 +47,12 @@ jobs:
         run: |
           clang++ -std=c++17 -Iinclude shims_core/tests/frame_adapter_test.cpp -o /tmp/frame_adapter_test
           /tmp/frame_adapter_test
+      - name: jthread compatibility test (the std type, and the fallback used where libc++ lacks it)
+        run: |
+          for v in "" "-DGTA6RT_JTHREAD_FORCE_COMPAT=1"; do
+            clang++ -std=c++20 -O1 $v d3d12_vulkan/tests/jthread_compat_test.cpp -o jthread_test
+            ./jthread_test
+          done
       - name: COM proxy test
         run: |
           clang++ -std=c++17 -Wall -Wextra -Wno-unused-parameter -Iinclude shims_core/tests/com_proxy_test.cpp -o /tmp/com_proxy_test
@@ -102,6 +108,8 @@ jobs:
   engine:
     name: Engine libraries for iOS arm64 (whole tree, informational)
     runs-on: macos-15
+    needs: [libs, ipa, screenshots, host-tests, sweep]   # heavy: queued behind the quick jobs so it never delays them
+    if: ${{ !cancelled() }}
     continue-on-error: true   # the engine is not ported yet: this job shows how far the real build gets
     timeout-minutes: 90
     steps:
@@ -142,21 +150,32 @@ jobs:
   moltenvk:
     name: MoltenVK for iOS (official source, pinned tag) + Vulkan capability probe in the iOS Simulator
     runs-on: macos-15
+    needs: [libs, ipa, screenshots, host-tests, sweep]   # heavy: queued behind the quick jobs so it never delays them
+    if: ${{ !cancelled() }}
     timeout-minutes: 90
     env:
       MVK_TAG: v1.4.2
       MVK_COMMIT: db66022459ffb663aa2b50f6b018bc2e124f5edf
     steps:
       - uses: actions/checkout@v4
+      - name: Restore the MoltenVK build (only the first run for a given commit compiles it)
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: out
+          key: moltenvk-ios-${{ env.MVK_COMMIT }}-v1
       - name: Fetch the MoltenVK source at the pinned tag
+        if: steps.cache.outputs.cache-hit != 'true'
         run: |
           git clone --depth 1 --branch "$MVK_TAG" https://github.com/KhronosGroup/MoltenVK.git mvk
           test "$(git -C mvk rev-parse HEAD)" = "$MVK_COMMIT"
           git -C mvk log -1 --format='%H %ci %s'
       - name: Build MoltenVK's dependencies (device and simulator)
+        if: steps.cache.outputs.cache-hit != 'true'
         working-directory: mvk
         run: ./fetchDependencies --ios --iossim
       - name: Build MoltenVK (device and simulator)
+        if: steps.cache.outputs.cache-hit != 'true'
         working-directory: mvk
         run: |
           # The iOS packaging script produces a dynamic framework, not a naked dylib (App Store rule); its binary is a dylib.
@@ -167,6 +186,7 @@ jobs:
           done
           find Package -name MoltenVK -path '*MoltenVK.framework/*' -type f
       - name: Pick the device and the simulator binaries
+        if: steps.cache.outputs.cache-hit != 'true'
         run: |
           mkdir -p out/device out/sim
           for f in $(find mvk/Package -path '*MoltenVK.framework/MoltenVK' -type f); do
@@ -185,6 +205,12 @@ jobs:
             echo "== $d"; file out/$d/libMoltenVK.dylib; xcrun lipo -info out/$d/libMoltenVK.dylib; ls -l out/$d/libMoltenVK.dylib
             otool -L out/$d/libMoltenVK.dylib | head -30
           done
+      - name: Keep the build for the next runs
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: out
+          key: moltenvk-ios-${{ env.MVK_COMMIT }}-v1
       - uses: actions/upload-artifact@v4
         with:
           name: moltenvk-ios-device
@@ -218,8 +244,7 @@ jobs:
   ipa:
     name: PORT BETA unsigned IPA (sign it yourself, e.g. with ESign)
     runs-on: macos-15
-    needs: [libs, moltenvk]
-    if: ${{ !cancelled() && needs.libs.result == 'success' }}   # still builds when the MoltenVK job failed
+    needs: libs
     steps:
       - uses: actions/checkout@v4
       - name: Configure
@@ -231,21 +256,6 @@ jobs:
         run: |
           cmake --build build/ios-app --config Release --target PortBeta -- \
             -sdk iphoneos CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
-      - uses: actions/download-artifact@v4
-        continue-on-error: true
-        with:
-          name: moltenvk-ios-device
-          path: moltenvk
-      - name: Embed MoltenVK (only when the MoltenVK job produced it)
-        run: |
-          APP=$(find build/ios-app -name PortBeta.app -type d | head -1)
-          if [ -f moltenvk/libMoltenVK.dylib ]; then
-            cp moltenvk/libMoltenVK.dylib "$APP/libMoltenVK.dylib"
-            mkdir -p "$APP/Licenses" && cp moltenvk/LICENSE "$APP/Licenses/MoltenVK-LICENSE.txt"
-            echo "embedded: $(file "$APP/libMoltenVK.dylib")"
-          else
-            echo "MoltenVK was not built in this run: the IPA has no Vulkan driver"
-          fi
       - name: Package unsigned IPA
         run: |
           APP=$(find build/ios-app -name PortBeta.app -type d | head -1)
@@ -254,10 +264,45 @@ jobs:
           mkdir -p ipa/Payload && cp -R "$APP" ipa/Payload/
           (cd ipa && zip -qry ../PortBeta-unsigned.ipa Payload)
           ls -l PortBeta-unsigned.ipa
+          ditto -c -k --keepParent "$APP" PortBeta-app.zip
       - uses: actions/upload-artifact@v4
         with:
           name: PortBeta-unsigned-ipa
           path: PortBeta-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PortBeta-app-bundle
+          path: PortBeta-app.zip
+
+  ipa-vulkan:
+    name: PORT BETA unsigned IPA with MoltenVK (Vulkan driver) inside
+    runs-on: macos-15
+    needs: [ipa, moltenvk]
+    if: ${{ !cancelled() && needs.ipa.result == 'success' && needs.moltenvk.result == 'success' }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: PortBeta-app-bundle
+          path: bundle
+      - uses: actions/download-artifact@v4
+        with:
+          name: moltenvk-ios-device
+          path: moltenvk
+      - name: Put libMoltenVK.dylib in the bundle root and repack
+        run: |
+          ditto -x -k bundle/PortBeta-app.zip bundle/x
+          APP=bundle/x/PortBeta.app
+          test -d "$APP"
+          cp moltenvk/libMoltenVK.dylib "$APP/libMoltenVK.dylib"
+          mkdir -p "$APP/Licenses" && cp moltenvk/LICENSE "$APP/Licenses/MoltenVK-LICENSE.txt"
+          file "$APP/libMoltenVK.dylib"
+          mkdir -p ipa/Payload && cp -R "$APP" ipa/Payload/
+          (cd ipa && zip -qry ../PortBeta-with-MoltenVK-unsigned.ipa Payload)
+          ls -l PortBeta-with-MoltenVK-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PortBeta-with-MoltenVK-unsigned-ipa
+          path: PortBeta-with-MoltenVK-unsigned.ipa
 
   screenshots:
     name: PORT BETA UI on the iOS Simulator (real screenshots of the real app)
@@ -313,6 +358,7 @@ jobs:
           shot 05-graphics -via-tab 2
           shot 06-device -via-tab 3
           shot 07-game-screen -via-game 1
+          shot 08-layers -via-tab 4
           ls -l shots
           xcrun simctl spawn "$UDID" log show --last 3m --predicate 'process == "PortBeta"' --style compact 2>/dev/null | tail -40 || true
 

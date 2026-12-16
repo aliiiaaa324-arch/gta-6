@@ -56,6 +56,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "jthread_compat.h"  // port/: std::jthread and std::stop_token where libc++ has them only as experimental
+
 namespace leonida {
 
 // Which check of the queue's replay refused a batch ("ExecuteCommandLists failed: unsupported"), by source line,
@@ -1319,7 +1321,7 @@ public:
     void configure_device_fault(PFN_vkGetDeviceProcAddr get, DeviceFaultExtensions enabled) {
         device_fault_ = std::make_unique<DeviceFaultDiagnostics>(get, device_, enabled);
         if (fence_dispatcher_) fence_dispatcher_->set_device_fault(device_fault_.get());
-        if (loaded_) progress_watch_ = std::jthread([this](std::stop_token stop) { watch_queue_progress(stop); });
+        if (loaded_) progress_watch_ = rthost::jthread([this](rthost::stop_token stop) { watch_queue_progress(stop); });
     }
 
     void add_diagnostic_queue(VkQueue queue) {
@@ -2245,15 +2247,12 @@ private:
         });
     }
 
-    void watch_queue_progress(std::stop_token stop) {
+    void watch_queue_progress(rthost::stop_token stop) {
         using Watch = SubmissionProgressWatch;
         Watch watch;
         std::uint64_t retired = 0;
-        std::mutex timer_mutex;
-        std::condition_variable_any timer;
-        std::unique_lock timer_lock(timer_mutex);
         while (!stop.stop_requested()) {
-            timer.wait_for(timer_lock, stop, std::chrono::seconds(1), [] { return false; });
+            rthost::sleep_or_stop(stop, std::chrono::seconds(1));  // port/: wakes at once on stop, as the cv wait did
             if (stop.stop_requested() || is_device_lost()) break;
             auto state = Watch::State::submit_lock_busy;
             VkResult result = VK_SUCCESS;
@@ -2323,7 +2322,7 @@ private:
     std::atomic<std::uint64_t> submitted_ticket_{0};
     DeferredDeletionQueue deletion_queue_;
     std::unique_ptr<DeviceFaultDiagnostics> device_fault_;
-    std::jthread progress_watch_;
+    rthost::jthread progress_watch_;
     std::unique_ptr<FenceWaitDispatcher> fence_dispatcher_;
     QueueHolds<VkSemaphore> holds_;
     std::unordered_map<ResourceId, ResourceBinding> resources_;

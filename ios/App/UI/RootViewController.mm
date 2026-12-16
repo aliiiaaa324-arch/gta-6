@@ -3,6 +3,7 @@
 #import "ControlsViewController.h"
 #import "DiagnosticsViewController.h"
 #import "GraphicsViewController.h"
+#import "LayersViewController.h"
 #import "LibraryViewController.h"
 #import "LogBuffer.h"
 #import "Theme.h"
@@ -27,6 +28,7 @@ static UIViewController* Tab(UIViewController* vc, NSString* title, NSString* sy
         Tab(_controls, @"Controls", @"gamecontroller.fill"),
         Tab([VIaGraphicsViewController new], @"Graphics", @"slider.horizontal.3"),
         Tab([VIaDiagnosticsViewController new], @"Device", @"cpu.fill"),
+        Tab([VIaLayersViewController new], @"Layers", @"square.stack.3d.down.right.fill"),
     ];
     UITabBarAppearance* a = [UITabBarAppearance new];
     [a configureWithOpaqueBackground];
