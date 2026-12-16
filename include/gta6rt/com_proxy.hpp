@@ -204,7 +204,7 @@ private:
 };
 
 inline const void* slot_address(const SlotInfo& s) {
-#if defined(__aarch64__)
+#if !defined(__x86_64__) || defined(GTA6RT_FRAME_FORCE_THUNKS)
     return reinterpret_cast<const void*>(::gta6rt::frame::make_guest_address(nullptr, s.frame, s.name));
 #else
     // x86_64 never uses proxies (the guest calls host vtables directly); the host-only tests call the handlers.

@@ -4,6 +4,10 @@
 #include <cstdio>
 #include <cstring>
 
+// Host-only: the thunk of a frame handler is the handler itself (no guest runs), which also forces the arm64 code path of
+// slot_address on x86_64 hosts.
+#define GTA6RT_FRAME_FORCE_THUNKS 1
+
 struct GUID {
     uint32_t Data1;
     uint16_t Data2, Data3;
@@ -17,6 +21,11 @@ struct IUnknown {
 };
 
 #include <gta6rt/com_proxy.hpp>
+
+extern "C" gta6rt_status gta6rt_isa_make_thunk(const gta6rt_thunk_desc* desc, gta6rt_gva* out) {
+    *out = reinterpret_cast<gta6rt_gva>(desc->fn);
+    return GTA6RT_OK;
+}
 
 namespace {
 

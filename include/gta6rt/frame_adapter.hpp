@@ -262,7 +262,7 @@ constexpr gta6rt_frame_handler frame_of() {
 // A guest-callable address for `native` (x86_64) or for the frame adapter (arm64). Created once per call site by
 // the caller; returns 0 when the adapter is missing or the thunk cannot be made.
 inline gta6rt_gva make_guest_address(const void* native, gta6rt_frame_handler frame, const char* debug_name) {
-#if defined(__x86_64__)
+#if defined(__x86_64__) && !defined(GTA6RT_FRAME_FORCE_THUNKS)  // the tests force the arm64 path on x86_64 hosts
     (void)frame;
     (void)debug_name;
     return reinterpret_cast<gta6rt_gva>(native);
