@@ -1,0 +1,39 @@
+# GTA VI Port (iOS) — what works, what is verified, what is not
+
+Last updated against CI run on branch `claude/ios-port-import`. "Verified" means a CI job built or ran it; nothing here has run
+on a physical iPhone yet. **The game does not run.** This file lists facts only.
+
+## Verified by CI (macOS runner, Xcode 16.4, iPhoneOS / iPhoneSimulator 18.5 SDK)
+
+| What | How it is verified |
+| --- | --- |
+| The app (UIKit launcher: Library, Graphics, Controls, Device, Layers tabs) builds for iOS arm64 and bundles an app icon | `libs`, `ipa` jobs, `tools/ios/check_bundle.py` (executable, bundle id, icon files, no unexpanded placeholders) |
+| The app UI renders in the iOS Simulator | `sim-tests` job, screenshots on the `ci-screenshots` branch |
+| FEXCore (x86-64 → arm64 JIT) executes x86-64 code inside an iOS Simulator process: integer, SSE2, AVX2, atomics, `rep movsb`, recursion, guest→host→guest calls | `gta6rt_engine_selftest` (`host/src/ios_selftest.cpp`); expected values are also checked on real x86-64 hardware by the `guest-native` job |
+| Whole engine tree (loader, shims, seh, isa, d3d12_vulkan, metal, host) compiles and links for iOS | `engine` job, `PortBeta` linked with the engine in `ipa-engine` |
+| Unit tests of the engine run in the Simulator | `tools/ios/run_sim_tests.py` summary in the `sim-tests`-style step of the `engine` job (some still fail, see below) |
+
+## Written, compiled, not yet verified by a run
+
+- **SEH on arm64** (`seh/src/arm64.cpp`, ISA API 8 in `isa/fexcore`): exception dispatch, unwinding through guest frames and resuming
+  in an outer call level. Self-test cases (`st_seh_*` in `host/tools/selftest_guest.S`: `__except`, `__finally`, vectored handler,
+  hardware fault, 2000 exceptions in a row) run in the Simulator; their first results decide whether this works.
+- **DualSense / DualShock 4 / Xbox pad** support (`ios/App/UI/PadHub.mm`, `App/PadProfile.cpp`): compiled, unit-tested and screenshotted
+  in the Simulator, which only offers a virtual gamepad. No physical controller was tested.
+- On-screen touch controls feed the engine as a virtual `GameInput` gamepad (compiled only).
+
+## Known failing in the Simulator (under investigation)
+
+`isa_fex_test`, `loader_selftest`, `shims_core_test` (the Xbox memory pool assumes 4 KiB commits; iOS pages are 16 KiB).
+
+## Not done / not possible from here
+
+- **JIT on a device.** iOS only grants executable memory to a process that is being debugged (`CS_DEBUGGED`): start the app through
+  SideStore / StikDebug / a debugger. On iOS 26 with A15+ chips (TXM) plain RWX for debugged processes is untested and may not hold;
+  the hook point is `FEXCore::Allocator::mmap`. The Device tab has a probe that reports what the system grants.
+- **Game files.** The app imports a game folder the user owns (Files picker). It does not download, decrypt or convert anything.
+- **Shader cache.** `tools/setup.sh` (about 16 hours, 36 GiB) must be run on a Mac; it cannot run on the phone.
+- **Memory.** The title was developed against a 16 GB-class Mac; an iPhone's per-app memory limit is likely too small.
+- **Graphics path.** D3D12 → Vulkan (MoltenVK) → Metal compiles; no frame has been drawn by the engine on iOS.
+- **Signing.** CI builds an unsigned IPA. Sign it yourself (e.g. ESign) with your own certificate; never commit certificates.
+- **Logo.** The icon is original lettering, not Rockstar's artwork. To use your own, add `ios/App/Resources/custom-icon.png` (square).
