@@ -4,12 +4,24 @@
 #include <cstdint>
 #include <string>
 
+#include <gta6rt/frame_adapter.hpp>
+
+// D3D12_FRAME_OF(f) is the arm64 frame adapter for the function f (nullptr on x86_64, where the guest calls f directly).
+// Same macro as shims_gdk's GDK_FRAME_OF: on arm64 the guest is translated x86-64 code, so every export it calls is entered
+// through a register frame (include/gta6rt/frame_adapter.hpp reads the Win64 arguments and calls f).
+#if defined(__x86_64__)
+#define D3D12_FRAME_OF(...) (static_cast<gta6rt_frame_handler>(nullptr))
+#else
+#define D3D12_FRAME_OF(...) (::gta6rt::frame::frame_of<&__VA_ARGS__>())
+#endif
+
 namespace rt::shims {
 
 struct Entry {
     const char* dll;   // lower-case, with .dll
     const char* name;  // export name, or "#ordinal"
     void* fn;
+    gta6rt_frame_handler frame = nullptr;  // arm64 adapter; null when the row has none (or on x86_64)
 };
 
 // Registers a static table at startup.

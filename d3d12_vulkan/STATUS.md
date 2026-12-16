@@ -850,8 +850,13 @@ from leonida's `gen_d3d12_stubs.py` (14 interfaces; unimplemented methods return
 **DXGI** (`include/dxgi1_6.h`, own header; vtable order checked against real DXGI), **WSI** (`VK_EXT_metal_surface` on
 the CAMetalLayer of a `gta6rt_mac_window`), **driver loading** (`platform/vk_driver.cpp`: `dlopen` of the driver
 dylib, no Khronos loader; `GTA6RT_VK_DRIVER` = `kosmickrisp`, `moltenvk` or a path), **displays** (CoreGraphics),
-**package splash** (ImageIO), **guest export table** (`platform/register.cpp`: d3d12_xs.dll, 7 rows, x86_64;
-`GTA6RT_E_UNSUPPORTED` on arm64).
+**package splash** (ImageIO), **guest export table** (`platform/register.cpp`: d3d12_xs.dll, 7 rows; x86_64 registers `ms_abi`
+function pointers as `GTA6RT_SHIM_CODE_NATIVE`, arm64 (FEXCore, iOS) registers each row's `D3D12_FRAME_OF(...)`
+adapter as `GTA6RT_SHIM_CODE_FRAME`; a row without an adapter is logged and skipped, never registered as a stub).
+On arm64 the registration and the frame adapters are covered by `tests/register_test.cpp` with hand-packed
+`gta6rt_guest_frame`s; nothing has called them from guest code under FEXCore yet. The COM objects behind
+`D3D12XboxCreateDevice` still hand out `ms_abi` vtables, which arm64 cannot call from the guest until their
+slots get frame adapters too (not done).
 
 **Root signatures:** `D3D12SerializeVersionedRootSignature` / `D3D12SerializeRootSignature` write a DXBC container
 with one RTS0 part (`platform/rts0_serializer.cpp`, S1 integration). The two deserializers still return `E_NOTIMPL`.

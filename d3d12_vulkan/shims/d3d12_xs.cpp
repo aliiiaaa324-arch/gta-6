@@ -288,15 +288,21 @@ HRESULT WINAPI configure_virtual_memory(void* /*desc*/) { return S_OK; }
 // Registered with gta6rt_shims_register_dll by platform/register.cpp (no leonida shim registry on this host).
 namespace rt::d3d12_vulkan {
 extern const rt::shims::Entry kD3d12XsExports[] = {
-    {"d3d12_xs.dll", "D3D12SerializeVersionedRootSignature", reinterpret_cast<void*>(&serialize_root_signature)},
-    {"d3d12_xs.dll", "D3D12SerializeRootSignature", reinterpret_cast<void*>(&serialize_root_signature_legacy)},
-    {"d3d12_xs.dll", "D3D12CreateRootSignatureDeserializer",
-     reinterpret_cast<void*>(&create_root_signature_deserializer)},
+    {"d3d12_xs.dll", "D3D12SerializeVersionedRootSignature", reinterpret_cast<void*>(&serialize_root_signature),
+     D3D12_FRAME_OF(serialize_root_signature)},
+    {"d3d12_xs.dll", "D3D12SerializeRootSignature", reinterpret_cast<void*>(&serialize_root_signature_legacy),
+     D3D12_FRAME_OF(serialize_root_signature_legacy)},
+    {"d3d12_xs.dll", "D3D12CreateRootSignatureDeserializer", reinterpret_cast<void*>(&create_root_signature_deserializer),
+     D3D12_FRAME_OF(create_root_signature_deserializer)},
     {"d3d12_xs.dll", "D3D12CreateVersionedRootSignatureDeserializer",
-     reinterpret_cast<void*>(&create_versioned_root_signature_deserializer)},
-    {"d3d12_xs.dll", "#7", reinterpret_cast<void*>(&create_versioned_root_signature_deserializer)},
-    {"d3d12_xs.dll", "D3D12XboxCreateDevice", reinterpret_cast<void*>(&D3D12XboxCreateDevice)},
-    {"d3d12_xs.dll", "D3D12ConfigureVirtualMemoryX", reinterpret_cast<void*>(&configure_virtual_memory)},
+     reinterpret_cast<void*>(&create_versioned_root_signature_deserializer),
+     D3D12_FRAME_OF(create_versioned_root_signature_deserializer)},
+    {"d3d12_xs.dll", "#7", reinterpret_cast<void*>(&create_versioned_root_signature_deserializer),
+     D3D12_FRAME_OF(create_versioned_root_signature_deserializer)},
+    {"d3d12_xs.dll", "D3D12XboxCreateDevice", reinterpret_cast<void*>(&D3D12XboxCreateDevice),
+     D3D12_FRAME_OF(D3D12XboxCreateDevice)},
+    {"d3d12_xs.dll", "D3D12ConfigureVirtualMemoryX", reinterpret_cast<void*>(&configure_virtual_memory),
+     D3D12_FRAME_OF(configure_virtual_memory)},
 };
 extern const std::size_t kD3d12XsExportCount = sizeof(kD3d12XsExports) / sizeof(kD3d12XsExports[0]);
 }  // namespace rt::d3d12_vulkan

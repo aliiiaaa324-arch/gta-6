@@ -336,7 +336,7 @@ Backing descriptor(State& state, std::uint64_t seq, std::size_t list, std::size_
         const auto aliased = leonida::title_va_aliases().shader_va(source);
         MEMORY_BASIC_INFORMATION region{};
         VirtualQuery(reinterpret_cast<const void*>(source), &region, sizeof(region));
-        std::fprintf(stderr, " source=0x%llx source-alias=0x%llx state=0x%lx protect=0x%lx",
+        std::fprintf(stderr, " source=0x%llx source-alias=0x%llx state=0x%x protect=0x%x",
                      (unsigned long long)source, (unsigned long long)aliased, region.State, region.Protect);
         if (from_cbv) std::fprintf(stderr, " recorded-CBV-location=0x%llx", (unsigned long long)created_at);
         const auto size = std::min<std::uint64_t>(span, sizeof(data)) / 4;
@@ -370,7 +370,7 @@ void heap_target(State& state, std::uint64_t base, std::uint64_t span) {
         std::fprintf(stderr, " range=[0x%llx,+0x%llx) offset=0x%llx", (unsigned long long)lo,
                      (unsigned long long)(hi - lo), (unsigned long long)(cpu - lo));
     if (queried)
-        std::fprintf(stderr, " state=0x%lx type=%s protect=0x%lx alloc-base=0x%llx region=0x%llx", region.State,
+        std::fprintf(stderr, " state=0x%x type=%s protect=0x%x alloc-base=0x%llx region=0x%llx", region.State,
                      region.Type == MEM_MAPPED ? "mapped" : region.Type == MEM_PRIVATE ? "private" :
                      region.Type == MEM_IMAGE ? "image" : "none", region.Protect,
                      (unsigned long long)reinterpret_cast<std::uintptr_t>(region.AllocationBase),

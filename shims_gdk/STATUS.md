@@ -40,11 +40,11 @@ generation counter, a callback may terminate its own timer).
 
 ## Stubs and gaps (by name)
 
-- **arm64 registration**: `gta6rt_shims_gdk_register()` returns `GTA6RT_E_UNSUPPORTED` on arm64. The tables hold `ms_abi`
-  function pointers, and the COM objects handed to the guest (IXGameImpl*, IDStorage*, IAudioClient3, IGameInput, ...) have
-  `ms_abi` vtables. arm64/FEX needs `gta6rt_guest_frame` adapters (shims_core/src/frame_adapter.h has the template) for every
-  table entry AND every vtable method. All code compiles and the unit tests pass natively on arm64 (they call the functions
-  directly); only the guest-facing registration is missing. Not started.
+- **arm64 registration**: implemented (`src/gdk_register.cpp`): on arm64 every table row is registered as a
+  `GTA6RT_SHIM_CODE_FRAME` export built from `GDK_FRAME_OF(...)`, and `materialize_guest_vtables()` swaps the host
+  pointers of the COM vtables handed to the guest (IXGameImpl*, IDStorage*, IAudioClient3, IGameInput, ...) for
+  frame thunks (`support/guest_vtable.h`). Native unit tests call the functions directly; nothing has been called from
+  guest code under FEXCore yet (no device or FEX run so far).
 - **gameinput**: see "GameInput on GameController" below. Not served: every one of the 62 slots of IGameInput, IGameInputDevice, IGameInputReading and IGameInputDispatcher logs its first call once, and an unserved one logs `first call of X: not served, returns R (logged once)` (the `--census` test proves it for all 34 unserved slots). Failure codes: `GetTemporalReading` E_NOTIMPL (as GameInput v0 itself), `CreateAggregateDevice` for any kind but gamepad E_NOTIMPL, `FindDeviceFromObject/PlatformHandle/PlatformString` DEVICE_NOT_FOUND, `CreateForceFeedbackEffect` and `SetHapticMotorState` E_INVALIDARG, the six raw-device slots E_NOTIMPL, `EnableOemDeviceSupport` E_NOTIMPL, `AcquireExclusiveRawDeviceAccess` false. Void slots that cannot fail (`SetForceFeedbackMotorGain`, `SetInputSynchronizationState`, `SendInputSynchronizationHint`, `PowerOff`, `ReleaseExclusiveRawDeviceAccess`, `SetFocusPolicy`) and getters that answer 0/false (switch, key, mouse, touch, motion, arcade, flight, wheel, raw report) are logged as "not served" with that answer; `RegisterKeyboardLayoutCallback` returns S_OK and the callback never fires (logged as such). The title uses none of the unserved slots (see Review response, round 3).
 - **silent_audio**: output is silence by design; no WASAPI/CoreAudio.
 - **title memory hooks** (`support/gdk_title_memory.h`): `set_title_memory_hooks()` is where d3d12_vulkan plugs in
@@ -68,7 +68,7 @@ Run: `shims_gdk/tests/run_all.sh build/shims_gdk-<arch>/shims_gdk 120` (serial; 
 - x86_64 under Rosetta, one process at a time with a kill timeout: 38 of 38 pass (same set), run twice (before and after the last rebuild).
 - `gdk_link_check` (links the real shims_core, isa, os, portable; no stand-ins): links with no unresolved symbols; on x86_64
   it registers all tables with the real registry and resolves 10 imports (including `gameinput.dll!#1` and
-  `gameplatformservices.dll!QueryApiImpl`) to thunks, rc 0. On arm64 it reports the `E_UNSUPPORTED` above.
+  `gameplatformservices.dll!QueryApiImpl`) to thunks, rc 0. On arm64 it registers frame adapters (see "arm64 registration").
 - `compat_abi_test` PASS on both arches, with new layout asserts for WAVEFORMATEX (18), WAVEFORMATEXTENSIBLE (40),
   PROPERTYKEY (20), PROPVARIANT (24), AudioClientProperties (16), SpatialAudioObjectRenderStreamActivationParams (40).
 - The tests link the real `gta6rt_os` Win32 surface plus `tests/support` stand-ins for shims_core pieces (registry_min, fs_stub,
@@ -86,13 +86,13 @@ ERROR_GEN_FAILURE (31); mapping it to ERROR_NOACCESS there is the cleaner fix).
 - Link: `gta6rt_shims_gdk` with `-force_load` (tables register from static constructors), after `gta6rt_shims_core`; it needs
   shims_core (registry, `rt::fs`, `rt::xmem`, com), os, `gta6rt_portable` (bcpack, shader_library); `gta6rt_xtaskqueue` is a PUBLIC
   dependency; frameworks IOKit and CoreFoundation are linked by the target. host/CMakeLists.txt already force-loads it.
-- Call `gta6rt_shims_init()` then `gta6rt_shims_gdk_register()`; on arm64 expect `GTA6RT_E_UNSUPPORTED` until frame adapters exist.
+- Call `gta6rt_shims_init()` then `gta6rt_shims_gdk_register()`; on arm64 the exports are registered as frame adapters (see above).
 - No change to the top-level CMakeLists or to include/gta6rt/ was needed. compat/ additions (audio, propsys and propidl headers) were
   made earlier in this task, with the layout asserts above in `compat/tests/abi_test.cpp`.
 
 ## Open issues
 
-- arm64 guest-facing registration (above).
+- arm64 guest-facing registration is implemented but has not run under FEXCore yet.
 - Rosetta/x86_64 SDL3 and Vulkan availability gate the SDL3 GameInput path.
 - Title memory hooks header placement (above).
 - `shims_gdk` tests use os's Win32 file/event layer, so os changes (path spelling, EFAULT) can break them; the two cases above were found that way.

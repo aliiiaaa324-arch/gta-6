@@ -78,7 +78,7 @@ inline HANDLE handle() {
     static const HANDLE heap = [] {
         const HANDLE created = HeapCreate(0, 0, 0);
         if (!created)  // the process heap brings back the deadlock this heap avoids: write watching stays off
-            std::fprintf(stderr, "[rt] host heap: HeapCreate failed (%lu); write watching is off\n", GetLastError());
+            std::fprintf(stderr, "[rt] host heap: HeapCreate failed (%u); write watching is off\n", GetLastError());
         return created ? created : GetProcessHeap();
     }();
     return heap;

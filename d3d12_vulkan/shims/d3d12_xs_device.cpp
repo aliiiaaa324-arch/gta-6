@@ -1379,7 +1379,7 @@ FenceMirror* fence_mirror(ChildProxy* self) {
             wait_for_fence_progress(m);
             SetEvent(m->event);  // the callback makes the first SetEventOnCompletion
         } else {
-            std::fprintf(stderr, "[rt] d3d12_xs: fence slot 12: no wait for the completed value (error %lu); it "
+            std::fprintf(stderr, "[rt] d3d12_xs: fence slot 12: no wait for the completed value (error %u); it "
                          "moves only on slot 12 and Signal\n", GetLastError());
             if (m->event) CloseHandle(m->event);
             m->event = nullptr;
@@ -1490,7 +1490,7 @@ void log_refused_iid(const char* kind, const IID& iid) {
     ReleaseSRWLockExclusive(&lock);
     if (!log) return;
     std::fprintf(stderr,
-                 "[rt] d3d12_xs: %s proxy refuses {%08lX-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}, which the real "
+                 "[rt] d3d12_xs: %s proxy refuses {%08X-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}, which the real "
                  "object implements; E_NOINTERFACE\n",
                  kind, iid.Data1, iid.Data2, iid.Data3, iid.Data4[0], iid.Data4[1], iid.Data4[2], iid.Data4[3],
                  iid.Data4[4], iid.Data4[5], iid.Data4[6], iid.Data4[7]);
@@ -1899,7 +1899,7 @@ HRESULT queue_copy_page_mappings(std::uint64_t count_word, std::uint64_t batches
                 all = false;
                 if (first_refusal.exchange(false, std::memory_order_relaxed))
                     std::fprintf(stderr, "[rt] d3d12_xs: queue slot 31: range kind %u, pool pages %u+%u at 0x%llx not "
-                                 "mapped (pool of %u pages, error %lu); logged once\n", range.kind, range.start,
+                                 "mapped (pool of %u pages, error %u); logged once\n", range.kind, range.start,
                                  range.count, static_cast<unsigned long long>(at), pool_pages, GetLastError());
             }
             at += std::uint64_t{range.count} * kConsolePageSize;
@@ -2000,7 +2000,7 @@ struct AsyncMapper {
             map += t2 - t1;
             if (!ok && failed <= 8)
                 std::fprintf(stderr, "[rt] d3d12_xs: queue slot 31 (async): a batch could not be mapped (hr 0x%08x, "
-                                     "error %lu)\n", unsigned(hr), GetLastError());
+                                     "error %u)\n", unsigned(hr), GetLastError());
             if (t2 - since >= std::chrono::seconds(10)) {
                 const auto ms = [](clock::duration d) { return std::chrono::duration<double, std::milli>(d).count(); };
                 std::fprintf(stderr, "[rt] d3d12_xs: queue slot 31 (async worker): %llu calls mapped in %.0f s "
@@ -2180,7 +2180,7 @@ HRESULT queue_copy_page_mappings(ChildProxy* self, UINT count, const xmem::PageB
                         list_values::bump(list_values::counters().remaps_failed);
                         static std::atomic<unsigned> logged{0};
                         if (logged.fetch_add(1, std::memory_order_relaxed) < 8)
-                            std::fprintf(stderr, "[rt] CopyPageMappingsBatchX (deferred) failed: error %lu "
+                            std::fprintf(stderr, "[rt] CopyPageMappingsBatchX (deferred) failed: error %u "
                                                  "batches=%zu pool=%p pages=%u\n",
                                          error, copy->batches.size(), reinterpret_cast<void*>(copy->pool),
                                          copy->pages);
@@ -2523,7 +2523,7 @@ void fill_child_vtable(void** vtable, std::index_sequence<I...>) {
 bool install_table_overrun_handler() {
     static const bool installed = [] {
         if (AddVectoredExceptionHandler(0, &table_overrun_handler)) return true;
-        std::fprintf(stderr, "[rt] d3d12_xs: AddVectoredExceptionHandler failed (error %lu); a slot past a queue or "
+        std::fprintf(stderr, "[rt] d3d12_xs: AddVectoredExceptionHandler failed (error %u); a slot past a queue or "
                      "fence proxy table faults without being named\n", GetLastError());
         return false;
     }();
@@ -2544,7 +2544,7 @@ void** get_child_vtable() {
                 fill_child_vtable<K>(table, std::make_index_sequence<S::kSlots>{});
                 DWORD old = 0;
                 if (!VirtualProtect(base, page, PAGE_READONLY, &old))  // the table works, but stays writable
-                    std::fprintf(stderr, "[rt] d3d12_xs: %s proxy table stays writable (VirtualProtect error %lu)\n",
+                    std::fprintf(stderr, "[rt] d3d12_xs: %s proxy table stays writable (VirtualProtect error %u)\n",
                                  child_kind_name<K>(), GetLastError());
                 S::table_begin.store(reinterpret_cast<std::uintptr_t>(table), std::memory_order_release);
                 S::region_end.store(reinterpret_cast<std::uintptr_t>(base) + kTableRegion, std::memory_order_release);
@@ -6708,7 +6708,7 @@ HRESULT proxy_create_buffer_at_va(DeviceProxy* self, void* va, const D3D12_RESOU
         !pages(va, static_cast<std::size_t>(pc_desc.Width))) {
         static std::atomic<bool> refused{false};
         if (!refused.exchange(true, std::memory_order_relaxed)) {
-            std::fprintf(stderr, "[rt] d3d12_xs: slot 133: committing the pages of va=%p width=%llu failed (error %lu)\n",
+            std::fprintf(stderr, "[rt] d3d12_xs: slot 133: committing the pages of va=%p width=%llu failed (error %u)\n",
                          va, static_cast<unsigned long long>(pc_desc.Width), GetLastError());
         }
     }

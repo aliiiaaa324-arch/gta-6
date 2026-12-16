@@ -441,7 +441,7 @@ public:
                 }
             }
             if (!releaser_)
-                std::fprintf(stderr, "[rt] d3d12_xs: no threads for list memory writes and waits (error %lu): "
+                std::fprintf(stderr, "[rt] d3d12_xs: no threads for list memory writes and waits (error %u): "
                                      "writes land at submission and waits run on\n", GetLastError());
             else
                 std::fprintf(stderr, "[rt] d3d12_xs: list memory writes land after their part ran, waits hold their "
@@ -608,7 +608,7 @@ private:
         bump(counters().release_stalls);
         static std::atomic<unsigned> logged{0};
         if (logged.fetch_add(1, std::memory_order_relaxed) < 8)
-            std::fprintf(stderr, "[rt] d3d12_xs: the releaser (thread %lu) has been inside one gate Signal (value "
+            std::fprintf(stderr, "[rt] d3d12_xs: the releaser (thread %u) has been inside one gate Signal (value "
                                  "%llu) for %llu ms: the work the layer held behind the gate has not run\n",
                          releaser_tid_.load(std::memory_order_relaxed),
                          static_cast<unsigned long long>(signal_value_.load(std::memory_order_relaxed)),

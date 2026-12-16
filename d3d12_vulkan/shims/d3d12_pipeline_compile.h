@@ -57,7 +57,7 @@ template<class Build> VkPipeline replay_pipeline(const char* trigger, Build&& ge
     auto handle = get();
     auto elapsed = compile_us() - start;
     if (elapsed >= 1000)
-        std::fprintf(stderr, "[rt] pipeline-use trigger=%s tid=%lu us=%lld ready=%d end_ms=%lld\n",
+        std::fprintf(stderr, "[rt] pipeline-use trigger=%s tid=%u us=%lld ready=%d end_ms=%lld\n",
                      trigger, GetCurrentThreadId(), elapsed, int(handle != VK_NULL_HANDLE), compile_wall_ms());
     return handle;
 }
@@ -85,7 +85,7 @@ struct CompileTrace {
         started = compile_us();
         if (!trace_pipeline_compile()) return;
         if (!description_key.empty()) key = description_key.c_str();
-        std::fprintf(stderr, "[rt] pipeline-compile-begin trigger=%s tid=%lu bytes=%zu variant=%u begin_ms=%lld key=%s shaders=%s\n",
+        std::fprintf(stderr, "[rt] pipeline-compile-begin trigger=%s tid=%u bytes=%zu variant=%u begin_ms=%lld key=%s shaders=%s\n",
                      trigger, GetCurrentThreadId(), bytes, variant, compile_wall_ms(), key, shaders);
         started = compile_us();
     }
@@ -103,7 +103,7 @@ struct CompileTrace {
         if (hit == 1) leonida::run_counters::add(leonida::run_counters::counters().vk_cache_hits);
         leonida::run_counters::build_feedback(hit, std::uint64_t(ended - started));
         if (!trace_pipeline_compile()) return;
-        std::fprintf(stderr, "[rt] pipeline-compile trigger=%s tid=%lu start_us=%lld us=%lld hit=%d bytes=%zu "
+        std::fprintf(stderr, "[rt] pipeline-compile trigger=%s tid=%u start_us=%lld us=%lld hit=%d bytes=%zu "
                              "variant=%u result=%d end_ms=%lld key=%s shaders=%s\n", trigger, GetCurrentThreadId(), started,
                              ended - started, hit, bytes, variant, int(result), compile_wall_ms(), key, shaders);
     }
