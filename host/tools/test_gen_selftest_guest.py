@@ -58,6 +58,22 @@ class GeneratorTests(unittest.TestCase):
                 f.write(text)
             return self.gen.assemble(path)
 
+    @unittest.skipUnless(have("clang") or have("clang-18"), "needs clang's integrated assembler to cross-check GNU as")
+    def test_llvm_assembler_makes_the_same_bytes(self):
+        # The .inc must not depend on which assembler (or binutils release) produced it.
+        clang = shutil.which("clang") or shutil.which("clang-18")
+        code, _ = self.gen.assemble(self.gen.SRC)
+        with tempfile.TemporaryDirectory() as tmp:
+            obj, raw = os.path.join(tmp, "l.o"), os.path.join(tmp, "l.bin")
+            cc = subprocess.run([clang, "-c", "-target", "x86_64-linux-gnu", "-x", "assembler", "-o", obj, self.gen.SRC],
+                                capture_output=True, text=True)
+            if cc.returncode != 0 and "unknown target" in cc.stderr + cc.stdout:
+                self.skipTest("this clang has no x86 backend")
+            self.assertEqual(cc.returncode, 0, cc.stderr)
+            subprocess.run(["objcopy", "-O", "binary", "-j", ".text", obj, raw], check=True)
+            with open(raw, "rb") as f:
+                self.assertEqual(f.read(), code)
+
     def test_plain_function_is_accepted(self):
         code, syms = self.assemble_text(".intel_syntax noprefix\n.text\n.globl f\nf:\n mov rax, rcx\n ret\n")
         self.assertEqual(syms, {"f": 0})
@@ -94,6 +110,15 @@ class GeneratorTests(unittest.TestCase):
 
 
 class ConsistencyTests(unittest.TestCase):
+    def test_alignment_padding_is_explicit(self):
+        # Without a fill value GNU as pads code with multi-byte NOPs whose spelling changed between binutils releases; the
+        # first CI run on a newer runner then saw a "stale" .inc although the code was the same. 0xcc (int3) is unreachable
+        # padding and spelled the same by every assembler.
+        for number, line in enumerate(read(os.path.join(HERE, "selftest_guest.S")).splitlines(), 1):
+            code = line.split("//")[0].strip()
+            if re.match(r"\.(p2align|balign|align)\b", code):
+                self.assertRegex(code, r",\s*0x[0-9a-fA-F]+\s*$", "selftest_guest.S:%d: alignment without a fill byte" % number)
+
     def functions(self):
         return re.findall(r"kGuestOff_(\w+) = ", read(os.path.join(SRC, "ios_selftest_guest.inc")))
 

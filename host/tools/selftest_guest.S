@@ -8,7 +8,7 @@
         .text
 
 // uint64 st_add3(a, b, c) = a + 2b + 4c
-        .p2align 4
+        .p2align 4, 0xcc
         .globl st_add3
 st_add3:
         lea     rax, [rcx + rdx*2]
@@ -16,7 +16,7 @@ st_add3:
         ret
 
 // uint64 st_sum_to_n(n) = n + (n-1) + ... + 1, a counted loop (the JIT's hot path)
-        .p2align 4
+        .p2align 4, 0xcc
         .globl st_sum_to_n
 st_sum_to_n:
         xor     eax, eax
@@ -28,7 +28,7 @@ st_sum_to_n:
 2:      ret
 
 // double st_fmuladd(double a, double b, double c) = sqrt(a*b + c), arguments and result in xmm
-        .p2align 4
+        .p2align 4, 0xcc
         .globl st_fmuladd
 st_fmuladd:
         mulsd   xmm0, xmm1
@@ -37,7 +37,7 @@ st_fmuladd:
         ret
 
 // uint64 st_bits(x) = popcnt(x) | bsr(x) << 8   (x != 0)
-        .p2align 4
+        .p2align 4, 0xcc
         .globl st_bits
 st_bits:
         popcnt  rax, rcx
@@ -47,7 +47,7 @@ st_bits:
         ret
 
 // uint64 st_copy(dst, src, n): rep movsb, rdi/rsi (callee-saved in Win64) preserved; returns n
-        .p2align 4
+        .p2align 4, 0xcc
         .globl st_copy
 st_copy:
         push    rdi
@@ -62,7 +62,7 @@ st_copy:
         ret
 
 // uint64 st_cmpxchg(ptr, expected, desired): lock cmpxchg, returns the value found there
-        .p2align 4
+        .p2align 4, 0xcc
         .globl st_cmpxchg
 st_cmpxchg:
         mov     rax, rdx
@@ -70,7 +70,7 @@ st_cmpxchg:
         ret
 
 // uint64 st_xadd(ptr, delta): lock xadd, returns the value before the add
-        .p2align 4
+        .p2align 4, 0xcc
         .globl st_xadd
 st_xadd:
         lock xadd qword ptr [rcx], rdx
@@ -78,7 +78,7 @@ st_xadd:
         ret
 
 // uint64 st_call_host(fn, x) = fn(x): a call out of guest code (through a thunk on the phone), with shadow space
-        .p2align 4
+        .p2align 4, 0xcc
         .globl st_call_host
 st_call_host:
         sub     rsp, 0x28
@@ -89,7 +89,7 @@ st_call_host:
         ret
 
 // void st_vec(float out[4], const float a[4], const float b[4]): out = a*b + a (SSE, unaligned loads)
-        .p2align 4
+        .p2align 4, 0xcc
         .globl st_vec
 st_vec:
         movups  xmm0, xmmword ptr [rdx]
@@ -102,7 +102,7 @@ st_vec:
         ret
 
 // uint64 st_fib(n): naive recursion (calls, returns, the guest stack)
-        .p2align 4
+        .p2align 4, 0xcc
         .globl st_fib
 st_fib:
 .Lfib:
@@ -125,7 +125,7 @@ st_fib:
 
 // uint64 st_avx2(out[8 x int32], a[8 x int32], b[8 x int32]): out = a*b + a with 256-bit integer AVX2, returns 0.
 // Only run when the host reports AVX2 for the guest (the fault path is not installed by the self-test).
-        .p2align 4
+        .p2align 4, 0xcc
         .globl st_avx2
 st_avx2:
         vmovdqu ymm0, ymmword ptr [rdx]

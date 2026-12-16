@@ -11,6 +11,7 @@ SHA-256 of the .S, so a changed .S with a forgotten regeneration is caught by --
 has no relocations (the blob is copied to an arbitrary address on the device) and nothing but .text.
 """
 import argparse
+import difflib
 import hashlib
 import os
 import re
@@ -97,6 +98,10 @@ def main(argv=None):
             return 1
         if have != text:
             print("%s is stale; run python3 host/tools/gen_selftest_guest.py and commit it" % os.path.relpath(OUT))
+            diff = list(difflib.unified_diff(have.splitlines(), text.splitlines(), "committed", "generated here", lineterm="", n=1))
+            print("\n".join(diff[:60]))
+            if len(diff) > 60:
+                print("... %d more diff lines" % (len(diff) - 60))
             return 1
         print("ok: %s matches the assembly (%d bytes, %d functions)" % (os.path.relpath(OUT), len(code), len(syms)))
         return 0
