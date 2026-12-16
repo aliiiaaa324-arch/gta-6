@@ -36,7 +36,9 @@ if(VIA_IOS_BUILD_APP)
   target_include_directories(PortBeta PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/App ${CMAKE_CURRENT_SOURCE_DIR}/App/UI)
   target_link_libraries(PortBeta PRIVATE via_ios_surface
     "-framework UIKit" "-framework Foundation" "-framework UniformTypeIdentifiers" "-framework Metal" "-framework QuartzCore"
-    "-framework GameController")
+    "-framework GameController"
+    # CGAffineTransform*/CGRect* (UIKit no longer re-exports CoreGraphics at link time: the first CI link of the UI failed on these)
+    "-framework CoreGraphics")
   # Inside the whole-tree build the engine (host/, a static library on iOS) is linked into the app; the standalone
   # `cmake -S ios` build has no gta6rt target and produces the launcher only.
   target_link_libraries(PortBeta PRIVATE $<TARGET_NAME_IF_EXISTS:gta6rt>)
