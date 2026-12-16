@@ -36,10 +36,16 @@ set(_fex_configure_args
   "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}"
   "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
   "-DCMAKE_OSX_ARCHITECTURES=arm64"
+  # FEX picks its backend from CMAKE_SYSTEM_PROCESSOR, which CMake leaves empty when cross-compiling for iOS
+  # ("Unsupported processor type ." at FEX's configure); this build is arm64 only.
+  "-DCMAKE_SYSTEM_PROCESSOR=arm64"
   "-DCMAKE_OSX_SYSROOT=${CMAKE_OSX_SYSROOT}"
   "-DCMAKE_C_FLAGS=${_fex_flags}"
   "-DCMAKE_CXX_FLAGS=${_fex_flags}"
   "-DFEX_DARWIN_COMPAT_DIR=${_fex_compat}"
+  # FEX has no C++ modules; CMake >= 3.28 would otherwise run a clang-scan-deps pass per source (and fail when the scanner
+  # and the compiler do not see the same flags).
+  -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
   -DENABLE_LTO=OFF -DENABLE_JEMALLOC_GLIBC_ALLOC=OFF -DENABLE_FEX_ALLOCATOR=OFF -DENABLE_CCACHE=OFF
   -DBUILD_TESTING=OFF -DBUILD_FEXCONFIG=OFF -DENABLE_OFFLINE_TELEMETRY=OFF -DTUNE_CPU=none
   -DENABLE_GDB_SYMBOLS=OFF -DOVERRIDE_VERSION=FEX-3ee2539-gta6rt -DOVERRIDE_HASH=3ee25399232a6431c77c6314c437ea523ec29d0c)

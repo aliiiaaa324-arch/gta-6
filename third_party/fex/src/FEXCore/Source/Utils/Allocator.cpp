@@ -21,10 +21,15 @@
 #include <cstdint>
 #include <cstdio>
 #include <fcntl.h>
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
 #ifndef _WIN32
 #include <sys/mman.h>
 #include <sys/resource.h>
+#if !(defined(__APPLE__) && TARGET_OS_IPHONE) // the iOS SDK has no <sys/user.h>; nothing from it is used here
 #include <sys/user.h>
+#endif
 #include <unistd.h>
 #endif
 

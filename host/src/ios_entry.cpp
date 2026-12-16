@@ -16,7 +16,10 @@
 #include <string>
 #include <vector>
 
-extern "C" int gta6rt_host_main(int argc, char** argv);
+// main.cpp is compiled with -Dmain=gta6rt_host_main (host/CMakeLists.txt). The compiler only exempts the function named
+// "main" from name mangling, so the renamed function has C++ linkage: declaring it extern "C" here left the symbol
+// undefined at the app's link ("undefined symbol: gta6rt_host_main ... did you mean to declare it as extern "C"?").
+int gta6rt_host_main(int argc, char** argv);
 
 namespace {
 

@@ -86,6 +86,8 @@ jobs:
         run: |
           clang++ -std=c++17 ios/App/tests/game_folder_test.cpp ios/App/GameFolder.cpp -o /tmp/game_folder_test
           /tmp/game_folder_test
+      - name: Mach-O verifier tests (the checker the iOS jobs run on the linked app)
+        run: python3 -I -B tools/ios/test_verify_binary.py
 
   sweep:
     name: iOS arm64 compile sweep (real iPhoneOS SDK, syntax only)
@@ -124,7 +126,7 @@ jobs:
         run: |
           set -o pipefail
           cmake -S . -B build/engine-ios -G Ninja \
-            -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release \
             -DGTA6RT_METAL_TESTS=OFF -DGTA6RT_GDK_TESTS=OFF -DGTA6RT_MEDIA_TESTS=OFF -DGTA6RT_AUDIO_OUT_TESTS=OFF \
             2>&1 | tee configure.log
       - name: Build every target, keep going
@@ -132,6 +134,24 @@ jobs:
         run: |
           cmake --build build/engine-ios -- -k 0 2>&1 | tee build.log || true
           { echo "### iOS engine build"; echo '```'; grep -E "^FAILED:|error:" build.log | head -60; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify the linked app (the engine must really be in it)
+        id: verify
+        if: steps.configure.conclusion == 'success'
+        run: |
+          APP=build/engine-ios/ios/PortBeta.app
+          if [ ! -f "$APP/PortBeta" ]; then
+            { echo "### PortBeta.app was not linked with the engine"; echo; echo "See the FAILED lines above."; } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          python3 -I -B tools/ios/verify_binary.py "$APP/PortBeta" --require-defined _gta6rt_host_ios_main \
+            --require-defined-contains FEXCore --require-defined-contains d3d12 --summary "$GITHUB_STEP_SUMMARY"
+          ditto -c -k --keepParent "$APP" PortBeta-engine-app.zip
+          ls -l PortBeta-engine-app.zip
+      - uses: actions/upload-artifact@v4
+        if: steps.verify.conclusion == 'success'
+        with:
+          name: PortBeta-engine-app-bundle
+          path: PortBeta-engine-app.zip
       - name: Summary of a failed configure
         if: failure() && steps.configure.conclusion == 'failure'
         run: |
@@ -265,6 +285,11 @@ jobs:
           (cd ipa && zip -qry ../PortBeta-unsigned.ipa Payload)
           ls -l PortBeta-unsigned.ipa
           ditto -c -k --keepParent "$APP" PortBeta-app.zip
+      - name: Verify the launcher binary (iOS platform, no macOS-only libraries, nothing unresolved)
+        run: |
+          APP=$(find build/ios-app -name PortBeta.app -type d | head -1)
+          # The engine door is a weak, dynamic-lookup symbol here: this app is built without the engine.
+          python3 -I -B tools/ios/verify_binary.py "$APP/PortBeta" --allow-undefined _gta6rt_host_ios_main --summary "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: PortBeta-unsigned-ipa
@@ -303,6 +328,37 @@ jobs:
         with:
           name: PortBeta-with-MoltenVK-unsigned-ipa
           path: PortBeta-with-MoltenVK-unsigned.ipa
+
+  ipa-engine:
+    name: PORT BETA unsigned IPA with the engine linked in (experimental) and MoltenVK inside
+    runs-on: macos-15
+    needs: [engine, moltenvk]
+    if: ${{ !cancelled() && needs.moltenvk.result == 'success' }}
+    continue-on-error: true   # only exists when the engine linked; never blocks the launcher IPAs
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: PortBeta-engine-app-bundle
+          path: bundle
+      - uses: actions/download-artifact@v4
+        with:
+          name: moltenvk-ios-device
+          path: moltenvk
+      - name: Put libMoltenVK.dylib in the bundle root and repack
+        run: |
+          ditto -x -k bundle/PortBeta-engine-app.zip bundle/x
+          APP=bundle/x/PortBeta.app
+          test -d "$APP"
+          cp moltenvk/libMoltenVK.dylib "$APP/libMoltenVK.dylib"
+          mkdir -p "$APP/Licenses" && cp moltenvk/LICENSE "$APP/Licenses/MoltenVK-LICENSE.txt"
+          file "$APP/PortBeta" "$APP/libMoltenVK.dylib"
+          mkdir -p ipa/Payload && cp -R "$APP" ipa/Payload/
+          (cd ipa && zip -qry ../PortBeta-engine-unsigned.ipa Payload)
+          ls -l PortBeta-engine-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PortBeta-engine-unsigned-ipa
+          path: PortBeta-engine-unsigned.ipa
 
   screenshots:
     name: PORT BETA UI on the iOS Simulator (real screenshots of the real app)

@@ -1,0 +1,82 @@
+--- a/FEXCore/Source/Utils/Allocator.cpp
++++ b/FEXCore/Source/Utils/Allocator.cpp
+@@ -21,10 +21,15 @@
+ #include <cstdint>
+ #include <cstdio>
+ #include <fcntl.h>
++#ifdef __APPLE__
++#include <TargetConditionals.h>
++#endif
+ #ifndef _WIN32
+ #include <sys/mman.h>
+ #include <sys/resource.h>
++#if !(defined(__APPLE__) && TARGET_OS_IPHONE) // the iOS SDK has no <sys/user.h>; nothing from it is used here
+ #include <sys/user.h>
++#endif
+ #include <unistd.h>
+ #endif
+ 
+--- a/FEXCore/include/FEXCore/Utils/AllocatorHooks.h
++++ b/FEXCore/include/FEXCore/Utils/AllocatorHooks.h
+@@ -8,6 +8,9 @@
+ #include <stdlib.h>
+ #include <malloc.h>
+ #include <sys/mman.h>
++#ifdef __APPLE__
++#include <TargetConditionals.h>
++#endif
+ #else
+ #define NTDDI_VERSION 0x0A000005
+ #include <memoryapi.h>
+@@ -113,10 +116,13 @@
+ 
+ // All commit parameters are ignored here, they are unnecessary as Linux supports overcommit
+ 
+-#ifdef __APPLE__
+-// Apple silicon refuses RWX mappings unless they are MAP_JIT; writes are then gated per thread by JITWriteGuard.
++#if defined(__APPLE__) && !TARGET_OS_IPHONE
++// Apple silicon macOS refuses RWX mappings unless they are MAP_JIT; writes are then gated per thread by JITWriteGuard.
+ inline constexpr int ExecMapFlags = MAP_JIT;
+ #else
++// iOS: plain RWX anonymous mappings, granted only to a debugged (CS_DEBUGGED) process. There is no per-thread toggle,
++// so JITWriteGuard is empty. If a device or OS version needs another scheme, the embedder replaces
++// FEXCore::Allocator::mmap, which VirtualAlloc goes through.
+ inline constexpr int ExecMapFlags = 0;
+ #endif
+ 
+--- a/FEXCore/include/FEXCore/Utils/JITWriteGuard.h
++++ b/FEXCore/include/FEXCore/Utils/JITWriteGuard.h
+@@ -1,11 +1,18 @@
+ // SPDX-License-Identifier: MIT
+ #pragma once
+ 
+-#if defined(__APPLE__) && defined(__aarch64__)
++#ifdef __APPLE__
++#include <TargetConditionals.h>
++#endif
++
++// iOS has no per-thread write toggle: pthread_jit_write_protect_np is API_UNAVAILABLE(ios). Code buffers there are plain
++// RWX anonymous mappings (see ExecMapFlags in AllocatorHooks.h) that the kernel only grants to a process that is being
++// debugged (CS_DEBUGGED), and every thread of such a process may write them, so the guard has nothing to do.
++#if defined(__APPLE__) && defined(__aarch64__) && !TARGET_OS_IPHONE
+ #include <pthread.h>
+ 
+ namespace FEXCore::Utils {
+-// MAP_JIT memory on Apple silicon is per-thread either writable or executable.
++// MAP_JIT memory on Apple silicon macOS is per-thread either writable or executable.
+ // Code writers hold this guard; nesting is counted so only the outermost scope toggles.
+ class JITWriteGuard final {
+ public:
+@@ -33,7 +40,11 @@
+ namespace FEXCore::Utils {
+ class JITWriteGuard final {
+ public:
+-  JITWriteGuard() = default;
++  // User-provided (not "= default") so a guard variable that is only there for its scope is not an unused variable.
++  JITWriteGuard() {}
++  ~JITWriteGuard() {}
++  JITWriteGuard(const JITWriteGuard&) = delete;
++  JITWriteGuard& operator=(const JITWriteGuard&) = delete;
+ };
+ } // namespace FEXCore::Utils
+ #endif

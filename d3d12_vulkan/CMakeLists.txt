@@ -80,7 +80,9 @@ if(TARGET gta6rt_isa)
 endif()
 target_link_libraries(gta6rt_d3d12_vulkan PUBLIC
   ${_presentation_framework} "-framework QuartzCore" "-framework Metal" "-framework ImageIO" "-framework CoreGraphics"
-  "-framework CoreFoundation")
+  "-framework CoreFoundation"
+  # Cocoa re-exports Foundation on macOS; UIKit does not on iOS (NSThread in ios_window.mm and display_info_ios.mm failed to link)
+  "-framework Foundation")
 set_source_files_properties(${D3D12VK_LEONIDA_SOURCES} PROPERTIES
   COMPILE_OPTIONS "-include;${CMAKE_CURRENT_SOURCE_DIR}/platform/win32_host.h")
 set_source_files_properties(${_presentation_window} platform/metal_memory.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")

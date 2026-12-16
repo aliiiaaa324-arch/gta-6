@@ -18,7 +18,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
   # RemoteIO + AVAudioSession instead of the macOS default output device and the CoreAudio HAL.
   target_sources(gta6rt_media PRIVATE src/audio_session_ios.mm)
   set_source_files_properties(src/audio_session_ios.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-  target_link_libraries(gta6rt_media PUBLIC "-framework AudioToolbox" "-framework AudioUnit" "-framework AVFoundation"
+  # AudioUnit.framework in the iOS SDK is headers only (no binary, no .tbd): <AudioUnit/AudioUnit.h> resolves, but the
+  # symbols (AudioComponentFindNext, AudioUnitSetProperty, ...) live in AudioToolbox. "-framework AudioUnit" is a macOS
+  # framework; linking it on iOS fails with "framework not found for -framework AudioUnit".
+  target_link_libraries(gta6rt_media PUBLIC "-framework AudioToolbox" "-framework AVFoundation"
     "-framework CoreFoundation" "-framework Foundation")
 else()
   target_link_libraries(gta6rt_media PUBLIC "-framework AudioToolbox" "-framework AudioUnit" "-framework CoreAudio"

@@ -1,5 +1,7 @@
 #include "mtl_internal.h"
 
+#import <objc/message.h>
+
 #include <gta6rt_hud/stats.h>
 
 #include <TargetConditionals.h>
@@ -450,18 +452,34 @@ void MetalDevice::probe_caps() {
     caps_.family_apple8 = [device_ supportsFamily:MTLGPUFamilyApple8];
     caps_.family_apple9 = [device_ supportsFamily:MTLGPUFamilyApple9];
     caps_.family_metal3 = [device_ supportsFamily:MTLGPUFamilyMetal3];
+#if TARGET_OS_IPHONE
+    // The iOS 18.5 SDK (Xcode 16.4, the CI's) declares neither Metal 4 nor placement sparse: Metal 4 is read when the SDK
+    // knows it, placement sparse by selector so it works with any SDK and OS.
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 260000
+    if (@available(iOS 26.0, *)) caps_.family_metal4 = [device_ supportsFamily:MTLGPUFamilyMetal4];
+#endif
+    const SEL sparse = NSSelectorFromString(@"supportsPlacementSparse");
+    caps_.placement_sparse = [device_ respondsToSelector:sparse] && ((BOOL(*)(id, SEL))objc_msgSend)(device_, sparse);
+#else
     if (@available(macOS 26.0, *)) caps_.family_metal4 = [device_ supportsFamily:MTLGPUFamilyMetal4];
+#endif
     caps_.unified_memory = device_.hasUnifiedMemory;
     caps_.barycentrics = device_.supportsShaderBarycentricCoordinates;
+#if !TARGET_OS_IPHONE
     if (@available(macOS 15.0, *)) caps_.placement_sparse = device_.supportsPlacementSparse;
+#endif
+#if TARGET_OS_IPHONE
+    caps_.d24s8 = false;  // iOS has no Depth24Unorm_Stencil8 (depth24Stencil8PixelFormatSupported is API_UNAVAILABLE(ios))
+#else
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
     caps_.d24s8 = device_.depth24Stencil8PixelFormatSupported;
 #pragma clang diagnostic pop
+#endif
     caps_.mesh_shaders = caps_.family_apple7 || caps_.family_metal3;
     caps_.max_buffer_length = device_.maxBufferLength;
     caps_.max_threadgroup_memory = std::uint32_t(device_.maxThreadgroupMemoryLength);
-    caps_.recommended_working_set = device_.recommendedMaxWorkingSetSize;
+    caps_.recommended_working_set = recommended_working_set(device_);
     caps_.max_threads_per_threadgroup = std::uint32_t(device_.maxThreadsPerThreadgroup.width);
     caps_.max_dispatch_groups = 0xffffffffull;
     caps_.counters_stage_boundary = [device_ supportsCounterSampling:MTLCounterSamplingPointAtStageBoundary];
@@ -679,10 +697,20 @@ std::unique_ptr<gpu::Buffer> MetalDevice::create_buffer(const BufferDesc& desc) 
     if (!desc.size) return nullptr;
     if (desc.va_only) {
         id<MTLBuffer> b = nil;
+#if TARGET_OS_IPHONE
+        // Declared only by the iOS 26 SDK (the CI's Xcode 16.4 has iOS 18.5): called by selector, so the build does not
+        // depend on the SDK and an older OS simply answers no.
+        const SEL placement_sel = NSSelectorFromString(@"newBufferWithLength:options:placementSparsePageSize:");
+        if ([device_ respondsToSelector:placement_sel])
+            b = ((id<MTLBuffer> (*)(id, SEL, NSUInteger, MTLResourceOptions, NSInteger))objc_msgSend)(
+                device_, placement_sel, NSUInteger((desc.size + 0x3fff) & ~std::uint64_t(0x3fff)),
+                MTLResourceStorageModePrivate, NSInteger(MTLSparsePageSize16));
+#else
         if (@available(macOS 26.0, *))
             b = [device_ newBufferWithLength:(desc.size + 0x3fff) & ~std::uint64_t(0x3fff)
                                      options:MTLResourceStorageModePrivate
                      placementSparsePageSize:MTLSparsePageSize16];
+#endif
         if (!b) return nullptr;
         if (desc.label) b.label = @(desc.label);
         // A GPU-VA hold: its users read host_gpu_address alone, so it takes no console VA (wired-b's holds took

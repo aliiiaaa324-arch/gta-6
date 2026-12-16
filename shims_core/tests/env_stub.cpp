@@ -3,7 +3,7 @@
 
 #include <fcntl.h>
 #include <mach/mach.h>
-#include <mach/mach_vm.h>
+#include <gta6rt/mach_vm_compat.h>  // <mach/mach_vm.h> is an #error on iOS
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
 #include <pthread.h>

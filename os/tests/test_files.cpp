@@ -2,11 +2,16 @@
 
 #include <atomic>
 #include <cstdlib>
+#include <ftw.h>
 #include <string>
 #include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <vector>
+
+// system() does not exist on iOS: the scratch tree is removed with nftw.
+static int remove_entry(const char* path, const struct stat*, int, struct FTW*) { return remove(path); }
+static bool remove_tree(const std::string& root) { return nftw(root.c_str(), remove_entry, 16, FTW_DEPTH | FTW_PHYS) == 0; }
 
 static std::string g_tmp;
 
@@ -624,7 +629,6 @@ int main() {
     test_mappings();
     test_gta6rt_file_api();
     test_std_handles();
-    std::string cmd = "rm -rf '" + g_tmp + "'";
-    if (system(cmd.c_str()) != 0) fprintf(stderr, "cleanup of %s failed\n", g_tmp.c_str());
+    if (!remove_tree(g_tmp)) fprintf(stderr, "cleanup of %s failed\n", g_tmp.c_str());
     return t_finish("os_test_files");
 }

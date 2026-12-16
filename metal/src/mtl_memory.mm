@@ -2,6 +2,10 @@
 
 #include <mach/mach.h>
 #include <malloc/malloc.h>
+#include <TargetConditionals.h>
+#if TARGET_OS_IPHONE
+#include <os/proc.h>
+#endif
 
 #include <cstdio>
 #include <cstdlib>
@@ -11,9 +15,17 @@ namespace gta6rt::metal {
 
 std::string d24_quantize_probe_msl() { return msl::d24_probe_source(); }
 
+std::uint64_t recommended_working_set(id<MTLDevice> device) {
+#if TARGET_OS_IPHONE
+    return device.currentAllocatedSize + std::uint64_t(os_proc_available_memory());
+#else
+    return device.recommendedMaxWorkingSetSize;
+#endif
+}
+
 MemoryBudget MetalDevice::memory_budget() const {
     MemoryBudget b;
-    b.recommended_working_set = device_.recommendedMaxWorkingSetSize;
+    b.recommended_working_set = recommended_working_set(device_);
     b.device_allocated = device_.currentAllocatedSize;
     b.physical_memory = NSProcessInfo.processInfo.physicalMemory;
     task_vm_info_data_t info{};

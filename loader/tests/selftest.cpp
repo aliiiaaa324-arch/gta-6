@@ -3,6 +3,7 @@
 
 #include <gta6rt/loader.h>
 #include <gta6rt/winnt_image.h>
+#include <ftw.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -797,8 +798,9 @@ void test_package() {
         std::printf("  (skipped: file stays readable, running as root?)\n");
     }
 
-    std::string cmd = "rm -rf '" + d + "'";
-    (void)!std::system(cmd.c_str());
+    // system() does not exist on iOS: remove the scratch tree with nftw.
+    nftw(d.c_str(), [](const char* path, const struct stat*, int, struct FTW*) { return remove(path); }, 16,
+         FTW_DEPTH | FTW_PHYS);
 }
 
 void test_misc() {

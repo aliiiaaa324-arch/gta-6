@@ -19,6 +19,15 @@
 - `patches/0002-callback-level-sp.diff`: new here. The JIT callback entry stores its stack pointer in
   `CpuStateFrame::ReturningStackLocation`, so the embedder can re-enter that callback level at
   `AbsoluteLoopTopAddressFillSRA` after a guest exception. 7 lines, `__APPLE__` only.
+- `patches/0003-ios-jit.diff`: new here, iOS (`TARGET_OS_IPHONE`) only; macOS behaviour is unchanged. 3 files:
+  `pthread_jit_write_protect_np` is `API_UNAVAILABLE(ios)`, so `JITWriteGuard` is empty there and `ExecMapFlags` is 0
+  (code buffers are plain RWX anonymous mappings, which the kernel grants only to a debugged, `CS_DEBUGGED`, process;
+  a device or OS version that needs another scheme replaces `FEXCore::Allocator::mmap`, which `VirtualAlloc` goes
+  through); `Allocator.cpp` no longer includes `<sys/user.h>` (not in the iOS SDK, nothing from it is used).
+  Measured with the real CMake compile commands for `arm64-apple-ios18.0` (syntax only, iPhoneOS 16.5 SDK headers with
+  libc++ 18): 155/159 translation units before, 159/159 after (`Core.cpp`, `Dispatcher.cpp`, `JIT.cpp`: the unavailable
+  call; `Allocator.cpp`: the missing header). Not run on a device: whether the kernel of a given iPhone and iOS version
+  grants the RWX mapping has not been tested.
 - `compat/`: the spike's Darwin shim (`fex_darwin_compat.{h,cpp}`, `malloc.h`, `syscall.h`, `linux/`, `sys/`),
   force-included into every FEX translation unit and into `isa/fexcore`'s C++ sources (FEX headers use `SYS_futex`
   and `MADV_*` inline). Changed from the spike (review round 3): futex emulates Linux on `os_sync_wait_on_address`;
@@ -26,10 +35,16 @@
   select by bitset and FEX's `WritePriorityMutex` deadlocked when "wake one writer" woke a reader; `FUTEX_WAIT_BITSET`
   honours its absolute deadline; unknown futex ops and unimplemented syscalls log `[fex compat] ... unimplemented`
   and return ENOSYS. Tested by `isa/fexcore/tests/fex_futex_test`.
-- `fex.cmake`: the build (below). `verify_vendor.sh`: rebuilds `src/` from a FEX clone (`git archive` of the pin and
-  of the four submodules, then the patches) and compares; it printed `verify_vendor: PASS` on 2026-11-26.
+- `fex.cmake`: the build (below). It passes `-DCMAKE_SYSTEM_PROCESSOR=arm64` to the nested configure: CMake leaves that
+  variable empty when cross-compiling for iOS and FEX's own configure stops with "Unsupported processor type .".
+  It also passes `-DCMAKE_CXX_SCAN_FOR_MODULES=OFF` (FEX has no C++ modules; CMake 3.28+ would run a clang-scan-deps pass
+  per source and fail wherever the scanner and the compiler do not see the same flags).
+- `verify_vendor.sh`: rebuilds `src/` from a FEX clone (`git archive` of the pin and
+  of the four submodules, then the patches) and compares; it printed `verify_vendor: PASS` on 2026-11-26 (with patches 0001 and 0002; it needs the FEX clone of the X6 spike,
+  which is not in this repository, so it was not re-run for 0003: that patch was checked by applying it to the tree
+  without it and comparing the result with `src/`, identical).
 
-FEX's `AGENTS.md` says AI must not be used to generate code for contributions to FEX. Both patches are AI-written, so
+FEX's `AGENTS.md` says AI must not be used to generate code for contributions to FEX. All three patches are AI-written, so
 they stay a private fork and are rebased by us on every pin bump; an upstream Darwin port would have to be written by
 a person.
 

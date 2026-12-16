@@ -32,6 +32,10 @@ class MetalTexture;
 
 void log(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 
+// MTLDevice.recommendedMaxWorkingSetSize on macOS. iOS does not have it (API_UNAVAILABLE(ios)): the GPU shares the app's
+// memory limit, so there it is what the GPU holds now plus what the process may still allocate (os_proc_available_memory).
+std::uint64_t recommended_working_set(id<MTLDevice> device);
+
 struct NativeFormat {
     MTLPixelFormat pixel = MTLPixelFormatInvalid;
     FormatInfo info;

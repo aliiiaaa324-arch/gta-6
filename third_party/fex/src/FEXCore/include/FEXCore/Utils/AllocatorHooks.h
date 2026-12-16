@@ -8,6 +8,9 @@
 #include <stdlib.h>
 #include <malloc.h>
 #include <sys/mman.h>
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
 #else
 #define NTDDI_VERSION 0x0A000005
 #include <memoryapi.h>
@@ -113,10 +116,13 @@ FEX_DEFAULT_VISIBILITY extern void VirtualName(const char* Name, void* Ptr, size
 
 // All commit parameters are ignored here, they are unnecessary as Linux supports overcommit
 
-#ifdef __APPLE__
-// Apple silicon refuses RWX mappings unless they are MAP_JIT; writes are then gated per thread by JITWriteGuard.
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+// Apple silicon macOS refuses RWX mappings unless they are MAP_JIT; writes are then gated per thread by JITWriteGuard.
 inline constexpr int ExecMapFlags = MAP_JIT;
 #else
+// iOS: plain RWX anonymous mappings, granted only to a debugged (CS_DEBUGGED) process. There is no per-thread toggle,
+// so JITWriteGuard is empty. If a device or OS version needs another scheme, the embedder replaces
+// FEXCore::Allocator::mmap, which VirtualAlloc goes through.
 inline constexpr int ExecMapFlags = 0;
 #endif
 
