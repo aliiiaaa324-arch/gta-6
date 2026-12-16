@@ -5,6 +5,8 @@
 
 #import <Foundation/Foundation.h>
 
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -12,6 +14,13 @@ extern "C" {
 // Implemented by the host once it is ported to iOS (arm64, FEXCore, Metal). Returns 0 when the title ran to a clean
 // exit, a negative gta6rt_status otherwise. `metal_layer` is the CAMetalLayer of the full-screen surface.
 int gta6rt_host_ios_main(const char* package_dir, const char* exe_path, void* metal_layer) __attribute__((weak_import));
+
+// The on-screen controls as a virtual gamepad of the engine's GameInput layer (shims_gdk/src/gameinput_gc.mm). Weak like
+// the entry point: in the launcher-only build they are absent and the calls are skipped. `buttons` are GameInput's
+// gamepad bits, sticks -1 ... 1 with up positive, triggers 0 ... 1.
+void gta6rt_gameinput_touch_enable(int on) __attribute__((weak_import));
+void gta6rt_gameinput_touch_state(uint32_t buttons, float left_trigger, float right_trigger, float lx, float ly, float rx,
+                                  float ry) __attribute__((weak_import));
 
 #ifdef __cplusplus
 }

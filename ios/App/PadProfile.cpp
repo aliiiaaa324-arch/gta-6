@@ -5,6 +5,8 @@
 #include <cmath>
 #include <cstdio>
 
+namespace gi = rt::gameinput_mac;
+
 namespace via::app {
 
 namespace {
@@ -139,6 +141,23 @@ std::string stick_text(float x, float y) {
     char buf[32];
     std::snprintf(buf, sizeof buf, "%+.2f %+.2f", tidy(x), tidy(y));
     return buf;
+}
+
+PadState pad_state_from_touch(const TouchState& t) {
+    gi::PadElements e;
+    e.a = t.buttons & touch_bit::A;
+    e.b = t.buttons & touch_bit::B;
+    e.x = t.buttons & touch_bit::X;
+    e.y = t.buttons & touch_bit::Y;
+    e.left_shoulder = t.buttons & touch_bit::LB;
+    e.right_shoulder = t.buttons & touch_bit::RB;
+    e.menu = t.buttons & touch_bit::Start;
+    e.options = t.buttons & touch_bit::Back;  // View
+    e.left_thumb = t.buttons & touch_bit::L3;
+    e.right_thumb = t.buttons & touch_bit::R3;
+    e.lx = t.lx, e.ly = t.ly, e.rx = t.rx, e.ry = t.ry;
+    e.left_trigger = t.lt, e.right_trigger = t.rt;
+    return gi::pad_state_from_elements(e);  // clamps, and turns NaN into 0
 }
 
 }  // namespace via::app

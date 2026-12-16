@@ -161,6 +161,9 @@ void vendor_product_ids(NSString* category, NSString* vendor, uint16_t* vid, uin
 
 class GcBackend;
 std::atomic<GcBackend*> g_backend{nullptr};
+// PORT BETA's on-screen controls were asked for before the backend existed (the title creates GameInput later): the
+// backend connects the touch pad when it starts.
+std::atomic<bool> g_touch_wanted{false};
 
 class GcBackend final : public mac::Backend {
 public:
@@ -194,6 +197,7 @@ public:
         if (!keyboard_ok_)
             std::fprintf(stderr, "[rt] gameinput: GCKeyCode values are not HID usages on this system; keyboard pad disabled\n");
         attach_keyboard();
+        if (g_touch_wanted.load()) touch_enable(true);
         std::fprintf(stderr, "[rt] gameinput: GameController backend started (%zu controller(s), keyboard %s)\n",
                      attached_count(), keyboard_handle_ ? "present" : "absent");
     }
@@ -395,6 +399,40 @@ private:
     }
 
 public:
+    // PORT BETA's on-screen controls: a gamepad the UI pushes into, present only while the touch controls are in use
+    // (the UI turns it off when a hardware pad is connected, so the title never sees both).
+    void touch_enable(bool on) {
+        uint64_t old = 0;
+        {
+            std::lock_guard lock(mu_);
+            if (on == (touch_handle_ != 0)) return;
+            if (!on) old = touch_handle_, touch_handle_ = 0;
+        }
+        if (!on) {
+            sink_->disconnect(old);
+            std::fprintf(stderr, "[rt] gameinput: touch controls disconnected\n");
+            return;
+        }
+        mac::PadDesc desc;
+        desc.key = "touch:portbeta";
+        desc.name = "PORT BETA touch controls";
+        const uint64_t handle = sink_->connect(desc);
+        {
+            std::lock_guard lock(mu_);
+            touch_handle_ = handle;
+        }
+        std::fprintf(stderr, "[rt] gameinput: touch controls connected as a gamepad\n");
+    }
+
+    void touch_state(const mac::PadState& state) {
+        uint64_t handle;
+        {
+            std::lock_guard lock(mu_);
+            handle = touch_handle_;
+        }
+        if (handle) sink_->state(handle, state, false);
+    }
+
     bool mouse_enabled() const { return mouse_.enabled; }
 
     bool mouse_active() {
@@ -493,6 +531,7 @@ private:
     std::mutex mu_;
     std::vector<Attached> attached_;
     uint64_t keyboard_handle_ = 0;
+    uint64_t touch_handle_ = 0;
     bool keyboard_ok_ = true;
     mac::KeySet keys_;
     static constexpr double kMouseTickSeconds = 0.005;
@@ -547,6 +586,13 @@ bool mouse_pad_active() {
     return b && b->mouse_active() && keyboard_pad_connected();
 }
 void pump_run_loop(double seconds) { CFRunLoopRunInMode(kCFRunLoopDefaultMode, seconds, false); }
+void touch_enable(bool on) {
+    g_touch_wanted.store(on);
+    if (GcBackend* b = g_backend.load()) b->touch_enable(on);
+}
+void touch_state(const PadState& state) {
+    if (GcBackend* b = g_backend.load()) b->touch_state(state);
+}
 }  // namespace rt::gameinput_mac
 
 extern "C" {
@@ -554,4 +600,16 @@ void gta6rt_gameinput_mouse_motion(double dx, double dy_up) { rt::gameinput_mac:
 void gta6rt_gameinput_mouse_buttons(int left, int right) { rt::gameinput_mac::mouse_buttons(left != 0, right != 0); }
 void gta6rt_gameinput_mouse_release(void) { rt::gameinput_mac::mouse_release(); }
 int gta6rt_gameinput_mouse_active(void) { return rt::gameinput_mac::mouse_pad_active() ? 1 : 0; }
+
+// PORT BETA's on-screen controls (iOS app): a virtual gamepad. `buttons` are GameInput's gamepad bits
+// (rt::gameinput_mac::btn), sticks -1 ... 1 with up positive, triggers 0 ... 1. Values are clamped here.
+void gta6rt_gameinput_touch_enable(int on) { rt::gameinput_mac::touch_enable(on != 0); }
+void gta6rt_gameinput_touch_state(uint32_t buttons, float left_trigger, float right_trigger, float lx, float ly, float rx,
+                                  float ry) {
+    rt::gameinput_mac::PadElements e;  // only to reuse the clamping of pad_state_from_elements for the analog values
+    e.left_trigger = left_trigger, e.right_trigger = right_trigger, e.lx = lx, e.ly = ly, e.rx = rx, e.ry = ry;
+    rt::gameinput_mac::PadState s = rt::gameinput_mac::pad_state_from_elements(e);
+    s.buttons = buttons & 0x3FFFu;  // the fourteen GameInput gamepad buttons
+    rt::gameinput_mac::touch_state(s);
+}
 }

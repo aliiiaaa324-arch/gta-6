@@ -43,7 +43,8 @@ if(VIA_IOS_BUILD_APP)
   # `cmake -S ios` build has no gta6rt target and produces the launcher only.
   target_link_libraries(PortBeta PRIVATE $<TARGET_NAME_IF_EXISTS:gta6rt>)
   # The engine entry point is weak-imported (App/EngineBridge.h); allow it to stay undefined until the host links.
-  target_link_options(PortBeta PRIVATE "LINKER:-U,_gta6rt_host_ios_main")
+  target_link_options(PortBeta PRIVATE "LINKER:-U,_gta6rt_host_ios_main"
+                      "LINKER:-U,_gta6rt_gameinput_touch_enable" "LINKER:-U,_gta6rt_gameinput_touch_state")
   set_target_properties(PortBeta PROPERTIES
     MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/App/Info.plist
     XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "com.portbeta.app"

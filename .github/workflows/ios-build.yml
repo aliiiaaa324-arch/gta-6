@@ -166,6 +166,7 @@ jobs:
             exit 1
           fi
           python3 -I -B tools/ios/verify_binary.py "$APP/PortBeta" --require-defined _gta6rt_host_ios_main \
+            --require-defined _gta6rt_gameinput_touch_enable --require-defined _gta6rt_gameinput_touch_state \
             --require-defined-contains FEXCore --require-defined-contains d3d12 --summary "$GITHUB_STEP_SUMMARY"
           ditto -c -k --keepParent "$APP" PortBeta-engine-app.zip
           ls -l PortBeta-engine-app.zip
@@ -369,7 +370,7 @@ jobs:
         run: |
           APP=$(find build/ios-app -name PortBeta.app -type d | head -1)
           # The engine door is a weak, dynamic-lookup symbol here: this app is built without the engine.
-          python3 -I -B tools/ios/verify_binary.py "$APP/PortBeta" --allow-undefined _gta6rt_host_ios_main --summary "$GITHUB_STEP_SUMMARY"
+          python3 -I -B tools/ios/verify_binary.py "$APP/PortBeta" --allow-undefined _gta6rt_host_ios_main --allow-undefined _gta6rt_gameinput_touch_enable --allow-undefined _gta6rt_gameinput_touch_state --summary "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: PortBeta-unsigned-ipa

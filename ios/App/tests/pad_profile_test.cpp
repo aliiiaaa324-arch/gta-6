@@ -165,6 +165,44 @@ int main() {
     CHECK_EQ(battery_text(NAN, 3), "unknown (charging)");
     CHECK_EQ(battery_text(7.0f, 1), "100% (discharging)");
 
+    // ---- the on-screen controls reach GameInput with the right bits (TouchControlsView.h order)
+    {
+        using namespace touch_bit;
+        const struct { uint32_t touch; uint32_t gameinput; } map[] = {
+            {A, gi::btn::A},         {B, gi::btn::B},         {X, gi::btn::X},           {Y, gi::btn::Y},
+            {LB, gi::btn::LeftShoulder}, {RB, gi::btn::RightShoulder}, {Start, gi::btn::Menu}, {Back, gi::btn::View},
+            {L3, gi::btn::LeftThumb}, {R3, gi::btn::RightThumb}};
+        uint32_t seen = 0;
+        for (const auto& m : map) {
+            TouchState t;
+            t.buttons = m.touch;
+            const PadState g = pad_state_from_touch(t);
+            CHECK(g.buttons == m.gameinput);  // one touch bit, exactly one GameInput bit
+            seen |= g.buttons;
+        }
+        CHECK(seen == (gi::btn::A | gi::btn::B | gi::btn::X | gi::btn::Y | gi::btn::LeftShoulder | gi::btn::RightShoulder |
+                       gi::btn::Menu | gi::btn::View | gi::btn::LeftThumb | gi::btn::RightThumb));
+        TouchState all;
+        all.buttons = 0x3FFu;
+        CHECK(pad_state_from_touch(all).buttons == seen);
+        TouchState none;
+        CHECK(pad_state_from_touch(none).buttons == 0);
+        TouchState unknown_bits;
+        unknown_bits.buttons = 0xFFFFFC00u;  // bits the layout does not have
+        CHECK(pad_state_from_touch(unknown_bits).buttons == 0);
+
+        TouchState axes;
+        axes.lx = -0.5f, axes.ly = 0.25f, axes.rx = 2.0f, axes.ry = -3.0f, axes.lt = 0.4f, axes.rt = 1.5f;
+        const PadState g = pad_state_from_touch(axes);
+        CHECK(g.lx == -0.5f && g.ly == 0.25f);   // up stays positive
+        CHECK(g.rx == 1.0f && g.ry == -1.0f);    // clamped
+        CHECK(g.lt == 0.4f && g.rt == 1.0f);
+        TouchState bad;
+        bad.lx = NAN, bad.ry = INFINITY, bad.lt = -0.2f;
+        const PadState h = pad_state_from_touch(bad);
+        CHECK(h.lx == 0.0f && h.ry == 0.0f && h.lt == 0.0f);  // NaN, inf and negatives never reach the title
+    }
+
     std::printf("pad_profile_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

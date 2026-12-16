@@ -4,8 +4,10 @@
 
 #import "Components.h"
 #import "DeviceInfo.h"
+#import "EngineBridge.h"
 #import "LogBuffer.h"
 #import "PadHub.h"
+#include "PadProfile.h"
 #import "Settings.h"
 #import "Theme.h"
 
@@ -16,7 +18,17 @@
     UIButton* _pause;
     NSTimer* _timer;
     BOOL _engineRunning;
+    BOOL _onScreen;
     NSDate* _started;
+}
+
+// The on-screen controls' state as GameInput's gamepad (the mapping is PadProfile's, unit tested).
+static void PushTouchState(VIaPadState s) {
+    if (!gta6rt_gameinput_touch_state) return;
+    via::app::TouchState t;
+    t.buttons = s.buttons, t.lx = s.lx, t.ly = s.ly, t.rx = s.rx, t.ry = s.ry, t.lt = s.lt, t.rt = s.rt;
+    const via::app::PadState g = via::app::pad_state_from_touch(t);
+    gta6rt_gameinput_touch_state(g.buttons, g.lt, g.rt, g.lx, g.ly, g.rx, g.ry);
 }
 
 - (VIaMetalSurface*)surface { return _surface; }
@@ -32,6 +44,7 @@
     [super viewDidLoad];
     _pad = [VIaTouchControlsView new];
     _pad.translatesAutoresizingMaskIntoConstraints = NO;
+    _pad.onChange = ^(VIaPadState s) { PushTouchState(s); };
     [self.view addSubview:_pad];
 
     UIButtonConfiguration* c = [UIButtonConfiguration plainButtonConfiguration];
@@ -89,6 +102,8 @@
 
 - (void)viewDidDisappear:(BOOL)animated {
     [super viewDidDisappear:animated];
+    _onScreen = NO;
+    [self routeTouch];
     [_timer invalidate];
     _timer = nil;
     UIWindowScene* scene = self.view.window.windowScene ?: (UIWindowScene*)UIApplication.sharedApplication.connectedScenes.anyObject;
@@ -100,6 +115,22 @@
 - (void)refreshPadVisibility {
     const BOOL hardware = VIaPadHub.shared.primary != nil;
     _pad.hidden = !VIaSettings.shared.touchControlsEnabled || hardware;
+    [self routeTouch];
+}
+
+// The touch controls are a gamepad of the engine only while they are on screen and in use: a hardware pad replaces them
+// (the title must not see both), and a game screen that is gone must not leave a pad connected.
+- (void)routeTouch {
+    if (!gta6rt_gameinput_touch_enable) return;  // launcher-only build: no engine
+    const BOOL on = _onScreen && !_pad.hidden;
+    gta6rt_gameinput_touch_enable(on ? 1 : 0);
+    if (on) PushTouchState(_pad.state);
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    _onScreen = YES;
+    [self routeTouch];
 }
 
 - (void)engineStarting {

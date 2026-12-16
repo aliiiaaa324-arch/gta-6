@@ -61,4 +61,16 @@ std::string battery_text(float level, int state);
 // "+0.35 -0.62"
 std::string stick_text(float x, float y);
 
+// The on-screen controls' state (TouchControlsView.h: VIaPadState with PORT BETA's own button bits) in GameInput's terms.
+// The touch layout has no d-pad. Sticks are -1 ... 1 with up positive, triggers 0 ... 1, as GameInput wants them.
+namespace touch_bit {
+constexpr uint32_t A = 1u << 0, B = 1u << 1, X = 1u << 2, Y = 1u << 3, LB = 1u << 4, RB = 1u << 5, Start = 1u << 6,
+                   Back = 1u << 7, L3 = 1u << 8, R3 = 1u << 9;
+}
+struct TouchState {
+    uint32_t buttons = 0;
+    float lx = 0, ly = 0, rx = 0, ry = 0, lt = 0, rt = 0;
+};
+PadState pad_state_from_touch(const TouchState& t);
+
 }  // namespace via::app
