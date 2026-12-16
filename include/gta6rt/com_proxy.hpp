@@ -398,10 +398,54 @@ void method_handler(gta6rt_guest_frame* f, void*) {
     method_invoke<Leaf, PMF>(f, std::make_index_sequence<MethodTraits<decltype(PMF)>::kCount>{});
 }
 
+// A slot whose arguments need a translation this layer does not have yet: the guest gets E_NOTIMPL (or 0) and the first
+// call of each such slot is logged by name, so it is visible rather than a silent wrong answer.
+template <class Ret, class Tag>
+void stub_handler(gta6rt_guest_frame* f, void*) {
+    static std::atomic<bool> logged{false};
+    if (!logged.exchange(true))
+        std::fprintf(stderr, "[rt] com: %s has no argument translator on this host: returning E_NOTIMPL\n", Tag::name());
+    if constexpr (std::is_void_v<Ret>) {
+        f->rax = 0;
+    } else if constexpr (sizeof(Ret) == 4 && std::is_integral_v<Ret>) {
+        f->rax = 0x80004001u;  // E_NOTIMPL
+    } else {
+        f->rax = 0;
+    }
+    f->ret_is_float = 0;
+}
+
+template <class Pmf>
+struct PmfRet;
+template <class R, class C, class... A>
+struct PmfRet<R (C::*)(A...)> {
+    using type = R;
+};
+template <class R, class C, class... A>
+struct PmfRet<R (C::*)(A...) const> {
+    using type = R;
+};
+#if defined(__x86_64__)
+template <class R, class C, class... A>
+struct PmfRet<R (__attribute__((ms_abi)) C::*)(A...)> {
+    using type = R;
+};
+#endif
+
 }  // namespace gta6rt::com
 
 // Pushes the slot of `Class::Name` (a method of the interface `Class`, called through the proxy of `Leaf`). `Sig` is the
 // method's pointer-to-member type, which also selects among overloads.
+// Same for a method that has no translator for one of its argument types.
+#define GTA6RT_COM_SLOT_STUB(out, Class, Name, Sig)                                                         \
+    do {                                                                                                     \
+        struct SlotTag {                                                                                     \
+            static const char* name() { return #Class "::" #Name; }                                          \
+        };                                                                                                   \
+        (out).push_back({&::gta6rt::com::stub_handler<typename ::gta6rt::com::PmfRet<Sig>::type, SlotTag>,   \
+                         #Class "::" #Name});                                                                \
+    } while (0)
+
 #define GTA6RT_COM_SLOT(out, Leaf, Class, Name, Sig)                                                         \
     (out).push_back({&::gta6rt::com::method_handler<Leaf, static_cast<Sig>(&Class::Name)>, #Class "::" #Name})
 
@@ -435,6 +479,31 @@ struct ArgCodec<T**, Prev, std::enable_if_t<com::IsCom<T>>> {
         void finish() {
             if (guest_slot) *reinterpret_cast<uintptr_t*>(guest_slot) = reinterpret_cast<uintptr_t>(com::wrap<T>(tmp, true));
         }
+    };
+};
+
+// `T* const* pp` with T an interface and the element count in the previous parameter (`UINT NumCommandLists,
+// ID3D12CommandList* const* ppCommandLists`): every guest proxy in the array becomes its host object.
+template <class T, class Prev>
+struct ArgCodec<T* const*, Prev, std::enable_if_t<com::IsCom<T> && std::is_integral_v<Prev>>> {
+    static constexpr bool kCustom = true;
+    struct Holder {
+        std::vector<T*> items;
+        bool present;
+        Holder(const gta6rt_guest_frame* f, unsigned index) {
+            const uintptr_t arr = static_cast<uintptr_t>(int_slot(f, index));
+            present = arr != 0;
+            const uint32_t count = index > 0 ? static_cast<uint32_t>(int_slot(f, index - 1)) : 0u;
+            if (!present) return;
+            items.reserve(count);
+            for (uint32_t i = 0; i < count; ++i) {
+                uint64_t g;
+                std::memcpy(&g, reinterpret_cast<const void*>(arr + 8ull * i), 8);
+                items.push_back(com::unwrap<T>(g));
+            }
+        }
+        T* const* get() { return present ? items.data() : nullptr; }
+        void finish() {}
     };
 };
 

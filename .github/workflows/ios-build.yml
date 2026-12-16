@@ -51,6 +51,27 @@ jobs:
         run: |
           clang++ -std=c++17 -Wall -Wextra -Wno-unused-parameter -Iinclude shims_core/tests/com_proxy_test.cpp -o /tmp/com_proxy_test
           /tmp/com_proxy_test
+      - name: COM slot tables are current (generated from the headers)
+        run: |
+          python3 -I -B tools/gen_com_slots.py --guard D3D12 --header third_party/DirectX-Headers/include/directx/d3d12.h --define '<gta6rt/com_d3d12_structs.hpp>' --out /tmp/com_tables_d3d12.hpp
+          diff -u include/gta6rt/com_tables_d3d12.hpp /tmp/com_tables_d3d12.hpp
+          python3 -I -B tools/gen_com_slots.py --guard DXGI --header d3d12_vulkan/include/dxgi1_6.h --out /tmp/com_tables_dxgi.hpp
+          diff -u include/gta6rt/com_tables_dxgi.hpp /tmp/com_tables_dxgi.hpp
+      - name: D3D12 COM tables test (real d3d12.h in RetVal form, fake objects behind proxies)
+        run: |
+          mkdir -p /tmp/dx
+          python3 -I -B d3d12_vulkan/tools/patch_d3d12_retval.py third_party/DirectX-Headers/include/directx/d3d12.h /tmp/dx/d3d12.h /tmp/dx/d3d12_stub.h
+          python3 -I - <<'PY'
+          import re
+          p = '/tmp/dx/d3d12.h'
+          s = open(p).read()
+          s = s.replace('#include <windows.h>\n', '', 1)
+          s = re.sub(r'#include <gta6rt/dx_extra_uuids.h>\n', '', s)
+          open(p, 'w').write(s)
+          PY
+          D=third_party/DirectX-Headers/include
+          clang++ -std=c++17 -w -include $D/wsl/winadapter.h -I/tmp/dx -I$D/wsl/stubs -I$D -I$D/directx -Iinclude shims_core/tests/com_d3d12_test.cpp -o /tmp/com_d3d12_test
+          /tmp/com_d3d12_test
       - name: GuestVtable test
         run: |
           clang++ -std=c++20 -w -D__stdcall= -Iinclude -Ishims_gdk/shared -Ishims_gdk/support shims_gdk/tests/guest_vtable_test.cpp -o /tmp/guest_vtable_test

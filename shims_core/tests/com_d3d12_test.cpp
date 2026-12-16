@@ -1,0 +1,290 @@
+// Host-only test of the generated D3D12 slot tables (include/gta6rt/com_tables_d3d12.hpp) and the structure translators
+// (include/gta6rt/com_d3d12_structs.hpp) against the real D3D12 header: fake objects behind guest-visible proxies, calls
+// made through the proxies' vtable slots with fabricated Win64 frames. No guest code runs.
+//
+// Build: the d3d12.h must be the RetVal form (d3d12_vulkan/tools/patch_d3d12_retval.py) so that the virtual methods have
+// the hidden result pointer after `this` in their declarations, like the guest's ABI.
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include <d3d12.h>
+
+#include <gta6rt/com_tables_d3d12.hpp>
+
+namespace {
+
+using namespace gta6rt::com;
+
+int g_checks = 0, g_failed = 0;
+#define CHECK(c)                                                              \
+    do {                                                                      \
+        ++g_checks;                                                           \
+        if (!(c)) {                                                           \
+            ++g_failed;                                                       \
+            std::printf("FAIL line %d: %s\n", __LINE__, #c);                  \
+        }                                                                     \
+    } while (0)
+
+int g_live = 0;
+
+// IUnknown + ID3D12Object + ID3D12DeviceChild methods every fake needs.
+#define FAKE_OBJECT(Self)                                                                                          \
+    uint32_t refs = 1;                                                                                             \
+    Self() { ++g_live; }                                                                                           \
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID, void** out) override { *out = nullptr; return E_NOINTERFACE; } \
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }                                                   \
+    ULONG STDMETHODCALLTYPE Release() override { const uint32_t r = --refs; if (!r) { --g_live; delete this; } return r; } \
+    HRESULT STDMETHODCALLTYPE GetPrivateData(REFGUID, UINT*, void*) override { return E_FAIL; }                    \
+    HRESULT STDMETHODCALLTYPE SetPrivateData(REFGUID, UINT, const void*) override { return S_OK; }                 \
+    HRESULT STDMETHODCALLTYPE SetPrivateDataInterface(REFGUID, const IUnknown*) override { return S_OK; }          \
+    HRESULT STDMETHODCALLTYPE SetName(LPCWSTR) override { return S_OK; }                                           \
+    HRESULT STDMETHODCALLTYPE GetDevice(REFIID, void**) override { return E_FAIL; }
+
+struct FakeFence final : ID3D12Fence {
+    FAKE_OBJECT(FakeFence)
+    UINT64 value = 40;
+    UINT64 seen_signal = 0, seen_event_value = 0;
+    HANDLE seen_event = nullptr;
+    UINT64 STDMETHODCALLTYPE GetCompletedValue() override { return value; }
+    HRESULT STDMETHODCALLTYPE SetEventOnCompletion(UINT64 v, HANDLE e) override { seen_event_value = v; seen_event = e; return 7; }
+    HRESULT STDMETHODCALLTYPE Signal(UINT64 v) override { seen_signal = v; value = v; return S_OK; }
+};
+
+struct FakeList final : ID3D12CommandList {
+    FAKE_OBJECT(FakeList)
+    D3D12_COMMAND_LIST_TYPE STDMETHODCALLTYPE GetType() override { return D3D12_COMMAND_LIST_TYPE_COPY; }
+};
+
+struct FakeResource final : ID3D12Resource {
+    FAKE_OBJECT(FakeResource)
+    HRESULT STDMETHODCALLTYPE Map(UINT, const D3D12_RANGE*, void**) override { return S_OK; }
+    void STDMETHODCALLTYPE Unmap(UINT, const D3D12_RANGE*) override {}
+    D3D12_RESOURCE_DESC* STDMETHODCALLTYPE GetDesc(D3D12_RESOURCE_DESC* r) override { r->Width = 4096; return r; }
+    D3D12_GPU_VIRTUAL_ADDRESS STDMETHODCALLTYPE GetGPUVirtualAddress() override { return 0x1122334455ull; }
+    HRESULT STDMETHODCALLTYPE WriteToSubresource(UINT, const D3D12_BOX*, const void*, UINT, UINT) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE ReadFromSubresource(void*, UINT, UINT, UINT, const D3D12_BOX*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetHeapProperties(D3D12_HEAP_PROPERTIES*, D3D12_HEAP_FLAGS*) override { return S_OK; }
+};
+
+struct FakeRoot final : ID3D12RootSignature {
+    FAKE_OBJECT(FakeRoot)
+};
+
+struct FakeQueue final : ID3D12CommandQueue {
+    FAKE_OBJECT(FakeQueue)
+    UINT seen_count = 0;
+    std::vector<ID3D12CommandList*> seen_lists;
+    ID3D12Fence* seen_fence = nullptr;
+    UINT64 seen_value = 0;
+    void STDMETHODCALLTYPE UpdateTileMappings(ID3D12Resource*, UINT, const D3D12_TILED_RESOURCE_COORDINATE*, const D3D12_TILE_REGION_SIZE*, ID3D12Heap*, UINT, const D3D12_TILE_RANGE_FLAGS*, const UINT*, const UINT*, D3D12_TILE_MAPPING_FLAGS) override {}
+    void STDMETHODCALLTYPE CopyTileMappings(ID3D12Resource*, const D3D12_TILED_RESOURCE_COORDINATE*, ID3D12Resource*, const D3D12_TILED_RESOURCE_COORDINATE*, const D3D12_TILE_REGION_SIZE*, D3D12_TILE_MAPPING_FLAGS) override {}
+    void STDMETHODCALLTYPE ExecuteCommandLists(UINT n, ID3D12CommandList* const* lists) override {
+        seen_count = n;
+        seen_lists.assign(lists, lists + n);
+    }
+    void STDMETHODCALLTYPE SetMarker(UINT, const void*, UINT) override {}
+    void STDMETHODCALLTYPE BeginEvent(UINT, const void*, UINT) override {}
+    void STDMETHODCALLTYPE EndEvent() override {}
+    HRESULT STDMETHODCALLTYPE Signal(ID3D12Fence* f, UINT64 v) override { seen_fence = f; seen_value = v; return 3; }
+    HRESULT STDMETHODCALLTYPE Wait(ID3D12Fence* f, UINT64 v) override { seen_fence = f; seen_value = v; return 4; }
+    HRESULT STDMETHODCALLTYPE GetTimestampFrequency(UINT64* p) override { *p = 1000000000ull; return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetClockCalibration(UINT64* a, UINT64* b) override { *a = 1; *b = 2; return S_OK; }
+    D3D12_COMMAND_QUEUE_DESC* STDMETHODCALLTYPE GetDesc(D3D12_COMMAND_QUEUE_DESC* r) override { r->Priority = 77; r->NodeMask = 5; return r; }
+};
+
+uint64_t u(const void* p) { return reinterpret_cast<uint64_t>(p); }
+
+// The slot index of "Interface::Method" in the vtable of Leaf.
+template <class Leaf>
+unsigned slot_of(const char* name) {
+    SlotList list;
+    InterfaceTraits<Leaf>::template slots<Leaf>(list);
+    for (unsigned i = 0; i < list.size(); ++i)
+        if (std::string(list[i].name) == name) return i;
+    std::printf("no slot %s\n", name);
+    return ~0u;
+}
+
+gta6rt_guest_frame call(const void* proxy, unsigned slot, uint64_t a1 = 0, uint64_t a2 = 0, uint64_t a3 = 0) {
+    const auto* p = static_cast<const Proxy*>(proxy);
+    gta6rt_guest_frame f{};
+    f.rcx = u(proxy);
+    f.rdx = a1;
+    f.r8 = a2;
+    f.r9 = a3;
+    reinterpret_cast<gta6rt_frame_handler>(const_cast<void*>(p->vtable[slot]))(&f, nullptr);
+    return f;
+}
+
+void test_tables() {
+    register_d3d12_interfaces();
+    CHECK(Registry::get().find(InterfaceTraits<ID3D12Fence>::iid) != nullptr);
+    CHECK(Registry::get().find(InterfaceTraits<ID3D12CommandQueue>::iid) != nullptr);
+    CHECK(Registry::get().find(InterfaceTraits<ID3D12Device>::iid) != nullptr);
+    CHECK(Registry::get().find(InterfaceTraits<ID3D12GraphicsCommandList7>::iid) != nullptr);
+    SlotList l;
+    InterfaceTraits<ID3D12Fence>::slots<ID3D12Fence>(l);
+    CHECK(l.size() == 3 + 4 + 1 + 3);          // IUnknown, ID3D12Object, ID3D12DeviceChild, ID3D12Fence
+    l.clear();
+    InterfaceTraits<ID3D12CommandQueue>::slots<ID3D12CommandQueue>(l);
+    CHECK(l.size() == 3 + 4 + 1 + 11);
+    // slot positions match the compiler's vtable of a real class: call a fake through the table's slot order
+    CHECK(slot_of<ID3D12Fence>("ID3D12Fence::Signal") == 10);
+    CHECK(slot_of<ID3D12Fence>("ID3D12Object::SetName") == 6);
+}
+
+void test_fence_and_queue() {
+    FakeFence* fence = new FakeFence;
+    const void* fp = wrap<ID3D12Fence>(fence, true);
+    CHECK(call(fp, slot_of<ID3D12Fence>("ID3D12Fence::GetCompletedValue")).rax == 40);
+    gta6rt_guest_frame f = call(fp, slot_of<ID3D12Fence>("ID3D12Fence::SetEventOnCompletion"), 99, 0xabc);
+    CHECK(static_cast<uint32_t>(f.rax) == 7 && fence->seen_event_value == 99 && fence->seen_event == reinterpret_cast<HANDLE>(0xabc));
+    CHECK(static_cast<uint32_t>(call(fp, slot_of<ID3D12Fence>("ID3D12Fence::Signal"), 123).rax) == 0 && fence->seen_signal == 123);
+
+    FakeQueue* q = new FakeQueue;
+    const void* qp = wrap<ID3D12CommandQueue>(q, true);
+    CHECK(static_cast<uint32_t>(call(qp, slot_of<ID3D12CommandQueue>("ID3D12CommandQueue::Signal"), u(fp), 55).rax) == 3);
+    CHECK(q->seen_fence == fence && q->seen_value == 55);          // the proxy became the host fence
+    CHECK(static_cast<uint32_t>(call(qp, slot_of<ID3D12CommandQueue>("ID3D12CommandQueue::Wait"), u(fp), 56).rax) == 4);
+
+    FakeList *l1 = new FakeList, *l2 = new FakeList;
+    const void* arr[2] = {wrap<ID3D12CommandList>(l1, true), wrap<ID3D12CommandList>(l2, true)};
+    call(qp, slot_of<ID3D12CommandQueue>("ID3D12CommandQueue::ExecuteCommandLists"), 2, u(arr));
+    CHECK(q->seen_count == 2 && q->seen_lists[0] == l1 && q->seen_lists[1] == l2);
+
+    // GetDesc in the RetVal form: rdx is the result buffer, the host writes it and it comes back in rax
+    D3D12_COMMAND_QUEUE_DESC desc{};
+    f = call(qp, slot_of<ID3D12CommandQueue>("ID3D12CommandQueue::GetDesc"), u(&desc));
+    CHECK(desc.Priority == 77 && desc.NodeMask == 5 && f.rax == u(&desc));
+    UINT64 freq = 0;
+    call(qp, slot_of<ID3D12CommandQueue>("ID3D12CommandQueue::GetTimestampFrequency"), u(&freq));
+    CHECK(freq == 1000000000ull);
+
+    CHECK(call(qp, 2).rax == 0);
+    CHECK(call(arr[0], 2).rax == 0);
+    CHECK(call(arr[1], 2).rax == 0);
+    CHECK(call(fp, 2).rax == 0);
+    CHECK(g_live == 0);
+}
+
+using namespace gta6rt::frame;
+
+void test_barriers() {
+    FakeResource *a = new FakeResource, *b = new FakeResource;
+    const void* pa = wrap<ID3D12Resource>(a, true);
+    const void* pb = wrap<ID3D12Resource>(b, true);
+    D3D12_RESOURCE_BARRIER g[3] = {};
+    g[0].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    g[0].Transition.pResource = reinterpret_cast<ID3D12Resource*>(const_cast<void*>(pa));
+    g[0].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+    g[1].Type = D3D12_RESOURCE_BARRIER_TYPE_ALIASING;
+    g[1].Aliasing.pResourceBefore = nullptr;
+    g[1].Aliasing.pResourceAfter = reinterpret_cast<ID3D12Resource*>(const_cast<void*>(pb));
+    g[2].Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+    g[2].UAV.pResource = reinterpret_cast<ID3D12Resource*>(const_cast<void*>(pa));
+    gta6rt_guest_frame f{};
+    f.rcx = 3;       // NumBarriers
+    f.rdx = u(g);    // pBarriers
+    ArgHolder<const D3D12_RESOURCE_BARRIER*, UINT> h(&f, 1);
+    const D3D12_RESOURCE_BARRIER* out = h.get();
+    CHECK(out != nullptr && out != g);
+    CHECK(out[0].Transition.pResource == a && out[0].Transition.StateBefore == D3D12_RESOURCE_STATE_COPY_DEST);
+    CHECK(out[1].Aliasing.pResourceBefore == nullptr && out[1].Aliasing.pResourceAfter == b);
+    CHECK(out[2].UAV.pResource == a);
+    CHECK(g[0].Transition.pResource != a);   // the guest's own array is not modified
+    gta6rt_guest_frame none{};
+    ArgHolder<const D3D12_RESOURCE_BARRIER*, UINT> hn(&none, 1);
+    CHECK(hn.get() == nullptr);
+
+    // CopyTextureRegion's location
+    D3D12_TEXTURE_COPY_LOCATION loc{};
+    loc.pResource = reinterpret_cast<ID3D12Resource*>(const_cast<void*>(pb));
+    loc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    loc.SubresourceIndex = 9;
+    gta6rt_guest_frame f2{};
+    f2.rdx = u(&loc);
+    ArgHolder<const D3D12_TEXTURE_COPY_LOCATION*, void> hl(&f2, 1);
+    CHECK(hl.get()->pResource == b && hl.get()->SubresourceIndex == 9);
+
+    call(pa, 2);
+    call(pb, 2);
+    CHECK(g_live == 0);
+}
+
+void test_pipeline_descs() {
+    FakeRoot* root = new FakeRoot;
+    const void* rp = wrap<ID3D12RootSignature>(root, true);
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC gd{};
+    gd.pRootSignature = reinterpret_cast<ID3D12RootSignature*>(const_cast<void*>(rp));
+    gd.NumRenderTargets = 2;
+    gd.SampleMask = 0xffff;
+    gta6rt_guest_frame f{};
+    f.rcx = u(&gd);
+    ArgHolder<const D3D12_GRAPHICS_PIPELINE_STATE_DESC*, void> hg(&f, 0);
+    CHECK(hg.get()->pRootSignature == root && hg.get()->NumRenderTargets == 2 && hg.get()->SampleMask == 0xffff);
+    D3D12_COMPUTE_PIPELINE_STATE_DESC cd{};
+    cd.pRootSignature = gd.pRootSignature;
+    cd.NodeMask = 3;
+    f.rcx = u(&cd);
+    ArgHolder<const D3D12_COMPUTE_PIPELINE_STATE_DESC*, void> hc(&f, 0);
+    CHECK(hc.get()->pRootSignature == root && hc.get()->NodeMask == 3);
+
+    // a stream: root signature, vertex shader, sample mask, flags, then a type the walker does not know
+    struct alignas(void*) SubRoot { UINT type; ID3D12RootSignature* v; };
+    struct alignas(void*) SubShader { UINT type; D3D12_SHADER_BYTECODE v; };
+    struct alignas(void*) SubUint { UINT type; UINT v; };
+    struct Stream { SubRoot root; SubShader vs; SubUint mask; SubUint flags; SubUint unknown; } st{};
+    st.root = {D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_ROOT_SIGNATURE, gd.pRootSignature};
+    st.vs = {D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_VS, {reinterpret_cast<const void*>(0x1000), 64}};
+    st.mask = {D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_MASK, 0xff};
+    st.flags = {D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_FLAGS, 1};
+    st.unknown = {999, 0xdead};
+    D3D12_PIPELINE_STATE_STREAM_DESC sd{sizeof st, &st};
+    f.rcx = u(&sd);
+    ArgHolder<const D3D12_PIPELINE_STATE_STREAM_DESC*, void> hs(&f, 0);
+    const D3D12_PIPELINE_STATE_STREAM_DESC* got = hs.get();
+    CHECK(got != &sd && got->SizeInBytes == sizeof st && got->pPipelineStateSubobjectStream != &st);
+    const Stream* gs = static_cast<const Stream*>(got->pPipelineStateSubobjectStream);
+    CHECK(gs->root.v == root);
+    CHECK(gs->vs.v.BytecodeLength == 64 && gs->vs.v.pShaderBytecode == reinterpret_cast<const void*>(0x1000));
+    CHECK(gs->mask.v == 0xff && gs->flags.v == 1 && gs->unknown.v == 0xdead);
+    CHECK(st.root.v != root);   // the guest's stream is untouched
+
+    uint8_t copy[sizeof st];
+    std::memcpy(copy, &st, sizeof st);
+    CHECK(d3d12::translate_stream(copy, sizeof copy) == 4);   // stops at the unknown type: four subobjects translated
+
+    call(rp, 2);
+    CHECK(g_live == 0);
+}
+
+void test_stub() {
+    // A slot with no translator answers E_NOTIMPL and the proxy stays usable.
+    SlotList l;
+    InterfaceTraits<ID3D12Device5>::slots<ID3D12Device5>(l);
+    FakeResource dummy;  // only for the object lifetime counter
+    (void)dummy;
+    unsigned idx = ~0u;
+    for (unsigned i = 0; i < l.size(); ++i)
+        if (std::string(l[i].name) == "ID3D12Device5::CreateStateObject") idx = i;
+    CHECK(idx != ~0u);
+    gta6rt_guest_frame f{};
+    l[idx].frame(&f, nullptr);
+    CHECK(static_cast<uint32_t>(f.rax) == 0x80004001u);
+    --g_live;
+}
+
+}  // namespace
+
+int main() {
+    test_tables();
+    test_fence_and_queue();
+    test_barriers();
+    test_pipeline_descs();
+    test_stub();
+    std::printf("com_d3d12_test: %d checks, %d failed\n", g_checks, g_failed);
+    return g_failed ? 1 : 0;
+}
