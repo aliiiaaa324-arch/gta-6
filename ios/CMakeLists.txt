@@ -35,6 +35,8 @@ if(VIA_IOS_BUILD_APP)
   target_include_directories(PortBeta PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/App)
   target_link_libraries(PortBeta PRIVATE via_ios_surface
     "-framework UIKit" "-framework Foundation" "-framework UniformTypeIdentifiers" "-framework Metal" "-framework QuartzCore")
+  # The engine entry point is weak-imported (App/EngineBridge.h); allow it to stay undefined until the host links.
+  target_link_options(PortBeta PRIVATE "LINKER:-U,_gta6rt_host_ios_main")
   set_target_properties(PortBeta PROPERTIES
     MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/App/Info.plist
     XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "com.portbeta.app"
