@@ -12,7 +12,7 @@
 #include <vector>
 
 #include <mach/mach.h>
-#include <mach/mach_vm.h>
+#include <gta6rt/mach_vm_compat.h>
 #include <sys/mman.h>
 #include <unistd.h>
 

@@ -2,7 +2,7 @@
 
 #import <QuartzCore/QuartzCore.h>
 #include <mach/mach.h>
-#include <mach/mach_vm.h>
+#include <gta6rt/mach_vm_compat.h>
 #include <pthread.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>

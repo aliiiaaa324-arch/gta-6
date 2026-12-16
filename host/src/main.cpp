@@ -38,7 +38,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <mach-o/dyld.h>
 #include <mach/mach.h>
-#include <mach/mach_vm.h>
+#include <gta6rt/mach_vm_compat.h>
 #include <dirent.h>
 #include <sys/mman.h>
 #include <sys/stat.h>

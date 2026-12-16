@@ -1,5 +1,10 @@
 #import <Metal/Metal.h>
+#include <TargetConditionals.h>
+#if !TARGET_OS_IPHONE
 #include <IOKit/IOKitLib.h>
+#else
+#include <os/proc.h>
+#endif
 
 #include "gpu_metal.h"
 
@@ -9,6 +14,7 @@ namespace {
 
 id<MTLDevice> g_device = nil;
 
+#if !TARGET_OS_IPHONE
 uint64_t number(CFDictionaryRef d, CFStringRef key, bool* found) {
     const void* v = CFDictionaryGetValue(d, key);
     if (!v || CFGetTypeID(v) != CFNumberGetTypeID()) return 0;
@@ -17,6 +23,7 @@ uint64_t number(CFDictionaryRef d, CFStringRef key, bool* found) {
     *found = true;
     return n > 0 ? static_cast<uint64_t>(n) : 0;
 }
+#endif
 
 }  // namespace
 
@@ -33,11 +40,20 @@ Info sample(bool with_system) {
     if (g_device) {
         out.have_device = true;
         out.allocated = g_device.currentAllocatedSize;
+#if TARGET_OS_IPHONE
+        // iOS has no recommendedMaxWorkingSetSize here: the process's remaining memory budget plus what the device
+        // already holds is the limit the system will let it reach.
+        out.working_set_limit = static_cast<uint64_t>(os_proc_available_memory()) + g_device.currentAllocatedSize;
+#else
         out.working_set_limit = g_device.recommendedMaxWorkingSetSize;
+#endif
         out.max_buffer = g_device.maxBufferLength;
         out.unified = g_device.hasUnifiedMemory;
     }
     if (!with_system) return out;
+#if TARGET_OS_IPHONE
+    return out;  // the IOAccelerator statistics are macOS only
+#else
     io_iterator_t it = IO_OBJECT_NULL;
     if (IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOAccelerator"), &it) != KERN_SUCCESS) return out;
     for (io_object_t e = IOIteratorNext(it); e != IO_OBJECT_NULL; e = IOIteratorNext(it)) {
@@ -56,6 +72,7 @@ Info sample(bool with_system) {
     }
     IOObjectRelease(it);
     return out;
+#endif
 }
 
 }  // namespace host::governor::gpu

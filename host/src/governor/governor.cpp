@@ -7,7 +7,7 @@
 
 #include <dispatch/dispatch.h>
 #include <mach/mach.h>
-#include <mach/mach_vm.h>
+#include <gta6rt/mach_vm_compat.h>
 #include <malloc/malloc.h>
 #include <pthread.h>
 #include <pthread/qos.h>

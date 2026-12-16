@@ -1,7 +1,7 @@
 #include "gdk_title_memory.h"
 
 #include <mach/mach.h>
-#include <mach/mach_vm.h>
+#include <gta6rt/mach_vm_compat.h>
 
 #include <atomic>
 

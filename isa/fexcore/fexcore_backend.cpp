@@ -25,7 +25,7 @@
 
 #include <dlfcn.h>
 #include <mach/mach.h>
-#include <mach/mach_vm.h>
+#include <gta6rt/mach_vm_compat.h>
 #include <pthread.h>
 #include <signal.h>
 #include <sys/mman.h>
