@@ -1848,7 +1848,7 @@ HRESULT WINAPI dstorage_get_factory(REFIID riid, void** ppv) {
 
 // The console module names; docs/directstorage.md has the evidence and the confidence for each.
 SHIM_TABLE(dstorage,
-    {"dstorage_xs.dll", "DStorageGetFactory", reinterpret_cast<void*>(&dstorage_get_factory)},
-    {"xcrdapi.dll", "DStorageGetFactory", reinterpret_cast<void*>(&dstorage_get_factory)},
-    {"dstorage.dll", "DStorageGetFactory", reinterpret_cast<void*>(&dstorage_get_factory)},
+    GDK_SHIM("dstorage_xs.dll", "DStorageGetFactory", dstorage_get_factory),
+    GDK_SHIM("xcrdapi.dll", "DStorageGetFactory", dstorage_get_factory),
+    GDK_SHIM("dstorage.dll", "DStorageGetFactory", dstorage_get_factory),
 );

@@ -1800,7 +1800,7 @@ RuntimeObject* const* measured_objects() {
     return objects;
 }
 
-#define XGR(name) {"xgameruntime.dll", #name, reinterpret_cast<void*>(&name)}
+#define XGR(name) GDK_SHIM("xgameruntime.dll", #name, name)
 
 }  // namespace
 
@@ -1813,8 +1813,8 @@ SHIM_TABLE(xgameruntime,
     XGR(QueryApiImpl),
     XGR(XErrorReport),  // looked up with the five above; without it the thunks refuse the runtime
     // the same runtime through gameplatformservices.dll, which XCurl.dll loads from System32 (GetApiVersionImpl above)
-    {"gameplatformservices.dll", "QueryApiImpl", reinterpret_cast<void*>(&QueryApiImpl)},
-    {"gameplatformservices.dll", "GetApiVersionImpl", reinterpret_cast<void*>(&GetApiVersionImpl)},
+    GDK_SHIM("gameplatformservices.dll", "QueryApiImpl", QueryApiImpl),
+    GDK_SHIM("gameplatformservices.dll", "GetApiVersionImpl", GetApiVersionImpl),
     XGR(XGameRuntimeInitialize),
     XGR(XGameRuntimeUninitialize),
     XGR(XSystemGetDeviceType),

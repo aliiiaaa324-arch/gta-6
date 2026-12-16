@@ -4,12 +4,23 @@
 #include <cstdint>
 #include <string>
 
+#include <gta6rt/frame_adapter.hpp>
+
+// Local change: GDK_FRAME_OF(f) is the arm64 frame adapter for the function f (nullptr on x86_64, where the guest
+// calls f directly); GDK_SHIM(dll, name, f) is a table row carrying both. See support/guest_vtable.h.
+#if defined(__x86_64__)
+#define GDK_FRAME_OF(...) (static_cast<gta6rt_frame_handler>(nullptr))
+#else
+#define GDK_FRAME_OF(...) (::gta6rt::frame::frame_of<&__VA_ARGS__>())
+#endif
+
 namespace rt::shims {
 
 struct Entry {
     const char* dll;   // lower-case, with .dll
     const char* name;  // export name, or "#ordinal"
     void* fn;
+    gta6rt_frame_handler frame = nullptr;  // arm64 adapter; null when the row has none (or on x86_64)
 };
 
 // Registers a static table at startup.
@@ -118,3 +129,5 @@ struct TableRegistration {
 #define SHIM_TABLE(id, ...)                                                       \
     static const ::rt::shims::Entry id##_entries[] = {__VA_ARGS__};               \
     static ::rt::gdk::TableRegistration id##_table(id##_entries, sizeof(id##_entries) / sizeof(id##_entries[0]))
+
+#define GDK_SHIM(dll, name, f) ::rt::shims::Entry{dll, name, reinterpret_cast<void*>(&f), GDK_FRAME_OF(f)}

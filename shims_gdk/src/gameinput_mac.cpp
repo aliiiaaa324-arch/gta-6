@@ -1369,8 +1369,8 @@ void set_clock(ClockFn now) { g_clock.store(now ? now : &qpc_now_us); }
 }  // namespace rt::gameinput_mac
 
 SHIM_TABLE(gameinput_mac,
-    {"gameinput.dll", "GameInputCreate", reinterpret_cast<void*>(&GameInputCreate)},
+    GDK_SHIM("gameinput.dll", "GameInputCreate", GameInputCreate),
     // The retail executable imports this one by ordinal, so the registry key is "#1"; without the alias the loader
     // fell through to the host's gameinput.dll, which handed the title a null interface.
-    {"gameinput.dll", "#1", reinterpret_cast<void*>(&GameInputCreate)},
+    GDK_SHIM("gameinput.dll", "#1", GameInputCreate),
 );

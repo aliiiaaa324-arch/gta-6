@@ -1272,13 +1272,13 @@ uint32_t __stdcall ApuMapVirtualAddress(void* virtualAddress) {
 }  // namespace
 
 SHIM_TABLE(acphal,
-    {"acphal.dll", "AcpHalAllocateShapeContexts", reinterpret_cast<void*>(&AcpHalAllocateShapeContexts)},
-    {"acphal.dll", "AcpHalCreate", reinterpret_cast<void*>(&AcpHalCreate)},
-    {"acphal.dll", "AcpHalReleaseShapeContexts", reinterpret_cast<void*>(&AcpHalReleaseShapeContexts)},
-    {"acphal.dll", "ApuAlloc", reinterpret_cast<void*>(&ApuAlloc)},
-    {"acphal.dll", "ApuCreateHeap", reinterpret_cast<void*>(&ApuCreateHeap)},
-    {"acphal.dll", "ApuFree", reinterpret_cast<void*>(&ApuFree)},
-    {"acphal.dll", "ApuIsVirtualAddressValid", reinterpret_cast<void*>(&ApuIsVirtualAddressValid)},
-    {"acphal.dll", "ApuMapApuAddress", reinterpret_cast<void*>(&ApuMapApuAddress)},
-    {"acphal.dll", "ApuMapVirtualAddress", reinterpret_cast<void*>(&ApuMapVirtualAddress)},
+    GDK_SHIM("acphal.dll", "AcpHalAllocateShapeContexts", AcpHalAllocateShapeContexts),
+    GDK_SHIM("acphal.dll", "AcpHalCreate", AcpHalCreate),
+    GDK_SHIM("acphal.dll", "AcpHalReleaseShapeContexts", AcpHalReleaseShapeContexts),
+    GDK_SHIM("acphal.dll", "ApuAlloc", ApuAlloc),
+    GDK_SHIM("acphal.dll", "ApuCreateHeap", ApuCreateHeap),
+    GDK_SHIM("acphal.dll", "ApuFree", ApuFree),
+    GDK_SHIM("acphal.dll", "ApuIsVirtualAddressValid", ApuIsVirtualAddressValid),
+    GDK_SHIM("acphal.dll", "ApuMapApuAddress", ApuMapApuAddress),
+    GDK_SHIM("acphal.dll", "ApuMapVirtualAddress", ApuMapVirtualAddress),
 );

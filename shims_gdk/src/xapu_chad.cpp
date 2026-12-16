@@ -435,17 +435,17 @@ HRESULT __stdcall XDspSubmitCommand(void* stream, void*, uint32_t* id) {
 }  // namespace
 
 SHIM_TABLE(xapu,
-    {"xapu.dll", "XApuConnect", reinterpret_cast<void*>(&XApuConnect)},
-    {"xapu.dll", "XApuDequeueResult", reinterpret_cast<void*>(&XApuDequeueResult)},
-    {"xapu.dll", "XApuDisconnect", reinterpret_cast<void*>(&XApuDisconnect)},
-    {"xapu.dll", "XApuEnqueueCommand", reinterpret_cast<void*>(&XApuEnqueueCommand)},
-    {"xapu.dll", "XApuGetResultCount", reinterpret_cast<void*>(&XApuGetResultCount)},
+    GDK_SHIM("xapu.dll", "XApuConnect", XApuConnect),
+    GDK_SHIM("xapu.dll", "XApuDequeueResult", XApuDequeueResult),
+    GDK_SHIM("xapu.dll", "XApuDisconnect", XApuDisconnect),
+    GDK_SHIM("xapu.dll", "XApuEnqueueCommand", XApuEnqueueCommand),
+    GDK_SHIM("xapu.dll", "XApuGetResultCount", XApuGetResultCount),
 );
 
 SHIM_TABLE(chad,
-    {"chad.dll", "XDspActivate", reinterpret_cast<void*>(&XDspActivate)},
-    {"chad.dll", "XDspConnectWithMaximumStreamLimit", reinterpret_cast<void*>(&XDspConnectWithMaximumStreamLimit)},
-    {"chad.dll", "XDspDeactivate", reinterpret_cast<void*>(&XDspDeactivate)},
-    {"chad.dll", "XDspDisconnect", reinterpret_cast<void*>(&XDspDisconnect)},
-    {"chad.dll", "XDspSubmitCommand", reinterpret_cast<void*>(&XDspSubmitCommand)},
+    GDK_SHIM("chad.dll", "XDspActivate", XDspActivate),
+    GDK_SHIM("chad.dll", "XDspConnectWithMaximumStreamLimit", XDspConnectWithMaximumStreamLimit),
+    GDK_SHIM("chad.dll", "XDspDeactivate", XDspDeactivate),
+    GDK_SHIM("chad.dll", "XDspDisconnect", XDspDisconnect),
+    GDK_SHIM("chad.dll", "XDspSubmitCommand", XDspSubmitCommand),
 );
