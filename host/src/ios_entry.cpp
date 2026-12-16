@@ -1,0 +1,61 @@
+// iOS entry of the engine. On iOS the host is not a process of its own: it is a static library linked into the PORT BETA
+// app (ios/App), main.cpp's main() is compiled as gta6rt_host_main (see host/CMakeLists.txt) and this file is the one
+// door the app uses (ios/App/EngineBridge.h declares it weak, so an app built without the engine reports that).
+//
+// What it does, and nothing more:
+//   - runs the host on a thread with the title's 8 MiB stack (GCD queue threads have 512 KiB, the main thread 1 MiB);
+//   - passes the arguments an iOS run needs: --no-reexec (no exec of the app), --package, --exe, --run-dir;
+//   - waits for the host to return and hands its exit code back.
+// The render view is not passed down: the Win32 window shim creates its window through d3d12_vulkan/platform/ios_window.mm,
+// which adds a CAMetalLayer view to the app's key window.
+#include <pthread.h>
+#include <unistd.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <vector>
+
+extern "C" int gta6rt_host_main(int argc, char** argv);
+
+namespace {
+
+struct Job {
+    std::vector<std::string> args;
+    int rc = -1;
+};
+
+void* run(void* p) {
+    auto* job = static_cast<Job*>(p);
+    std::vector<char*> argv;
+    for (auto& a : job->args) argv.push_back(a.data());
+    argv.push_back(nullptr);
+    job->rc = gta6rt_host_main(static_cast<int>(job->args.size()), argv.data());
+    return nullptr;
+}
+
+std::string run_dir() {
+    const char* home = std::getenv("HOME");  // the app container
+    return std::string(home && *home ? home : "/tmp") + "/Library/Caches/PortBeta/run";
+}
+
+}  // namespace
+
+extern "C" int gta6rt_host_ios_main(const char* package_dir, const char* exe_path, void* /*metal_layer*/) {
+    if (!package_dir || !exe_path) return -1;
+    Job job;
+    job.args = {"gta6rt", "--no-reexec", "--package", package_dir, "--exe", exe_path, "--run-dir", run_dir()};
+
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr, 8u << 20);
+    pthread_t thread;
+    const int err = pthread_create(&thread, &attr, run, &job);
+    pthread_attr_destroy(&attr);
+    if (err != 0) {
+        std::fprintf(stderr, "[rt] ios: cannot start the engine thread (%d)\n", err);
+        return -1;
+    }
+    pthread_join(thread, nullptr);
+    return job.rc;
+}

@@ -35,6 +35,9 @@ if(VIA_IOS_BUILD_APP)
   target_include_directories(PortBeta PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/App)
   target_link_libraries(PortBeta PRIVATE via_ios_surface
     "-framework UIKit" "-framework Foundation" "-framework UniformTypeIdentifiers" "-framework Metal" "-framework QuartzCore")
+  # Inside the whole-tree build the engine (host/, a static library on iOS) is linked into the app; the standalone
+  # `cmake -S ios` build has no gta6rt target and produces the launcher only.
+  target_link_libraries(PortBeta PRIVATE $<TARGET_NAME_IF_EXISTS:gta6rt>)
   # The engine entry point is weak-imported (App/EngineBridge.h); allow it to stay undefined until the host links.
   target_link_options(PortBeta PRIVATE "LINKER:-U,_gta6rt_host_ios_main")
   set_target_properties(PortBeta PROPERTIES
