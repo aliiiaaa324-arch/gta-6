@@ -5,6 +5,7 @@
 // disconnect notifications arrive on the thread that posts them (AppKit's main thread, so the host's main thread has
 // to run its run loop, which it does).
 #include "gameinput_backend.h"
+#import "gameinput_gc_read.h"
 
 #import <CoreHaptics/CoreHaptics.h>
 #import <Foundation/Foundation.h>
@@ -246,29 +247,7 @@ private:
     }
 
     static void read_gamepad(GCExtendedGamepad* gp, mac::PadState* state, bool* guide) {
-        mac::PadElements e;
-        e.a = gp.buttonA.pressed;
-        e.b = gp.buttonB.pressed;
-        e.x = gp.buttonX.pressed;
-        e.y = gp.buttonY.pressed;
-        e.left_shoulder = gp.leftShoulder.pressed;
-        e.right_shoulder = gp.rightShoulder.pressed;
-        e.left_thumb = gp.leftThumbstickButton.pressed;
-        e.right_thumb = gp.rightThumbstickButton.pressed;
-        e.up = gp.dpad.up.pressed;
-        e.down = gp.dpad.down.pressed;
-        e.left = gp.dpad.left.pressed;
-        e.right = gp.dpad.right.pressed;
-        e.menu = gp.buttonMenu.pressed;
-        e.options = gp.buttonOptions.pressed;
-        e.left_trigger = gp.leftTrigger.value;
-        e.right_trigger = gp.rightTrigger.value;
-        e.lx = gp.leftThumbstick.xAxis.value;
-        e.ly = gp.leftThumbstick.yAxis.value;
-        e.rx = gp.rightThumbstick.xAxis.value;
-        e.ry = gp.rightThumbstick.yAxis.value;
-        *state = mac::pad_state_from_elements(e);
-        *guide = gp.buttonHome.pressed;
+        mac::read_extended_gamepad(gp, state, guide);  // shared with the iOS Controls tab (gameinput_gc_read.h)
     }
 
     Gta6rtMotor* make_motor(GCController* controller, GCHapticsLocality locality) {
@@ -304,6 +283,18 @@ private:
                 if (!taken) break;
             }
         }
+#if TARGET_OS_IPHONE
+        // iOS keeps a long press of Options/Create (and Share) for screen recording and delays the short press; the
+        // title reads View, so ask for those buttons. The result is logged: only a device shows whether iOS honours it.
+        for (const mac::SystemButton& b : mac::hand_system_buttons_to_app(controller))
+            std::fprintf(stderr, "[rt] gameinput: \"%s\" %s%s\n", b.name,
+                         !b.present ? "button absent" : b.handed_to_app ? "button handed to the app" : "button left to the system",
+                         b.bound_to_system ? " (bound to a system gesture)" : "");
+        if (controller.playerIndex == GCControllerPlayerIndexUnset) {
+            std::lock_guard lock(mu_);
+            controller.playerIndex = static_cast<GCControllerPlayerIndex>(std::min<size_t>(attached_.size(), 3));
+        }
+#endif
         mac::PadDesc desc;
         desc.key = a.base_key + "#" + std::to_string(a.twin);
         desc.name = vendor.UTF8String;

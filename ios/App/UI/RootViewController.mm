@@ -6,6 +6,7 @@
 #import "LayersViewController.h"
 #import "LibraryViewController.h"
 #import "LogBuffer.h"
+#import "PageViewController.h"
 #import "Theme.h"
 
 @implementation VIaRootViewController {
@@ -48,7 +49,8 @@ static UIViewController* Tab(UIViewController* vc, NSString* title, NSString* sy
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
 #if TARGET_OS_SIMULATOR
-    // Simulator-only hooks for the screenshot run: -via-tab N, -via-fixture PATH, -via-edit 1, -via-game 1.
+    // Simulator-only hooks for the screenshot run: -via-tab N, -via-fixture PATH, -via-edit 1, -via-game 1, -via-scroll POINTS,
+    // -via-demo-pad 1 (a labelled SIMULATED DualSense on the Controls tab: the Simulator cannot attach a controller).
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
@@ -60,6 +62,13 @@ static UIViewController* Tab(UIViewController* vc, NSString* title, NSString* sy
             [_controls setEditingLayout:YES];
         }
         if ([d boolForKey:@"via-game"]) [_library presentGameScreen];
+        const double scroll = [d doubleForKey:@"via-scroll"];  // -via-scroll POINTS: the selected tab, scrolled down
+        if (scroll > 0)
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                UIViewController* vc = self.selectedViewController;
+                if ([vc isKindOfClass:VIaPageViewController.class])
+                    [((VIaPageViewController*)vc).scroll setContentOffset:CGPointMake(0, scroll) animated:NO];
+            });
     });
 #endif
 }

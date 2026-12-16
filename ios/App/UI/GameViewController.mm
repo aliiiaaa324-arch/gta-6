@@ -5,6 +5,7 @@
 #import "Components.h"
 #import "DeviceInfo.h"
 #import "LogBuffer.h"
+#import "PadHub.h"
 #import "Settings.h"
 #import "Theme.h"
 
@@ -65,11 +66,10 @@
         [_hud.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-14],
         [_hud.topAnchor constraintEqualToAnchor:g.topAnchor constant:10],
     ]];
+    [VIaPadHub.shared start];
     [self refreshPadVisibility];
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refreshPadVisibility)
-                                               name:GCControllerDidConnectNotification object:nil];
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refreshPadVisibility)
-                                               name:GCControllerDidDisconnectNotification object:nil];
+    // A DualSense, DualShock 4, Xbox or MFi gamepad replaces the touch controls (the hub counts gamepads only: a Siri Remote does not).
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refreshPadVisibility) name:VIaPadHubDidChange object:nil];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -98,7 +98,7 @@
 }
 
 - (void)refreshPadVisibility {
-    const BOOL hardware = GCController.controllers.count > 0;
+    const BOOL hardware = VIaPadHub.shared.primary != nil;
     _pad.hidden = !VIaSettings.shared.touchControlsEnabled || hardware;
 }
 

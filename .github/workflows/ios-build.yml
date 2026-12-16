@@ -90,6 +90,10 @@ jobs:
         run: python3 -I -B tools/ios/test_verify_binary.py
       - name: Simulator test runner tests (discovery, classification, summary)
         run: python3 -I -B tools/ios/test_run_sim_tests.py
+      - name: Pad profile test (DualSense and other controllers, button names, what the title receives, the engine element mapping)
+        run: |
+          clang++ -std=c++17 -Wall -Wextra -fsanitize=address,undefined ios/App/tests/pad_profile_test.cpp ios/App/PadProfile.cpp -o /tmp/pad_profile_test
+          /tmp/pad_profile_test
       - name: Memory probe test (the Device tab's memory and JIT checks; logic, guarded call, marker file)
         run: |
           clang++ -std=c++17 -Wall -Wextra ios/App/tests/memory_probe_test.cpp ios/App/MemoryProbe.cpp -o /tmp/memory_probe_test
@@ -491,6 +495,11 @@ jobs:
           shot 06-device -via-tab 3
           shot 07-game-screen -via-game 1
           shot 08-layers -via-tab 4
+          # The Simulator cannot attach a controller. -via-demo-pad 1 (Simulator builds only) adds a pad that is labelled
+          # SIMULATED on screen and feeds a fixed pose, to show how the live test and the DualSense section are drawn.
+          shot 09-gamepad-simulated -via-tab 1 -via-demo-pad 1
+          shot 10-gamepad-mapping -via-tab 1 -via-demo-pad 1 -via-scroll 470
+          shot 11-gamepad-features -via-tab 1 -via-demo-pad 1 -via-scroll 1000
           ls -l shots
           xcrun simctl spawn "$UDID" log show --last 3m --predicate 'process == "PortBeta"' --style compact 2>/dev/null | tail -40 || true
 
@@ -504,7 +513,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           rm -rf /tmp/pub && mkdir /tmp/pub && cp shots/*.png /tmp/pub/
-          printf 'Screenshots of the PORT BETA app running in the iOS Simulator (iPhone Pro Max), taken by CI for commit %s.\nThe game folder shown in 02 is a placeholder (1 MiB of zeros), not game data.\n' "$GITHUB_SHA" > /tmp/pub/README.txt
+          printf 'Screenshots of the PORT BETA app running in the iOS Simulator (iPhone Pro Max), taken by CI for commit %s.\nThe game folder shown in 02 is a placeholder (1 MiB of zeros), not game data.\nShots 09-11 show a SIMULATED DualSense (the Simulator cannot attach a controller): a fixed pose, to show how the live test is drawn. 03 shows the real no-controller state.\n' "$GITHUB_SHA" > /tmp/pub/README.txt
           git checkout --orphan ci-screenshots-new
           git rm -rf . -q
           cp /tmp/pub/* .

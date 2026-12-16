@@ -28,7 +28,7 @@ target_link_libraries(via_ios_surface PUBLIC via_ios_shader)
 option(VIA_IOS_BUILD_APP "Build the PortBeta app bundle" ON)
 if(VIA_IOS_BUILD_APP)
   file(GLOB VIA_UI_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/App/UI/*.mm)
-  set(VIA_APP_SOURCES App/main.mm App/AppDelegate.mm App/EngineBridge.mm App/GameFolder.cpp App/MemoryProbe.cpp ${VIA_UI_SOURCES})
+  set(VIA_APP_SOURCES App/main.mm App/AppDelegate.mm App/EngineBridge.mm App/GameFolder.cpp App/MemoryProbe.cpp App/PadProfile.cpp ${VIA_UI_SOURCES})
   add_executable(PortBeta MACOSX_BUNDLE ${VIA_APP_SOURCES})
   set_source_files_properties(App/main.mm App/AppDelegate.mm App/EngineBridge.mm ${VIA_UI_SOURCES}
                               PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
@@ -36,7 +36,7 @@ if(VIA_IOS_BUILD_APP)
   target_include_directories(PortBeta PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/App ${CMAKE_CURRENT_SOURCE_DIR}/App/UI)
   target_link_libraries(PortBeta PRIVATE via_ios_surface
     "-framework UIKit" "-framework Foundation" "-framework UniformTypeIdentifiers" "-framework Metal" "-framework QuartzCore"
-    "-framework GameController"
+    "-framework GameController" "-framework CoreHaptics"
     # CGAffineTransform*/CGRect* (UIKit no longer re-exports CoreGraphics at link time: the first CI link of the UI failed on these)
     "-framework CoreGraphics")
   # Inside the whole-tree build the engine (host/, a static library on iOS) is linked into the app; the standalone
@@ -50,4 +50,11 @@ if(VIA_IOS_BUILD_APP)
     XCODE_ATTRIBUTE_CODE_SIGN_ENTITLEMENTS ${CMAKE_CURRENT_SOURCE_DIR}/App/Entitlements.plist
     XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1"
     XCODE_ATTRIBUTE_CLANG_ENABLE_OBJC_ARC "YES")
+  # Unit tests of the app's plain C++ core. They are small iOS programs; CI's sim-tests job runs every *_test it finds
+  # in the iOS Simulator (tools/ios/run_sim_tests.py), and the host-tests job compiles them with clang++ on macOS.
+  add_executable(portbeta_pad_profile_test App/tests/pad_profile_test.cpp App/PadProfile.cpp)
+  add_executable(portbeta_memory_probe_test App/tests/memory_probe_test.cpp App/MemoryProbe.cpp)
+  foreach(t portbeta_pad_profile_test portbeta_memory_probe_test)
+    target_compile_features(${t} PRIVATE cxx_std_20)
+  endforeach()
 endif()
