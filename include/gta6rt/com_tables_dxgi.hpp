@@ -163,7 +163,7 @@ struct InterfaceTraits<IDXGIDevice> {
         InterfaceTraits<IDXGIObject>::template slots<Leaf>(out);
         GTA6RT_COM_SLOT(out, Leaf, IDXGIDevice, GetAdapter, HRESULT (IDXGIDevice::*)(IDXGIAdapter**));
         GTA6RT_COM_SLOT(out, Leaf, IDXGIDevice, CreateSurface, HRESULT (IDXGIDevice::*)(const DXGI_SURFACE_DESC*, UINT, DXGI_USAGE, const DXGI_SHARED_RESOURCE*, IDXGISurface**));
-        GTA6RT_COM_SLOT_STUB(out, IDXGIDevice, QueryResourceResidency, HRESULT (IDXGIDevice::*)(IUnknown* const*, DXGI_RESIDENCY*, UINT));
+        GTA6RT_COM_SLOT_STUB(out, Leaf, IDXGIDevice, QueryResourceResidency, HRESULT (IDXGIDevice::*)(IUnknown* const*, DXGI_RESIDENCY*, UINT));
         GTA6RT_COM_SLOT(out, Leaf, IDXGIDevice, SetGPUThreadPriority, HRESULT (IDXGIDevice::*)(INT));
         GTA6RT_COM_SLOT(out, Leaf, IDXGIDevice, GetGPUThreadPriority, HRESULT (IDXGIDevice::*)(INT*));
     }
@@ -408,7 +408,7 @@ struct InterfaceTraits<IDXGISwapChain3> {
         GTA6RT_COM_SLOT(out, Leaf, IDXGISwapChain3, GetCurrentBackBufferIndex, UINT (IDXGISwapChain3::*)());
         GTA6RT_COM_SLOT(out, Leaf, IDXGISwapChain3, CheckColorSpaceSupport, HRESULT (IDXGISwapChain3::*)(DXGI_COLOR_SPACE_TYPE, UINT*));
         GTA6RT_COM_SLOT(out, Leaf, IDXGISwapChain3, SetColorSpace1, HRESULT (IDXGISwapChain3::*)(DXGI_COLOR_SPACE_TYPE));
-        GTA6RT_COM_SLOT_STUB(out, IDXGISwapChain3, ResizeBuffers1, HRESULT (IDXGISwapChain3::*)(UINT, UINT, UINT, DXGI_FORMAT, UINT, const UINT*, IUnknown* const*));
+        GTA6RT_COM_SLOT_STUB(out, Leaf, IDXGISwapChain3, ResizeBuffers1, HRESULT (IDXGISwapChain3::*)(UINT, UINT, UINT, DXGI_FORMAT, UINT, const UINT*, IUnknown* const*));
     }
 };
 

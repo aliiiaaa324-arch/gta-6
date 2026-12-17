@@ -1,10 +1,8 @@
 #!/bin/bash
-# Syntax-checks the two D3D12 Xbox-ABI shims (d3d12_xs.cpp, d3d12_xs_device.cpp) for BOTH ports of the one source:
-#   mac-x86_64  the original Mac host (macOS SDK, Rosetta backend): a table entry is the function itself
-#   ios-arm64   the iPhone port (iPhoneOS SDK, FEXCore backend): a table entry is a thunk the translated title can call
-# They share every line outside the "What the title's vtables hold" section, so a change for the iPhone is compiled for the
-# Mac as well; nothing else in CI builds the x86_64 side of these two files.
-# usage: tools/ios/check_xs_host.sh      (macOS with Xcode and python3; prints "OK|FAIL <config> <file>", exit 1 on any FAIL)
+# Syntax-checks the two D3D12 Xbox-ABI shims (d3d12_xs.cpp, d3d12_xs_device.cpp) for the iPhone: iPhoneOS SDK, arm64, FEXCore
+# backend, where a vtable entry is a thunk the translated title can call (include/gta6rt/frame_adapter.hpp). The Mac is not a
+# target of this port any more, so nothing here builds for it.
+# usage: tools/ios/check_xs_shims.sh      (macOS with Xcode and python3; prints "OK|FAIL <config> <file>", exit 1 on any FAIL)
 cd "$(dirname "$0")/../.." || exit 2
 work=$(mktemp -d) || exit 2
 trap 'rm -rf "$work"' EXIT
@@ -29,12 +27,10 @@ common=(-x c++ -std=c++20 -stdlib=libc++ -fsyntax-only -ferror-limit=5 -fno-omit
         -include d3d12_vulkan/platform/win32_host.h -DLEONIDA_VULKAN_DEVICE -DVK_USE_PLATFORM_METAL_EXT
         -DUNICODE -D_UNICODE -DWIN32_LEAN_AND_MEAN -DNOMINMAX)
 
-mac_clang=$(xcrun --sdk macosx -f clang++ 2>/dev/null)
-mac_sdk=$(xcrun --sdk macosx --show-sdk-path 2>/dev/null)
 ios_clang=$(xcrun --sdk iphoneos -f clang++ 2>/dev/null)
 ios_sdk=$(xcrun --sdk iphoneos --show-sdk-path 2>/dev/null)
-[ -n "$mac_clang" ] && [ -n "$mac_sdk" ] && [ -n "$ios_clang" ] && [ -n "$ios_sdk" ] || {
-    echo "FAIL no macOS/iPhoneOS SDK (run on macOS with Xcode)"; exit 2; }
+[ -n "$ios_clang" ] && [ -n "$ios_sdk" ] || {
+    echo "FAIL no iPhoneOS SDK (run on macOS with Xcode)"; exit 2; }
 
 status=0
 check() {  # <config> <file> <compiler> <flags...>
@@ -51,8 +47,6 @@ check() {  # <config> <file> <compiler> <flags...>
 }
 
 for f in d3d12_vulkan/shims/d3d12_xs.cpp d3d12_vulkan/shims/d3d12_xs_device.cpp; do
-    check mac-x86_64 "$f" "$mac_clang" -isysroot "$mac_sdk" -target x86_64-apple-macos13.0 \
-        -DGTA6RT_HOST_ARCH_x86_64=1 -DGTA6RT_ISA_BACKEND_ROSETTA=1
     check ios-arm64 "$f" "$ios_clang" -isysroot "$ios_sdk" -target arm64-apple-ios18.0 \
         -DGTA6RT_HOST_ARCH_arm64=1 -DGTA6RT_ISA_BACKEND_FEXCORE=1
 done

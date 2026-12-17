@@ -179,13 +179,13 @@ jobs:
           ok=$(grep -c '^OK' sweep.txt || true); fail=$(grep -c '^FAIL' sweep.txt || true)
           { echo "### iOS sweep: $ok OK, $fail FAIL"; echo '```'; grep '^FAIL' sweep.txt || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           echo "SWEEP RESULT: $ok OK, $fail FAIL"
-      - name: The two D3D12 Xbox-ABI shims for the Mac host (x86-64) and for the iPhone (arm64)
+      - name: The two D3D12 Xbox-ABI shims for the iPhone (arm64)
         run: |
           # One source serves both ports; nothing else in CI compiles the x86-64 side of these files.
           set +e
-          tools/ios/check_xs_host.sh | tee xs_host_check.txt
+          tools/ios/check_xs_shims.sh | tee xs_shims_check.txt
           rc=${PIPESTATUS[0]}
-          { echo "### D3D12 Xbox-ABI shims, syntax check for the Mac host and the iPhone"; echo '```'; cat xs_host_check.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "### D3D12 Xbox-ABI shims, syntax check for the iPhone"; echo '```'; cat xs_shims_check.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit $rc
       - uses: actions/upload-artifact@v4
         if: always()
@@ -193,7 +193,7 @@ jobs:
           name: ios-sweep
           path: |
             sweep.txt
-            xs_host_check.txt
+            xs_shims_check.txt
           if-no-files-found: ignore
 
   guest-native:

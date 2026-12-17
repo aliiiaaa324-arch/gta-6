@@ -286,6 +286,58 @@ void test_stub() {
     --g_live;
 }
 
+// The spec of the real methods: where the object words are, from the signatures in d3d12.h (what d3d12_vulkan's Xbox-ABI proxies
+// rely on to turn proxies into host objects before their own code runs and to wrap the objects it makes).
+template <class Leaf>
+const SlotSpec& spec_for(const char* name) {
+    static SlotList list;
+    list.clear();
+    InterfaceTraits<Leaf>::template slots<Leaf>(list);
+    for (const SlotInfo& s : list)
+        if (std::string(s.name) == name) return s.spec;
+    std::printf("no slot %s\n", name);
+    static const SlotSpec none;
+    return none;
+}
+
+void test_specs() {
+    // objects that go in
+    CHECK(spec_for<ID3D12Device>("ID3D12Device::CreateRenderTargetView").in_objects == 0x1u);          // (resource, desc, handle)
+    CHECK(spec_for<ID3D12Device>("ID3D12Device::CreateUnorderedAccessView").in_objects == 0x3u);       // (resource, counter, desc, handle)
+    CHECK(spec_for<ID3D12Device>("ID3D12Device::CreateCommandList").in_objects == 0xcu);               // (node, type, allocator, pso, riid, ppv)
+    CHECK(spec_for<ID3D12CommandQueue>("ID3D12CommandQueue::Signal").in_objects == 0x1u);              // (fence, value)
+    CHECK(spec_for<ID3D12GraphicsCommandList>("ID3D12GraphicsCommandList::CopyResource").in_objects == 0x3u);
+    CHECK(spec_for<ID3D12GraphicsCommandList>("ID3D12GraphicsCommandList::Reset").in_objects == 0x3u);  // (allocator, pso)
+    CHECK(spec_for<ID3D12GraphicsCommandList>("ID3D12GraphicsCommandList::SetPipelineState").in_objects == 0x1u);
+    CHECK(spec_for<ID3D12Device>("ID3D12Device::CreateConstantBufferView").in_objects == 0u);           // a description and a handle only
+    CHECK(spec_for<ID3D12CommandQueue>("ID3D12CommandQueue::ExecuteCommandLists").in_objects == 0u);    // an array: UnwrappedArray's job
+    // the object that comes out (REFIID + void**)
+    struct Out { const char* name; unsigned arg; };
+    const Out outs[] = {{"ID3D12Device::CreateCommandQueue", 2},      {"ID3D12Device::CreateCommandAllocator", 2},
+                        {"ID3D12Device::CreateGraphicsPipelineState", 2}, {"ID3D12Device::CreateComputePipelineState", 2},
+                        {"ID3D12Device::CreateCommandList", 5},       {"ID3D12Device::CreateDescriptorHeap", 2},
+                        {"ID3D12Device::CreateRootSignature", 4},     {"ID3D12Device::CreateCommittedResource", 6},
+                        {"ID3D12Device::CreateHeap", 2},              {"ID3D12Device::CreatePlacedResource", 6},
+                        {"ID3D12Device::CreateReservedResource", 4},  {"ID3D12Device::CreateFence", 3},
+                        {"ID3D12Device::CreateQueryHeap", 2},         {"ID3D12Device::CreateCommandSignature", 3}};
+    for (const Out& o : outs) {
+        const SlotSpec& sp = spec_for<ID3D12Device>(o.name);
+        const bool ok = sp.out_arg == o.arg && sp.out_by_riid;
+        CHECK(ok);
+        if (!ok) std::printf("  %s: out_arg %u by_riid %d\n", o.name, sp.out_arg, int(sp.out_by_riid));
+    }
+    CHECK(spec_for<ID3D12Resource>("ID3D12DeviceChild::GetDevice").out_arg == 1);                      // (riid, ppv)
+    // the object that comes out as T**
+    const SlotSpec& blob = spec_for<ID3D12PipelineState>("ID3D12PipelineState::GetCachedBlob");   // (ID3DBlob**)
+    CHECK(blob.out_arg == 0 && !blob.out_by_riid && blob.out_iid && *blob.out_iid == InterfaceTraits<ID3D10Blob>::iid);
+    // the tables are generated in the RetVal form: a struct result is argument 0 (`T* GetDesc(T* RetVal)`), so the words never shift
+    CHECK(!spec_for<ID3D12Device>("ID3D12Device::GetCustomHeapProperties").hidden_return);
+    CHECK(!spec_for<ID3D12Resource>("ID3D12Resource::GetDesc").hidden_return);
+    CHECK(spec_for<ID3D12Resource>("ID3D12Resource::GetDesc").in_objects == 0u);
+    // IUnknown: nothing
+    CHECK(spec_for<ID3D12Device>("IUnknown::QueryInterface").out_arg == SlotSpec::kNone);
+}
+
 }  // namespace
 
 int main() {
@@ -294,6 +346,7 @@ int main() {
     test_barriers();
     test_pipeline_descs();
     test_stub();
+    test_specs();
     std::printf("com_d3d12_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

@@ -478,6 +478,158 @@ void test_forward_frame() {
     CHECK(g_live_objects == 0);
 }
 
+// A hand-built proxy of another layer (d3d12_vulkan's Xbox-ABI queue/fence/heap/list proxies are like this): not in the registry,
+// first word a vtable of its own, a host object behind it.
+struct HandBuilt {
+    const void* vtable;
+    IUnknown* real;
+};
+const char g_hand_built_vtable[8] = {};
+IUnknown* resolve_hand_built(uint64_t guest) {
+    if (!guest || (guest & 7)) return nullptr;
+    const auto* h = reinterpret_cast<const HandBuilt*>(static_cast<uintptr_t>(guest));
+    return h->vtable == g_hand_built_vtable ? h->real : nullptr;
+}
+
+// The foreign resolver: a pointer the registry does not know but the other layer does is the object behind it, not a complaint.
+void test_foreign_resolver() {
+    Combo* c = new Combo;
+    const void* foo = wrap<IFoo2>(static_cast<IFoo2*>(c), true);
+    BazImpl* b = new BazImpl;
+    HandBuilt hb{g_hand_built_vtable, static_cast<IBaz*>(b)};
+
+    Registry::get().set_foreign_resolver(&resolve_hand_built);
+    const uint64_t foreign_before = Registry::get().foreign_count();
+    CHECK(call_slot(foo, kFooTake, 3, u(&hb)).rax == 11);
+    CHECK(c->seen_a == 3 && c->seen_baz == static_cast<IBaz*>(b));      // the host object behind the hand-built proxy
+    CHECK(Registry::get().foreign_count() == foreign_before);          // nothing foreign about it
+
+    uint64_t junk[4] = {1, 2, 3, 4};                                     // the resolver does not know this one either
+    CHECK(call_slot(foo, kFooTake, 4, u(junk)).rax == 11);
+    CHECK(c->seen_a == 4 && c->seen_baz == nullptr);
+    CHECK(Registry::get().foreign_count() == foreign_before + 1);
+
+    // an object that is not an IBaz behind the hand-built proxy: the cast fails quietly, the host gets null
+    struct Plain final : IUnknown {
+        int32_t QueryInterface(REFIID, void** out) override { *out = nullptr; return static_cast<int32_t>(0x80004002u); }
+        uint32_t AddRef() override { return 2; }
+        uint32_t Release() override { return 1; }
+    } plain;
+    HandBuilt wrong{g_hand_built_vtable, &plain};
+    CHECK(call_slot(foo, kFooTake, 5, u(&wrong)).rax == 11);
+    CHECK(c->seen_a == 5 && c->seen_baz == nullptr);
+    CHECK(Registry::get().foreign_count() == foreign_before + 1);        // known to the resolver, so still not a complaint
+
+    Registry::get().set_foreign_resolver(nullptr);
+    CHECK(call_slot(foo, kFooTake, 6, u(&hb)).rax == 11);               // without a resolver it is foreign again
+    CHECK(c->seen_baz == nullptr && Registry::get().foreign_count() == foreign_before + 2);
+
+    b->Release();
+    CHECK(call_slot(foo, kRelease).rax == 0);
+    CHECK(g_live_objects == 0);
+}
+
+// SlotSpec: where the objects are among a method's arguments, read from its signature.
+void test_slot_spec() {
+    const SlotList& s = slots_of<IFoo2>();
+    const SlotSpec& take = s[kFooTake].spec;                            // Take(int, IBaz*)
+    CHECK(take.in_objects == (1u << 1) && take.out_arg == SlotSpec::kNone && !take.hidden_return);
+    const SlotSpec& make = s[kFooMakeBaz].spec;                         // MakeBaz(IBaz**)
+    CHECK(make.in_objects == 0 && make.out_arg == 0 && !make.out_by_riid && make.out_iid != nullptr);
+    CHECK(make.out_iid && *make.out_iid == InterfaceTraits<IBaz>::iid);
+    const SlotSpec& any = s[kFooMakeAny].spec;                          // MakeAny(REFIID, void**)
+    CHECK(any.in_objects == 0 && any.out_arg == 1 && any.out_by_riid);
+    const SlotSpec& tick = s[kFooTick].spec;                            // Tick(float, double)
+    CHECK(tick.in_objects == 0 && tick.out_arg == SlotSpec::kNone);
+    CHECK(s[kFooBorrow].spec.in_objects == 0 && s[kFooBorrow].spec.out_arg == SlotSpec::kNone);  // the result is not an argument
+    const SlotList& baz = slots_of<IBaz>();
+    CHECK(baz[kBazGetDesc].spec.hidden_return);                         // a 24-byte struct comes back through a pointer
+    CHECK(!baz[kBazGetHandle].spec.hidden_return && !baz[kBazPing].spec.hidden_return);
+    CHECK(s[kQI].spec.in_objects == 0 && s[kQI].spec.out_arg == SlotSpec::kNone);  // IUnknown's own slots have no spec
+}
+
+// unwrap_words / publish_out: code that handles a call by itself on host objects gets host objects and hands proxies back.
+void test_override_words() {
+    const SlotList& s = slots_of<IFoo2>();
+    BazImpl* b = new BazImpl;
+    const void* baz = wrap<IBaz>(b, true);
+
+    uint64_t words[2] = {7, u(baz)};                                    // Take(a, baz)
+    unwrap_words(s[kFooTake].spec, words, 2);
+    CHECK(words[0] == 7 && words[1] == u(static_cast<IBaz*>(b)));       // the proxy became the host object, the integer stayed
+    uint64_t other[2] = {7, 0x1234};
+    unwrap_words(s[kFooTake].spec, other, 2);
+    CHECK(other[0] == 7 && other[1] == 0x1234);                         // not a proxy: untouched
+    HandBuilt hb{g_hand_built_vtable, static_cast<IBaz*>(b)};
+    uint64_t hand[2] = {7, u(&hb)};
+    unwrap_words(s[kFooTake].spec, hand, 2);
+    CHECK(hand[1] == u(&hb));                                           // a hand-built proxy is left to the code that knows it
+    SlotSpec hidden;                                                    // with a hidden return pointer the words start one later
+    hidden.in_objects = 1u;
+    hidden.hidden_return = true;
+    uint64_t hw[3] = {0xAAAA, u(baz), 0};
+    unwrap_words(hidden, hw, 3);
+    CHECK(hw[0] == 0xAAAA && hw[1] == u(static_cast<IBaz*>(b)));
+    uint64_t short_words[1] = {u(baz)};                                 // fewer words than the spec reaches: no read past the end
+    unwrap_words(s[kFooTake].spec, short_words, 1);
+    CHECK(short_words[0] == u(baz));
+
+    // publish_out with a T** out-parameter (MakeBaz): the host object written there becomes a proxy
+    BazImpl* made = new BazImpl;
+    void* slot = static_cast<IBaz*>(made);
+    uint64_t mw[1] = {u(&slot)};
+    CHECK(publish_out(s[kFooMakeBaz].spec, mw, 1, 0) == 0);
+    CHECK(Registry::get().lookup(slot) != nullptr);
+    CHECK(host_pointer(u(slot)) == static_cast<void*>(static_cast<IBaz*>(made)));
+    void* published = slot;
+    CHECK(publish_out(s[kFooMakeBaz].spec, mw, 1, 0) == 0 && slot == published);   // already a proxy: not wrapped twice
+    CHECK(made->refs == 1);
+    CHECK(call_slot(slot, kRelease).rax == 0);
+
+    // publish_out with REFIID + void** (MakeAny): the interface is named by the riid word
+    BazImpl* any = new BazImpl;
+    void* any_slot = static_cast<IBaz*>(any);
+    GUID baz_id = kBazId;
+    uint64_t aw[2] = {u(&baz_id), u(&any_slot)};
+    CHECK(publish_out(s[kFooMakeAny].spec, aw, 2, 0) == 0);
+    CHECK(Registry::get().lookup(any_slot) != nullptr);
+    CHECK(call_slot(any_slot, kRelease).rax == 0);
+
+    // a failed call: nothing is done, the answer is the call's own
+    BazImpl* failed = new BazImpl;
+    void* failed_slot = static_cast<IBaz*>(failed);
+    uint64_t fw[1] = {u(&failed_slot)};
+    CHECK(publish_out(s[kFooMakeBaz].spec, fw, 1, static_cast<int32_t>(0x80004005u)) == static_cast<int32_t>(0x80004005u));
+    CHECK(failed_slot == static_cast<void*>(static_cast<IBaz*>(failed)));
+    failed->Release();
+
+    // an object a hand-built proxy stands for stays as it is (the resolver knows it)
+    Registry::get().set_foreign_resolver(&resolve_hand_built);
+    void* hand_slot = &hb;
+    uint64_t hs[1] = {u(&hand_slot)};
+    CHECK(publish_out(s[kFooMakeBaz].spec, hs, 1, 0) == 0 && hand_slot == static_cast<void*>(&hb));
+    Registry::get().set_foreign_resolver(nullptr);
+
+    // no out-parameter, a null out pointer, a null object: nothing to do
+    CHECK(publish_out(s[kFooTake].spec, words, 2, 0) == 0);
+    uint64_t nullout[1] = {0};
+    CHECK(publish_out(s[kFooMakeBaz].spec, nullout, 1, 0) == 0);
+    void* nothing = nullptr;
+    uint64_t nw[1] = {u(&nothing)};
+    CHECK(publish_out(s[kFooMakeBaz].spec, nw, 1, 0) == 0 && nothing == nullptr);
+
+    // an interface this layer has no table for: the object is released and the guest never sees the host pointer
+    BazImpl* lost = new BazImpl;
+    void* lost_slot = static_cast<IBaz*>(lost);
+    GUID unknown_id = kUnknownId;
+    uint64_t uw[2] = {u(&unknown_id), u(&lost_slot)};
+    CHECK(publish_out(s[kFooMakeAny].spec, uw, 2, 0) == kENoInterface);
+    CHECK(lost_slot == nullptr);
+
+    CHECK(call_slot(baz, kRelease).rax == 0);
+    CHECK(g_live_objects == 0);
+}
+
 }  // namespace
 
 int main() {
@@ -492,6 +644,9 @@ int main() {
     test_host_pointer();
     test_publish_object();
     test_forward_frame();
+    test_foreign_resolver();
+    test_slot_spec();
+    test_override_words();
     std::printf("com_proxy_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

@@ -82,9 +82,23 @@ inline constexpr bool IsCom = IsComImpl<T>::value;
 constexpr int32_t kEPointer = static_cast<int32_t>(0x80004003u);
 constexpr int32_t kENoInterface = static_cast<int32_t>(0x80004002u);
 
+// Where the objects are among the arguments of a method, read from the method's own signature (spec_of below). The typed
+// handlers convert a call whole; this is for code that handles a call by itself on host objects (d3d12_vulkan's Xbox-ABI
+// proxies keep their own code for the slots the console changes): it needs the proxies among the words turned into host
+// objects before it runs (unwrap_words) and the object it hands out turned into a proxy after (publish_out).
+struct SlotSpec {
+    static constexpr uint8_t kNone = 0xFF;
+    uint32_t in_objects = 0;        // bit K: argument K (0-based, `this` not counted) is an interface pointer
+    uint8_t out_arg = kNone;        // the argument that receives a new object: `void**` after a REFIID, or `T**`
+    bool out_by_riid = false;       // true: the REFIID in argument out_arg-1 names the interface; false: it is T of `T**`
+    bool hidden_return = false;     // the result is a struct written through a hidden pointer: the argument words start one later
+    const Guid* out_iid = nullptr;  // for `T**`: the iid of T
+};
+
 struct SlotInfo {
     gta6rt_frame_handler frame;
     const char* name;
+    SlotSpec spec;
 };
 using SlotList = std::vector<SlotInfo>;
 
@@ -188,6 +202,17 @@ public:
     }
     uint64_t foreign_count() const { return foreign_.load(); }
 
+    // Objects another layer built by hand (d3d12_vulkan's Xbox-ABI proxies for the queue, fence, heap and list are not in this
+    // registry) are not foreign when that layer can say what they stand for: the resolver turns such a guest pointer into the
+    // host object behind it, and unwrap() uses it before it calls a pointer foreign. It must return null for anything it does
+    // not know and must not touch memory it has not checked.
+    using ForeignResolver = ::IUnknown* (*)(uint64_t guest);
+    void set_foreign_resolver(ForeignResolver r) { resolver_.store(r, std::memory_order_release); }
+    ::IUnknown* resolve_foreign(uint64_t guest) const {
+        const ForeignResolver r = resolver_.load(std::memory_order_acquire);
+        return r ? r(guest) : nullptr;
+    }
+
 private:
     using Key = std::array<uint8_t, sizeof(Guid)>;
     static Key key(const Guid& g) {
@@ -201,6 +226,7 @@ private:
     std::map<std::pair<void*, const InterfaceDesc*>, Proxy*> by_iface_;
     std::unordered_map<const void*, Proxy*> live_;
     std::atomic<uint64_t> foreign_{0};
+    std::atomic<ForeignResolver> resolver_{nullptr};
 };
 
 inline const void* slot_address(const SlotInfo& s) {
@@ -240,6 +266,13 @@ T* unwrap(uint64_t guest) {
     Registry& reg = Registry::get();
     Proxy* p = reg.lookup(reinterpret_cast<const void*>(static_cast<uintptr_t>(guest)));
     if (!p) {
+        if (::IUnknown* hand_built = reg.resolve_foreign(guest)) {
+            if constexpr (std::is_same_v<T, ::IUnknown>) {
+                return hand_built;
+            } else {
+                return dynamic_cast<T*>(hand_built);  // null when the object behind it is not of that interface
+            }
+        }
         reg.note_foreign(reinterpret_cast<const void*>(static_cast<uintptr_t>(guest)));
         return nullptr;
     }
@@ -276,6 +309,42 @@ inline int32_t publish_object(void** out, const Guid& riid) {
     }
     *out = const_cast<void*>(desc->wrap(*out, true));
     return 0;
+}
+
+// The argument words of a call (`words[0]` is the first argument after `this`) with every proxy of this layer among the
+// interface pointers the spec names replaced by the host object it stands for: the way into code that handles a call by itself
+// on host objects. Whatever is not one of this layer's proxies (a host object, a hand-built proxy of another layer, null) stays.
+inline void unwrap_words(const SlotSpec& spec, uint64_t* words, unsigned count) {
+    const unsigned shift = spec.hidden_return ? 1u : 0u;
+    for (unsigned k = 0; k < 32 && k + shift < count; ++k) {
+        if (!(spec.in_objects & (1u << k))) continue;
+        if (void* host = host_pointer(words[k + shift])) words[k + shift] = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(host));
+    }
+}
+
+// The way out of that code: it wrote the object it made through the out-parameter the spec names (the call's result is `hr`).
+// A host object there becomes the proxy of the interface the call asked for (publish_object). An object the guest can already
+// call (a proxy of this layer, or a hand-built one the resolver knows) stays; nothing is done after a failure. The answer is
+// `hr`, or E_NOINTERFACE when the call asked for an interface this layer has no table for.
+inline int32_t publish_out(const SlotSpec& spec, const uint64_t* words, unsigned count, int32_t hr) {
+    if (hr < 0 || spec.out_arg == SlotSpec::kNone) return hr;
+    const unsigned at = spec.out_arg + (spec.hidden_return ? 1u : 0u);
+    if (at >= count) return hr;
+    void** out = reinterpret_cast<void**>(static_cast<uintptr_t>(words[at]));
+    if (!out || !*out) return hr;
+    Registry& reg = Registry::get();
+    if (reg.lookup(*out) || reg.resolve_foreign(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(*out)))) return hr;
+    Guid riid{};
+    if (spec.out_by_riid) {
+        const uint64_t named = at > 0 ? words[at - 1] : 0;
+        if (!named) return hr;
+        riid = guid_from(reinterpret_cast<const void*>(static_cast<uintptr_t>(named)));
+    } else {
+        if (!spec.out_iid) return hr;
+        riid = *spec.out_iid;
+    }
+    const int32_t published = publish_object(out, riid);
+    return published < 0 ? published : hr;
 }
 
 // ---- IUnknown, implemented by the proxy ----------------------------------------------------------------------------
@@ -316,9 +385,9 @@ struct InterfaceTraits<::IUnknown> {
     static constexpr const char* name = "IUnknown";
     template <class Leaf>
     static void slots(SlotList& out) {
-        out.push_back({&unknown_query_interface, "IUnknown::QueryInterface"});
-        out.push_back({&unknown_add_ref, "IUnknown::AddRef"});
-        out.push_back({&unknown_release, "IUnknown::Release"});
+        out.push_back({&unknown_query_interface, "IUnknown::QueryInterface", SlotSpec{}});
+        out.push_back({&unknown_add_ref, "IUnknown::AddRef", SlotSpec{}});
+        out.push_back({&unknown_release, "IUnknown::Release", SlotSpec{}});
     }
 };
 
@@ -378,6 +447,75 @@ GTA6RT_COM_METHOD_TRAITS_MS(const)
 #undef GTA6RT_COM_METHOD_TRAITS_MS
 #endif
 #undef GTA6RT_COM_METHOD_TRAITS
+
+// ---- Where the objects are among a method's arguments ----------------------------------------------------------------
+
+// The role of argument `A` after `Prev`, with the same classes the argument codecs below use.
+template <class A, class Prev>
+struct ArgRole {
+    using Plain = std::remove_cv_t<std::remove_reference_t<A>>;
+    // `T*` with T an interface
+    static constexpr bool object = std::is_pointer_v<Plain> && IsCom<std::remove_cv_t<std::remove_pointer_t<Plain>>>;
+    // `REFIID riid, void** ppv`
+    static constexpr bool riid_out =
+        std::is_same_v<Plain, void**> && std::is_same_v<std::remove_cv_t<std::remove_reference_t<Prev>>, GTA6RT_COM_GUID_TYPE>;
+    // `T**` with T an interface (not `T* const*`, which is an array that goes in)
+    static constexpr bool typed_out = [] {
+        if constexpr (std::is_pointer_v<Plain>) {
+            using Pointee = std::remove_pointer_t<Plain>;
+            if constexpr (std::is_pointer_v<Pointee> && !std::is_const_v<Pointee>)
+                return IsCom<std::remove_cv_t<std::remove_pointer_t<Pointee>>>;
+            else
+                return false;
+        } else {
+            return false;
+        }
+    }();
+};
+
+// What `ArgRole` says of `T**`: T's iid (null for anything else).
+template <class A>
+constexpr const Guid* typed_out_iid() {
+    using Plain = std::remove_cv_t<std::remove_reference_t<A>>;
+    if constexpr (ArgRole<A, void>::typed_out) {
+        return &InterfaceTraits<std::remove_cv_t<std::remove_pointer_t<std::remove_pointer_t<Plain>>>>::iid;
+    } else {
+        return nullptr;
+    }
+}
+
+template <class PMF, size_t... K>
+constexpr SlotSpec spec_build(std::index_sequence<K...>) {
+    SlotSpec s;
+    using Tr = MethodTraits<PMF>;
+    using Args = typename Tr::Args;
+    s.hidden_return = ::gta6rt::frame::HiddenReturn<typename Tr::Ret>::value;
+    ((s.in_objects |= ArgRole<std::tuple_element_t<K, Args>, typename ::gta6rt::frame::PrevArg<K, Args>::type>::object
+                          ? (1u << K)
+                          : 0u),
+     ...);
+    // A method has at most one out-object parameter in the interfaces served here; the last one found wins.
+    ((ArgRole<std::tuple_element_t<K, Args>, typename ::gta6rt::frame::PrevArg<K, Args>::type>::riid_out
+          ? (void)(s.out_arg = static_cast<uint8_t>(K), s.out_by_riid = true)
+          : (ArgRole<std::tuple_element_t<K, Args>, typename ::gta6rt::frame::PrevArg<K, Args>::type>::typed_out
+                 ? (void)(s.out_arg = static_cast<uint8_t>(K), s.out_by_riid = false,
+                          s.out_iid = typed_out_iid<std::tuple_element_t<K, Args>>())
+                 : (void)0)),
+     ...);
+    return s;
+}
+
+// The spec of a method given by its pointer-to-member type (a method with no adapter has the empty spec). `Leaf` only makes the
+// call dependent: the generated tables name interfaces before they define them (`ID3DBlob**` in a method of an earlier
+// interface), and a spec is read from the interface's own traits, so it must be built when `slots<Leaf>` is instantiated.
+template <class PMF, class Leaf>
+constexpr SlotSpec spec_of_type() {
+    if constexpr (MethodTraits<PMF>::adaptable && MethodTraits<PMF>::kCount <= 32) {
+        return spec_build<PMF>(std::make_index_sequence<MethodTraits<PMF>::kCount>{});
+    } else {
+        return SlotSpec{};
+    }
+}
 
 template <class Leaf, auto PMF, size_t... K>
 void method_invoke(gta6rt_guest_frame* f, std::index_sequence<K...>) {
@@ -464,17 +602,18 @@ struct PmfRet<R (__attribute__((ms_abi)) C::*)(A...)> {
 // Pushes the slot of `Class::Name` (a method of the interface `Class`, called through the proxy of `Leaf`). `Sig` is the
 // method's pointer-to-member type, which also selects among overloads.
 // Same for a method that has no translator for one of its argument types.
-#define GTA6RT_COM_SLOT_STUB(out, Class, Name, Sig)                                                         \
+#define GTA6RT_COM_SLOT_STUB(out, Leaf, Class, Name, Sig)                                                   \
     do {                                                                                                     \
         struct SlotTag {                                                                                     \
             static const char* name() { return #Class "::" #Name; }                                          \
         };                                                                                                   \
         (out).push_back({&::gta6rt::com::stub_handler<typename ::gta6rt::com::PmfRet<Sig>::type, SlotTag>,   \
-                         #Class "::" #Name});                                                                \
+                         #Class "::" #Name, ::gta6rt::com::spec_of_type<Sig, Leaf>()});                      \
     } while (0)
 
 #define GTA6RT_COM_SLOT(out, Leaf, Class, Name, Sig)                                                         \
-    (out).push_back({&::gta6rt::com::method_handler<Leaf, static_cast<Sig>(&Class::Name)>, #Class "::" #Name})
+    (out).push_back({&::gta6rt::com::method_handler<Leaf, static_cast<Sig>(&Class::Name)>, #Class "::" #Name, \
+                     ::gta6rt::com::spec_of_type<Sig, Leaf>()})
 
 namespace gta6rt::com {
 

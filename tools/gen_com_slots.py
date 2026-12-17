@@ -235,7 +235,7 @@ def main():
         o.append("        InterfaceTraits<%s>::template slots<Leaf>(out);" % ("::IUnknown" if parent == "IUnknown" else parent))
         for ret, m, pt, const in methods:
             sig = "%s (%s::*)(%s)%s" % (ret, name, ", ".join(pt), " const" if const else "")
-            macro = "GTA6RT_COM_SLOT_STUB(out, %s, %s, %s);" % (name, m, sig) if needs_stub(pt) else \
+            macro = "GTA6RT_COM_SLOT_STUB(out, Leaf, %s, %s, %s);" % (name, m, sig) if needs_stub(pt) else \
                 "GTA6RT_COM_SLOT(out, Leaf, %s, %s, %s);" % (name, m, sig)
             o.append("        " + macro)
         o.append("    }")

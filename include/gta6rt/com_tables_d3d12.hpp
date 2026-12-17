@@ -410,7 +410,7 @@ struct InterfaceTraits<ID3D12Device1> {
     static void slots(SlotList& out) {
         InterfaceTraits<ID3D12Device>::template slots<Leaf>(out);
         GTA6RT_COM_SLOT(out, Leaf, ID3D12Device1, CreatePipelineLibrary, HRESULT (ID3D12Device1::*)(const void*, SIZE_T, REFIID, void**));
-        GTA6RT_COM_SLOT_STUB(out, ID3D12Device1, SetEventOnMultipleFenceCompletion, HRESULT (ID3D12Device1::*)(ID3D12Fence* const*, const UINT64*, UINT, D3D12_MULTIPLE_FENCE_WAIT_FLAGS, HANDLE));
+        GTA6RT_COM_SLOT_STUB(out, Leaf, ID3D12Device1, SetEventOnMultipleFenceCompletion, HRESULT (ID3D12Device1::*)(ID3D12Fence* const*, const UINT64*, UINT, D3D12_MULTIPLE_FENCE_WAIT_FLAGS, HANDLE));
         GTA6RT_COM_SLOT(out, Leaf, ID3D12Device1, SetResidencyPriority, HRESULT (ID3D12Device1::*)(UINT, ID3D12Pageable* const*, const D3D12_RESIDENCY_PRIORITY*));
     }
 };
@@ -596,7 +596,7 @@ struct InterfaceTraits<ID3D12Device5> {
         GTA6RT_COM_SLOT(out, Leaf, ID3D12Device5, EnumerateMetaCommands, HRESULT (ID3D12Device5::*)(UINT*, D3D12_META_COMMAND_DESC*));
         GTA6RT_COM_SLOT(out, Leaf, ID3D12Device5, EnumerateMetaCommandParameters, HRESULT (ID3D12Device5::*)(REFGUID, D3D12_META_COMMAND_PARAMETER_STAGE, UINT*, UINT*, D3D12_META_COMMAND_PARAMETER_DESC*));
         GTA6RT_COM_SLOT(out, Leaf, ID3D12Device5, CreateMetaCommand, HRESULT (ID3D12Device5::*)(REFGUID, UINT, const void*, SIZE_T, REFIID, void**));
-        GTA6RT_COM_SLOT_STUB(out, ID3D12Device5, CreateStateObject, HRESULT (ID3D12Device5::*)(const D3D12_STATE_OBJECT_DESC*, REFIID, void**));
+        GTA6RT_COM_SLOT_STUB(out, Leaf, ID3D12Device5, CreateStateObject, HRESULT (ID3D12Device5::*)(const D3D12_STATE_OBJECT_DESC*, REFIID, void**));
         GTA6RT_COM_SLOT(out, Leaf, ID3D12Device5, GetRaytracingAccelerationStructurePrebuildInfo, void (ID3D12Device5::*)(const D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS*, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO*));
         GTA6RT_COM_SLOT(out, Leaf, ID3D12Device5, CheckDriverMatchingIdentifier, D3D12_DRIVER_MATCHING_IDENTIFIER_STATUS (ID3D12Device5::*)(D3D12_SERIALIZED_DATA_TYPE, const D3D12_SERIALIZED_DATA_DRIVER_MATCHING_IDENTIFIER*));
     }
@@ -702,7 +702,7 @@ struct InterfaceTraits<ID3D12Device7> {
     template <class Leaf>
     static void slots(SlotList& out) {
         InterfaceTraits<ID3D12Device6>::template slots<Leaf>(out);
-        GTA6RT_COM_SLOT_STUB(out, ID3D12Device7, AddToStateObject, HRESULT (ID3D12Device7::*)(const D3D12_STATE_OBJECT_DESC*, ID3D12StateObject*, REFIID, void**));
+        GTA6RT_COM_SLOT_STUB(out, Leaf, ID3D12Device7, AddToStateObject, HRESULT (ID3D12Device7::*)(const D3D12_STATE_OBJECT_DESC*, ID3D12StateObject*, REFIID, void**));
         GTA6RT_COM_SLOT(out, Leaf, ID3D12Device7, CreateProtectedResourceSession1, HRESULT (ID3D12Device7::*)(const D3D12_PROTECTED_RESOURCE_SESSION_DESC1*, REFIID, void**));
     }
 };
@@ -784,7 +784,7 @@ struct InterfaceTraits<ID3D12GraphicsCommandList4> {
     template <class Leaf>
     static void slots(SlotList& out) {
         InterfaceTraits<ID3D12GraphicsCommandList3>::template slots<Leaf>(out);
-        GTA6RT_COM_SLOT_STUB(out, ID3D12GraphicsCommandList4, BeginRenderPass, void (ID3D12GraphicsCommandList4::*)(UINT, const D3D12_RENDER_PASS_RENDER_TARGET_DESC*, const D3D12_RENDER_PASS_DEPTH_STENCIL_DESC*, D3D12_RENDER_PASS_FLAGS));
+        GTA6RT_COM_SLOT_STUB(out, Leaf, ID3D12GraphicsCommandList4, BeginRenderPass, void (ID3D12GraphicsCommandList4::*)(UINT, const D3D12_RENDER_PASS_RENDER_TARGET_DESC*, const D3D12_RENDER_PASS_DEPTH_STENCIL_DESC*, D3D12_RENDER_PASS_FLAGS));
         GTA6RT_COM_SLOT(out, Leaf, ID3D12GraphicsCommandList4, EndRenderPass, void (ID3D12GraphicsCommandList4::*)());
         GTA6RT_COM_SLOT(out, Leaf, ID3D12GraphicsCommandList4, InitializeMetaCommand, void (ID3D12GraphicsCommandList4::*)(ID3D12MetaCommand*, const void*, SIZE_T));
         GTA6RT_COM_SLOT(out, Leaf, ID3D12GraphicsCommandList4, ExecuteMetaCommand, void (ID3D12GraphicsCommandList4::*)(ID3D12MetaCommand*, const void*, SIZE_T));
@@ -891,7 +891,7 @@ struct InterfaceTraits<ID3D12StateObjectDatabase> {
         GTA6RT_COM_SLOT(out, Leaf, ID3D12StateObjectDatabase, GetApplicationDesc, HRESULT (ID3D12StateObjectDatabase::*)(D3D12ApplicationDescFunc, void*));
         GTA6RT_COM_SLOT(out, Leaf, ID3D12StateObjectDatabase, StorePipelineStateDesc, HRESULT (ID3D12StateObjectDatabase::*)(const void*, UINT, UINT, const D3D12_PIPELINE_STATE_STREAM_DESC*));
         GTA6RT_COM_SLOT(out, Leaf, ID3D12StateObjectDatabase, FindPipelineStateDesc, HRESULT (ID3D12StateObjectDatabase::*)(const void*, UINT, D3D12PipelineStateFunc, void*));
-        GTA6RT_COM_SLOT_STUB(out, ID3D12StateObjectDatabase, StoreStateObjectDesc, HRESULT (ID3D12StateObjectDatabase::*)(const void*, UINT, UINT, const D3D12_STATE_OBJECT_DESC*, const void*, UINT));
+        GTA6RT_COM_SLOT_STUB(out, Leaf, ID3D12StateObjectDatabase, StoreStateObjectDesc, HRESULT (ID3D12StateObjectDatabase::*)(const void*, UINT, UINT, const D3D12_STATE_OBJECT_DESC*, const void*, UINT));
         GTA6RT_COM_SLOT(out, Leaf, ID3D12StateObjectDatabase, FindStateObjectDesc, HRESULT (ID3D12StateObjectDatabase::*)(const void*, UINT, D3D12StateObjectFunc, void*));
         GTA6RT_COM_SLOT(out, Leaf, ID3D12StateObjectDatabase, FindObjectVersion, HRESULT (ID3D12StateObjectDatabase::*)(const void*, UINT, UINT*));
     }
@@ -1084,7 +1084,7 @@ struct InterfaceTraits<ID3D12GraphicsCommandList7> {
     template <class Leaf>
     static void slots(SlotList& out) {
         InterfaceTraits<ID3D12GraphicsCommandList6>::template slots<Leaf>(out);
-        GTA6RT_COM_SLOT_STUB(out, ID3D12GraphicsCommandList7, Barrier, void (ID3D12GraphicsCommandList7::*)(UINT32, const D3D12_BARRIER_GROUP*));
+        GTA6RT_COM_SLOT_STUB(out, Leaf, ID3D12GraphicsCommandList7, Barrier, void (ID3D12GraphicsCommandList7::*)(UINT32, const D3D12_BARRIER_GROUP*));
     }
 };
 
