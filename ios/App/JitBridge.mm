@@ -23,6 +23,25 @@ constexpr uint32_t kWaitForDebuggerMillis = 5 * 60 * 1000;  // the time to open 
 
 std::atomic<bool> g_busy{false};
 
+// While the app waits for StikDebug the user leaves it, and an ordinary background app is suspended within seconds. A process that a
+// debugger is attached to is not, but between pressing the button and the attach it is an ordinary one. A background task asks iOS for
+// a little more running time (about half a minute); the wait thread goes on whenever the app is running again. Main thread only.
+UIBackgroundTaskIdentifier g_keep_alive = UIBackgroundTaskInvalid;
+
+void EndKeepAlive() {
+    if (g_keep_alive == UIBackgroundTaskInvalid) return;
+    const UIBackgroundTaskIdentifier t = g_keep_alive;
+    g_keep_alive = UIBackgroundTaskInvalid;
+    [UIApplication.sharedApplication endBackgroundTask:t];
+}
+
+void BeginKeepAlive() {
+    if (g_keep_alive != UIBackgroundTaskInvalid) return;
+    g_keep_alive = [UIApplication.sharedApplication beginBackgroundTaskWithName:@"JIT code memory" expirationHandler:^{
+        EndKeepAlive();  // the system calls this on the main thread when the time is used up; the task must be ended there
+    }];
+}
+
 bool FlagDebugged() {
     uint32_t flags = 0;
     if (csops(getpid(), kCsOpsStatus, &flags, sizeof flags) != 0) return false;
@@ -117,6 +136,10 @@ via::app::ArenaState ArenaStateOf(int32_t s) {
     const uint32_t waitMs = f.simulator ? 0 : kWaitForDebuggerMillis;
     [VIaLog add:f.simulator ? @"Preparing the JIT code memory (simulator stand-in, no debugger)"
                             : @"Preparing the JIT code memory: waiting for the debugger for up to five minutes"];
+    if (!f.simulator) {
+        if ([NSThread isMainThread]) BeginKeepAlive();
+        else dispatch_async(dispatch_get_main_queue(), ^{ BeginKeepAlive(); });
+    }
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         const int rc = gta6rt_ios_jit_acquire(mode, 0, waitMs);
         gta6rt_ios_jit_status st;
@@ -128,6 +151,7 @@ via::app::ArenaState ArenaStateOf(int32_t s) {
             error = [NSString stringWithFormat:@"%@ (result %d, step %d)", message, rc, st.stage];
         }
         dispatch_async(dispatch_get_main_queue(), ^{
+            EndKeepAlive();
             if (error) [VIaLog add:@"Preparing the JIT code memory failed: %@", error];
             else [VIaLog add:@"The JIT code memory is ready"];
             completion(error);

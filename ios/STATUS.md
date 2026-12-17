@@ -23,6 +23,9 @@ on a physical iPhone yet. **The game does not run.** This file lists facts only.
   executable that is not a game): the host boots (ISA, SEH dispatch, shims, loader, package, TLS), maps the PE, binds 7 KERNEL32
   imports to shims, FEXCore runs its x86-64 code on an 8 MiB guest thread (memory, time, a 100000-iteration loop), a RaiseException
   and a hardware access violation are caught through `.pdata` + a language handler + `RtlUnwindEx`, and `ExitProcess(0)` ends it.
+- **FEXCore on a two-mapping code arena** (the layout a phone with TXM forces; the Simulator runs it without a debugger as a stand-in):
+  the same self-test (18 of 18) and the same synthetic title, with every byte of translated code written through one mapping and run
+  through the other. See "JIT on a phone with TXM" below for what that does and does not show.
 
 ## Written, compiled, not yet verified by a run
 
@@ -136,15 +139,26 @@ How the app behaves, so that nobody is surprised:
 - A break instruction without a debugger ends the process, and `CS_DEBUGGED` stays set after the debugger has gone, so the engine only executes
   it while the process is also **traced** right now (`sysctl`, `P_TRACED`), checked again right before each break.
 - If StikDebug runs another script (the legacy one answers `0xE0000069`, an unknown break immediate is skipped without resuming) the prepare
-  call either fails with that answer or never returns; the card says so after 45 s. Quit and start again.
+  call either fails with that answer or never returns. The card says "Still preparing" after a minute (a long preparation can be normal:
+  it is one write per 16 KiB page over the loopback connection, and nobody has timed it on a phone) and warns after five minutes that it is
+  probably another script. Quit and start again.
+- While it waits for the debugger the app holds a background task (`beginBackgroundTask`, about half a minute from iOS), because the user
+  leaves it to open StikDebug and an ordinary background app is suspended within seconds. A process with a debugger attached is not
+  suspended, so the task only covers the time before the attach. Not tried on a phone.
 - The prepared pages are resident: the default arena (256 MiB) is spent from the app's memory budget at once. The arena cannot grow, because
   pages can only be prepared while the debugger is attached; FEXCore's code buffers (16 MiB doubling) are cut so that four fit.
 - FEXCore's on-disk code cache is not supported in this mode (it writes code from a file into code memory by another path).
 - A marker file (`jit_probe.marker`) is written before the first run of the prepared pages and removed after it. If the system ended the app
   there, the next launch says so on the card instead of trying silently again.
-- Run by CI in the Simulator, with the debugger steps left out: the engine self-test and the synthetic title on the two-mapping arena
-  (`gta6rt_engine_selftest --jit-standin`, `gta6rt_synth_title_test --jit-standin`), and the engine-linked app preparing it and running
-  the self-test on it (screenshots on the `ci-screenshots-engine` branch). The results are in the job summary of the run, not asserted here.
+- Run by CI in the Simulator (run 50053005750, commit 91b6311), with the debugger steps left out: the engine self-test and the synthetic
+  title on the two-mapping arena (`gta6rt_engine_selftest --jit-standin`, `gta6rt_synth_title_test --jit-standin`), and the engine-linked
+  app preparing it and running the self-test on it (screenshots on the `ci-screenshots-engine` branch). Results: the self-test passes
+  18 of 18 on a 256 MiB arena mapped twice (code written through one mapping, run through the other) and ends with exit status 0; the
+  arena reports 64 MiB used (peak 64 MiB), 2 live allocations, 0 refused; the synthetic title exits with code 0 and 0 calls reach
+  unimplemented imports. The first run of this (50048125763) passed all 18 cases and then **aborted at exit** ("mutex lock failed:
+  Invalid argument", status 134): FEXCore gives its code buffers back from the destructors of its own statics, after the arena's own
+  mutex had been destroyed. The arena's globals are now never destroyed (`isa/fexcore/jit_split_ios.cpp`); the run above is the one that
+  shows the abort gone. That cause was inferred from the message and the order of static destruction, not reproduced separately.
   **Not checked, because no phone was available:** that universal.js and the engine understand each other (the value of `x0`, the `x16`
   commands), that pages prepared this way run on TXM, that the first mapping may start read and execute, that `P_TRACED` is what StikDebug's
   attach leaves behind, and how long the preparation takes. The first run on a phone is therefore a test of this design, not a confirmation.
@@ -166,6 +180,11 @@ How the app behaves, so that nobody is surprised:
   landing page, 6.2 to 6.5 GiB at story load, 10.7 to 13.7 GiB in the open world, of which about 5 GiB is GPU memory (an iPhone shares it
   with the CPU). If a 12 GB phone lets an app hold less than about 15 GiB the open world cannot reach the Mac's headroom, so the engine
   would have to run with smaller pools than it did there; whether the title can be made to fit is unknown until it runs on a phone.
+- **Frame rate on the two phones: not measured, nothing has run on either.** The only figure in this project is the README's: about 2
+  frames/s (1.8 to 3) in the open world on one M4 Pro MacBook Pro, on the Metal path under Rosetta, with visual faults and runs that end
+  after 1 to 3 minutes at the memory guards. This port uses the Vulkan path (MoltenVK), which the README says boots and loads but does not
+  draw the world. A phone chip has fewer cores, less memory bandwidth and heat limits, so nothing here supports expecting more than that
+  figure. The engine's overlay (top left, `PORTBETA_HUD`) shows the frame rate once a title runs; that is where a real number will come from.
 - **Host policy fix.** The iOS entry used the host's default SEH policy (log and abort); it now passes `--seh dispatch`.
 - **Graphics path.** D3D12 → Vulkan (MoltenVK) → Metal compiles; no frame has been drawn by the engine on iOS.
 - **COM objects on arm64: what the title can call, and where it stops.** The title is translated x86-64 code, so a host object's

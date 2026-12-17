@@ -411,11 +411,18 @@ static via::app::RunLogState LastRunState(size_t lines) {
 
 // ---- the JIT's code memory (JitBridge.h; ios/STATUS.md, "JIT on a phone with TXM")
 
-// What the card shows, as one string: when it changes, the page is rebuilt. After the debugger has been preparing for 45 s the hint of a
-// wrong script is added, so the time is part of it.
+// How long the debugger has been at work on the pages: 0 up to a minute, 1 from a minute (a long preparation is normal: it is one write per
+// 16 KiB page over the loopback connection, and nobody has timed it on a phone), 2 from five minutes (that is no longer slowness: the
+// other script of StikDebug answers nothing and never returns).
+- (int)jitSlowTierFor:(const via::app::JitFacts&)f {
+    if (f.arena != via::app::ArenaState::Working || !_jitWorkingSince) return 0;
+    const NSTimeInterval s = -[_jitWorkingSince timeIntervalSinceNow];
+    return s > 300 ? 2 : s > 60 ? 1 : 0;
+}
+
+// What the card shows, as one string: when it changes, the page is rebuilt, so the time tier is part of it.
 - (NSString*)jitSignatureFor:(const via::app::JitFacts&)f advice:(const via::app::JitAdvice&)a {
-    const BOOL slow = f.arena == via::app::ArenaState::Working && _jitWorkingSince && -[_jitWorkingSince timeIntervalSinceNow] > 45;
-    return [NSString stringWithFormat:@"%d|%@|%d|%d|%d|%d", static_cast<int>(a.health), NS(a.headline), f.attached, f.debugged, [VIaJit busy], slow];
+    return [NSString stringWithFormat:@"%d|%@|%d|%d|%d|%d", static_cast<int>(a.health), NS(a.headline), f.attached, f.debugged, [VIaJit busy], [self jitSlowTierFor:f]];
 }
 
 - (void)addJitCardTo:(UIStackView*)c {
@@ -449,9 +456,14 @@ static via::app::RunLogState LastRunState(size_t lines) {
         }
         if (a.can_open_stikdebug) [card.stack addArrangedSubview:[VIaRows key:@"StikDebug" value:[VIaJit stikDebugInstalled] ? @"found on this phone" : @"not found"]];
     }
-    if (f.arena == ArenaState::Working && _jitWorkingSince && -[_jitWorkingSince timeIntervalSinceNow] > 45)
+    const int slowTier = [self jitSlowTierFor:f];
+    if (slowTier == 1)
+        [card.stack addArrangedSubview:[VIaRows status:VIaStatusInfo
+                                                   text:@"Still preparing"
+                                                 detail:@"The debugger writes one byte into every 16 KiB page of the arena over its loopback connection, and a large arena has many thousands of them. A minute or more can be normal; this app has not been timed on a phone yet."]];
+    else if (slowTier == 2)
         [card.stack addArrangedSubview:[VIaRows status:VIaStatusWarn
-                                                   text:@"The debugger is taking long"
+                                                   text:@"The debugger is taking very long"
                                                  detail:@"StikDebug is probably running another script. Quit this app, start it again, and let StikDebug use universal.js (the Enable JIT button asks for it by name)."]];
     if (f.engine_linked && a.can_prepare) {
         NSString* title = f.simulator ? @"Prepare the simulator stand-in"
