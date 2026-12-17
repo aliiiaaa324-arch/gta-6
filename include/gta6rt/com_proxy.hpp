@@ -251,6 +251,33 @@ T* unwrap(uint64_t guest) {
     }
 }
 
+// The host interface pointer behind a guest pointer that is one of our proxies; null for null and for any other pointer,
+// without the complaint unwrap() makes: callers use it to tell a proxy of this layer from an object the host made itself
+// (or from one of the hand-built Xbox-ABI proxies of d3d12_vulkan, which are not in the registry).
+inline void* host_pointer(uint64_t guest) {
+    if (!guest) return nullptr;
+    const Proxy* p = Registry::get().lookup(reinterpret_cast<const void*>(static_cast<uintptr_t>(guest)));
+    return p ? p->iface : nullptr;
+}
+
+// An object the host made and the guest is about to receive through the out-parameter `*out`: a host pointer (an owned
+// reference) of the interface `riid` names, which becomes that interface's proxy. An interface this layer has no table for
+// is released and `*out` is cleared, so the guest never gets a host pointer it cannot call; the answer is then E_NOINTERFACE
+// (0 otherwise, and for a null `*out`).
+inline int32_t publish_object(void** out, const Guid& riid) {
+    if (!out || !*out) return 0;
+    const InterfaceDesc* desc = Registry::get().find(riid);
+    if (!desc) {
+        std::fprintf(stderr, "[rt] com: no proxy table for the interface a call returned (iid %08x-%04x...)\n", riid.d1,
+                     riid.d2);
+        static_cast<::IUnknown*>(*out)->Release();
+        *out = nullptr;
+        return kENoInterface;
+    }
+    *out = const_cast<void*>(desc->wrap(*out, true));
+    return 0;
+}
+
 // ---- IUnknown, implemented by the proxy ----------------------------------------------------------------------------
 
 inline void ret_u64(gta6rt_guest_frame* f, uint64_t v) {
@@ -449,6 +476,32 @@ struct PmfRet<R (__attribute__((ms_abi)) C::*)(A...)> {
 #define GTA6RT_COM_SLOT(out, Leaf, Class, Name, Sig)                                                         \
     (out).push_back({&::gta6rt::com::method_handler<Leaf, static_cast<Sig>(&Class::Name)>, #Class "::" #Name})
 
+namespace gta6rt::com {
+
+// The slots of interface `I` in table order (the base chain first), as the proxy of `I` serves them.
+template <class I>
+const SlotList& slots_of() {
+    static const SlotList list = [] {
+        SlotList l;
+        InterfaceTraits<I>::template slots<I>(l);
+        return l;
+    }();
+    return list;
+}
+
+// Runs the typed handler of `slot` on a copy of `f` in which `this` is `proxy` (a proxy this layer made) and answers its result
+// word. It is how a call that arrived through another object's table, with the registers the guest passed, reaches these
+// translators: interface-pointer arguments become host objects, structs with pointers inside are rebuilt, out-parameters come
+// back as proxies. `f` itself is left as it was. The answer is the integer register: no COM method here returns a float.
+inline uint64_t forward_frame(const SlotInfo& slot, const gta6rt_guest_frame& f, const void* proxy) {
+    gta6rt_guest_frame g = f;
+    g.rcx = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(proxy));
+    slot.frame(&g, nullptr);
+    return g.rax;
+}
+
+}  // namespace gta6rt::com
+
 // ---- How the proxies cross the frame adapter -----------------------------------------------------------------------
 
 namespace gta6rt::frame {
@@ -524,18 +577,9 @@ struct ArgCodec<void**, Prev,
         void** get() { return guest_slot ? &tmp : nullptr; }
         void finish() {
             if (!guest_slot) return;
-            *guest_slot = nullptr;
-            if (!tmp) return;
-            const com::InterfaceDesc* desc = com::Registry::get().find(riid);
-            if (!desc) {
-                // The host made an object of an interface the proxy layer has no table for: never hand the guest a host
-                // pointer it cannot call.
-                std::fprintf(stderr, "[rt] com: no proxy table for the interface a call returned (iid %08x-%04x...)\n",
-                             riid.d1, riid.d2);
-                static_cast<::IUnknown*>(tmp)->Release();
-                return;
-            }
-            *guest_slot = const_cast<void*>(desc->wrap(tmp, true));
+            // Null stays null; an interface the proxy layer has no table for is released, never handed over as a host pointer.
+            *guest_slot = tmp;
+            com::publish_object(guest_slot, riid);
         }
     };
 };

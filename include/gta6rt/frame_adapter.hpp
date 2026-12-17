@@ -305,6 +305,14 @@ inline uint64_t& word_caller() {
     return caller;
 }
 
+// The frame of the word function now running on this thread, null outside one. A word function that must hand its call
+// to a typed adapter (a slot with a float or a struct argument that a COM proxy translates) reads the registers here: the
+// word handler passes on only the integer ones.
+inline gta6rt_guest_frame*& word_frame() {
+    static thread_local gta6rt_guest_frame* frame = nullptr;
+    return frame;
+}
+
 // The handler of every word thunk; `user` is the WordFn.
 inline void word_handler(gta6rt_guest_frame* f, void* user) {
     const WordFn fn = reinterpret_cast<WordFn>(user);
@@ -313,10 +321,14 @@ inline void word_handler(gta6rt_guest_frame* f, void* user) {
     const uint64_t a12 = stack_slot(f, 12), a13 = stack_slot(f, 13), a14 = stack_slot(f, 14);
     // The word function may call guest code that calls another word function: the caller is restored on the way out.
     uint64_t& caller = word_caller();
+    gta6rt_guest_frame*& frame = word_frame();
     const uint64_t outer = caller;
+    gta6rt_guest_frame* const outer_frame = frame;
     std::memcpy(&caller, reinterpret_cast<const void*>(static_cast<uintptr_t>(f->rsp)), 8);  // [rsp] = return address
+    frame = f;
     f->rax = fn(reinterpret_cast<void*>(static_cast<uintptr_t>(f->rcx)), f->rdx, f->r8, f->r9, a4, a5, a6, a7, a8, a9,
                 a10, a11, a12, a13, a14);
+    frame = outer_frame;
     caller = outer;
     f->ret_is_float = 0;
 }

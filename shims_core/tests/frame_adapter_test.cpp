@@ -369,10 +369,12 @@ void test_invoke() {
 static void* g_word_self = nullptr;
 static uint64_t g_word_args[14];
 static uint64_t g_word_caller_seen = 0;
+static gta6rt_guest_frame* g_word_frame_seen = nullptr;
 uint64_t word_probe(void* self, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7,
                     uint64_t a8, uint64_t a9, uint64_t a10, uint64_t a11, uint64_t a12, uint64_t a13, uint64_t a14) {
     g_word_self = self;
     g_word_caller_seen = word_caller();
+    g_word_frame_seen = word_frame();
     const uint64_t v[14] = {a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14};
     std::memcpy(g_word_args, v, sizeof v);
     uint64_t sum = 0;
@@ -408,6 +410,8 @@ void test_word_functions() {
         word_handler(&t.f, reinterpret_cast<void*>(&word_probe));
         CHECK(g_word_caller_seen == 0x7ff6'0000'1234ull);  // visible to the function while it runs
         CHECK(word_caller() == 0);                           // and gone afterwards
+        CHECK(g_word_frame_seen == &t.f);                    // the frame is visible too (a typed adapter can re-read it)
+        CHECK(word_frame() == nullptr);
         CHECK(g_word_self == reinterpret_cast<void*>(0x1000));
         CHECK(g_word_args[0] == 1 && g_word_args[1] == 2 && g_word_args[2] == 3);
         for (unsigned i = 4; i <= 14; ++i) CHECK(g_word_args[i - 1] == 10ull * i);
@@ -426,11 +430,13 @@ void test_word_functions() {
         // A word function that runs another word function (guest code in between): the outer caller comes back.
         static Fake* inner_frame;
         static uint64_t outer_seen_after;
+        static gta6rt_guest_frame* outer_frame_seen_after;
         struct Nest {
             static uint64_t outer(void*, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
                                   uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
                 word_handler(&inner_frame->f, reinterpret_cast<void*>(&word_probe));
                 outer_seen_after = word_caller();
+                outer_frame_seen_after = word_frame();
                 return 0;
             }
         };
@@ -441,7 +447,9 @@ void test_word_functions() {
         word_handler(&outer_frame.f, reinterpret_cast<void*>(&Nest::outer));
         CHECK(g_word_caller_seen == 0xbbbb);  // the inner function saw its own caller
         CHECK(outer_seen_after == 0xaaaa);    // the outer function sees its own again
-        CHECK(word_caller() == 0);
+        CHECK(g_word_frame_seen == &inner.f);              // the inner function saw the inner frame
+        CHECK(outer_frame_seen_after == &outer_frame.f);   // and the outer function gets its own frame back
+        CHECK(word_frame() == nullptr && word_caller() == 0);
     }
 
     // make_word_address (arm64 path forced): one frame thunk per call, the word handler with the function as `user`.

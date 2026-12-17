@@ -368,6 +368,116 @@ void test_owned_twice() {
     CHECK(g_live_objects == 0);
 }
 
+
+// host_pointer tells a proxy of this layer from anything else, quietly.
+void test_host_pointer() {
+    Combo* c = new Combo;
+    const void* foo = wrap<IFoo2>(static_cast<IFoo2*>(c), true);
+    const uint64_t foreign_before = Registry::get().foreign_count();
+    CHECK(host_pointer(u(foo)) == static_cast<void*>(static_cast<IFoo2*>(c)));  // the interface pointer the host handed over
+    CHECK(host_pointer(0) == nullptr);
+    uint64_t junk[4] = {1, 2, 3, 4};
+    CHECK(host_pointer(u(junk)) == nullptr);                    // an object that is not a proxy (an Xbox-ABI proxy, a host object)
+    CHECK(host_pointer(u(c)) == nullptr);
+    CHECK(Registry::get().foreign_count() == foreign_before);   // and no complaint about it
+    CHECK(call_slot(foo, kRelease).rax == 0);
+    CHECK(host_pointer(u(foo)) == nullptr);                     // a released proxy is no proxy any more
+    CHECK(g_live_objects == 0);
+}
+
+// publish_object: an out-parameter object the host made becomes a proxy; an interface without a table is released.
+void test_publish_object() {
+    register_interface<IBaz>();
+    BazImpl* b = new BazImpl;
+    void* slot = static_cast<IBaz*>(b);
+    CHECK(publish_object(&slot, InterfaceTraits<IBaz>::iid) == 0);
+    CHECK(slot != static_cast<void*>(static_cast<IBaz*>(b)));   // the guest gets the proxy, not the host pointer
+    CHECK(Registry::get().lookup(slot) != nullptr);
+    CHECK(host_pointer(u(slot)) == static_cast<void*>(static_cast<IBaz*>(b)));
+    CHECK(call_slot(slot, kBazPing, 6).rax == 12);              // callable through the proxy's table
+    CHECK(b->refs == 1);                                        // the reference handed over is the proxy's
+    CHECK(call_slot(slot, kRelease).rax == 0);
+    CHECK(g_live_objects == 0);
+
+    void* none = nullptr;                                       // null stays null and is not an error
+    CHECK(publish_object(&none, InterfaceTraits<IBaz>::iid) == 0 && none == nullptr);
+    CHECK(publish_object(nullptr, InterfaceTraits<IBaz>::iid) == 0);
+
+    BazImpl* lost = new BazImpl;                                // an interface nobody registered
+    void* orphan = static_cast<IBaz*>(lost);
+    CHECK(publish_object(&orphan, guid_from(&kUnknownId)) == kENoInterface);
+    CHECK(orphan == nullptr);                                   // never a host pointer in the guest's hands
+    CHECK(g_live_objects == 0);                                 // and the host's reference was given back
+}
+
+// forward_frame: a call that arrived with `this` of another object is run through the typed handler of a proxy, registers intact.
+void test_forward_frame() {
+    Combo* c = new Combo;
+    const void* foo = wrap<IFoo2>(static_cast<IFoo2*>(c), true);
+    const SlotList& foo_slots = slots_of<IFoo2>();
+    CHECK(foo_slots.size() == 9);                               // IUnknown 3, IFoo 5, IFoo2 1
+    CHECK(&slots_of<IFoo2>() == &foo_slots);                    // built once
+
+    // The guest called slot 8 on some other object `fake_this`; the registers carry the argument.
+    uint64_t fake_this_storage[2] = {0, 0};
+    gta6rt_guest_frame f{};
+    f.rcx = u(fake_this_storage);
+    f.rdx = 5;
+    f.rax = 0x1234;                                             // stays: the copy is what the handler writes
+    CHECK(forward_frame(foo_slots[kFoo2Extra], f, foo) == 1005);
+    CHECK(f.rcx == u(fake_this_storage) && f.rax == 0x1234);    // the caller's frame is untouched
+
+    // interface pointer in an argument: the guest's proxy becomes the host object
+    BazImpl* b = new BazImpl;
+    const void* baz = wrap<IBaz>(b, true);
+    gta6rt_guest_frame t{};
+    t.rcx = u(fake_this_storage);
+    t.rdx = 9;
+    t.r8 = u(baz);
+    CHECK(forward_frame(foo_slots[kFooTake], t, foo) == 11);
+    CHECK(c->seen_a == 9 && c->seen_baz == b);
+
+    // an out-parameter comes back as a proxy
+    uint64_t made = 0;
+    gta6rt_guest_frame m{};
+    m.rcx = u(fake_this_storage);
+    m.rdx = u(&made);
+    CHECK(forward_frame(foo_slots[kFooMakeBaz], m, foo) == 0);
+    CHECK(Registry::get().lookup(reinterpret_cast<const void*>(made)) != nullptr);
+    CHECK(call_slot(reinterpret_cast<const void*>(made), kRelease).rax == 0);
+
+    // floats are read from the copied registers (Tick(float, double): xmm1, xmm2)
+    float fl = 3.5f;
+    double db = 6.25;
+    gta6rt_guest_frame k{};
+    k.rcx = u(fake_this_storage);
+    std::memcpy(&k.xmm1, &fl, 4);
+    std::memcpy(&k.xmm2, &db, 8);
+    forward_frame(foo_slots[kFooTick], k, foo);
+    CHECK(c->seen_f == 3.5f && c->seen_d == 6.25);
+
+    // a struct returned through the hidden pointer (Describe(int, float): this, result, x, f -> r8, xmm3)
+    const SlotList& baz_slots = slots_of<IBaz>();
+    IBaz::Desc d{0, 0, 0};
+    float fl2 = 2.0f;
+    gta6rt_guest_frame g{};
+    g.rcx = u(fake_this_storage);
+    g.rdx = u(&d);
+    g.r8 = 4;
+    std::memcpy(&g.xmm3, &fl2, 4);
+    CHECK(forward_frame(baz_slots[kBazDescribe], g, baz) == u(&d));
+    CHECK(d.a == 4 && d.b == 20 && d.c == 99);
+
+    // `proxy` that is not ours: the handler answers E_POINTER like any other bad `this`
+    gta6rt_guest_frame bad{};
+    bad.rdx = 1;
+    CHECK(static_cast<int32_t>(forward_frame(foo_slots[kFoo2Extra], bad, fake_this_storage)) == static_cast<int32_t>(0x80004003u));
+
+    CHECK(call_slot(baz, kRelease).rax == 0);
+    CHECK(call_slot(foo, kRelease).rax == 0);
+    CHECK(g_live_objects == 0);
+}
+
 }  // namespace
 
 int main() {
@@ -379,6 +489,9 @@ int main() {
     test_foreign_pointer();
     test_struct_returns();
     test_owned_twice();
+    test_host_pointer();
+    test_publish_object();
+    test_forward_frame();
     std::printf("com_proxy_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }
