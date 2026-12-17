@@ -143,7 +143,12 @@ jobs:
           clang++ -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -Iios/App ios/App/tests/archive_extract_test.cpp ios/App/ArchiveExtract.cpp ios/App/LibArchiveApi.cpp -o /tmp/archive_extract_test
           /tmp/archive_extract_test "$RUNNER_TEMP/archive-fixtures"
       - name: libarchive prototypes match the real headers (the app loads the library with dlopen)
-        run: clang++ -std=c++17 -Wall -Wextra -Werror -fsyntax-only -Iios/App ios/App/tests/libarchive_abi_check.cpp
+        run: |
+          # Neither SDK ships archive.h (that is why the app declares the prototypes itself): take it from Homebrew's libarchive.
+          inc=$(brew --prefix libarchive 2>/dev/null)/include
+          [ -f "$inc/archive.h" ] || { brew install libarchive; inc=$(brew --prefix libarchive)/include; }
+          ls -l "$inc/archive.h" "$inc/archive_entry.h"
+          clang++ -std=c++17 -Wall -Wextra -Werror -fsyntax-only -Iios/App -I"$inc" ios/App/tests/libarchive_abi_check.cpp
       - name: Signing info test (rows for the entitlements this install has, the plist inside a provisioning profile)
         run: |
           clang++ -std=c++20 -Wall -Wextra -Werror ios/App/tests/signing_info_test.cpp ios/App/SigningInfo.cpp -o /tmp/signing_info_test

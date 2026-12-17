@@ -3,8 +3,9 @@
 // pointer type and constant matches. A wrong return type would be a quiet bug (the AArch64 calling convention does not widen
 // small integers, so reading mode_t as unsigned int would read garbage), which is why the check exists.
 //
-// Needs the real headers on the include path: the macOS SDK has them (CI: host-tests), Linux has them in libarchive-dev, and
-// the libarchive source tree has them in libarchive/ (-I<tree>/libarchive).
+// Needs the real headers on the include path: neither the macOS nor the iOS SDK ships them, Homebrew's libarchive has them (CI:
+// host-tests installs it when the runner lacks it), Linux has them in libarchive-dev, and the libarchive source tree has them in
+// libarchive/ (-I<tree>/libarchive).
 
 #include <archive.h>
 #include <archive_entry.h>
