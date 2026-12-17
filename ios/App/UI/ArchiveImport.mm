@@ -1,0 +1,490 @@
+#import "ArchiveImport.h"
+
+#import "Components.h"
+#import "LogBuffer.h"
+#import "Theme.h"
+
+#include <atomic>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "ArchiveExtract.h"
+
+// ---- the progress sheet ----------------------------------------------------------------------------------------------------
+
+@interface VIaArchiveSheet : UIViewController
+@property(nonatomic, copy, nullable) void (^onCancel)(void);
+// fraction < 0: no known total (a spinner-like bar that does not move)
+- (void)showTitle:(NSString*)title subtitle:(NSString*)subtitle detail:(NSString*)detail fraction:(float)fraction;
+@end
+
+@implementation VIaArchiveSheet {
+    UILabel* _title;
+    UILabel* _subtitle;
+    UILabel* _detail;
+    UIProgressView* _bar;
+    VIaGradientButton* _cancel;
+    NSString* _pendingTitle, *_pendingSub, *_pendingDetail;
+    float _pendingFraction;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = [UIColor colorWithWhite:0 alpha:0.66];
+    VIaCardView* card = [[VIaCardView alloc] initWithTitle:@"Game archive" symbol:@"archivebox.fill"];
+    card.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:card];
+
+    _title = [UILabel new];
+    _title.font = [VIaTheme font:20 weight:UIFontWeightHeavy];
+    _title.textColor = VIaTheme.textPrimary;
+    _title.numberOfLines = 2;
+    _subtitle = [UILabel new];
+    _subtitle.font = [VIaTheme font:13 weight:UIFontWeightMedium];
+    _subtitle.textColor = VIaTheme.textSecondary;
+    _subtitle.numberOfLines = 2;
+    _subtitle.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    _bar = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
+    _bar.progressTintColor = VIaTheme.accentB;
+    _bar.trackTintColor = [VIaTheme hex:0xFFFFFF alpha:0.12];
+    _detail = [UILabel new];
+    _detail.font = [VIaTheme mono:12];
+    _detail.textColor = VIaTheme.textSecondary;
+    _detail.numberOfLines = 3;
+    _cancel = [VIaGradientButton buttonWithTitle:@"Cancel" symbol:@"xmark" style:VIaButtonStyleDestructive];
+    [_cancel addTarget:self action:@selector(cancelTapped) forControlEvents:UIControlEventTouchUpInside];
+
+    [card.stack addArrangedSubview:_title];
+    [card.stack addArrangedSubview:_subtitle];
+    [card.stack addArrangedSubview:_bar];
+    [card.stack addArrangedSubview:_detail];
+    [card.stack addArrangedSubview:[VIaRows caption:@"Keep GTA VI Port open until this finishes. The archive itself is not changed."]];
+    [card.stack addArrangedSubview:_cancel];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [card.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor],
+        [card.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:20],
+        [card.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:-20],
+    ]];
+    if (_pendingTitle) [self showTitle:_pendingTitle subtitle:_pendingSub detail:_pendingDetail fraction:_pendingFraction];
+}
+
+- (void)showTitle:(NSString*)title subtitle:(NSString*)subtitle detail:(NSString*)detail fraction:(float)fraction {
+    if (!self.isViewLoaded) {  // asked before the sheet is on screen: shown as soon as it is
+        _pendingTitle = title;
+        _pendingSub = subtitle;
+        _pendingDetail = detail;
+        _pendingFraction = fraction;
+        return;
+    }
+    _title.text = title;
+    _subtitle.text = subtitle;
+    _detail.text = detail;
+    _bar.progress = fraction < 0 ? 0 : MIN(fraction, 1.f);
+    _bar.alpha = fraction < 0 ? 0.35 : 1;
+}
+
+- (void)cancelTapped {
+    _cancel.enabled = NO;
+    if (self.onCancel) self.onCancel();
+}
+
+@end
+
+// ---- the flow --------------------------------------------------------------------------------------------------------------
+
+namespace {
+
+NSString* Str(const std::string& s) { return [NSString stringWithUTF8String:s.c_str()] ?: @""; }
+
+uint64_t FreeBytes(NSString* path) {
+    NSURL* u = [NSURL fileURLWithPath:path];
+    NSNumber* important = nil;
+    [u getResourceValue:&important forKey:NSURLVolumeAvailableCapacityForImportantUsageKey error:nil];
+    if (important) return important.unsignedLongLongValue;
+    NSNumber* plain = nil;
+    [u getResourceValue:&plain forKey:NSURLVolumeAvailableCapacityKey error:nil];
+    return plain.unsignedLongLongValue;
+}
+
+}  // namespace
+
+@implementation VIaArchiveImporter {
+    __weak UIViewController* _presenter;
+    NSArray<NSURL*>* _urls;
+    NSMutableArray<NSURL*>* _scoped;
+    std::vector<std::string> _volumes;
+    NSString* _existingRel;
+    BOOL _autoConfirm;
+    BOOL _merge;
+    BOOL _replace;
+    via::app::ArchiveOptions _options;
+    std::shared_ptr<via::app::ArchiveScan> _scan;
+    std::shared_ptr<std::atomic<bool>> _cancel;
+    VIaArchiveSheet* _sheet;
+    BOOL _sheetUp;                    // the sheet has finished sliding in (UIKit ignores a dismissal asked for while it still is)
+    void (^_afterSheetUp)(void);      // what to do the moment it has
+    void (^_completion)(NSString* _Nullable);
+    VIaArchiveImporter* _keepAlive;
+    UIBackgroundTaskIdentifier _bg;
+    BOOL _finished;
+}
+
+#pragma mark - folders
+
++ (NSString*)documentsPath {
+    return NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject ?: NSTemporaryDirectory();
+}
+
++ (NSString*)gamesRootPath {
+    NSString* root = [[self documentsPath] stringByAppendingPathComponent:@"Games"];
+    NSFileManager* fm = NSFileManager.defaultManager;
+    if (![fm fileExistsAtPath:root]) [fm createDirectoryAtPath:root withIntermediateDirectories:YES attributes:nil error:nil];
+    // tens of GB of game files do not belong in an iCloud or computer backup
+    [[NSURL fileURLWithPath:root] setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
+    return root;
+}
+
++ (NSString*)absolutePathForRelative:(NSString*)rel {
+    if (!rel.length || [rel hasPrefix:@"/"]) return @"";
+    for (NSString* part in [rel pathComponents])
+        if ([part isEqualToString:@".."]) return @"";
+    return [[self documentsPath] stringByAppendingPathComponent:rel];
+}
+
++ (BOOL)deleteGameAtRelative:(NSString*)rel {
+    NSString* abs = [self absolutePathForRelative:rel];
+    NSString* root = [[self documentsPath] stringByAppendingPathComponent:@"Games"];
+    // Only folders inside Documents/Games are ever removed, never Games itself, never anything outside it.
+    if (!abs.length || ![abs hasPrefix:[root stringByAppendingString:@"/"]] || abs.length <= root.length + 1) return NO;
+    NSFileManager* fm = NSFileManager.defaultManager;
+    if (![fm fileExistsAtPath:abs]) return YES;
+    NSError* err = nil;
+    const BOOL ok = [fm removeItemAtPath:abs error:&err];
+    [VIaLog add:@"deleted unpacked game %@: %@", rel, ok ? @"done" : err.localizedDescription ?: @"failed"];
+    return ok;
+}
+
++ (uint64_t)bytesUnderPath:(NSString*)path {
+    uint64_t total = 0;
+    NSDirectoryEnumerator* en = [NSFileManager.defaultManager enumeratorAtURL:[NSURL fileURLWithPath:path]
+                                                   includingPropertiesForKeys:@[ NSURLFileSizeKey, NSURLIsRegularFileKey ]
+                                                                      options:0
+                                                                 errorHandler:^BOOL(NSURL*, NSError*) { return YES; }];
+    for (NSURL* u in en) {
+        NSNumber* regular = nil;
+        NSNumber* size = nil;
+        [u getResourceValue:&regular forKey:NSURLIsRegularFileKey error:nil];
+        if (!regular.boolValue) continue;
+        [u getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
+        total += size.unsignedLongLongValue;
+    }
+    return total;
+}
+
++ (NSString*)uniqueFolderNamed:(NSString*)base {
+    NSString* root = [self gamesRootPath];
+    NSFileManager* fm = NSFileManager.defaultManager;
+    NSString* name = base;
+    for (int i = 2; [fm fileExistsAtPath:[root stringByAppendingPathComponent:name]]; ++i)
+        name = [NSString stringWithFormat:@"%@ %d", base, i];
+    return name;
+}
+
+#pragma mark - entry point
+
++ (void)importURLs:(NSArray<NSURL*>*)urls
+              from:(UIViewController*)presenter
+       existingRel:(NSString*)existingRel
+       autoConfirm:(BOOL)autoConfirm
+        completion:(void (^)(NSString*))completion {
+    VIaArchiveImporter* imp = [VIaArchiveImporter new];
+    imp->_presenter = presenter;
+    imp->_urls = [urls copy];
+    imp->_existingRel = existingRel.length ? [existingRel copy] : nil;
+    imp->_autoConfirm = autoConfirm;
+    imp->_completion = [completion copy];
+    imp->_keepAlive = imp;  // alive until finish
+    imp->_bg = UIBackgroundTaskInvalid;
+    [imp begin];
+}
+
+- (void)begin {
+    _cancel = std::make_shared<std::atomic<bool>>(false);
+    _scoped = [NSMutableArray array];
+    std::vector<std::string> picked;
+    for (NSURL* u in _urls) {
+        if ([u startAccessingSecurityScopedResource]) [_scoped addObject:u];
+        if (const char* p = u.fileSystemRepresentation) picked.push_back(p);
+    }
+    std::string detail;
+    if (!via::app::archive_library_ready(&detail)) {
+        [self failTitle:@"Archives are not available" message:Str(detail)];
+        return;
+    }
+    const via::app::VolumeSet vs = via::app::order_archive_volumes(picked);
+    if (!vs.error.empty()) {
+        [VIaLog add:@"archive import refused: %@", Str(vs.error)];
+        [self failTitle:@"Cannot use these files" message:Str(vs.error)];
+        return;
+    }
+    _volumes = vs.paths;
+    [VIaLog add:@"archive import: %@ with %zu file%@ (%@)", Str(via::app::archive_kind_name(vs.kind)), vs.paths.size(),
+                vs.paths.size() == 1 ? @"" : @"s", Str(detail)];
+    if (_existingRel.length && [NSFileManager.defaultManager fileExistsAtPath:[VIaArchiveImporter absolutePathForRelative:_existingRel]])
+        [self askAddOrReplace];
+    else
+        [self startScan];
+}
+
+#pragma mark - steps
+
+- (UIViewController*)alertHost {
+    UIViewController* top = _sheet ?: _presenter;
+    while (top.presentedViewController) top = top.presentedViewController;
+    return top;
+}
+
+- (void)askAddOrReplace {
+    UIAlertController* a = [UIAlertController
+        alertControllerWithTitle:@"A game is already unpacked"
+                         message:@"Add the files of this archive to it (for example the translated shaders for the game), or replace the game with this archive? "
+                                 @"Replacing deletes the old unpacked files after the new ones are in place, so it needs room for both."
+                  preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Add to current game" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+        self->_merge = YES;
+        [self startScan];
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Replace current game" style:UIAlertActionStyleDestructive handler:^(UIAlertAction*) {
+        self->_replace = YES;
+        [self startScan];
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction*) { [self finishWithRel:nil]; }]];
+    [[self alertHost] presentViewController:a animated:YES completion:nil];
+}
+
+- (void)presentSheet {
+    if (_sheet) return;
+    _sheet = [VIaArchiveSheet new];
+    _sheet.modalPresentationStyle = UIModalPresentationOverFullScreen;
+    _sheet.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
+    _sheet.modalInPresentation = YES;
+    __weak VIaArchiveImporter* weak = self;
+    _sheet.onCancel = ^{
+        VIaArchiveImporter* me = weak;
+        if (!me) return;
+        *me->_cancel = true;
+        [me->_sheet showTitle:@"Cancelling" subtitle:@"" detail:@"Stopping and removing what was unpacked so far" fraction:-1];
+    };
+    [_presenter presentViewController:_sheet animated:YES completion:^{
+        self->_sheetUp = YES;
+        void (^later)(void) = self->_afterSheetUp;
+        self->_afterSheetUp = nil;
+        if (later) later();
+    }];
+    UIApplication.sharedApplication.idleTimerDisabled = YES;  // a long unpack must not be interrupted by the screen locking
+    if (_bg == UIBackgroundTaskInvalid) {
+        _bg = [UIApplication.sharedApplication beginBackgroundTaskWithName:@"Unpacking game archive" expirationHandler:^{
+            if (self->_bg != UIBackgroundTaskInvalid) [UIApplication.sharedApplication endBackgroundTask:self->_bg];
+            self->_bg = UIBackgroundTaskInvalid;
+        }];
+    }
+}
+
+- (NSString*)archiveName {
+    return Str(_volumes.empty() ? std::string() : std::string(_volumes.front()).substr(_volumes.front().find_last_of('/') + 1));
+}
+
+- (void)startScan {
+    _options = via::app::ArchiveOptions();
+    _options.free_bytes = FreeBytes([VIaArchiveImporter documentsPath]);
+    _options.require_shaders_rpf = !_merge;
+    [self presentSheet];
+    [_sheet showTitle:@"Checking the archive" subtitle:[self archiveName] detail:@"Reading the file list" fraction:-1];
+
+    const std::vector<std::string> vols = _volumes;
+    const via::app::ArchiveOptions opt = _options;
+    const auto cancel = _cancel;
+    __weak VIaArchiveImporter* weak = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        double last = 0;
+        via::app::ProgressFn pf = [&](const via::app::Progress& p) {
+            if (cancel->load()) return false;
+            const double now = CACurrentMediaTime();
+            if (now - last >= 0.15) {
+                last = now;
+                const uint64_t n = p.files_done;
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    VIaArchiveImporter* me = weak;
+                    if (me && !me->_finished && !cancel->load())
+                        [me->_sheet showTitle:@"Checking the archive" subtitle:[me archiveName]
+                                       detail:[NSString stringWithFormat:@"%llu entries read", n] fraction:-1];
+                });
+            }
+            return true;
+        };
+        auto scan = std::make_shared<via::app::ArchiveScan>(via::app::scan_archive(vols, opt, pf));
+        dispatch_async(dispatch_get_main_queue(), ^{ [weak scanFinished:scan]; });
+    });
+}
+
+- (void)scanFinished:(std::shared_ptr<via::app::ArchiveScan>)scan {
+    if (_finished) return;
+    _scan = scan;
+    if (scan->cancelled) {
+        [VIaLog add:@"archive import cancelled while checking"];
+        [self finishWithRel:nil];
+        return;
+    }
+    if (!scan->ok) {
+        [VIaLog add:@"archive import refused: %@", Str(scan->error)];
+        NSString* msg = Str(scan->error);
+        if (_replace && [msg hasPrefix:@"Not enough free space"])
+            msg = [msg stringByAppendingString:@" To replace the game, delete the current one first (Forget, then Delete files) and import again."];
+        [self failTitle:@"Cannot unpack this archive" message:msg];
+        return;
+    }
+    NSMutableString* text = [NSMutableString string];
+    [text appendFormat:@"%@ (%@)\n", [self archiveName], Str(via::app::archive_kind_name(scan->kind))];
+    [text appendFormat:@"%llu files, %@ once unpacked.", scan->files, [VIaTheme formatBytes:scan->unpacked_bytes]];
+    if (_options.free_bytes) [text appendFormat:@" About %@ is free on this phone.", [VIaTheme formatBytes:_options.free_bytes]];
+    [text appendString:@"\n"];
+    for (const auto& n : scan->notes) [text appendFormat:@"%@.\n", Str(n)];
+    [text appendString:@"\nThe files are copied into GTA VI Port's own storage (the Files app shows them under GTA VI Port, Games). "
+                       @"The archive itself is not changed or deleted."];
+    if (_autoConfirm) {
+        [self startUnpack];
+        return;
+    }
+    UIAlertController* a = [UIAlertController alertControllerWithTitle:_merge ? @"Add this archive to the game?" : @"Unpack this archive?"
+                                                               message:text
+                                                        preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:_merge ? @"Add" : @"Unpack" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) { [self startUnpack]; }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction*) { [self finishWithRel:nil]; }]];
+    [[self alertHost] presentViewController:a animated:YES completion:nil];
+}
+
+- (void)startUnpack {
+    NSString* rel = nil;
+    if (_merge) {
+        rel = _existingRel;
+    } else {
+        NSString* base = Str(via::app::suggest_folder_name(_volumes));
+        rel = [@"Games" stringByAppendingPathComponent:[VIaArchiveImporter uniqueFolderNamed:base]];
+    }
+    NSString* dest = [VIaArchiveImporter absolutePathForRelative:rel];
+    [VIaArchiveImporter gamesRootPath];  // makes sure Games exists with the backup exclusion
+    [VIaLog add:@"unpacking into %@", rel];
+    [_sheet showTitle:@"Unpacking the game" subtitle:[self archiveName] detail:@"Starting" fraction:0];
+
+    const std::vector<std::string> vols = _volumes;
+    const via::app::ArchiveOptions opt = _options;
+    const auto scan = _scan;
+    const auto cancel = _cancel;
+    const std::string destPath = dest.fileSystemRepresentation;
+    __weak VIaArchiveImporter* weak = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        double last = 0;
+        via::app::ProgressFn pf = [&](const via::app::Progress& p) {
+            if (cancel->load()) return false;
+            const double now = CACurrentMediaTime();
+            if (now - last >= 0.12) {
+                last = now;
+                const uint64_t done = p.files_done, total = p.files_total, bytes = p.bytes_done, btotal = p.bytes_total;
+                NSString* current = p.current ? Str(*p.current) : @"";
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    VIaArchiveImporter* me = weak;
+                    if (!me || me->_finished || cancel->load()) return;
+                    const float frac = btotal ? static_cast<float>(static_cast<double>(bytes) / static_cast<double>(btotal)) : -1.f;
+                    [me->_sheet showTitle:@"Unpacking the game" subtitle:[me archiveName]
+                                   detail:[NSString stringWithFormat:@"%llu of %llu files  ·  %@ of %@\n%@", done, total, [VIaTheme formatBytes:bytes],
+                                                                     [VIaTheme formatBytes:btotal], current]
+                                 fraction:frac];
+                });
+            }
+            return true;
+        };
+        const via::app::ExtractResult res = via::app::extract_archive(vols, destPath, opt, scan.get(), pf);
+        dispatch_async(dispatch_get_main_queue(), ^{ [weak unpackFinished:res rel:rel]; });
+    });
+}
+
+- (void)unpackFinished:(via::app::ExtractResult)res rel:(NSString*)rel {
+    if (_finished) return;
+    if (res.cancelled) {
+        [VIaLog add:@"archive import cancelled; partial files removed"];
+        [self finishWithRel:nil];
+        return;
+    }
+    if (!res.ok) {
+        [VIaLog add:@"archive import failed: %@", Str(res.error)];
+        [self failTitle:@"The archive could not be unpacked" message:Str(res.error)];
+        return;
+    }
+    [VIaLog add:@"unpacked %llu files, %@, into %@", res.files_written, [VIaTheme formatBytes:res.bytes_written], rel];
+    if (_replace && _existingRel.length && ![_existingRel isEqualToString:rel]) {
+        // The new game is complete: the old one can go. Tens of GB take a while to remove, so not on the main thread; the user
+        // is already looking at the new game (and the old folder is gone from the Library's point of view either way).
+        NSString* old = [_existingRel copy];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ [VIaArchiveImporter deleteGameAtRelative:old]; });
+    }
+    [self finishWithRel:rel];
+}
+
+#pragma mark - end
+
+- (void)failTitle:(NSString*)title message:(NSString*)message {
+    UIViewController* host = _presenter;
+    void (^show)(void) = ^{
+        UIAlertController* a = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
+        [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+        UIViewController* top = host;
+        while (top.presentedViewController) top = top.presentedViewController;
+        [top presentViewController:a animated:YES completion:nil];
+    };
+    [self finishWithRel:nil after:show];
+}
+
+- (void)finishWithRel:(NSString*)rel {
+    [self finishWithRel:rel after:nil];
+}
+
+- (void)finishWithRel:(NSString*)rel after:(void (^)(void))after {
+    if (_finished) return;
+    _finished = YES;
+    for (NSURL* u in _scoped) [u stopAccessingSecurityScopedResource];
+    _scoped = nil;
+    UIApplication.sharedApplication.idleTimerDisabled = NO;
+    if (_bg != UIBackgroundTaskInvalid) {
+        [UIApplication.sharedApplication endBackgroundTask:_bg];
+        _bg = UIBackgroundTaskInvalid;
+    }
+    void (^completion)(NSString*) = _completion;
+    _completion = nil;
+    VIaArchiveSheet* sheet = _sheet;
+    _sheet = nil;
+    void (^done)(void) = ^{
+        if (after) after();
+        if (completion) completion(rel);
+        self->_keepAlive = nil;
+    };
+    if (!sheet) {
+        done();
+    } else if (!_sheetUp) {
+        // A refusal can come within milliseconds (a wrong file): the sheet is still sliding in, and UIKit ignores a dismissal asked
+        // for during that, which would leave it on screen for good. Take it down the moment it is up.
+        _afterSheetUp = ^{ [sheet.presentingViewController dismissViewControllerAnimated:YES completion:done]; };
+        // If it never comes up (the presenting screen was not on display), do not hang: finish anyway.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (!self->_afterSheetUp) return;  // it came up and was taken down already
+            self->_afterSheetUp = nil;
+            if (sheet.presentingViewController) [sheet dismissViewControllerAnimated:NO completion:nil];
+            done();
+        });
+    } else {
+        [sheet.presentingViewController dismissViewControllerAnimated:YES completion:done];
+    }
+}
+
+@end

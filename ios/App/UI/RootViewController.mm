@@ -52,7 +52,7 @@ static UIViewController* Tab(UIViewController* vc, NSString* title, NSString* sy
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
 #if TARGET_OS_SIMULATOR
-    // Simulator-only hooks for the screenshot run: -via-tab N, -via-fixture PATH, -via-edit 1, -via-game 1, -via-scroll POINTS,
+    // Simulator-only hooks for the screenshot run: -via-tab N, -via-fixture PATH, -via-import-archive PATH, -via-edit 1, -via-game 1, -via-scroll POINTS,
     // -via-scroll-card TITLE (the page scrolled to the card with that title),
     // -via-demo-pad 1 (a labelled SIMULATED DualSense on the Controls tab: the Simulator cannot attach a controller),
     // -via-selftest 1 (the Device tab, and the engine self-test started on it, when the engine is part of the build),
@@ -62,6 +62,8 @@ static UIViewController* Tab(UIViewController* vc, NSString* title, NSString* sy
         NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
         NSString* fixture = [d stringForKey:@"via-fixture"];
         if (fixture.length) [_library adoptFolderAtPath:fixture];
+        NSString* archive = [d stringForKey:@"via-import-archive"];  // -via-import-archive PATH: a ZIP or RAR imported through the real flow
+        if (archive.length) [_library importArchiveAtPaths:@[ archive ] autoConfirm:YES];
         if ([d objectForKey:@"via-tab"]) self.selectedIndex = [d integerForKey:@"via-tab"];
         if ([d boolForKey:@"via-edit"]) {
             self.selectedIndex = 1;

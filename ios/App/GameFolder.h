@@ -30,8 +30,10 @@ struct Scan {
     bool ready() const { return layout == Layout::XboxPackage && !executables.empty() && problems.empty(); }
 };
 
-// Looks in `dir` and in its immediate sub-folders (a user often picks the parent of the package folder).
-Scan scan_game_folder(const std::string& dir);
+// Looks in `dir` and in its sub-folders down to `package_depth` levels, shallowest first (a user often picks the parent of the package
+// folder: depth 1, the default). A folder this app unpacked from an archive can hold the package deeper (Releases/2026/Build/...), so
+// the Library asks for more levels there. At most 3000 folders are looked at.
+Scan scan_game_folder(const std::string& dir, int package_depth = 1);
 
 // Free space setup needs for its caches and translated shaders (README.md: about 36 GiB written, refuses below 40).
 constexpr uint64_t kRequiredFreeBytes = 40ull << 30;

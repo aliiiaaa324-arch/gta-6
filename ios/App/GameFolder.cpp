@@ -93,7 +93,7 @@ bool find_shader_corpus(const fs::path& root, int max_depth, Corpus* out) {
 
 }  // namespace
 
-Scan scan_game_folder(const std::string& dir) {
+Scan scan_game_folder(const std::string& dir, int package_depth) {
     Scan s;
     std::error_code ec;
     const fs::path root(dir);
@@ -102,13 +102,28 @@ Scan scan_game_folder(const std::string& dir) {
         return s;
     }
 
-    // The folder itself, then each immediate sub-folder.
+    // The folder itself, then its sub-folders level by level (each level sorted by name), down to package_depth levels.
     std::vector<fs::path> candidates{root};
-    for (fs::directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
-        std::error_code e2;
-        if (it->is_directory(e2) && !e2) candidates.push_back(it->path());
+    {
+        std::vector<fs::path> level{root};
+        for (int depth = 0; depth < package_depth && !level.empty() && candidates.size() < 3000; ++depth) {
+            std::vector<fs::path> next;
+            for (const auto& parent : level) {
+                std::vector<fs::path> kids;
+                for (fs::directory_iterator it(parent, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
+                    std::error_code e2;
+                    if (it->is_directory(e2) && !e2 && !it->is_symlink(e2)) kids.push_back(it->path());
+                }
+                std::sort(kids.begin(), kids.end());
+                for (auto& k : kids) {
+                    if (candidates.size() >= 3000) break;
+                    candidates.push_back(k);
+                    next.push_back(std::move(k));
+                }
+            }
+            level = std::move(next);
+        }
     }
-    std::sort(candidates.begin() + 1, candidates.end());
 
     for (const auto& c : candidates) {
         const uint64_t size = find_shaders_rpf(c);

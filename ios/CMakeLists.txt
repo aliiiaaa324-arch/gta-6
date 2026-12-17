@@ -28,7 +28,7 @@ target_link_libraries(via_ios_surface PUBLIC via_ios_shader)
 option(VIA_IOS_BUILD_APP "Build the PortBeta app bundle" ON)
 if(VIA_IOS_BUILD_APP)
   file(GLOB VIA_UI_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/App/UI/*.mm)
-  set(VIA_APP_SOURCES App/main.mm App/AppDelegate.mm App/EngineBridge.mm App/JitBridge.mm App/JitSetup.cpp App/GameFolder.cpp App/MemoryProbe.cpp App/GpuProbe.cpp App/TargetPhones.cpp App/RunLog.cpp App/SigningInfo.cpp App/PadProfile.cpp ${VIA_UI_SOURCES})
+  set(VIA_APP_SOURCES App/main.mm App/AppDelegate.mm App/EngineBridge.mm App/JitBridge.mm App/JitSetup.cpp App/GameFolder.cpp App/ArchiveExtract.cpp App/LibArchiveApi.cpp App/MemoryProbe.cpp App/GpuProbe.cpp App/TargetPhones.cpp App/RunLog.cpp App/SigningInfo.cpp App/PadProfile.cpp ${VIA_UI_SOURCES})
   add_executable(PortBeta MACOSX_BUNDLE ${VIA_APP_SOURCES})
   set_source_files_properties(App/main.mm App/AppDelegate.mm App/EngineBridge.mm App/JitBridge.mm ${VIA_UI_SOURCES}
                               PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
@@ -74,8 +74,12 @@ if(VIA_IOS_BUILD_APP)
   add_executable(portbeta_run_log_test App/tests/run_log_test.cpp App/RunLog.cpp)
   add_executable(portbeta_signing_info_test App/tests/signing_info_test.cpp App/SigningInfo.cpp)
   add_executable(portbeta_jit_setup_test App/tests/jit_setup_test.cpp App/JitSetup.cpp)
+  # ZIP/RAR unpacking through the system libarchive (loaded with dlopen, so no link dependency). It reads the fixtures that
+  # tools/ios/make_archive_fixtures.py writes (the Simulator job makes them in /tmp/via-archive-fixtures before it runs the tests).
+  add_executable(portbeta_archive_extract_test App/tests/archive_extract_test.cpp App/ArchiveExtract.cpp App/LibArchiveApi.cpp)
+  target_include_directories(portbeta_archive_extract_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/App)
   target_include_directories(portbeta_gpu_probe_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/Vulkan-Headers/include)
-  foreach(t portbeta_pad_profile_test portbeta_memory_probe_test portbeta_gpu_probe_test portbeta_target_phones_test portbeta_run_log_test portbeta_signing_info_test portbeta_jit_setup_test)
+  foreach(t portbeta_pad_profile_test portbeta_memory_probe_test portbeta_gpu_probe_test portbeta_target_phones_test portbeta_run_log_test portbeta_signing_info_test portbeta_jit_setup_test portbeta_archive_extract_test)
     target_compile_features(${t} PRIVATE cxx_std_20)
   endforeach()
   # The engine's window shim (d3d12_vulkan/platform/ios_window.mm) on its own: windows made on the title's thread, the layer the app

@@ -257,11 +257,48 @@ all (README: the Vulkan path boots and loads), and the only measured frame is th
 What was done instead: the save-folder fix, the Game Mode keys and the Graphics HUD note above, and the Device tab's GPU rows (BC and the
 other features the layer reads), so that the phones' real answers come back in the copied report.
 
+## Game archive import: ZIP and RAR (written and tested on a Linux box; not yet seen run on a Mac runner, never on a phone)
+
+- **What it does.** Library, "Import ZIP or RAR": the Files picker (any file, several at once, opened in place, so the archive is not
+  copied). One ZIP, one RAR (RAR 4 or RAR 5), or the parts of a multi-part RAR (`Game.part1.rar`, `Game.part2.rar` ... or `Game.rar` with
+  `Game.r00`, `Game.r01` ...) in any pick order; a missing part is refused by number. The archive is read through first (headers only):
+  how many files, how big once unpacked, whether the phone has the room (unpacked size plus 256 MiB), whether every name is safe, and
+  that a `shaders.rpf` is inside (the engine's package marker). The user confirms, then it unpacks into `<Documents>/Games/<archive
+  name>/` (the Files app shows it under GTA VI Port; kept out of backups) with a progress sheet and a Cancel that removes what was
+  written. The archive itself is never changed or deleted. If a game is already unpacked, the user chooses: add to it (for example the
+  translated shaders) or replace it (the old files go only after the new ones are in). The game is remembered by its path inside
+  Documents, because the container's absolute path changes when the app is reinstalled. "Forget" on an unpacked game asks: delete the
+  files, or keep them.
+- **Reading.** The system's libarchive (`/usr/lib/libarchive.2.dylib`; the iOS SDK has its `.tbd` with all the functions used, but no
+  headers) is loaded with `dlopen`, so there is no link dependency and a missing library or function becomes a message, not a crash at
+  launch. The prototypes are the app's own; `ios/App/tests/libarchive_abi_check.cpp` compares each with libarchive's real headers at
+  compile time (checked against libarchive 3.8.11; CI checks them against the macOS SDK's).
+- **Safety (all tested with hostile archives).** Names with `..`, absolute paths, drive letters, backslashes and control characters are
+  cleaned or, where the meaning would change, the whole archive is refused. Links and special files are skipped and counted, never
+  created. Files are written under a temporary name and renamed, without following links, and the written size must equal what the
+  archive declares. A `.via-import-incomplete` marker stays in the folder if the app is killed mid-unpack; the Library then says so and
+  turns Play off. More than 1,000,000 entries is refused.
+- **Not supported, on purpose or for lack of a reader.** Password-protected archives (said so, no password asked, nothing cracked), split
+  ZIPs (`.z01`), 7z, tar, RAR with a part missing. No Torrent and no downloading: the files come from the user's own storage. (Game
+  files are not fetched from GitHub or anywhere else by this project either.)
+- **Evidence.** `portbeta_archive_extract_test`: 380 checks, 0 failed, with libarchive 3.7.2 on Linux, also under ASan and UBSan.
+  Fixtures: 15 RAR files taken unchanged from libarchive's own test suite (`ios/App/tests/data/rar/`, BSD-2 notice beside them) and 27 ZIPs
+  written by `tools/ios/make_archive_fixtures.py` (stored, deflate, zip64, bzip2, lzma, zip-slip variants, symlinks, Unicode names, 600
+  files, encrypted, bad CRC, truncated, a RAR named `.zip`). The same test runs in CI's host-tests (Apple's libarchive on the Mac) and in
+  the Simulator job; those are the first runs against Apple's build, which can differ from 3.7 (RAR 5 encryption flags, hard links).
+  Screenshots 17 and 18 of the UI job import a ZIP of the placeholder files through the real Library flow and restart the app.
+- **Limits that are known.** (1) A ZIP whose names are not plain ASCII needs a UTF-8 locale for the unpacking thread; the Simulator reads
+  the Mac's locale data, so it cannot show whether a real iPhone has one. Without it such an archive is refused with a message
+  (ASCII names always work). (2) A solid RAR is decompressed twice (once to read its list, once to unpack): slow for a huge one. (3) Time and
+  memory for a 50 to 100 GB archive on a phone are not measured. (4) The progress sheet keeps the screen awake and asks iOS for
+  background time, which ends after a short while if the app is left; a long unpack should be watched with the app in front.
+
 ## Not done / not possible from here
 
 - **JIT on a device.** See the section above: the design for TXM phones exists and is tested as far as possible without a phone. A phone
   without TXM needs only a debugger attached once (`CS_DEBUGGED`); that path is the old one, also unverified on a device.
-- **Game files.** The app imports a game folder the user owns (Files picker). It does not download, decrypt or convert anything.
+- **Game files.** The app imports a game folder, or unpacks a ZIP or RAR, that the user already has (Files picker). It does not download,
+  decrypt, unlock or convert anything; there is no Torrent feature and none is planned.
 - **Shader cache.** `tools/setup.sh` (about 16 hours, 36 GiB) must be run on a Mac; it cannot run on the phone.
 - **Memory, on the two target phones.** The target is the iPhone 17 Pro Max and the iPhone 18 Pro Max, nothing else (other iPhones are
   not blocked, and not tuned for). Both are reported to have 12 GB of RAM (third-party listings: EveryMac and GSMArena for the 17 Pro Max,

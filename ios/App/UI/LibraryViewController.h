@@ -10,6 +10,9 @@ NS_ASSUME_NONNULL_BEGIN
 @interface VIaLibraryViewController : VIaPageViewController <UIDocumentPickerDelegate>
 // Test hook for the simulator screenshot run: adopt a folder without the Files picker.
 - (void)adoptFolderAtPath:(NSString*)path;
+// Test hook for the simulator screenshot run: the whole archive import on files of the simulator's disk (no Files picker), without the
+// confirmation question. The unpacking, the progress sheet and the game card are the real ones.
+- (void)importArchiveAtPaths:(NSArray<NSString*>*)paths autoConfirm:(BOOL)autoConfirm;
 - (void)presentGameScreen;
 @end
 

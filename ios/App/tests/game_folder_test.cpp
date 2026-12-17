@@ -121,6 +121,36 @@ int main() {
         touch(d / "spirv" / "inner" / "index.json", 1);
         CHECK(scan_game_folder(d.string()).shader_dir == (d / "spirv").string());
     }
+    {  // a folder unpacked from an archive can hold the package deeper than one level: the Library asks for more levels there
+        const fs::path d = root / "n";
+        touch(d / "Releases" / "2026" / "Build" / "shaders.rpf", 8);
+        touch(d / "Releases" / "2026" / "Build" / "game.exe");
+        CHECK(!scan_game_folder(d.string()).ready());      // the default looks one level down only
+        CHECK(!scan_game_folder(d.string(), 1).ready());
+        CHECK(!scan_game_folder(d.string(), 2).ready());   // two levels: Releases/2026 is not enough
+        const Scan s = scan_game_folder(d.string(), 3);
+        CHECK(s.ready() && s.package_dir == (d / "Releases" / "2026" / "Build").string());
+        CHECK(scan_game_folder(d.string(), 4).ready());
+        // the shallowest package wins, and depth 0 means "this folder only"
+        touch(d / "Top" / "shaders.rpf", 4);
+        touch(d / "Top" / "t.exe");
+        const Scan t = scan_game_folder(d.string(), 4);
+        CHECK(t.package_dir == (d / "Top").string() && t.shaders_rpf_bytes == 4);
+        CHECK(!scan_game_folder(d.string(), 0).ready());
+        touch(d / "shaders.rpf", 2);
+        CHECK(scan_game_folder(d.string(), 0).layout == Layout::XboxPackage);
+        // the executable beside a deep package is found in the picked folder
+        const fs::path e = root / "o";
+        touch(e / "a" / "b" / "shaders.rpf", 8);
+        touch(e / "title.exe");
+        CHECK(scan_game_folder(e.string(), 4).ready());
+        // a link to a folder is not followed
+        const fs::path f = root / "p";
+        touch(f / "real" / "x.txt", 1);
+        std::error_code ec;
+        fs::create_directory_symlink(root / "n", f / "link", ec);
+        CHECK(!scan_game_folder(f.string(), 4).ready());
+    }
     fs::remove_all(root);
     std::printf("game_folder_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
