@@ -1,0 +1,175 @@
+// Host test of RunLog.cpp: what is printed while a run is logged ends up in the file (stdout unbuffered too), the files tell a
+// finished run from one that ended the app, the run before is kept, a runaway log is cut back, and stdout/stderr come back.
+#include "../RunLog.h"
+
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <thread>
+#include <vector>
+
+using namespace via::app;
+using Kind = RunLogState::Kind;
+
+static int g_checks = 0;
+static std::vector<std::string> g_failures;  // printed at the end: stdout and stderr belong to the log while a run is logged
+#define CHECK(c) do { ++g_checks; if (!(c)) g_failures.push_back("line " + std::to_string(__LINE__) + ": " #c); } while (0)
+
+static std::string slurp(const std::string& path) {
+    std::string out;
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) return out;
+    char b[4096];
+    size_t n;
+    while ((n = std::fread(b, 1, sizeof b, f)) > 0) out.append(b, n);
+    std::fclose(f);
+    return out;
+}
+
+static bool has(const std::string& s, const char* part) { return s.find(part) != std::string::npos; }
+
+static uint64_t size_of(const std::string& path) {
+    struct stat st;
+    return ::stat(path.c_str(), &st) == 0 ? static_cast<uint64_t>(st.st_size) : 0;
+}
+
+int main() {
+    // $TMPDIR (the Simulator and macOS set it; iOS has no /tmp for apps), else /tmp.
+    const char* base = std::getenv("TMPDIR");
+    std::string tmpl_s = std::string(base && *base ? base : "/tmp");
+    if (tmpl_s.back() != '/') tmpl_s += '/';
+    tmpl_s += "run_log_test_XXXXXX";
+    std::vector<char> tmpl_buf(tmpl_s.begin(), tmpl_s.end());
+    tmpl_buf.push_back('\0');
+    char* tmpl = tmpl_buf.data();
+    if (!mkdtemp(tmpl)) return 2;
+    const std::string dir = std::string(tmpl) + "/engine-log";  // does not exist yet: begin makes it
+    const uint32_t me = static_cast<uint32_t>(::getpid());
+
+    // ---- nothing yet
+    {
+        const RunLogState s = run_log_state(dir, me);
+        CHECK(s.kind == Kind::NeverRun && s.tail.empty());
+        CHECK(run_log_summary(s) == "No engine run recorded yet");
+        CHECK(run_log_read_tail(dir, 1000).empty());
+        run_log_end(5);  // no-op without a begin
+    }
+
+    // ---- a run that returns
+    struct stat before_err;
+    ::fstat(2, &before_err);
+    std::string error;
+    CHECK(run_log_begin(dir, "device: test phone\npackage: /x/y\n", &error));
+    CHECK(error.empty());
+    {
+        std::string again;
+        CHECK(!run_log_begin(dir, "", &again) && has(again, "already"));
+    }
+    std::fprintf(stderr, "[rt] first line on stderr\n");
+    std::printf("stdout without a newline");  // unbuffered: in the file before anything flushes it
+    std::fprintf(stderr, "\n[gov] memory +1s footprint 4100 MiB\n");
+    {
+        const std::string log = slurp(run_log_path(dir));
+        CHECK(has(log, "=== GTA VI Port engine log ==="));
+        CHECK(has(log, "device: test phone") && has(log, "package: /x/y"));
+        CHECK(has(log, "=== the engine's output follows ==="));
+        CHECK(has(log, "[rt] first line on stderr"));
+        CHECK(has(log, "stdout without a newline"));
+        CHECK(has(log, "[gov] memory +1s footprint 4100 MiB"));
+        const RunLogState s = run_log_state(dir, me);
+        CHECK(s.kind == Kind::Running && s.pid == me);
+        CHECK(s.started.size() == 20 && s.started.back() == 'Z');  // 2026-12-17T12:00:00Z
+        CHECK(has(s.tail, "[gov] memory"));
+        CHECK(run_log_summary(s) == "The engine is running now");
+    }
+    run_log_end(7);
+    {
+        const RunLogState s = run_log_state(dir, me);
+        CHECK(s.kind == Kind::Returned && s.exit_code == 7 && s.pid == me);
+        CHECK(has(s.tail, "[app] the engine returned 7"));
+        CHECK(run_log_summary(s) == "The engine returned with status 7");
+        struct stat after_err;
+        ::fstat(2, &after_err);
+        CHECK(before_err.st_ino == after_err.st_ino && before_err.st_dev == after_err.st_dev);  // stderr is back where it was
+        struct stat marker;
+        CHECK(::stat((dir + "/engine.run").c_str(), &marker) != 0);  // the marker is gone
+    }
+    // After the run, what is printed no longer reaches the log.
+    const uint64_t size_after = size_of(run_log_path(dir));
+    std::fprintf(stderr, "this goes to the real stderr\n");
+    CHECK(size_of(run_log_path(dir)) == size_after);
+    const std::string first_run = slurp(run_log_path(dir));
+
+    // ---- a run that ends the app (no run_log_end), seen from the next launch (another pid)
+    CHECK(run_log_begin(dir, "device: test phone\n", &error));
+    CHECK(slurp(dir + "/engine.log.1") == first_run);  // the run before is kept
+    CHECK(!has(slurp(run_log_path(dir)), "first line on stderr"));  // and the new log starts fresh
+    std::fprintf(stderr, "[rt] about to crash\n");
+    {
+        const RunLogState s = run_log_state(dir, me + 1);
+        CHECK(s.kind == Kind::EndedTheApp && s.pid == me);
+        CHECK(has(s.tail, "[rt] about to crash"));
+        CHECK(run_log_summary(s) == "The last run ended the app without the title saying so");
+    }
+    // ... and one where the title ended itself: the host prints its exit line, then the process goes.
+    std::fprintf(stderr, "[rt] title exited with code -1073741819 (0xc0000005) after 12.50 s\n");
+    {
+        const RunLogState s = run_log_state(dir, me + 1);
+        CHECK(s.kind == Kind::EndedByTitle && s.exit_code == -1073741819);
+        CHECK(has(run_log_summary(s), "ended itself with code -1073741819"));
+    }
+    // The same files read by the process that wrote them still say "running".
+    CHECK(run_log_state(dir, me).kind == Kind::Running);
+
+    // ---- the last lines, and the tail for copying
+    for (int i = 0; i < 100; ++i) std::fprintf(stderr, "line %03d\n", i);
+    {
+        const RunLogState s = run_log_state(dir, me + 1, 5);
+        size_t lines = 0;
+        for (char c : s.tail) lines += c == '\n';
+        CHECK(lines == 5);
+        CHECK(has(s.tail, "line 099\n") && has(s.tail, "line 095\n") && !has(s.tail, "line 094"));
+        CHECK(run_log_state(dir, me + 1, 0).tail.empty());
+        const std::string t = run_log_read_tail(dir, 64);
+        CHECK(!t.empty() && t.size() <= 64 && t.back() == '\n');
+        CHECK(t.compare(0, 5, "line ") == 0);  // starts at a line start
+        CHECK(run_log_read_tail(dir, 10 * 1024 * 1024) == slurp(run_log_path(dir)));
+    }
+
+    // ---- a runaway log is cut back to its newest part
+    run_log_set_cap_for_test(64 * 1024);
+    for (int i = 0; i < 1500; ++i) std::fprintf(stderr, "filler %04d ........................................................................\n", i);
+    for (int wait = 0; wait < 40 && size_of(run_log_path(dir)) > 64 * 1024; ++wait) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    std::fprintf(stderr, "newest line after the cut\n");
+    {
+        const std::string log = slurp(run_log_path(dir));
+        CHECK(log.size() < 64 * 1024);
+        CHECK(has(log, "the older lines were dropped"));
+        CHECK(has(log, "newest line after the cut"));
+        CHECK(!has(log, "filler 0000"));
+    }
+    run_log_set_cap_for_test(0);
+    run_log_end(0);
+    CHECK(run_log_state(dir, me + 1).kind == Kind::Returned);
+
+    // ---- a directory that cannot be made
+    {
+        std::string why;
+        const std::string blocked = std::string(tmpl) + "/engine-log/engine.log/inside";  // under a regular file
+        CHECK(!run_log_begin(blocked, "", &why) && !why.empty());
+        CHECK(!has(slurp(run_log_path(dir)), "inside"));
+    }
+
+    // ---- results (stdout and stderr are the real ones again here)
+    std::printf("%d checks, %zu failed\n", g_checks, g_failures.size());
+    for (const std::string& f : g_failures) std::printf("FAIL %s\n", f.c_str());
+    for (const char* name : {"engine.log", "engine.log.1", "engine.run", "engine.result"}) ::unlink((dir + "/" + name).c_str());
+    ::rmdir(dir.c_str());
+    ::rmdir(tmpl);
+    return g_failures.empty() ? 0 : 1;
+}

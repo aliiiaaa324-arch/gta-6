@@ -53,7 +53,10 @@ typedef NS_ENUM(NSInteger, VIaEngineState) {
 // Runs the self-test on a background queue (it blocks for a few seconds on its own 8 MiB thread). `completion` is called on the
 // main queue with the report text and the exit status documented above.
 + (void)runSelfTest:(void (^)(NSString* report, int status))completion;
-// Starts the engine on a background queue. `completion` gets nil on success or the reason it could not run.
+// Where the engine's output of each run is kept (Caches/PortBeta/engine-log, see RunLog.h), created on demand.
++ (NSString*)runLogDirectory;
+// Starts the engine on a background queue. Its stdout and stderr are kept in the run log (the host prints there; on a phone
+// nobody sees stderr). `completion` gets nil on success or the reason it could not run.
 + (void)launchWithPackageDir:(NSString*)packageDir
                   executable:(NSString*)exe
                   metalLayer:(void*)layer

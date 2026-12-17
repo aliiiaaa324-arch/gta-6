@@ -121,6 +121,10 @@ jobs:
         run: |
           clang++ -std=c++20 -Wall -Wextra -Werror ios/App/tests/target_phones_test.cpp ios/App/TargetPhones.cpp -o /tmp/target_phones_test
           /tmp/target_phones_test
+      - name: Run log test (the engine's output kept on disk, the marker of a run that ended the app, the size cap)
+        run: |
+          clang++ -std=c++20 -Wall -Wextra -Werror -pthread ios/App/tests/run_log_test.cpp ios/App/RunLog.cpp -o /tmp/run_log_test
+          /tmp/run_log_test
       - name: Memory probe on this runner, generated code included (informational, shows what macOS arm64 allows)
         continue-on-error: true
         run: |

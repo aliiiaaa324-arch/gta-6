@@ -55,6 +55,19 @@ name. Phase thresholds: fits at the highest footprint seen plus 10 %, tight at t
 `ios/App/tests/target_phones_test.cpp` (160 checks: the identifiers, junk input, every threshold edge, the report text); it runs in the
 `host-tests` job and as an iOS program in the Simulator.
 
+## Device tab (new): last engine run
+
+On a phone nobody sees the engine's stderr, and a run that ends the app (a crash, iOS closing it for memory, the title's own
+ExitProcess, which ends the process) would leave nothing to read. `ios/App/RunLog.cpp` points stdout and stderr at
+`Caches/PortBeta/engine-log/engine.log` (unbuffered) before the engine starts, with a header (phone, iOS, memory figures, package, exe,
+engine environment) and a marker file; a run that returns removes the marker and records its exit code. At the next launch the Device
+tab's "Last engine run" card reads the files: returned (exit code), ended by the title (the host's "title exited with code N" line is
+in the tail), or ended the app (marker left, no exit line), with the last 30 lines, a Copy button and a Share-file button, and the
+copied device report ends with the same lines. The previous run is kept as `engine.log.1`; a log that passes 64 MiB is cut back to
+its newest part. Tested by `ios/App/tests/run_log_test.cpp` (44 checks: what stdout and stderr write lands in the file, the three
+endings, rotation, the cap, stderr restored); it runs in `host-tests` and as an iOS program in the Simulator. Nothing in it has
+seen a real crash on a phone yet.
+
 ## Not done / not possible from here
 
 - **JIT on a device.** iOS only grants executable memory to a process that is being debugged (`CS_DEBUGGED`): start the app through

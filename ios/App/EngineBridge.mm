@@ -1,5 +1,8 @@
 #import "EngineBridge.h"
 
+#import "RunLog.h"
+#import "UI/DeviceInfo.h"
+#import "UI/LogBuffer.h"
 #import "UI/Settings.h"
 
 #include <sys/types.h>
@@ -58,6 +61,27 @@ static const uint32_t kCsDebugged = 0x10000000;
     });
 }
 
++ (NSString*)runLogDirectory {
+    NSString* dir = [[self selfTestStateDir] stringByAppendingPathComponent:@"engine-log"];
+    [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    return dir;
+}
+
+// What a reader of the saved log needs to know about the run: the phone, what iOS lets the app hold, what it was started with.
++ (NSString*)runLogHeaderForPackage:(NSString*)pkg executable:(NSString*)exe {
+    const double GiB = double(1ull << 30);
+    NSMutableString* h = [NSMutableString new];
+    [h appendFormat:@"device: %@, iOS %@\n", [VIaDeviceInfo modelIdentifier], [VIaDeviceInfo systemVersion]];
+    [h appendFormat:@"memory: %.2f GiB physical, this app holds %.2f GiB and may allocate %.2f GiB more\n",
+                    [VIaDeviceInfo physicalMemory] / GiB, [VIaDeviceInfo residentMemory] / GiB, [VIaDeviceInfo availableMemory] / GiB];
+    [h appendFormat:@"debugger attached (CS_DEBUGGED): %@\n", [self jitAvailable] ? @"yes" : @"no"];
+    [h appendFormat:@"package: %@\nexe: %@\n", pkg, exe];
+    [[VIaSettings shared].engineEnvironment enumerateKeysAndObjectsUsingBlock:^(NSString* k, NSString* v, BOOL*) {
+        [h appendFormat:@"env: %@=%@\n", k, v];
+    }];
+    return h;
+}
+
 + (BOOL)jitAvailable {
     uint32_t flags = 0;
     if (csops(getpid(), kCsOpsStatus, &flags, sizeof flags) != 0) return NO;
@@ -84,10 +108,18 @@ static const uint32_t kCsDebugged = 0x10000000;
     }];
     NSString* pkg = [packageDir copy];
     NSString* path = [exe copy];
+    // The engine's output goes to a file from here on, so that a run that ends the app can still be read at the next launch.
+    std::string logError;
+    const BOOL logging = via::app::run_log_begin([self runLogDirectory].fileSystemRepresentation,
+                                                [self runLogHeaderForPackage:pkg executable:path].UTF8String, &logError);
+    if (!logging) [VIaLog add:@"The engine's output is not being kept: %s", logError.c_str()];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         const int rc = gta6rt_host_ios_main(pkg.fileSystemRepresentation, path.fileSystemRepresentation, layer);
+        if (logging) via::app::run_log_end(rc);
         dispatch_async(dispatch_get_main_queue(), ^{
-            completion(rc == 0 ? nil : [NSString stringWithFormat:@"The engine stopped with status %d.", rc]);
+            completion(rc == 0 ? nil
+                               : [NSString stringWithFormat:@"The engine stopped with status %d.%@", rc,
+                                                            logging ? @" Its output was saved: see Last engine run in the Device tab." : @""]);
         });
     });
 }

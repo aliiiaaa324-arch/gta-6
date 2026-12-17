@@ -7,6 +7,7 @@
 #import "GpuProbe.h"
 #import "LogBuffer.h"
 #import "MemoryProbe.h"
+#import "RunLog.h"
 #import "TargetPhones.h"
 #import "Theme.h"
 
@@ -159,6 +160,7 @@ static BOOL SelfTestPassed(NSString* report) {
     [c addArrangedSubview:ready];
     [self addTargetPhonesCardTo:c];
     [self addSelfTestCardTo:c];
+    [self addLastRunCardTo:c];
 
     // ---- the GPU layer: what the D3D12-on-Vulkan layer needs, asked of this phone's driver
     {
@@ -246,6 +248,77 @@ static BOOL SelfTestPassed(NSString* report) {
     [c addArrangedSubview:log];
     [self logChanged];
     [self refreshLive];
+}
+
+// ---- the engine's saved output: what the last run printed, and how it ended (RunLog.h)
+
+static via::app::RunLogState LastRunState(size_t lines) {
+    return via::app::run_log_state(std::string([VIaEngineBridge runLogDirectory].fileSystemRepresentation), uint32_t(getpid()), lines);
+}
+
+- (void)addLastRunCardTo:(UIStackView*)c {
+    using K = via::app::RunLogState::Kind;
+    VIaCardView* card = [[VIaCardView alloc] initWithTitle:@"Last engine run" symbol:@"doc.text.magnifyingglass"];
+    const via::app::RunLogState st = LastRunState(30);
+    VIaStatus status = VIaStatusInfo;
+    NSString* detail = nil;
+    switch (st.kind) {
+        case K::NeverRun:
+            detail = @"When you press Play, everything the engine prints is saved here, so that a run that ends the app can still be read afterwards.";
+            break;
+        case K::Running:
+            detail = [NSString stringWithFormat:@"Started (UTC) %@.", NS(st.started)];
+            break;
+        case K::Returned:
+            status = st.exit_code == 0 ? VIaStatusOK : VIaStatusBad;
+            detail = [NSString stringWithFormat:@"Started (UTC) %@.", NS(st.started)];
+            break;
+        case K::EndedByTitle:
+            status = st.exit_code == 0 ? VIaStatusInfo : VIaStatusWarn;
+            detail = [NSString stringWithFormat:@"Started (UTC) %@. The title called ExitProcess, which closes the app; the last lines below show why it got there.", NS(st.started)];
+            break;
+        case K::EndedTheApp:
+            status = VIaStatusBad;
+            detail = [NSString stringWithFormat:@"Started (UTC) %@. Either the engine crashed (its diagnostics are in the last lines below) or iOS closed the app, for example for memory (the [gov] lines show the memory use up to the end).", NS(st.started)];
+            break;
+    }
+    [card.stack addArrangedSubview:[VIaRows status:status text:NS(via::app::run_log_summary(st)) detail:detail]];
+    if (st.kind != K::NeverRun && !st.tail.empty()) {
+        UITextView* tv = [UITextView new];
+        tv.editable = NO;
+        tv.backgroundColor = VIaTheme.background;
+        tv.textColor = [UIColor colorWithWhite:1 alpha:0.82];
+        tv.font = [VIaTheme mono:10];
+        tv.layer.cornerRadius = 12;
+        tv.textContainerInset = UIEdgeInsetsMake(10, 8, 10, 8);
+        tv.text = NS(st.tail);
+        [tv.heightAnchor constraintEqualToConstant:200].active = YES;
+        [card.stack addArrangedSubview:tv];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (tv.text.length) [tv scrollRangeToVisible:NSMakeRange(tv.text.length - 1, 1)];
+        });
+        VIaGradientButton* copy = [VIaGradientButton buttonWithTitle:@"Copy the log" symbol:@"doc.on.doc" style:VIaButtonStyleSecondary];
+        [copy addTarget:self action:@selector(copyRunLogTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [card.stack addArrangedSubview:copy];
+        VIaGradientButton* share = [VIaGradientButton buttonWithTitle:@"Share the log file" symbol:@"square.and.arrow.up" style:VIaButtonStyleSecondary];
+        [share addTarget:self action:@selector(shareRunLogTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [card.stack addArrangedSubview:share];
+        [card.stack addArrangedSubview:[VIaRows caption:[NSString stringWithFormat:@"The whole log is %@ (the run before it is kept as well). It holds only what the engine and this app printed: no game files, no personal data.", [VIaTheme formatBytes:st.log_bytes]]]];
+    }
+    [c addArrangedSubview:card];
+}
+
+- (void)copyRunLogTapped:(UIView*)sender {
+    const std::string text = via::app::run_log_read_tail(std::string([VIaEngineBridge runLogDirectory].fileSystemRepresentation), 256 * 1024);
+    UIPasteboard.generalPasteboard.string = NS(text);
+    [VIaLog add:@"Engine log copied to the clipboard (%zu bytes)", text.size()];
+}
+
+- (void)shareRunLogTapped:(UIView*)sender {
+    NSURL* url = [NSURL fileURLWithPath:NS(via::app::run_log_path(std::string([VIaEngineBridge runLogDirectory].fileSystemRepresentation)))];
+    UIActivityViewController* a = [[UIActivityViewController alloc] initWithActivityItems:@[ url ] applicationActivities:nil];
+    a.popoverPresentationController.sourceView = sender;
+    [self presentViewController:a animated:YES completion:nil];
 }
 
 // ---- the two phones this port is built for (iPhone 17 Pro Max, iPhone 18 Pro Max), and what this phone's memory means for the title
@@ -398,6 +471,11 @@ static BOOL SelfTestPassed(NSString* report) {
     [head appendFormat:@"\n\n%@", NS(via::app::format_target_report(ThisPhone(), [VIaDeviceInfo physicalMemory], MayHoldBytes(),
                                                                        via::app::evaluate_memory_fit(MayHoldBytes())))];
     [head appendFormat:@"\n%@", NS(via::app::format_gpu_report(GpuRows()))];
+    {
+        const via::app::RunLogState st = LastRunState(40);
+        [head appendFormat:@"\nlast engine run: %@%@\n", NS(via::app::run_log_summary(st)), st.started.empty() ? @"" : [@", started (UTC) " stringByAppendingString:NS(st.started)]];
+        if (!st.tail.empty()) [head appendFormat:@"%@\n", NS(st.tail)];
+    }
     const std::string text = via::app::format_report(head.UTF8String, via::app::run_memory_probe(),
                                                      via::app::load_execute_results(ProbeStateDir().UTF8String));
     return NS(text);
