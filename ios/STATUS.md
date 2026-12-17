@@ -42,7 +42,18 @@ outer call level; the signal handler now recovers that case too.
 D3D12-on-Vulkan layer needs and shows the answers in the Device tab and in the copied report: six required items (Vulkan 1.2,
 dynamicRendering, synchronization2, timelineSemaphore, bufferDeviceAddress, bindless descriptors) and 29 optional ones. In CI it runs
 against MoltenVK in the iOS Simulator and is cross-checked against `tools/ios/vk_caps.c`. The Simulator's GPU lacks the descriptor
-indexing the bindless set needs (that is the Simulator, not a phone); the answer for the 18 Pro Max comes from running the app on it.
+indexing the bindless set needs (that is the Simulator, not a phone); the answer for the two target phones comes from running the app on them.
+
+## Device tab (new): the two target phones
+
+`ios/App/TargetPhones.cpp` names the phone from its machine identifier and compares what iOS lets the app hold (resident size +
+`os_proc_available_memory`) with what each phase of the title held on the Mac. The "Target phones" card and the copied report show it;
+the Readiness memory row takes its colour from the same answer. Identifiers: `iPhone18,2` is the 17 Pro Max; the 18 Pro Max is listed as
+`iPhone19,3` and `iPhone19,7` (the two modem variants, A3473 and A3717) in public device lists, not from a phone this project has
+seen. A newer identifier outside that list is shown as "not in this app's list", never as a wrong phone, and no figure depends on the
+name. Phase thresholds: fits at the highest footprint seen plus 10 %, tight at the lowest, too small below it. Tested by
+`ios/App/tests/target_phones_test.cpp` (160 checks: the identifiers, junk input, every threshold edge, the report text); it runs in the
+`host-tests` job and as an iOS program in the Simulator.
 
 ## Not done / not possible from here
 
@@ -51,13 +62,15 @@ indexing the bindless set needs (that is the Simulator, not a phone); the answer
   the hook point is `FEXCore::Allocator::mmap`. The Device tab has a probe that reports what the system grants.
 - **Game files.** The app imports a game folder the user owns (Files picker). It does not download, decrypt or convert anything.
 - **Shader cache.** `tools/setup.sh` (about 16 hours, 36 GiB) must be run on a Mac; it cannot run on the phone.
-- **Memory, on the target device (iPhone 18 Pro Max only).** The app is built for that one phone, so nothing here is sized for other iPhones.
-  Its RAM and the per-app limit iOS grants with the increased-memory-limit entitlement are not known from here: the Device tab
-  measures them on the phone (`os_proc_available_memory`), and the engine's governor now takes its budget from that limit
-  (`host/src/governor/budget.h`, unit-tested) instead of the Mac rule. What the title needs was measured on a Mac under Rosetta
-  with the Series S profile (`host/src/governor/STATUS.md`): footprint about 4.1 GiB at the landing page, 5.9 GiB at first-run pages,
-  6.3 GiB at story load, 11.0 to 13.7 GiB in the open world (peak 11.4 GiB in the final run), of which about 5 GiB is GPU memory
-  (iPhone shares it with the CPU). Whether the phone's limit covers the open world is unknown until it is measured there.
+- **Memory, on the two target phones.** The target is the iPhone 17 Pro Max and the iPhone 18 Pro Max, nothing else (other iPhones are
+  not blocked, and not tuned for). Both are reported to have 12 GB of RAM (third-party listings: EveryMac and GSMArena for the 17 Pro Max,
+  iFixit for the 18 Pro Max); Apple does not publish it and nothing in the code relies on it. The per-app limit iOS grants with the
+  increased-memory-limit entitlement is not known from here: the Device tab measures it on the phone (`os_proc_available_memory`), and the
+  engine's governor takes its budget from that limit (`host/src/governor/budget.h`, unit-tested) instead of the Mac rule. What the title
+  needs was measured on a Mac under Rosetta with the Series S profile (`host/src/governor/STATUS.md`): footprint 4.0 to 4.2 GiB at the
+  landing page, 6.2 to 6.5 GiB at story load, 10.7 to 13.7 GiB in the open world, of which about 5 GiB is GPU memory (an iPhone shares it
+  with the CPU). If a 12 GB phone lets an app hold less than about 15 GiB the open world cannot reach the Mac's headroom, so the engine
+  would have to run with smaller pools than it did there; whether the title can be made to fit is unknown until it runs on a phone.
 - **Host policy fix.** The iOS entry used the host's default SEH policy (log and abort); it now passes `--seh dispatch`.
 - **Graphics path.** D3D12 → Vulkan (MoltenVK) → Metal compiles; no frame has been drawn by the engine on iOS.
 - **Signing.** CI builds an unsigned IPA. Sign it yourself (e.g. ESign) with your own certificate; never commit certificates.

@@ -7,6 +7,7 @@
 #import "GpuProbe.h"
 #import "LogBuffer.h"
 #import "MemoryProbe.h"
+#import "TargetPhones.h"
 #import "Theme.h"
 
 static NSString* NS(const std::string& s) { return [NSString stringWithUTF8String:s.c_str()] ?: @""; }
@@ -42,6 +43,28 @@ static VIaStatus StatusFor(via::app::ProbeStatus s) {
         case via::app::ProbeStatus::Refused: return VIaStatusBad;
         default: return VIaStatusInfo;
     }
+}
+
+static VIaStatus StatusFor(via::app::Fit f) {
+    switch (f) {
+        case via::app::Fit::Fits: return VIaStatusOK;
+        case via::app::Fit::Tight: return VIaStatusWarn;
+        case via::app::Fit::TooSmall: return VIaStatusBad;
+        case via::app::Fit::Unknown: break;
+    }
+    return VIaStatusInfo;
+}
+
+// What iOS lets this app hold in total: what it holds now plus what it may still allocate. 0 when not known (the Simulator reports
+// the Mac's figures, and iOS may not answer).
+static uint64_t MayHoldBytes() {
+    if ([VIaDeviceInfo isSimulator]) return 0;
+    const uint64_t more = [VIaDeviceInfo availableMemory];
+    return more ? [VIaDeviceInfo residentMemory] + more : 0;
+}
+
+static via::app::PhoneMatch ThisPhone() {
+    return via::app::classify_phone(std::string([VIaDeviceInfo modelIdentifier].UTF8String ?: ""));
 }
 
 static VIaStatus StatusFor(via::app::ExecuteAttempt::Outcome o) {
@@ -113,16 +136,15 @@ static BOOL SelfTestPassed(NSString* report) {
     [ready.stack addArrangedSubview:[VIaRows status:jit ? VIaStatusOK : VIaStatusBad
                                                text:jit ? @"JIT is enabled" : @"JIT is off for this process"
                                              detail:jit ? nil : @"x86-64 translation needs executable memory: launch through a JIT-enabling tool (a debugger must be attached)."]];
-    // What iOS lets this app hold in total (what it holds now plus what it may still allocate). The title's own need was measured on a
-    // Mac (Series S profile, under Rosetta): about 4 to 6 GiB at the landing page and menus, 11 to 14 GiB in the open world.
-    const uint64_t canHold = [VIaDeviceInfo residentMemory] + [VIaDeviceInfo availableMemory];
-    const double heldGiB = canHold / double(1ull << 30);
-    const VIaStatus memStatus = [VIaDeviceInfo isSimulator] ? VIaStatusInfo : heldGiB >= 12.0 ? VIaStatusOK : heldGiB >= 6.0 ? VIaStatusWarn : VIaStatusBad;
-    [ready.stack addArrangedSubview:[VIaRows status:memStatus
+    // What iOS lets this app hold in total, against what the title held on a Mac (Series S profile, under Rosetta): see the Target
+    // phones card for each phase. The status is that card's overall answer.
+    const double heldGiB = ([VIaDeviceInfo residentMemory] + [VIaDeviceInfo availableMemory]) / double(1ull << 30);
+    const via::app::Fit overall = via::app::overall_fit(via::app::evaluate_memory_fit(MayHoldBytes()));
+    [ready.stack addArrangedSubview:[VIaRows status:StatusFor(overall)
                                                text:[NSString stringWithFormat:@"%.0f GB of memory, this app may hold about %.1f GiB", phys / 1e9, heldGiB]
                                              detail:[VIaDeviceInfo isSimulator]
                                                  ? @"Simulator: these figures describe the Mac."
-                                                 : @"Measured on this phone with the increased-memory-limit entitlement. On a Mac the title held about 4 to 6 GiB at the menus and 11 to 14 GiB in the open world (not measured on a phone)."]];
+                                                 : @"Measured on this phone with the increased-memory-limit entitlement. The Target phones card compares it with what the title held on a Mac, phase by phase."]];
     [ready.stack addArrangedSubview:[VIaRows status:free >= via::app::kRequiredFreeBytes ? VIaStatusOK : VIaStatusWarn
                                                text:[NSString stringWithFormat:@"%@ free storage", [VIaTheme formatBytes:free]]
                                              detail:[NSString stringWithFormat:@"%.0f GiB are needed next to the game for caches and translated shaders.", via::app::kRequiredFreeBytes / double(1ull << 30)]]];
@@ -135,6 +157,7 @@ static BOOL SelfTestPassed(NSString* report) {
                                                text:[NSString stringWithFormat:@"GPU: %@", [VIaDeviceInfo metalDeviceName]]
                                              detail:[NSString stringWithFormat:@"GPU memory in use right now: %@. GPU and CPU memory share the same pool on iPhone.", [VIaTheme formatBytes:[VIaDeviceInfo gpuAllocatedBytes]]]]];
     [c addArrangedSubview:ready];
+    [self addTargetPhonesCardTo:c];
     [self addSelfTestCardTo:c];
 
     // ---- the GPU layer: what the D3D12-on-Vulkan layer needs, asked of this phone's driver
@@ -223,6 +246,47 @@ static BOOL SelfTestPassed(NSString* report) {
     [c addArrangedSubview:log];
     [self logChanged];
     [self refreshLive];
+}
+
+// ---- the two phones this port is built for (iPhone 17 Pro Max, iPhone 18 Pro Max), and what this phone's memory means for the title
+
+- (void)addTargetPhonesCardTo:(UIStackView*)c {
+    VIaCardView* card = [[VIaCardView alloc] initWithTitle:@"Target phones" symbol:@"iphone"];
+    const via::app::PhoneMatch phone = ThisPhone();
+    NSString* name = NS(phone.name);
+    switch (phone.phone) {
+        case via::app::Phone::Iphone17ProMax:
+        case via::app::Phone::Iphone18ProMax:
+            [card.stack addArrangedSubview:[VIaRows status:VIaStatusOK
+                                                       text:[NSString stringWithFormat:@"%@: one of the two target phones", name]
+                                                     detail:@"This port is built for the iPhone 17 Pro Max and the iPhone 18 Pro Max, and for nothing else."]];
+            break;
+        case via::app::Phone::NewerIphone:
+            [card.stack addArrangedSubview:[VIaRows status:VIaStatusInfo
+                                                       text:[NSString stringWithFormat:@"%@: not in this app's list", name]
+                                                     detail:@"The list names the 18 Pro Max as iPhone19,3 and iPhone19,7 (taken from public device lists, not from a phone seen by this project). If this is an 18 Pro Max, the list is wrong; every figure below is measured on this phone either way."]];
+            break;
+        case via::app::Phone::OtherIphone:
+            [card.stack addArrangedSubview:[VIaRows status:VIaStatusWarn
+                                                       text:[NSString stringWithFormat:@"%@ is not one of the two target phones", name]
+                                                     detail:@"It is not blocked, but nothing is tuned or tested for it."]];
+            break;
+        case via::app::Phone::Simulator:
+            [card.stack addArrangedSubview:[VIaRows status:VIaStatusInfo
+                                                       text:[NSString stringWithFormat:@"%@: no phone here", name]
+                                                     detail:@"The memory rows below cannot be measured in the Simulator."]];
+            break;
+        case via::app::Phone::NotAnIphone:
+            [card.stack addArrangedSubview:[VIaRows status:VIaStatusWarn
+                                                       text:[NSString stringWithFormat:@"%@ is not an iPhone", name]
+                                                     detail:@"This port is built for the iPhone 17 Pro Max and the iPhone 18 Pro Max."]];
+            break;
+    }
+    [card.stack addArrangedSubview:[VIaRows separator]];
+    for (const auto& r : via::app::evaluate_memory_fit(MayHoldBytes()))
+        [card.stack addArrangedSubview:[VIaRows status:StatusFor(r.fit) text:NS(r.title) detail:NS(r.detail)]];
+    [card.stack addArrangedSubview:[VIaRows caption:@"The needs are what the title held on a Mac (Series S profile, under Rosetta); no phone has run it yet. Both phones are reported to have 12 GB, but Apple does not publish it, so only the figures measured on this phone count."]];
+    [c addArrangedSubview:card];
 }
 
 // ---- the engine self-test: real x86-64 code through FEXCore in this process (host/src/ios_selftest.cpp)
@@ -331,7 +395,9 @@ static BOOL SelfTestPassed(NSString* report) {
                        [VIaTheme formatBytes:[VIaDeviceInfo availableMemory]]];
     [head appendFormat:@"engine linked: %@, debugger attached (CS_DEBUGGED): %@", [VIaEngineBridge state] == VIaEngineStateLinked ? @"yes" : @"no",
                        [VIaEngineBridge jitAvailable] ? @"yes" : @"no"];
-    [head appendFormat:@"\n\n%@", NS(via::app::format_gpu_report(GpuRows()))];
+    [head appendFormat:@"\n\n%@", NS(via::app::format_target_report(ThisPhone(), [VIaDeviceInfo physicalMemory], MayHoldBytes(),
+                                                                       via::app::evaluate_memory_fit(MayHoldBytes())))];
+    [head appendFormat:@"\n%@", NS(via::app::format_gpu_report(GpuRows()))];
     const std::string text = via::app::format_report(head.UTF8String, via::app::run_memory_probe(),
                                                      via::app::load_execute_results(ProbeStateDir().UTF8String));
     return NS(text);

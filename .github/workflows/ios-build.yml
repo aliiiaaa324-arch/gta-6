@@ -117,6 +117,10 @@ jobs:
         run: |
           clang++ -std=c++17 -Wall -Wextra -Ithird_party/Vulkan-Headers/include ios/App/tests/gpu_probe_test.cpp ios/App/GpuProbe.cpp -o /tmp/gpu_probe_test
           /tmp/gpu_probe_test
+      - name: Target phones test (which phone is which, and when each phase of the title fits the memory an app may hold)
+        run: |
+          clang++ -std=c++20 -Wall -Wextra -Werror ios/App/tests/target_phones_test.cpp ios/App/TargetPhones.cpp -o /tmp/target_phones_test
+          /tmp/target_phones_test
       - name: Memory probe on this runner, generated code included (informational, shows what macOS arm64 allows)
         continue-on-error: true
         run: |
