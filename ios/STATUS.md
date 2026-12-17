@@ -18,7 +18,7 @@ on a physical iPhone yet. **The game does not run.** This file lists facts only.
 - **SEH on arm64** (`seh/src/arm64.cpp`, ISA API 8): `__except` catching RaiseException, `__finally` on the way, a vectored handler
   that continues, a hardware access violation (0xC0000005, address 0x10) and 2000 exceptions in a row all pass in `gta6rt_engine_selftest`
   (18 of 18 cases). Measured in the Simulator on a CI Mac, not a phone: about 0.7 microseconds per exception.
-- 28 engine test programs are run in the Simulator: 27 pass or are skipped on purpose, **1 crashes** (see below).
+- 28 engine test programs are run in the Simulator: 26 pass, 2 are skipped on purpose.
 
 ## Written, compiled, not yet verified by a run
 
@@ -26,10 +26,11 @@ on a physical iPhone yet. **The game does not run.** This file lists facts only.
   in the Simulator, which only offers a virtual gamepad. No physical controller was tested.
 - On-screen touch controls feed the engine as a virtual `GameInput` gamepad (compiled only).
 
-## Known failing in the Simulator (under investigation)
+## Known failing in the Simulator
 
-`isa_fex_test` dies with a Bus error in `test_resume_outer_call` (resuming an outer host-to-guest call across two abandoned nested
-calls). The single-level resume used by SEH works. The test prints the faulting pc and registers to help locate it.
+None at the moment: 26 of 28 engine test programs pass, 2 are skipped on purpose (they need the title's files). The earlier
+`isa_fex_test` Bus error was the call/return stack (x25) reaching its guard page inside the dispatcher after a resume into an
+outer call level; the signal handler now recovers that case too.
 
 ## Not done / not possible from here
 
