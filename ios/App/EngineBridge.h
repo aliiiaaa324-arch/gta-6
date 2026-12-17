@@ -57,8 +57,10 @@ typedef NS_ENUM(NSInteger, VIaEngineState) {
 + (NSString*)runLogDirectory;
 // Starts the engine on a background queue. Its stdout and stderr are kept in the run log (the host prints there; on a phone
 // nobody sees stderr). `completion` gets nil on success or the reason it could not run.
+// `shaderDir` is the translated shader folder (Scan.shader_dir) or nil: the engine reads it through LEONIDA_SHADERS.
 + (void)launchWithPackageDir:(NSString*)packageDir
                   executable:(NSString*)exe
+                   shaderDir:(NSString*)shaderDir
                   metalLayer:(void*)layer
                   completion:(void (^)(NSString* error))completion;
 @end

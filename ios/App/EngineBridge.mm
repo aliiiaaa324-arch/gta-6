@@ -68,14 +68,14 @@ static const uint32_t kCsDebugged = 0x10000000;
 }
 
 // What a reader of the saved log needs to know about the run: the phone, what iOS lets the app hold, what it was started with.
-+ (NSString*)runLogHeaderForPackage:(NSString*)pkg executable:(NSString*)exe {
++ (NSString*)runLogHeaderForPackage:(NSString*)pkg executable:(NSString*)exe shaderDir:(NSString*)shaderDir {
     const double GiB = double(1ull << 30);
     NSMutableString* h = [NSMutableString new];
     [h appendFormat:@"device: %@, iOS %@\n", [VIaDeviceInfo modelIdentifier], [VIaDeviceInfo systemVersion]];
     [h appendFormat:@"memory: %.2f GiB physical, this app holds %.2f GiB and may allocate %.2f GiB more\n",
                     [VIaDeviceInfo physicalMemory] / GiB, [VIaDeviceInfo residentMemory] / GiB, [VIaDeviceInfo availableMemory] / GiB];
     [h appendFormat:@"debugger attached (CS_DEBUGGED): %@\n", [self jitAvailable] ? @"yes" : @"no"];
-    [h appendFormat:@"package: %@\nexe: %@\n", pkg, exe];
+    [h appendFormat:@"package: %@\nexe: %@\nshaders: %@\n", pkg, exe, shaderDir.length ? shaderDir : @"none found (no pipeline that needs a shader can be built)"];
     [[VIaSettings shared].engineEnvironment enumerateKeysAndObjectsUsingBlock:^(NSString* k, NSString* v, BOOL*) {
         [h appendFormat:@"env: %@=%@\n", k, v];
     }];
@@ -90,6 +90,7 @@ static const uint32_t kCsDebugged = 0x10000000;
 
 + (void)launchWithPackageDir:(NSString*)packageDir
                   executable:(NSString*)exe
+                   shaderDir:(NSString*)shaderDir
                   metalLayer:(void*)layer
                   completion:(void (^)(NSString* error))completion {
     if ([self state] == VIaEngineStateNotLinked) {
@@ -108,10 +109,12 @@ static const uint32_t kCsDebugged = 0x10000000;
     }];
     NSString* pkg = [packageDir copy];
     NSString* path = [exe copy];
+    // The translated shaders: the host and the Vulkan layer read the folder from LEONIDA_SHADERS (they find none by themselves on a phone).
+    if (shaderDir.length) setenv("LEONIDA_SHADERS", shaderDir.fileSystemRepresentation, 1);
     // The engine's output goes to a file from here on, so that a run that ends the app can still be read at the next launch.
     std::string logError;
     const BOOL logging = via::app::run_log_begin([self runLogDirectory].fileSystemRepresentation,
-                                                [self runLogHeaderForPackage:pkg executable:path].UTF8String, &logError);
+                                                [self runLogHeaderForPackage:pkg executable:path shaderDir:shaderDir].UTF8String, &logError);
     if (!logging) [VIaLog add:@"The engine's output is not being kept: %@", [NSString stringWithUTF8String:logError.c_str()] ?: @"unknown reason"];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         const int rc = gta6rt_host_ios_main(pkg.fileSystemRepresentation, path.fileSystemRepresentation, layer);

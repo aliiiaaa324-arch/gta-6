@@ -71,6 +71,56 @@ int main() {
         CHECK(!scan_game_folder((d / "readme.txt").string()).ready());
         CHECK(!scan_game_folder((root / "missing").string()).ready());
     }
+    {  // translated shaders: found where tools/setup.sh puts them, however deep (up to four levels), the shallowest first
+        const fs::path d = root / "h";
+        touch(d / "Package" / "shaders.rpf", 8);
+        touch(d / "Package" / "g.exe");
+        CHECK(scan_game_folder(d.string()).shader_dir.empty());  // none yet: not an error, the folder is still ready
+        CHECK(scan_game_folder(d.string()).ready());
+        touch(d / "shaders_vk" / "apple" / "spirv" / "index.json", 100);
+        touch(d / "shaders_vk" / "apple" / "spirv" / "fspx" / "a.spv", 4);
+        Scan s = scan_game_folder(d.string());
+        CHECK(s.shader_dir == (d / "shaders_vk" / "apple" / "spirv").string());
+        CHECK(!s.shader_native_hashes && s.shader_index_bytes == 100);
+        CHECK(s.ready());
+        touch(d / "shaders_vk" / "apple" / "spirv" / "native_hashes.txt", 10);
+        s = scan_game_folder(d.string());
+        CHECK(s.shader_native_hashes);
+        // a second corpus nearer the top wins over a deeper one
+        touch(d / "spirv" / "index.json", 7);
+        s = scan_game_folder(d.string());
+        CHECK(s.shader_dir == (d / "spirv").string() && s.shader_index_bytes == 7);
+    }
+    {  // two at the same depth: the one with native_hashes.txt, then the one called spirv
+        const fs::path d = root / "i";
+        touch(d / "shaders.rpf", 8);
+        touch(d / "g.exe");
+        touch(d / "a" / "index.json", 1);
+        touch(d / "b" / "index.json", 1);
+        touch(d / "b" / "native_hashes.txt", 1);
+        touch(d / "spirv" / "index.json", 1);
+        CHECK(scan_game_folder(d.string()).shader_dir == (d / "b").string());
+        fs::remove(d / "b" / "native_hashes.txt");
+        CHECK(scan_game_folder(d.string()).shader_dir == (d / "spirv").string());
+    }
+    {  // too deep, a directory called index.json, and an index.json that is not in a folder of its own
+        const fs::path d = root / "j";
+        touch(d / "shaders.rpf", 8);
+        touch(d / "g.exe");
+        touch(d / "l1" / "l2" / "l3" / "l4" / "l5" / "index.json", 1);
+        fs::create_directories(d / "m" / "index.json");
+        CHECK(scan_game_folder(d.string()).shader_dir.empty());
+        touch(d / "l1" / "l2" / "l3" / "l4" / "index.json", 1);  // four levels down: still found
+        CHECK(scan_game_folder(d.string()).shader_dir == (d / "l1" / "l2" / "l3" / "l4").string());
+    }
+    {  // the corpus is not searched into: a folder with index.json and thousands of files around it is not walked further
+        const fs::path d = root / "k";
+        touch(d / "shaders.rpf", 8);
+        touch(d / "g.exe");
+        touch(d / "spirv" / "index.json", 1);
+        touch(d / "spirv" / "inner" / "index.json", 1);
+        CHECK(scan_game_folder(d.string()).shader_dir == (d / "spirv").string());
+    }
     fs::remove_all(root);
     std::printf("game_folder_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

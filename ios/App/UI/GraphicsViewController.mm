@@ -94,7 +94,7 @@ static UISegmentedControl* Segment(NSArray* items, NSInteger selected) {
     [pow.stack addArrangedSubview:_thermal];
     [c addArrangedSubview:pow];
 
-    [c addArrangedSubview:[VIaRows caption:@"These values are stored on the device and handed to the engine as PORTBETA_TARGET_FPS, PORTBETA_RENDER_SCALE and PORTBETA_HUD when it starts. The render scale already sizes the game surface's drawable."]];
+    [c addArrangedSubview:[VIaRows caption:@"These values are stored on the device and passed to the engine as PORTBETA_TARGET_FPS, PORTBETA_RENDER_SCALE and PORTBETA_HUD when it starts. Today the engine reads only the overlay setting: the title picks its own frame interval and its own resolution, so the frame rate and the resolution here change nothing yet."]];
 }
 
 - (void)updateScaleLabels {

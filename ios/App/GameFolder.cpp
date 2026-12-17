@@ -4,6 +4,7 @@
 #include <cctype>
 #include <filesystem>
 #include <system_error>
+#include <utility>
 
 namespace fs = std::filesystem;
 
@@ -42,6 +43,54 @@ void collect_exes(const fs::path& dir, std::vector<std::string>* out) {
     std::sort(out->begin(), out->end());
 }
 
+// The folder that holds the translator's index.json, searched breadth first so that the shallowest wins; of two at the same depth the
+// one with native_hashes.txt, then the one called "spirv". A folder that has index.json is not searched further (it holds tens of
+// thousands of files). At most 3000 folders are looked at, so a large tree costs a bounded time.
+struct Corpus {
+    fs::path dir;
+    bool native_hashes = false;
+    uint64_t index_bytes = 0;
+};
+
+bool find_shader_corpus(const fs::path& root, int max_depth, Corpus* out) {
+    std::vector<std::pair<fs::path, int>> level{{root, 0}};
+    size_t looked = 0;
+    while (!level.empty()) {
+        std::vector<Corpus> hits;
+        std::vector<std::pair<fs::path, int>> next;
+        for (const auto& [dir, depth] : level) {
+            if (++looked > 3000) break;
+            std::error_code ec;
+            const fs::path index = dir / "index.json";
+            if (fs::is_regular_file(index, ec) && !ec) {
+                Corpus c;
+                c.dir = dir;
+                c.native_hashes = fs::is_regular_file(dir / "native_hashes.txt", ec);
+                c.index_bytes = static_cast<uint64_t>(fs::file_size(index, ec));
+                hits.push_back(c);
+                continue;
+            }
+            if (depth >= max_depth) continue;
+            std::vector<fs::path> kids;
+            for (fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
+                std::error_code e2;
+                if (it->is_directory(e2) && !e2) kids.push_back(it->path());
+            }
+            std::sort(kids.begin(), kids.end());
+            for (const auto& k : kids) next.emplace_back(k, depth + 1);
+        }
+        if (!hits.empty()) {
+            auto rank = [](const Corpus& c) { return (c.native_hashes ? 2 : 0) + (c.dir.filename() == "spirv" ? 1 : 0); };
+            std::stable_sort(hits.begin(), hits.end(), [&](const Corpus& a, const Corpus& b) { return rank(a) > rank(b); });
+            *out = hits.front();
+            return true;
+        }
+        if (looked > 3000) return false;
+        level = std::move(next);
+    }
+    return false;
+}
+
 }  // namespace
 
 Scan scan_game_folder(const std::string& dir) {
@@ -73,6 +122,13 @@ Scan scan_game_folder(const std::string& dir) {
         s.problems.push_back("shaders.rpf was not found in the folder or its sub-folders. Pick the Xbox package folder "
                              "(the one that directly contains shaders.rpf).");
         return s;
+    }
+
+    Corpus corpus;
+    if (find_shader_corpus(root, 4, &corpus)) {
+        s.shader_dir = corpus.dir.string();
+        s.shader_native_hashes = corpus.native_hashes;
+        s.shader_index_bytes = corpus.index_bytes;
     }
 
     // The executable can sit in the package folder or beside it (README: --exe is "the game's executable file").

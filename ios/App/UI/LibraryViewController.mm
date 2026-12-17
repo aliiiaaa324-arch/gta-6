@@ -147,6 +147,18 @@ static NSString* const kBookmarkKey = @"via.gameFolderBookmark";
                 for (const auto& e : s.executables)
                     [card.stack addArrangedSubview:[VIaRows status:VIaStatusOK text:@"Executable"
                                                             detail:[[NSString stringWithUTF8String:e.c_str()] lastPathComponent]]];
+                if (!s.shader_dir.empty()) {
+                    NSString* dir = [NSString stringWithUTF8String:s.shader_dir.c_str()] ?: @"";
+                    NSString* base = _folderURL.path ?: @"";
+                    NSString* shown = [dir hasPrefix:base] && dir.length > base.length ? [dir substringFromIndex:base.length + 1] : dir.lastPathComponent;
+                    [card.stack addArrangedSubview:[VIaRows status:s.shader_native_hashes ? VIaStatusOK : VIaStatusWarn
+                                                              text:@"Translated shaders found"
+                                                            detail:s.shader_native_hashes ? shown
+                                                                                          : [shown stringByAppendingString:@"  ·  native_hashes.txt is missing beside index.json (tools/setup.sh writes it), so the native pipeline states are off"]]];
+                } else {
+                    [card.stack addArrangedSubview:[VIaRows status:VIaStatusWarn text:@"Translated shaders not found"
+                                                            detail:@"Run tools/setup.sh on a Mac with your package, then copy the folder it writes (build/shaders_vk/apple/spirv, the one with index.json) into this game folder. Play starts the engine anyway, but no pipeline that needs a shader can be built without them."]];
+                }
             }
             for (const auto& p : s.problems)
                 [card.stack addArrangedSubview:[VIaRows status:VIaStatusBad text:[NSString stringWithUTF8String:p.c_str()] detail:nil]];
@@ -271,7 +283,8 @@ static NSString* const kBookmarkKey = @"via.gameFolderBookmark";
         if (!pkg.length) return;  // screenshot/preview path: the game screen without a title
         [VIaLog add:@"Play: starting the engine for %@", pkg.lastPathComponent];
         [game engineStarting];
-        [VIaEngineBridge launchWithPackageDir:pkg executable:exe metalLayer:(__bridge void*)game.surface.metalLayer
+        NSString* shaders = (_haveScan && !_scan.shader_dir.empty()) ? [NSString stringWithUTF8String:_scan.shader_dir.c_str()] : nil;
+        [VIaEngineBridge launchWithPackageDir:pkg executable:exe shaderDir:shaders metalLayer:(__bridge void*)game.surface.metalLayer
                                    completion:^(NSString* error) {
             [VIaLog add:@"engine returned: %@", error ?: @"clean exit"];
             [weakSelf dismissViewControllerAnimated:YES completion:^{

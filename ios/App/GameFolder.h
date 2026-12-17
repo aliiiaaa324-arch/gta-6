@@ -21,6 +21,12 @@ struct Scan {
     std::vector<std::string> executables;   // *.exe files found in package_dir or beside it
     uint64_t shaders_rpf_bytes = 0;
     std::vector<std::string> problems;      // human-readable reasons the folder is not ready
+    // The translated shaders (what tools/setup.sh writes to build/shaders_vk/apple/spirv on a Mac: the folder that holds the
+    // translator's index.json), found anywhere up to four levels under the picked folder. Empty when there is none. Not part of
+    // ready(): without it the engine starts, but no pipeline that needs a shader can be built, so no frame appears.
+    std::string shader_dir;
+    bool shader_native_hashes = false;      // native_hashes.txt beside index.json (the native pipeline states need it)
+    uint64_t shader_index_bytes = 0;        // size of index.json
     bool ready() const { return layout == Layout::XboxPackage && !executables.empty() && problems.empty(); }
 };
 

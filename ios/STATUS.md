@@ -79,6 +79,23 @@ with `dlsym` because the iOS SDK does not declare it) and from `embedded.mobilep
 (`SigningInfo.cpp`, 53 host checks in `ios/App/tests/signing_info_test.cpp`) are tested; the two readings themselves are not: they
 have not run on a signed install, only compiled for iPhoneOS. In the Simulator the card says there is nothing to read.
 
+## Library and engine: what was wired in this stretch
+
+- **Translated shaders.** The engine finds its shaders through `LEONIDA_SHADERS`; on a Mac the host sets it from a path compiled into
+  the binary (`build/shaders_vk/apple/spirv`), which does not exist on a phone, so nothing told the engine where they were. The
+  Library now looks for the folder that holds the translator's `index.json` anywhere up to four levels under the picked game folder
+  (`ios/App/GameFolder.cpp`, shallowest first, then the one with `native_hashes.txt`, then the one called `spirv`; at most 3000
+  folders looked at), shows "Translated shaders found / not found", and the bridge exports the folder as `LEONIDA_SHADERS` before the
+  engine starts and writes it into the run log header. `ios/App/tests/game_folder_test.cpp` (29 checks) covers the search. The shaders
+  themselves still have to be produced by `tools/setup.sh` on a Mac from the user's own package (README: about 16 hours, 36 GiB); no
+  CI job can do that, and nothing in the app does it.
+- **Overlay setting.** `PORTBETA_HUD` (Graphics tab) is now turned into the host's `--hud` (`fps` is the host's `min`) by
+  `host/src/ios_entry.cpp`; it was set in the environment and read by nothing. `PORTBETA_TARGET_FPS` and `PORTBETA_RENDER_SCALE` are
+  still read by nothing: the title asks for its own frame interval (33,333 microseconds in the measured run) and the engine's window
+  takes the title's own client size. The Graphics tab now says so instead of claiming they are handed to the engine.
+- **Which graphics path.** The README calls `d3d12_metal` (x86-64 under Rosetta) the path that reaches gameplay and `d3d12_vulkan`
+  (MoltenVK) development-only; the iOS build uses `d3d12_vulkan`, because the Metal path is x86-64. That is the unproven one on an iPhone.
+
 ## Not done / not possible from here
 
 - **JIT on a device.** iOS only grants executable memory to a process that is being debugged (`CS_DEBUGGED`): start the app through
