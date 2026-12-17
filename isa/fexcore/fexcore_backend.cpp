@@ -23,7 +23,9 @@
 #include <FEXCore/Utils/LogManager.h>
 #include <FEXCore/Utils/LongJump.h>
 
+#include <TargetConditionals.h>
 #include <dlfcn.h>
+#include <libkern/OSCacheControl.h>
 #include <mach/mach.h>
 #include <gta6rt/mach_vm_compat.h>
 #include <pthread.h>
@@ -49,6 +51,16 @@ void gta6rt_fex_exception_entry(void);
 void gta6rt_fex_thunk_entry(void* rec);
 gta6rt_status emit_thunk(void* rec, gta6rt_gva* out);
 }
+
+#if TARGET_OS_IPHONE
+// FEXCore flushes the instruction cache after emitting code with __builtin___clear_cache, which clang lowers to a call to
+// ___clear_cache. macOS and the Simulator get it from libSystem; the iPhoneOS libSystem does not export it and the iOS
+// toolchain does not link compiler-rt, so the first device-SDK link of FEXCore (CI, whole-tree job) failed on it. This is what
+// compiler-rt does on Darwin: sys_icache_invalidate.
+extern "C" __attribute__((weak, visibility("default"))) void __clear_cache(void* begin, void* end) {
+    if (end > begin) sys_icache_invalidate(begin, static_cast<size_t>(static_cast<char*>(end) - static_cast<char*>(begin)));
+}
+#endif
 
 namespace gta6rt::fex {
 
