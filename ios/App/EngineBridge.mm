@@ -112,7 +112,7 @@ static const uint32_t kCsDebugged = 0x10000000;
     std::string logError;
     const BOOL logging = via::app::run_log_begin([self runLogDirectory].fileSystemRepresentation,
                                                 [self runLogHeaderForPackage:pkg executable:path].UTF8String, &logError);
-    if (!logging) [VIaLog add:@"The engine's output is not being kept: %s", logError.c_str()];
+    if (!logging) [VIaLog add:@"The engine's output is not being kept: %@", [NSString stringWithUTF8String:logError.c_str()] ?: @"unknown reason"];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         const int rc = gta6rt_host_ios_main(pkg.fileSystemRepresentation, path.fileSystemRepresentation, layer);
         if (logging) via::app::run_log_end(rc);
