@@ -3,6 +3,8 @@
 // gta6rt_isa_call_guest to check how guest::call packs a Win64 call. No guest code runs.
 // guest::invoke dispatches host/guest pointers only on arm64; force it on so this x86_64 build covers it too.
 #define GTA6RT_GUEST_INVOKE_TEST 1
+// make_word_address and make_guest_address take the arm64 path (a thunk through the ISA) on this x86_64 build too.
+#define GTA6RT_FRAME_FORCE_THUNKS 1
 #include <gta6rt/frame_adapter.hpp>
 
 #include <cmath>
@@ -221,6 +223,29 @@ extern "C" gta6rt_status gta6rt_isa_call_guest(gta6rt_gva target, const gta6rt_g
     return GTA6RT_OK;
 }
 
+// The thunks made so far: the fake ISA hands out addresses 0x20000 + 16 * index and keeps the description, so a test can
+// "enter" a thunk the way the real ISA does (handler(frame, user)). g_thunk_fail makes the next make_thunk fail.
+struct MadeThunk {
+    gta6rt_thunk_kind kind;
+    const void* fn;
+    void* user;
+    char name[64];
+};
+static MadeThunk g_made[2048];
+static unsigned g_made_count = 0;
+static bool g_thunk_fail = false;
+
+extern "C" gta6rt_status gta6rt_isa_make_thunk(const gta6rt_thunk_desc* d, gta6rt_gva* out) {
+    if (g_thunk_fail || g_made_count >= 2048) return GTA6RT_E_NO_MEMORY;
+    MadeThunk& m = g_made[g_made_count];
+    m.kind = d->kind;
+    m.fn = d->fn;
+    m.user = d->user;
+    std::snprintf(m.name, sizeof m.name, "%s", d->debug_name ? d->debug_name : "");
+    *out = 0x20000 + 16ull * g_made_count++;
+    return GTA6RT_OK;
+}
+
 namespace {
 
 void test_host_to_guest() {
@@ -338,12 +363,122 @@ void test_invoke() {
     }
 }
 
+// ---- word-form functions ------------------------------------------------------------------------------------------
+
+// A word function records what it was called with and answers with a value built from all of it.
+static void* g_word_self = nullptr;
+static uint64_t g_word_args[14];
+static uint64_t g_word_caller_seen = 0;
+uint64_t word_probe(void* self, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7,
+                    uint64_t a8, uint64_t a9, uint64_t a10, uint64_t a11, uint64_t a12, uint64_t a13, uint64_t a14) {
+    g_word_self = self;
+    g_word_caller_seen = word_caller();
+    const uint64_t v[14] = {a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14};
+    std::memcpy(g_word_args, v, sizeof v);
+    uint64_t sum = 0;
+    for (uint64_t x : v) sum += x;
+    return sum;
+}
+uint64_t word_other(void*, uint64_t a1, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+                    uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+    return a1 + 1000;
+}
+
+// "Enters" a made thunk the way the ISA does.
+void enter(gta6rt_gva address, gta6rt_guest_frame* f) {
+    CHECK(address >= 0x20000 && ((address - 0x20000) % 16) == 0);
+    const MadeThunk& m = g_made[(address - 0x20000) / 16];
+    CHECK(m.kind == GTA6RT_THUNK_FRAME);
+    reinterpret_cast<gta6rt_frame_handler>(const_cast<void*>(m.fn))(f, m.user);
+}
+
+void test_word_functions() {
+    {
+        // rcx = this, rdx/r8/r9 = words 1..3, the stack carries words 4..14 after the return address and 32 bytes of shadow
+        // space; the answer is rax and is an integer.
+        Fake t;
+        t.f.rcx = 0x1000;
+        t.f.rdx = 1;
+        t.f.r8 = 2;
+        t.f.r9 = 3;
+        for (unsigned i = 4; i <= 14; ++i) t.set_stack_arg(i, 10 * i);
+        t.f.ret_is_float = 1;
+        t.stack[0] = 0x7ff6'0000'1234ull;  // the return address the guest's call pushed
+        CHECK(word_caller() == 0);
+        word_handler(&t.f, reinterpret_cast<void*>(&word_probe));
+        CHECK(g_word_caller_seen == 0x7ff6'0000'1234ull);  // visible to the function while it runs
+        CHECK(word_caller() == 0);                           // and gone afterwards
+        CHECK(g_word_self == reinterpret_cast<void*>(0x1000));
+        CHECK(g_word_args[0] == 1 && g_word_args[1] == 2 && g_word_args[2] == 3);
+        for (unsigned i = 4; i <= 14; ++i) CHECK(g_word_args[i - 1] == 10ull * i);
+        CHECK(t.f.rax == 1 + 2 + 3 + 10ull * (4 + 5 + 6 + 7 + 8 + 9 + 10 + 11 + 12 + 13 + 14));
+        CHECK(t.f.ret_is_float == 0);
+    }
+    {
+        // A 64-bit answer survives whole (a handle, a GPU address, a pointer to a return buffer).
+        Fake t;
+        t.f.rdx = 0xfedcba9876543210ull;
+        word_handler(&t.f, reinterpret_cast<void*>(&word_other));
+        CHECK(t.f.rax == 0xfedcba9876543210ull + 1000);
+    }
+
+    {
+        // A word function that runs another word function (guest code in between): the outer caller comes back.
+        static Fake* inner_frame;
+        static uint64_t outer_seen_after;
+        struct Nest {
+            static uint64_t outer(void*, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t,
+                                  uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t) {
+                word_handler(&inner_frame->f, reinterpret_cast<void*>(&word_probe));
+                outer_seen_after = word_caller();
+                return 0;
+            }
+        };
+        Fake outer_frame, inner;
+        inner_frame = &inner;
+        outer_frame.stack[0] = 0xaaaa;
+        inner.stack[0] = 0xbbbb;
+        word_handler(&outer_frame.f, reinterpret_cast<void*>(&Nest::outer));
+        CHECK(g_word_caller_seen == 0xbbbb);  // the inner function saw its own caller
+        CHECK(outer_seen_after == 0xaaaa);    // the outer function sees its own again
+        CHECK(word_caller() == 0);
+    }
+
+    // make_word_address (arm64 path forced): one frame thunk per call, the word handler with the function as `user`.
+    g_made_count = 0;
+    const gta6rt_gva a = make_word_address(&word_probe, "d3d12_xs device slot 8");
+    const gta6rt_gva b = make_word_address(&word_other, "d3d12_xs heap slot 3");
+    CHECK(a != 0 && b != 0 && a != b);
+    CHECK(g_made_count == 2);
+    CHECK(g_made[0].kind == GTA6RT_THUNK_FRAME && g_made[0].fn == reinterpret_cast<const void*>(&word_handler));
+    CHECK(g_made[0].user == reinterpret_cast<void*>(&word_probe));
+    CHECK(g_made[1].user == reinterpret_cast<void*>(&word_other));
+    CHECK(std::strcmp(g_made[0].name, "d3d12_xs device slot 8") == 0);
+    {
+        Fake t;
+        t.f.rcx = 0x2000;
+        t.f.rdx = 7;
+        enter(b, &t.f);  // the second thunk runs the second function
+        CHECK(t.f.rax == 1007);
+        Fake u;
+        u.f.rcx = 0x3000;
+        u.f.rdx = 5;
+        enter(a, &u.f);
+        CHECK(g_word_self == reinterpret_cast<void*>(0x3000) && g_word_args[0] == 5);
+    }
+    CHECK(make_word_address(nullptr, "none") == 0);  // nothing to make a thunk for
+    g_thunk_fail = true;
+    CHECK(make_word_address(&word_probe, "no memory") == 0);  // the ISA refused: the caller keeps the host function
+    g_thunk_fail = false;
+}
+
 }  // namespace
 
 int main() {
     test_guest_to_host();
     test_host_to_guest();
     test_invoke();
+    test_word_functions();
     std::printf("frame_adapter_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

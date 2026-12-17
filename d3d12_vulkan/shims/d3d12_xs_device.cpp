@@ -26,6 +26,7 @@
 #include "../src/title_va_alias.h"
 #include "d3d12_xs_device.h"
 #include "xmem.h"
+#include <gta6rt/frame_adapter.hpp>  // arm64: the thunks that make the tables below callable by a translated title
 #include <gta6rt/isa.h>
 #ifdef __APPLE__
 #include <dlfcn.h>  // dladdr: the slot census tells this layer's objects from the title's
@@ -120,6 +121,59 @@ static_assert(sizeof(void*) == 8, "the Xbox-ABI proxy is x64-only");
 static_assert(sizeof(D3D12_CPU_DESCRIPTOR_HANDLE) == 8,
               "the Xbox handle ABI is an 8-byte value in RAX; the heap thunk converts the PC hidden-pointer form");
 static_assert(sizeof(D3D12_RESOURCE_DESC) == 56, "the measured Xbox description prefix is 56 bytes");
+
+// ---- What the title's vtables hold -----------------------------------------------------------------------------------
+//
+// x86_64: the title is Win64 code in this process and calls a table entry as a function, so a table holds the functions.
+// arm64: the title is translated x86-64 code and cannot call host code. Every entry is the address of a thunk the ISA
+// made (include/gta6rt/frame_adapter.hpp): `word_handler` for the word functions of these tables (one handler serves them
+// all; the thunk's `user` is the function) and a typed frame adapter for the slots that take a float and for the DXGI
+// device, whose functions have typed signatures. A table is filled when the first object that shows it is made, which is
+// after the ISA is up. A thunk that cannot be made (a host-only test with no guest) leaves the host function in the
+// table, which a host caller can still use, and the first such entry is logged.
+//
+// get_*_vtable() returns these same tables, so the identity checks that compare an object's first word with them ("is this
+// one of our proxies") keep working; nothing in the host calls through a table.
+//
+// XS_CALLER_ADDRESS() is the address the title called a slot from, which is what tells a title's call from the host's
+// (is_console_caller). On x86_64 that is the slot function's own return address. On arm64 the slot function is entered from
+// the word handler, which saved the return address of the title's call (word_caller).
+#if defined(__x86_64__)
+template <class Fn>
+void* word_entry(Fn fn, const char*, unsigned) {
+    return reinterpret_cast<void*>(fn);
+}
+#define XS_TYPED_ENTRY(fn, table, slot) reinterpret_cast<void*>(&fn)
+#define XS_CALLER_ADDRESS() _ReturnAddress()
+#else
+void* guest_entry(const void* host_function, gta6rt_gva thunk, const char* table, unsigned slot) {
+    if (thunk) return reinterpret_cast<void*>(static_cast<std::uintptr_t>(thunk));
+    static std::atomic<bool> logged{false};
+    if (!logged.exchange(true, std::memory_order_relaxed))
+        std::fprintf(stderr,
+                     "[rt] d3d12_xs: no guest thunk could be made for the %s table, slot %u (and perhaps more): the table keeps "
+                     "the host function there, which a translated title cannot call\n",
+                     table, slot);
+    return const_cast<void*>(host_function);
+}
+
+template <class Fn>
+void* word_entry(Fn fn, const char* table, unsigned slot) {
+    char name[64];
+    std::snprintf(name, sizeof name, "d3d12_xs %s slot %u", table, slot);
+    return guest_entry(reinterpret_cast<const void*>(fn),
+                       ::gta6rt::frame::make_word_address(reinterpret_cast<::gta6rt::frame::WordFn>(fn), name), table, slot);
+}
+
+void* typed_entry(const void* fn, gta6rt_frame_handler frame, const char* table, unsigned slot) {
+    char name[64];
+    std::snprintf(name, sizeof name, "d3d12_xs %s slot %u", table, slot);
+    return guest_entry(fn, ::gta6rt::frame::make_guest_address(fn, frame, name), table, slot);
+}
+#define XS_TYPED_ENTRY(fn, table, slot) \
+    typed_entry(reinterpret_cast<const void*>(&fn), ::gta6rt::frame::frame_of<&fn>(), table, slot)
+#define XS_CALLER_ADDRESS() reinterpret_cast<const void*>(static_cast<std::uintptr_t>(::gta6rt::frame::word_caller()))
+#endif
 
 struct DeviceProxy {
     void** vtable;          // offset 0: the caller's ID3D12Device* points here
@@ -836,22 +890,25 @@ HRESULT WINAPI dxgi_get_maximum_frame_latency(void* self, UINT* latency) {
 }
 
 void** get_dxgi_vtable() {
-    static void* table[kDxgiDeviceSlots] = {
-        reinterpret_cast<void*>(&dxgi_query_interface),          // 0
-        reinterpret_cast<void*>(&dxgi_add_ref),                  // 1
-        reinterpret_cast<void*>(&dxgi_release),                  // 2
-        reinterpret_cast<void*>(&dxgi_set_private_data),         // 3  IDXGIObject
-        reinterpret_cast<void*>(&dxgi_set_private_data_interface),
-        reinterpret_cast<void*>(&dxgi_get_private_data),
-        reinterpret_cast<void*>(&dxgi_get_parent),
-        reinterpret_cast<void*>(&dxgi_get_adapter),              // 7  IDXGIDevice
-        reinterpret_cast<void*>(&dxgi_create_surface),
-        reinterpret_cast<void*>(&dxgi_query_resource_residency),
-        reinterpret_cast<void*>(&dxgi_set_gpu_thread_priority),
-        reinterpret_cast<void*>(&dxgi_get_gpu_thread_priority),
-        reinterpret_cast<void*>(&dxgi_set_maximum_frame_latency),  // 12 IDXGIDevice1
-        reinterpret_cast<void*>(&dxgi_get_maximum_frame_latency),
-    };
+    static void** const table = [] {
+        static void* storage[kDxgiDeviceSlots] = {
+            XS_TYPED_ENTRY(dxgi_query_interface, "dxgi", 0),          // 0
+            XS_TYPED_ENTRY(dxgi_add_ref, "dxgi", 1),                  // 1
+            XS_TYPED_ENTRY(dxgi_release, "dxgi", 2),                  // 2
+            XS_TYPED_ENTRY(dxgi_set_private_data, "dxgi", 3),         // 3  IDXGIObject
+            XS_TYPED_ENTRY(dxgi_set_private_data_interface, "dxgi", 4),
+            XS_TYPED_ENTRY(dxgi_get_private_data, "dxgi", 5),
+            XS_TYPED_ENTRY(dxgi_get_parent, "dxgi", 6),
+            XS_TYPED_ENTRY(dxgi_get_adapter, "dxgi", 7),              // 7  IDXGIDevice
+            XS_TYPED_ENTRY(dxgi_create_surface, "dxgi", 8),
+            XS_TYPED_ENTRY(dxgi_query_resource_residency, "dxgi", 9),
+            XS_TYPED_ENTRY(dxgi_set_gpu_thread_priority, "dxgi", 10),
+            XS_TYPED_ENTRY(dxgi_get_gpu_thread_priority, "dxgi", 11),
+            XS_TYPED_ENTRY(dxgi_set_maximum_frame_latency, "dxgi", 12),  // 12 IDXGIDevice1
+            XS_TYPED_ENTRY(dxgi_get_maximum_frame_latency, "dxgi", 13),
+        };
+        return storage;
+    }();
     return table;
 }
 
@@ -974,7 +1031,7 @@ std::uint64_t WINAPI heap_slot(HeapProxy* self, std::uint64_t a1, std::uint64_t 
 
 template <std::size_t... I>
 void fill_heap_vtable(void** vtable, std::index_sequence<I...>) {
-    ((vtable[I] = reinterpret_cast<void*>(&heap_slot<static_cast<unsigned>(I)>) ), ...);
+    ((vtable[I] = word_entry(&heap_slot<static_cast<unsigned>(I)>, "heap", static_cast<unsigned>(I))), ...);
 }
 
 void** get_heap_vtable() {
@@ -2485,7 +2542,7 @@ std::uint64_t WINAPI child_slot(ChildProxy* self, std::uint64_t a1, std::uint64_
             // GetDesc it wrote a whole description over the title's 8 bytes and what follows them. The title's call
             // therefore goes to the frequency getter, the only reading that cannot overrun its argument; a host
             // caller (set_console_caller, as device slots 61 and 74) keeps the PC GetDesc.
-            if (is_console_caller(_ReturnAddress())) {
+            if (is_console_caller(XS_CALLER_ADDRESS())) {
                 using Fn = HRESULT(WINAPI*)(void*, UINT64*);
                 return hr_to_u64(reinterpret_cast<Fn>(self->real_vtable[kQueueGetTimestampFrequency])(
                     self->real, reinterpret_cast<UINT64*>(a1)));
@@ -2516,7 +2573,7 @@ std::uint64_t WINAPI child_slot(ChildProxy* self, std::uint64_t a1, std::uint64_
 
 template <ChildKind K, std::size_t... I>
 void fill_child_vtable(void** vtable, std::index_sequence<I...>) {
-    ((vtable[I] = reinterpret_cast<void*>(&child_slot<K, static_cast<unsigned>(I)>)), ...);
+    ((vtable[I] = word_entry(&child_slot<K, static_cast<unsigned>(I)>, child_kind_name<K>(), static_cast<unsigned>(I))), ...);
 }
 
 // True when the fault logger is installed (once per process; a failure is logged once).
@@ -3827,7 +3884,7 @@ void WINAPI list_om_set_depth_bounds(ListProxy* self, FLOAT min_depth, FLOAT max
                             "(GTA6RT_XS_SLOT_70 is for the newer layout)",
                             lo, hi, 0, 0);
     slot_census(self, kConsoleListDepthBounds, lo, hi, 0, 0, 0, layout,
-                reinterpret_cast<std::uint64_t>(_ReturnAddress()), prev, true);
+                reinterpret_cast<std::uint64_t>(XS_CALLER_ADDRESS()), prev, true);
     self->depth_bounds_min = min_depth;
     self->depth_bounds_max = max_depth;
     self->depth_bounds_narrow = !(min_depth <= 0.0f && max_depth >= 1.0f);
@@ -4224,7 +4281,7 @@ std::uint64_t WINAPI list_slot(ListProxy* self, std::uint64_t a1, std::uint64_t 
                         note_bundle_value_op(op);
                 }
             }
-            slot_census(self, Slot, a1, a2, a3, a4, a5, layout, reinterpret_cast<std::uint64_t>(_ReturnAddress()), prev);
+            slot_census(self, Slot, a1, a2, a3, a4, a5, layout, reinterpret_cast<std::uint64_t>(XS_CALLER_ADDRESS()), prev);
             if constexpr (Slot == kConsoleListCopyMemory || Slot == kConsoleListCopyResourceX ||
                           Slot == kConsoleListDispatchShaped || Slot == kConsoleListSyncTop ||
                           Slot == kConsoleListSyncBottom || Slot == kConsoleListSampleMask ||
@@ -4457,10 +4514,12 @@ void WINAPI list_clear_depth_stencil_view(ListProxy* self, D3D12_CPU_DESCRIPTOR_
 
 template <std::size_t... I>
 void fill_list_vtable(void** vtable, std::index_sequence<I...>) {
-    ((vtable[I] = reinterpret_cast<void*>(&list_slot<static_cast<unsigned>(I)>) ), ...);
-    vtable[kConsoleClearDepthStencilView] = reinterpret_cast<void*>(&list_clear_depth_stencil_view);
+    ((vtable[I] = word_entry(&list_slot<static_cast<unsigned>(I)>, "list", static_cast<unsigned>(I))), ...);
+    // These two take a float (XMM3 / XMM1 and XMM2), which a word function cannot read: typed thunks on arm64.
+    vtable[kConsoleClearDepthStencilView] =
+        XS_TYPED_ENTRY(list_clear_depth_stencil_view, "list", kConsoleClearDepthStencilView);
     if (slot_switches().depth_bounds)
-        vtable[kConsoleListDepthBounds] = reinterpret_cast<void*>(&list_om_set_depth_bounds);
+        vtable[kConsoleListDepthBounds] = XS_TYPED_ENTRY(list_om_set_depth_bounds, "list", kConsoleListDepthBounds);
 }
 
 void** get_list_vtable() {
@@ -6986,7 +7045,7 @@ std::uint64_t WINAPI proxy_slot(DeviceProxy* self, std::uint64_t a1, std::uint64
         return hr_to_u64(proxy_create_command_list(self, a1, a2, a3, a4, reinterpret_cast<const IID*>(a5),
                                                    reinterpret_cast<void**>(a6)));
     } else if constexpr (Slot == 13) {
-        const bool console = is_console_caller(_ReturnAddress());
+        const bool console = is_console_caller(XS_CALLER_ADDRESS());
         struct RestoreFeatureQuery {
             bool previous;
             ~RestoreFeatureQuery() { g_console_feature_query = previous; }
@@ -7015,7 +7074,7 @@ std::uint64_t WINAPI proxy_slot(DeviceProxy* self, std::uint64_t a1, std::uint64
         std::uint64_t routed = 0;
         if (route_xbox_device_slot(self, Slot, a1, a2, a3, a4, a5, routed)) return routed;  // an override moved a route here
         note_slot(Slot);
-        if (is_console_caller(_ReturnAddress())) return proxy_slot74(a1, a2, a3);
+        if (is_console_caller(XS_CALLER_ADDRESS())) return proxy_slot74(a1, a2, a3);
         // A host caller: the PC slot 74 (ID3D12Device9::ShaderCacheControl), forwarded like any other PC method, as
         // slot 61 does. With no classifier installed every caller is a host one.
         if (Slot >= self->slot_count) return hr_to_u64(refuse_beyond_device(Slot, self->slot_count));
@@ -7136,7 +7195,7 @@ std::uint64_t WINAPI proxy_slot(DeviceProxy* self, std::uint64_t a1, std::uint64
             self, reinterpret_cast<const D3D12_COMMAND_SIGNATURE_DESC*>(a1), a2, reinterpret_cast<const IID*>(a3),
             reinterpret_cast<void**>(a4)));
     } else if constexpr (Slot == 61) {
-        if (is_console_caller(_ReturnAddress())) {
+        if (is_console_caller(XS_CALLER_ADDRESS())) {
             proxy_create_sampler_x(self, reinterpret_cast<const D3D12_SAMPLER_DESC*>(a1), a2);
             return 0;
         }
@@ -7255,7 +7314,7 @@ std::uint64_t WINAPI proxy_slot(DeviceProxy* self, std::uint64_t a1, std::uint64
 
 template <std::size_t... I>
 void fill_vtable(void** vtable, std::index_sequence<I...>) {
-    ((vtable[I] = reinterpret_cast<void*>(&proxy_slot<static_cast<unsigned>(I)>) ), ...);
+    ((vtable[I] = word_entry(&proxy_slot<static_cast<unsigned>(I)>, "device", static_cast<unsigned>(I))), ...);
 }
 
 // ---- Struct-returning device methods: the console title calls them with the C ABI ----

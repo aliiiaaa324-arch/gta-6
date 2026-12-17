@@ -279,6 +279,66 @@ inline gta6rt_gva make_guest_address(const void* native, gta6rt_frame_handler fr
 #endif
 }
 
+// ---- Word-form functions -----------------------------------------------------------------------------------------
+// The Xbox-ABI proxies of d3d12_vulkan (d3d12_xs_device.cpp) are tables of several hundred functions that all have one
+// shape: `this` and 14 more 64-bit words in, one 64-bit word out. Each function reads the words it needs and ignores the
+// rest, which is how one template covers a whole table. There is no typed signature to build a frame adapter from, and
+// none is needed: one handler serves them all. It reads the 15 integer slots the Win64 rules give a call (rcx, rdx, r8,
+// r9, then the stack at rsp+0x28+8*(i-4)) and passes them on as ordinary integer arguments (x0..x7 and the stack on
+// arm64).
+//   - A floating-point argument is not a word: its register is not read, so a slot that takes one has a typed function
+//     of its own (frame_of).
+//   - A struct return is not special either. The console's C form is a hidden first argument, which is just another
+//     word, and the function answers with its address, which is what a word function returns.
+//   - The stack words past the ones a call really pushed are the caller's own frame: always mapped, never used.
+inline constexpr unsigned kWordArgs = 15;  // `this` and 14 more
+
+using WordFn = uint64_t (*)(void* self, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5, uint64_t a6,
+                            uint64_t a7, uint64_t a8, uint64_t a9, uint64_t a10, uint64_t a11, uint64_t a12,
+                            uint64_t a13, uint64_t a14);
+
+// The address the guest called the word function now running on this thread from (its return address), 0 outside one.
+// A word function cannot read it itself: its own return address is in word_handler. Code that tells the title's calls
+// from the host's by the caller's address (`is_console_caller(_ReturnAddress())` on x86_64) reads this instead.
+inline uint64_t& word_caller() {
+    static thread_local uint64_t caller = 0;
+    return caller;
+}
+
+// The handler of every word thunk; `user` is the WordFn.
+inline void word_handler(gta6rt_guest_frame* f, void* user) {
+    const WordFn fn = reinterpret_cast<WordFn>(user);
+    const uint64_t a4 = stack_slot(f, 4), a5 = stack_slot(f, 5), a6 = stack_slot(f, 6), a7 = stack_slot(f, 7);
+    const uint64_t a8 = stack_slot(f, 8), a9 = stack_slot(f, 9), a10 = stack_slot(f, 10), a11 = stack_slot(f, 11);
+    const uint64_t a12 = stack_slot(f, 12), a13 = stack_slot(f, 13), a14 = stack_slot(f, 14);
+    // The word function may call guest code that calls another word function: the caller is restored on the way out.
+    uint64_t& caller = word_caller();
+    const uint64_t outer = caller;
+    std::memcpy(&caller, reinterpret_cast<const void*>(static_cast<uintptr_t>(f->rsp)), 8);  // [rsp] = return address
+    f->rax = fn(reinterpret_cast<void*>(static_cast<uintptr_t>(f->rcx)), f->rdx, f->r8, f->r9, a4, a5, a6, a7, a8, a9,
+                a10, a11, a12, a13, a14);
+    caller = outer;
+    f->ret_is_float = 0;
+}
+
+// A guest-callable address for the word function `fn`: the function itself on x86_64 (the caller declared it with the
+// Win64 convention there), a frame thunk on arm64. 0 when the thunk cannot be made. `debug_name` is copied by the ISA.
+inline gta6rt_gva make_word_address(WordFn fn, const char* debug_name) {
+#if defined(__x86_64__) && !defined(GTA6RT_FRAME_FORCE_THUNKS)
+    (void)debug_name;
+    return reinterpret_cast<gta6rt_gva>(fn);
+#else
+    if (!fn) return 0;
+    gta6rt_thunk_desc d{};
+    d.kind = GTA6RT_THUNK_FRAME;
+    d.fn = reinterpret_cast<const void*>(&word_handler);
+    d.user = reinterpret_cast<void*>(fn);
+    d.debug_name = debug_name;
+    gta6rt_gva out = 0;
+    return gta6rt_isa_make_thunk(&d, &out) == GTA6RT_OK ? out : 0;
+#endif
+}
+
 }  // namespace gta6rt::frame
 
 namespace gta6rt::guest {
