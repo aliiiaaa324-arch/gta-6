@@ -56,10 +56,14 @@ constexpr uint32_t kMinArenaMiB = 72;    // four buffers of FEXCore's smallest s
 constexpr uint32_t kMaxArenaMiB = 2048;
 constexpr unsigned kBuffersPerArena = 4;  // the current code buffer and up to three older ones that threads still hold
 
-std::mutex g_mu;  // guards g, g_state_dir
-gta6rt_ios_jit_status g;
-std::string g_state_dir;
-Arena g_arena;
+// These live until the process ends and are never destroyed. FEXCore gives its code buffers back from the destructors of its own statics
+// (through the munmap hook, which asks the arena), and those can run after the destructors of this file's statics: a destroyed mutex
+// answers EINVAL and std::mutex throws. The first CI run of the split arena showed exactly that: all 18 self-test cases passed, then the
+// process aborted at exit ("mutex lock failed: Invalid argument").
+std::mutex& g_mu = *new std::mutex;  // guards g, g_state_dir
+gta6rt_ios_jit_status& g = *new gta6rt_ios_jit_status();
+std::string& g_state_dir = *new std::string;
+Arena& g_arena = *new Arena;
 uint64_t g_code_buffer_bytes = 0;
 
 bool cs_debugged() {
