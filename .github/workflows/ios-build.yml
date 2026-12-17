@@ -140,7 +140,7 @@ jobs:
       - name: Archive import test (ZIP and RAR through the system libarchive; hostile names, links, encryption, multi-part sets, cancel)
         run: |
           python3 -I -B tools/ios/make_archive_fixtures.py "$RUNNER_TEMP/archive-fixtures"
-          clang++ -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined ios/App/tests/archive_extract_test.cpp ios/App/ArchiveExtract.cpp ios/App/LibArchiveApi.cpp -o /tmp/archive_extract_test
+          clang++ -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined -Iios/App ios/App/tests/archive_extract_test.cpp ios/App/ArchiveExtract.cpp ios/App/LibArchiveApi.cpp -o /tmp/archive_extract_test
           /tmp/archive_extract_test "$RUNNER_TEMP/archive-fixtures"
       - name: libarchive prototypes match the real headers (the app loads the library with dlopen)
         run: clang++ -std=c++17 -Wall -Wextra -Werror -fsyntax-only -Iios/App ios/App/tests/libarchive_abi_check.cpp
