@@ -61,7 +61,7 @@ os/src/vm.cpp
 os/src/waits.cpp
 os/src/win_memory.cpp
 seh/src/api.cpp
-seh/src/arch_other.cpp
+seh/src/arm64.cpp
 seh/src/dispatch.cpp
 seh/src/fault.cpp
 seh/src/tables.cpp
