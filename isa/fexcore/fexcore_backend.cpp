@@ -452,6 +452,24 @@ void on_signal(int sig, siginfo_t* si, void* ucv) {
                          (unsigned long long)mc->__ss.__fp, (unsigned long long)reinterpret_cast<uint64_t>(si->si_addr),
                          (unsigned long long)mc->__es.__esr, ft ? 1 : 0, ft ? ft->depth : 0, ft ? ft->thunk_depth : 0);
         if (n > 0) (void)!write(2, b, size_t(n) < sizeof b ? size_t(n) : sizeof b - 1);
+        if (ft) {
+            n = snprintf(b, sizeof b, "[isa]   guest_floor=%llx guest_top=%llx state.rsp=%llx state.rip=%llx RSL=%llx\n",
+                         (unsigned long long)ft->guest_floor, (unsigned long long)ft->guest_top,
+                         (unsigned long long)ft->frame->State.gregs[X::REG_RSP], (unsigned long long)ft->frame->State.rip,
+                         (unsigned long long)ft->frame->ReturningStackLocation);
+            if (n > 0) (void)!write(2, b, size_t(n) < sizeof b ? size_t(n) : sizeof b - 1);
+            for (uint32_t i = 0; i < ft->depth && i < 8; ++i) {
+                n = snprintf(b, sizeof b, "[isa]   level %u: guest_rsp=%llx outer_rsl=%llx\n", i + 1,
+                             (unsigned long long)ft->level_guest_rsp[i], (unsigned long long)ft->level_outer_rsl[i]);
+                if (n > 0) (void)!write(2, b, size_t(n) < sizeof b ? size_t(n) : sizeof b - 1);
+            }
+        }
+        for (int i = 0; i < 31; i += 4) {
+            n = snprintf(b, sizeof b, "[isa]   x%d=%llx x%d=%llx x%d=%llx x%d=%llx\n", i, (unsigned long long)mc->__ss.__x[i],
+                         i + 1, (unsigned long long)mc->__ss.__x[i + 1], i + 2, (unsigned long long)mc->__ss.__x[i + 2],
+                         i + 3, i + 3 < 29 ? (unsigned long long)mc->__ss.__x[i + 3] : 0ull);
+            if (n > 0) (void)!write(2, b, size_t(n) < sizeof b ? size_t(n) : sizeof b - 1);
+        }
         for (uint64_t a : {pc, uint64_t(mc->__ss.__lr)}) {
             Dl_info di;
             if (dladdr(reinterpret_cast<void*>(a), &di) && di.dli_sname) {
