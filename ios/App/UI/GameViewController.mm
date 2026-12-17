@@ -72,11 +72,13 @@ static void PushTouchState(VIaPadState s) {
         [_pad.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-12],
         [_pad.topAnchor constraintEqualToAnchor:g.topAnchor constant:44],
         [_pad.bottomAnchor constraintEqualToAnchor:g.bottomAnchor constant:-8],
-        [_pause.leadingAnchor constraintEqualToAnchor:g.leadingAnchor constant:12],
+        // Top right: the pause button, and this screen's own readout to its left. The top left belongs to the engine's overlay
+        // (hud/src/hud_ios.mm puts its label in this view at the safe area's top left).
+        [_pause.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-12],
         [_pause.topAnchor constraintEqualToAnchor:g.topAnchor constant:8],
         [_pause.widthAnchor constraintEqualToConstant:36],
         [_pause.heightAnchor constraintEqualToConstant:36],
-        [_hud.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-14],
+        [_hud.trailingAnchor constraintEqualToAnchor:_pause.leadingAnchor constant:-10],
         [_hud.topAnchor constraintEqualToAnchor:g.topAnchor constant:10],
     ]];
     [VIaPadHub.shared start];
@@ -135,19 +137,23 @@ static void PushTouchState(VIaPadState s) {
 
 - (void)engineStarting {
     _engineRunning = YES;
+    _surface.externallyDriven = YES;  // the engine's swapchain sets the layer's drawable size from here on
 }
 
 - (void)tick {
     const VIaHudMode mode = VIaSettings.shared.hudMode;
-    _hud.hidden = mode == VIaHudOff;
-    if (mode == VIaHudOff) return;
     NSMutableString* t = [NSMutableString new];
-    [t appendFormat:@"fps: n/a (%@)", _engineRunning ? @"engine starting" : @"no title running"];
+    // With the engine running, the frame rate is the engine's overlay (top left of this screen, drawn by the host from the title's
+    // own frames). This label does not claim one: it keeps what only the app knows, the phone's memory and heat.
+    if (!_engineRunning) [t appendString:@"fps: n/a (no title running)"];
     if (mode == VIaHudFull) {
-        [t appendFormat:@"\nmem %.0f MB  ·  avail %.0f MB", [VIaDeviceInfo residentMemory] / 1e6, [VIaDeviceInfo availableMemory] / 1e6];
+        if (t.length) [t appendString:@"\n"];
+        [t appendFormat:@"mem %.0f MB  ·  avail %.0f MB", [VIaDeviceInfo residentMemory] / 1e6, [VIaDeviceInfo availableMemory] / 1e6];
         [t appendFormat:@"\nthermal %@%@", [VIaDeviceInfo thermalStateName], [VIaDeviceInfo lowPowerMode] ? @"  ·  low power" : @""];
-        [t appendFormat:@"\ntarget %ld fps  ·  scale %.0f%%", (long)VIaSettings.shared.targetFPS, VIaSettings.shared.renderScale * 100];
+        if (!_engineRunning)
+            [t appendFormat:@"\ntarget %ld fps  ·  scale %.0f%%", (long)VIaSettings.shared.targetFPS, VIaSettings.shared.renderScale * 100];
     }
+    _hud.hidden = mode == VIaHudOff || t.length == 0;
     _hud.text = t;
 }
 

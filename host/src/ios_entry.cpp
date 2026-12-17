@@ -7,8 +7,9 @@
 //   - passes the arguments an iOS run needs: --no-reexec (no exec of the app), --seh dispatch (guest exceptions run the title's
 //     handlers; the host default only logs and aborts), --package, --exe, --run-dir, and --hud from PORTBETA_HUD;
 //   - waits for the host to return and hands its exit code back.
-// The render view is not passed down: the Win32 window shim creates its window through d3d12_vulkan/platform/ios_window.mm,
-// which adds a CAMetalLayer view to the app's key window.
+// The app's game screen owns a CAMetalLayer. It is handed to d3d12_vulkan/platform/ios_window.mm before the host starts, and the
+// first visible window the title creates (through the Win32 window shim, on the title's own thread) renders into that layer, which
+// is on the screen the user is looking at. Without a layer the window shim builds a view of its own on the main thread.
 #include <pthread.h>
 #include <unistd.h>
 
@@ -21,6 +22,9 @@
 // "main" from name mangling, so the renamed function has C++ linkage: declaring it extern "C" here left the symbol
 // undefined at the app's link ("undefined symbol: gta6rt_host_main ... did you mean to declare it as extern "C"?").
 int gta6rt_host_main(int argc, char** argv);
+
+// d3d12_vulkan/platform/ios_window.mm: the CAMetalLayer the first visible window renders into (null: the shim makes its own view).
+extern "C" void gta6rt_ios_set_render_layer(void* ca_metal_layer);
 
 namespace {
 
@@ -45,8 +49,9 @@ std::string run_dir() {
 
 }  // namespace
 
-extern "C" int gta6rt_host_ios_main(const char* package_dir, const char* exe_path, void* /*metal_layer*/) {
+extern "C" int gta6rt_host_ios_main(const char* package_dir, const char* exe_path, void* metal_layer) {
     if (!package_dir || !exe_path) return -1;
+    gta6rt_ios_set_render_layer(metal_layer);
     Job job;
     job.args = {"gta6rt", "--no-reexec", "--seh", "dispatch", "--package", package_dir, "--exe", exe_path, "--run-dir", run_dir()};
     // The app's overlay setting (Graphics tab): off, fps (the host's "min") or full. The other PORTBETA_* values are not read here:

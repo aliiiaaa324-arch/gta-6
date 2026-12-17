@@ -93,6 +93,17 @@ have not run on a signed install, only compiled for iPhoneOS. In the Simulator t
   `host/src/ios_entry.cpp`; it was set in the environment and read by nothing. `PORTBETA_TARGET_FPS` and `PORTBETA_RENDER_SCALE` are
   still read by nothing: the title asks for its own frame interval (33,333 microseconds in the measured run) and the engine's window
   takes the title's own client size. The Graphics tab now says so instead of claiming they are handed to the engine.
+- **The title's window.** Two bugs in `d3d12_vulkan/platform/ios_window.mm` found by reading the code, both fixed: a visible window made
+  on the title's own thread (where `CreateWindowExA` runs) returned null, because the code insisted on the main thread, so the title got
+  no window at all; and a window that did get made was added under the root view controller, which sits behind the full-screen game
+  screen. Now the game screen's own `CAMetalLayer` is passed down (`gta6rt_host_ios_main`'s `metal_layer`, which was ignored, goes to
+  `gta6rt_ios_set_render_layer`): the first visible window adopts it with no main-queue step, one window at a time, with the picture
+  kept in proportion (black bars, not stretched). With no layer a visible window asks the main queue for a view behind the screen's
+  controls, gives a bare layer when there is no screen, and gives up after `main_wait_ms` instead of hanging. The game screen stops
+  rewriting the layer's drawable size once the engine owns it (`externallyDriven`). `ios/App/tests/ios_window_test.mm` covers the
+  thread and wait behaviour in the Simulator; a view on a real screen is not covered, because that process has no `UIApplication`.
+  The pause button moved to the top right and the screen's own readout no longer says "fps: n/a" while the engine runs (the engine's
+  overlay, top left, is what shows the frame rate).
 - **Which graphics path.** The README calls `d3d12_metal` (x86-64 under Rosetta) the path that reaches gameplay and `d3d12_vulkan`
   (MoltenVK) development-only; the iOS build uses `d3d12_vulkan`, because the Metal path is x86-64. That is the unproven one on an iPhone.
 

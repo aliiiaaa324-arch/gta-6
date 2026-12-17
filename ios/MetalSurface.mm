@@ -21,6 +21,7 @@
     [super layoutSubviews];
     CGFloat scale = self.window.screen.scale ?: self.contentScaleFactor;
     self.metalLayer.contentsScale = scale;
+    if (_externallyDriven) return;  // the engine owns the drawable size now
     const CGFloat r = MAX(0.5, MIN(1.0, _renderScale));
     self.metalLayer.drawableSize = CGSizeMake(floor(self.bounds.size.width * scale * r), floor(self.bounds.size.height * scale * r));
 }

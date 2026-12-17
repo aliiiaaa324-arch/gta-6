@@ -74,4 +74,13 @@ if(VIA_IOS_BUILD_APP)
   foreach(t portbeta_pad_profile_test portbeta_memory_probe_test portbeta_gpu_probe_test portbeta_target_phones_test portbeta_run_log_test portbeta_signing_info_test)
     target_compile_features(${t} PRIVATE cxx_std_20)
   endforeach()
+  # The engine's window shim (d3d12_vulkan/platform/ios_window.mm) on its own: windows made on the title's thread, the layer the app
+  # hands over, the wait for the main queue. It needs UIKit and a Metal device, so only the Simulator job runs it (not host-tests).
+  add_executable(portbeta_ios_window_test App/tests/ios_window_test.mm ../d3d12_vulkan/platform/ios_window.mm)
+  set_source_files_properties(App/tests/ios_window_test.mm ../d3d12_vulkan/platform/ios_window.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  target_include_directories(portbeta_ios_window_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../d3d12_vulkan/platform)
+  target_link_libraries(portbeta_ios_window_test PRIVATE "-framework UIKit" "-framework Foundation" "-framework Metal"
+                        "-framework QuartzCore" "-framework CoreGraphics")
+  target_compile_features(portbeta_ios_window_test PRIVATE cxx_std_20)
+  set_target_properties(portbeta_ios_window_test PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED YES)
 endif()
