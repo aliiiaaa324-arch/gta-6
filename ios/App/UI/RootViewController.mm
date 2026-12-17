@@ -2,6 +2,7 @@
 
 #import "Components.h"
 #import "ControlsViewController.h"
+#import "DeveloperMode.h"
 #import "DiagnosticsViewController.h"
 #import "GraphicsViewController.h"
 #import "LayersViewController.h"
@@ -27,6 +28,8 @@ static UIViewController* Tab(UIViewController* vc, NSString* title, NSString* sy
     _library = [VIaLibraryViewController new];
     _controls = [VIaControlsViewController new];
     _diagnostics = [VIaDiagnosticsViewController new];
+    __weak VIaLibraryViewController* library = _library;
+    _diagnostics.gameFacts = ^NSDictionary<NSString*, id>* { return [library gameFacts] ?: @{}; };  // for the developer checks
     self.viewControllers = @[
         Tab(_library, @"Library", @"square.grid.2x2.fill"),
         Tab(_controls, @"Controls", @"gamecontroller.fill"),
@@ -56,7 +59,11 @@ static UIViewController* Tab(UIViewController* vc, NSString* title, NSString* sy
     // -via-scroll-card TITLE (the page scrolled to the card with that title),
     // -via-demo-pad 1 (a labelled SIMULATED DualSense on the Controls tab: the Simulator cannot attach a controller),
     // -via-selftest 1 (the Device tab, and the engine self-test started on it, when the engine is part of the build),
-    // -via-jit-standin 1 (the Device tab, with the code memory prepared as a phone with TXM has it, minus the debugger: two mappings).
+    // -via-jit-standin 1 (the Device tab, with the code memory prepared as a phone with TXM has it, minus the debugger: two mappings),
+    // -via-developer 1 (developer options on for this launch only: the Device tab then has its Developer card),
+    // -via-devtests 1 (the internal tests opened over the tabs and run in full; the scroll hooks then apply to that page once the run
+    // has ended), -via-devtests 2 (the same page opened without a run: it shows the results the last run stored),
+    // -via-ask-developer-code 1 (the question for the developer code, as seven taps on the Library title bring it up; CI has no code).
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
@@ -78,28 +85,43 @@ static UIViewController* Tab(UIViewController* vc, NSString* title, NSString* sy
             self.selectedIndex = 3;
             [_diagnostics runEngineSelfTest];
         }
-        // -via-scroll POINTS: the selected tab, scrolled down by POINTS (a negative number: all the way down).
+        // -via-scroll POINTS: the page on top, scrolled down by POINTS (a negative number: all the way down).
         // -via-scroll-card TITLE: scrolled so that the card with that title (VIaCardView.title) is at the top. No guessing of offsets.
         const double scroll = [d doubleForKey:@"via-scroll"];
         NSString* const card = [d stringForKey:@"via-scroll-card"];
-        if (scroll != 0 || card.length)
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                UIViewController* vc = self.selectedViewController;
-                if (![vc isKindOfClass:VIaPageViewController.class]) return;
-                VIaPageViewController* page = (VIaPageViewController*)vc;
-                UIScrollView* sv = page.scroll;
-                [sv layoutIfNeeded];
-                const CGFloat top = sv.adjustedContentInset.top, bottom = sv.adjustedContentInset.bottom;
-                const CGFloat last = MAX(-top, sv.contentSize.height - sv.bounds.size.height + bottom);  // the largest offset that still shows content
-                CGFloat y = scroll;
-                if (scroll < 0) y = last;
-                for (UIView* v in page.content.arrangedSubviews) {
-                    if (![v isKindOfClass:VIaCardView.class] || ![((VIaCardView*)v).title isEqualToString:card]) continue;
-                    y = [v convertRect:v.bounds toView:sv].origin.y - top - 8;
-                    break;
-                }
-                [sv setContentOffset:CGPointMake(0, MIN(MAX(y, -top), last)) animated:NO];
-            });
+        void (^scrollPage)(void) = ^{
+            UIViewController* vc = self.presentedViewController ?: self.selectedViewController;
+            if (![vc isKindOfClass:VIaPageViewController.class]) return;
+            VIaPageViewController* page = (VIaPageViewController*)vc;
+            UIScrollView* sv = page.scroll;
+            [sv layoutIfNeeded];
+            const CGFloat top = sv.adjustedContentInset.top, bottom = sv.adjustedContentInset.bottom;
+            const CGFloat last = MAX(-top, sv.contentSize.height - sv.bounds.size.height + bottom);  // the largest offset that still shows content
+            CGFloat y = scroll;
+            if (scroll < 0) y = last;
+            for (UIView* v in page.content.arrangedSubviews) {
+                if (![v isKindOfClass:VIaCardView.class] || ![((VIaCardView*)v).title isEqualToString:card]) continue;
+                y = [v convertRect:v.bounds toView:sv].origin.y - top - 8;
+                break;
+            }
+            [sv setContentOffset:CGPointMake(0, MIN(MAX(y, -top), last)) animated:NO];
+        };
+        auto scrollAfter = [scrollPage, scroll, card](double seconds) {
+            if (scroll == 0 && !card.length) return;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), scrollPage);
+        };
+        if ([d boolForKey:@"via-ask-developer-code"]) [VIaDeveloperMode requestUnlockInWindow:self.view.window];
+        const NSInteger devtests = [d integerForKey:@"via-devtests"];
+        if (devtests == 1) {
+            self.selectedIndex = 3;
+            [_diagnostics openDeveloperTestsRunning:YES done:^{ scrollAfter(0.6); }];
+        } else if (devtests == 2) {
+            self.selectedIndex = 3;
+            [_diagnostics openDeveloperTestsRunning:NO done:nil];
+            scrollAfter(1.5);
+        } else {
+            scrollAfter(1.5);
+        }
     });
 #endif
 }

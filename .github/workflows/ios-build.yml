@@ -149,6 +149,18 @@ jobs:
           [ -f "$inc/archive.h" ] || { brew install libarchive; inc=$(brew --prefix libarchive)/include; }
           ls -l "$inc/archive.h" "$inc/archive_entry.h"
           clang++ -std=c++17 -Wall -Wextra -Werror -fsyntax-only -Iios/App -I"$inc" ios/App/tests/libarchive_abi_check.cpp
+      - name: Developer suite runner test (the marker of a check that ended the app, the stored results, the report, exceptions)
+        run: |
+          clang++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined ios/App/tests/dev_tests_test.cpp ios/App/DevTests.cpp -o /tmp/dev_tests_test
+          /tmp/dev_tests_test
+      - name: Developer code test (SHA-256, HMAC and PBKDF2 against the published vectors, the typed form of the code, the wait after wrong tries)
+        run: |
+          clang++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined ios/App/tests/dev_code_test.cpp ios/App/DevCode.cpp -o /tmp/dev_code_test
+          /tmp/dev_code_test
+      - name: Developer code file test (DevCode.inc holds a hash, never the code)
+        run: python3 -I -B tools/ios/test_make_developer_code.py
+      - name: Developer suite archives test (the ZIP and RAR the in-app archive check unpacks are the ones the generator writes)
+        run: python3 -I -B tools/ios/test_make_devtest_archives.py
       - name: Signing info test (rows for the entitlements this install has, the plist inside a provisioning profile)
         run: |
           clang++ -std=c++20 -Wall -Wextra -Werror ios/App/tests/signing_info_test.cpp ios/App/SigningInfo.cpp -o /tmp/signing_info_test
@@ -444,6 +456,12 @@ jobs:
           xcrun simctl launch "$UDID" "$BID" -via-tab 3 -via-jit-standin 1 -via-selftest 1 -via-scroll-card "Engine self-test" || true
           sleep 40
           xcrun simctl io "$UDID" screenshot shots-engine/16-self-test-on-split-arena.png || true
+          # The developer page with the engine linked: its checks include x86-64 code through FEXCore, on the Simulator's stand-in for
+          # the code memory (the same two mappings of the same pages a phone with TXM needs, without the debugger).
+          xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
+          xcrun simctl launch "$UDID" "$BID" -via-jit-standin 1 -via-developer 1 -via-devtests 1 || true
+          sleep 60
+          xcrun simctl io "$UDID" screenshot shots-engine/17-developer-tests-engine-linked.png || true
           xcrun simctl spawn "$UDID" log show --last 5m --predicate 'process == "PortBeta"' --style compact 2>/dev/null | tail -60 > app-log.txt || true
           ls -l shots-engine
       - uses: actions/upload-artifact@v4
@@ -809,7 +827,7 @@ jobs:
             name=$1; shift
             xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
             xcrun simctl launch "$UDID" "$BID" "$@" || true
-            sleep 6
+            sleep "${SHOT_WAIT:-6}"
             xcrun simctl io "$UDID" screenshot "shots/$name.png" || true
           }
           shot 01-library-empty
@@ -832,6 +850,15 @@ jobs:
           shot 14-device-last-run -via-tab 3 -via-scroll-card "Last engine run"
           shot 15-device-bottom -via-tab 3 -via-scroll -1
           shot 16-device-jit -via-tab 3 -via-scroll-card "JIT (code memory)"
+          # The developer page (hidden from players: the options are switched on for one launch by -via-developer 1). 19 runs the whole
+          # suite and waits for it (the frame-pacing check alone takes 4 seconds when the Simulator has a GPU); 20 and 21 open the page
+          # without a run and show the results the first run stored.
+          SHOT_WAIT=40 shot 19-developer-tests -via-developer 1 -via-devtests 1
+          shot 20-developer-frame-rate -via-developer 1 -via-devtests 2 -via-scroll-card "Frame rate"
+          shot 21-developer-projects -via-developer 1 -via-devtests 2 -via-scroll-card "Quality and speed projects"
+          # What seven taps on the Library title bring up when the options are off: the question for the developer code (CI has no code,
+          # so the shot ends at the question).
+          shot 22-developer-code-prompt -via-ask-developer-code 1
           # A ZIP imported through the real Library flow (-via-import-archive skips only the confirmation question): the progress
           # sheet, the unpacking into the app's own Documents/Games and the game card with its "Stored in the app" row. Then the
           # app is started again without arguments: the unpacked game is remembered by its path inside Documents.
@@ -851,7 +878,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           rm -rf /tmp/pub && mkdir /tmp/pub && cp shots/*.png /tmp/pub/
-          printf 'Screenshots of the GTA VI Port app running in the iOS Simulator (iPhone Pro Max), taken by CI for commit %s.\nThe game folder shown in 02 is a placeholder (1 MiB of zeros), not game data.\nShots 09-11 show a SIMULATED DualSense (the Simulator cannot attach a controller): a fixed pose, to show how the live test is drawn. Shot 03 shows the built-in virtual Gamepad of the Simulator (the Simulator has one even with nothing attached), not a physical controller.\nShots 12-15 are the lower cards of the Device tab (Target phones, Signing of this install, Last engine run) and the bottom of that page. A Simulator build has no engine and no phone, so those cards say what they cannot measure here.\nShots 17 and 18: the same placeholder files in a ZIP, imported through the real Library flow (unpacked into the app Documents/Games), then the app started again: the unpacked game is remembered. Still not game data.\n' "$GITHUB_SHA" > /tmp/pub/README.txt
+          printf 'Screenshots of the GTA VI Port app running in the iOS Simulator (iPhone Pro Max), taken by CI for commit %s.\nThe game folder shown in 02 is a placeholder (1 MiB of zeros), not game data.\nShots 09-11 show a SIMULATED DualSense (the Simulator cannot attach a controller): a fixed pose, to show how the live test is drawn. Shot 03 shows the built-in virtual Gamepad of the Simulator (the Simulator has one even with nothing attached), not a physical controller.\nShots 12-15 are the lower cards of the Device tab (Target phones, Signing of this install, Last engine run) and the bottom of that page. A Simulator build has no engine and no phone, so those cards say what they cannot measure here.\nShots 19 to 21 are the developer page (internal tests: hidden from players, switched on for one launch). Shot 22 is the question for the developer code that seven taps on the Library title bring up; the code is not in the repository or in CI. They ran in the Simulator on a CI Mac, not on a phone: a check that needs a phone says skip, a Simulator without a GPU skips the GPU checks, and the results are those of this machine.\nShots 17 and 18: the same placeholder files in a ZIP, imported through the real Library flow (unpacked into the app Documents/Games), then the app started again: the unpacked game is remembered. Still not game data.\n' "$GITHUB_SHA" > /tmp/pub/README.txt
           git checkout --orphan ci-screenshots-new
           git rm -rf . -q
           cp /tmp/pub/* .

@@ -14,6 +14,10 @@ NS_ASSUME_NONNULL_BEGIN
 // confirmation question. The unpacking, the progress sheet and the game card are the real ones.
 - (void)importArchiveAtPaths:(NSArray<NSString*>*)paths autoConfirm:(BOOL)autoConfirm;
 - (void)presentGameScreen;
+// What this page knows about the game, for the developer checks (DevTestCases.h): present, ready, incomplete (BOOL), package,
+// executable, shaders (missing when there are none), shaderHashes (BOOL), shaderIndexBytes (NSNumber), problems (NSArray<NSString*>).
+// Main queue only.
+- (NSDictionary<NSString*, id>*)gameFacts;
 @end
 
 NS_ASSUME_NONNULL_END

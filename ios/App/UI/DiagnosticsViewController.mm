@@ -1,6 +1,9 @@
 #import "DiagnosticsViewController.h"
 
 #import "Components.h"
+#import "DeveloperMode.h"
+#import "DeveloperViewController.h"
+#import "DeviceFacts.h"
 #import "DeviceInfo.h"
 #import "EngineBridge.h"
 #import "GameFolder.h"
@@ -69,35 +72,6 @@ static VIaStatus StatusFor(via::app::Fit f) {
     return VIaStatusInfo;
 }
 
-// What iOS lets this app hold in total: what it holds now plus what it may still allocate. 0 when not known (the Simulator reports
-// the Mac's figures, and iOS may not answer).
-static uint64_t MayHoldBytes() {
-    if ([VIaDeviceInfo isSimulator]) return 0;
-    const uint64_t more = [VIaDeviceInfo availableMemory];
-    return more ? [VIaDeviceInfo residentMemory] + more : 0;
-}
-
-// What this install's signature and embedded profile say about the entitlements the port asks for.
-static std::vector<via::app::EntitlementFact> SigningFacts() {
-    using via::app::Tri;
-    NSMutableArray<NSString*>* keys = [NSMutableArray new];
-    for (const std::string& k : via::app::wanted_entitlements()) [keys addObject:NS(k)];
-    NSDictionary<NSString*, NSNumber*>* sig = nil;
-    NSDictionary<NSString*, NSNumber*>* prof = nil;
-    [VIaDeviceInfo readEntitlements:keys signature:&sig profile:&prof];
-    std::vector<via::app::EntitlementFact> out;
-    for (const std::string& k : via::app::wanted_entitlements()) {
-        NSNumber* a = sig[NS(k)];
-        NSNumber* b = prof[NS(k)];
-        out.push_back({k, a ? (a.boolValue ? Tri::Yes : Tri::No) : Tri::Unknown, b ? (b.boolValue ? Tri::Yes : Tri::No) : Tri::Unknown});
-    }
-    return out;
-}
-
-static via::app::PhoneMatch ThisPhone() {
-    return via::app::classify_phone(std::string([VIaDeviceInfo modelIdentifier].UTF8String ?: ""));
-}
-
 static VIaStatus StatusFor(via::app::ExecuteAttempt::Outcome o) {
     using O = via::app::ExecuteAttempt::Outcome;
     switch (o) {
@@ -105,19 +79,6 @@ static VIaStatus StatusFor(via::app::ExecuteAttempt::Outcome o) {
         case O::Skipped: return VIaStatusInfo;
         default: return VIaStatusBad;
     }
-}
-
-// The line of a self-test report that says how it ended ("13 passed, 0 failed, 0 skipped", or why the engine did not start).
-static NSString* SelfTestResultLine(NSString* report) {
-    NSString* found = nil;
-    for (NSString* line in [report componentsSeparatedByString:@"\n"])
-        if ([line hasPrefix:@"result: "]) found = [line substringFromIndex:8];
-    return found;
-}
-
-static BOOL SelfTestPassed(NSString* report) {
-    NSString* r = SelfTestResultLine(report);
-    return r != nil && [r containsString:@" passed, 0 failed"] && ![r hasPrefix:@"0 passed"];
 }
 
 @implementation VIaDiagnosticsViewController {
@@ -129,12 +90,14 @@ static BOOL SelfTestPassed(NSString* report) {
     NSString* _jitSignature;    // what the JIT card showed at the last rebuild; the page is rebuilt when it changes
     NSDate* _jitWorkingSince;   // when the debugger started preparing the pages (a script that does not answer shows as endless work)
     NSString* _jitNote;         // the outcome of the last Enable JIT or Prepare tap, until the next one
+    VIaDeveloperViewController* _developer;  // kept after it is closed, so that its results and a run in progress stay
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
     [VIaLog add:@"Device tab opened"];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(logChanged) name:VIaLogDidChange object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(developerModeChanged) name:VIaDeveloperModeDidChange object:nil];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -157,6 +120,7 @@ static BOOL SelfTestPassed(NSString* report) {
     [self resetContentWithTitle:@"Device" subtitle:@"What this phone can do for the engine" logo:NO];
     UIStackView* c = self.content;
     _live = [NSMutableDictionary new];
+    if ([VIaDeveloperMode enabled]) [self addDeveloperCardTo:c];
 
     // ---- readiness
     VIaCardView* ready = [[VIaCardView alloc] initWithTitle:@"Readiness" symbol:@"checklist"];
@@ -173,7 +137,7 @@ static BOOL SelfTestPassed(NSString* report) {
     // What iOS lets this app hold in total, against what the title held on a Mac (Series S profile, under Rosetta): see the Target
     // phones card for each phase. The status is that card's overall answer.
     const double heldGiB = ([VIaDeviceInfo residentMemory] + [VIaDeviceInfo availableMemory]) / double(1ull << 30);
-    const via::app::Fit overall = via::app::overall_fit(via::app::evaluate_memory_fit(MayHoldBytes()));
+    const via::app::Fit overall = via::app::overall_fit(via::app::evaluate_memory_fit(via::app::may_hold_bytes()));
     [ready.stack addArrangedSubview:[VIaRows status:StatusFor(overall)
                                                text:[NSString stringWithFormat:@"%.0f GB of memory, this app may hold about %.1f GiB", phys / 1e9, heldGiB]
                                              detail:[VIaDeviceInfo isSimulator]
@@ -289,11 +253,49 @@ static BOOL SelfTestPassed(NSString* report) {
     [self refreshLive];
 }
 
+// ---- developer options (DeveloperMode.h): the way into the internal tests, shown only while they are on
+
+- (void)addDeveloperCardTo:(UIStackView*)c {
+    VIaCardView* card = [[VIaCardView alloc] initWithTitle:@"Developer options" symbol:@"hammer"];
+    [card.stack addArrangedSubview:[VIaRows status:VIaStatusOK
+                                               text:@"On"
+                                             detail:@"Internal tests that run on this phone, with a report to copy. Seven taps on the title of the Library page turn this off again (no code is needed to turn it off)."]];
+    VIaGradientButton* open = [VIaGradientButton buttonWithTitle:@"Open the internal tests" symbol:@"checkmark.shield" style:VIaButtonStylePrimary];
+    open.accessibilityIdentifier = @"open-developer-tests";
+    [open addTarget:self action:@selector(openDeveloperTapped:) forControlEvents:UIControlEventTouchUpInside];
+    [card.stack addArrangedSubview:open];
+    [c addArrangedSubview:card];
+}
+
+- (void)developerModeChanged {
+    if (self.isViewLoaded) [self rebuild];
+}
+
+- (void)openDeveloperTapped:(UIView*)sender {
+    [self openDeveloperTestsRunning:NO done:nil];
+}
+
+- (void)openDeveloperTestsRunning:(BOOL)runAll done:(void (^)(void))done {
+    if (!_developer) {
+        __weak VIaDiagnosticsViewController* weakSelf = self;
+        _developer = [[VIaDeveloperViewController alloc] initWithGameFacts:^NSDictionary<NSString*, id>* {
+            VIaDiagnosticsViewController* s = weakSelf;
+            return s.gameFacts ? s.gameFacts() : @{};
+        }];
+        _developer.modalPresentationStyle = UIModalPresentationFullScreen;
+    }
+    if (_developer.presentingViewController) return;
+    VIaDeveloperViewController* dev = _developer;
+    [self presentViewController:dev animated:YES completion:^{
+        if (runAll) [dev runAllTestsThen:done];
+    }];
+}
+
 // ---- the entitlements of this install (SigningInfo.h): memory limit and JIT depend on how the IPA was signed
 
 - (void)addSigningCardTo:(UIStackView*)c {
     VIaCardView* card = [[VIaCardView alloc] initWithTitle:@"Signing of this install" symbol:@"signature"];
-    for (const auto& r : via::app::evaluate_signing(SigningFacts(), [VIaDeviceInfo isSimulator])) {
+    for (const auto& r : via::app::evaluate_signing(via::app::signing_facts_of_this_install(), [VIaDeviceInfo isSimulator])) {
         const VIaStatus st = r.level == via::app::Level::Ok ? VIaStatusOK : r.level == via::app::Level::Warn ? VIaStatusWarn : VIaStatusInfo;
         [card.stack addArrangedSubview:[VIaRows status:st text:NS(r.title) detail:NS(r.detail)]];
     }
@@ -376,7 +378,7 @@ static via::app::RunLogState LastRunState(size_t lines) {
 
 - (void)addTargetPhonesCardTo:(UIStackView*)c {
     VIaCardView* card = [[VIaCardView alloc] initWithTitle:@"Target phones" symbol:@"iphone"];
-    const via::app::PhoneMatch phone = ThisPhone();
+    const via::app::PhoneMatch phone = via::app::this_phone();
     NSString* name = NS(phone.name);
     switch (phone.phone) {
         case via::app::Phone::Iphone17ProMax:
@@ -407,7 +409,7 @@ static via::app::RunLogState LastRunState(size_t lines) {
             break;
     }
     [card.stack addArrangedSubview:[VIaRows separator]];
-    for (const auto& r : via::app::evaluate_memory_fit(MayHoldBytes()))
+    for (const auto& r : via::app::evaluate_memory_fit(via::app::may_hold_bytes()))
         [card.stack addArrangedSubview:[VIaRows status:StatusFor(r.fit) text:NS(r.title) detail:NS(r.detail)]];
     [card.stack addArrangedSubview:[VIaRows caption:@"The needs are what the title held on a Mac (Series S profile, under Rosetta); no phone has run it yet. Both phones are reported to have 12 GB, but Apple does not publish it, so only the figures measured on this phone count."]];
     [c addArrangedSubview:card];
@@ -555,8 +557,8 @@ static via::app::RunLogState LastRunState(size_t lines) {
                                                    text:@"The last run ended the app"
                                                  detail:[NSString stringWithFormat:@"It was in this step: %@. iOS ends an app that uses executable memory it was not given; start the app through a JIT-enabling tool and run it again.", stage]]];
     } else if (report) {
-        NSString* line = SelfTestResultLine(report) ?: @"the report has no result line";
-        [card.stack addArrangedSubview:[VIaRows status:SelfTestPassed(report) ? VIaStatusOK : VIaStatusBad
+        NSString* line = via::app::self_test_result_line(report) ?: @"the report has no result line";
+        [card.stack addArrangedSubview:[VIaRows status:via::app::self_test_passed(report) ? VIaStatusOK : VIaStatusBad
                                                    text:[@"Last run: " stringByAppendingString:line]
                                                  detail:nil]];
     } else {
@@ -646,9 +648,9 @@ static via::app::RunLogState LastRunState(size_t lines) {
     [head appendFormat:@"memory: %@, still allowed for this app: %@\n", [VIaTheme formatBytes:[VIaDeviceInfo physicalMemory]],
                        [VIaTheme formatBytes:[VIaDeviceInfo availableMemory]]];
     [head appendFormat:@"engine linked: %@\n%@", [VIaEngineBridge state] == VIaEngineStateLinked ? @"yes" : @"no", [VIaJit reportText]];
-    [head appendFormat:@"\n\n%@", NS(via::app::format_target_report(ThisPhone(), [VIaDeviceInfo physicalMemory], MayHoldBytes(),
-                                                                       via::app::evaluate_memory_fit(MayHoldBytes())))];
-    [head appendFormat:@"\n%@", NS(via::app::format_signing_report(SigningFacts()))];
+    [head appendFormat:@"\n\n%@", NS(via::app::format_target_report(via::app::this_phone(), [VIaDeviceInfo physicalMemory], via::app::may_hold_bytes(),
+                                                                       via::app::evaluate_memory_fit(via::app::may_hold_bytes())))];
+    [head appendFormat:@"\n%@", NS(via::app::format_signing_report(via::app::signing_facts_of_this_install()))];
     [head appendFormat:@"\n%@", NS(via::app::format_gpu_report(GpuRows()))];
     {
         const via::app::RunLogState st = LastRunState(40);

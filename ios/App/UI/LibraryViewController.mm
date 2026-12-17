@@ -439,6 +439,23 @@ static const int kExtractedScanDepth = 4;
     });
 }
 
+- (NSDictionary<NSString*, id>*)gameFacts {
+    NSMutableDictionary<NSString*, id>* f = [NSMutableDictionary new];
+    f[@"present"] = @(_haveScan);
+    if (!_haveScan) return f;
+    f[@"ready"] = @(_scan.ready());
+    f[@"incomplete"] = @(_incomplete);
+    f[@"package"] = [NSString stringWithUTF8String:_scan.package_dir.c_str()] ?: @"";
+    if (!_scan.executables.empty()) f[@"executable"] = [NSString stringWithUTF8String:_scan.executables.front().c_str()] ?: @"";
+    if (!_scan.shader_dir.empty()) f[@"shaders"] = [NSString stringWithUTF8String:_scan.shader_dir.c_str()] ?: @"";
+    f[@"shaderHashes"] = @(_scan.shader_native_hashes);
+    f[@"shaderIndexBytes"] = @(_scan.shader_index_bytes);
+    NSMutableArray<NSString*>* problems = [NSMutableArray new];
+    for (const std::string& p : _scan.problems) [problems addObject:[NSString stringWithUTF8String:p.c_str()] ?: @""];
+    f[@"problems"] = problems;
+    return f;
+}
+
 - (void)playTapped {
     if (!(_haveScan && _scan.ready())) return;
     [self presentGameScreen];

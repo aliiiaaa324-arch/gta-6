@@ -293,6 +293,36 @@ other features the layer reads), so that the phones' real answers come back in t
   memory for a 50 to 100 GB archive on a phone are not measured. (4) The progress sheet keeps the screen awake and asks iOS for
   background time, which ends after a short while if the app is left; a long unpack should be watched with the app in front.
 
+## Developer options: hidden internal tests that run on the phone (written and tested as far as a Linux box and a CI Mac allow; never run on a phone)
+
+- **What a player sees: nothing.** Seven taps in a row on the title of the Library page ask for the developer code; only the right code
+  turns the options on (the same seven taps turn them off, no code). While on, the Device tab shows a "Developer options" card with
+  "Open the internal tests", which opens a page over the tabs (a sixth tab would have gone under "More" on an iPhone).
+- **The code is not in the repository.** `ios/App/UI/DevCode.inc` holds a salted PBKDF2-HMAC-SHA-256 hash (500,000 rounds, 16-byte
+  salt) of a random 10-character code; `tools/ios/make_developer_code.py` writes it and prints the code once, for the person who runs it.
+  Five wrong tries in a row make the app wait 30 seconds, then double that each time (`ios/App/DevCode.cpp`, `wait_after_failures`).
+  This keeps players out; it is not protection against someone who has the IPA and a lot of computing time (about 0.3 s per guess on one
+  CPU core, 50 bits of code). `-via-developer 1` switches the options on for one launch in Simulator builds only.
+- **The 17 checks ask the phone** (`ios/App/UI/DevTestCases.mm`, runner `ios/App/DevTests.cpp`): the phone and its memory fit, this
+  install's entitlements, the address space the engine's layout needs, code memory (JIT), x86-64 through FEXCore, the Metal device, a
+  Metal compute kernel compiled and run with every result compared, MetalFX (spatial upscaler run and timed, temporal and frame
+  interpolation asked), the Vulkan driver and the layer's requirements, display pacing at 30 Hz (a small preview in the window, the
+  time each frame reached the display read back), free space, a 64 MiB write and read back with `F_FULLFSYNC`, a ZIP and a RAR5
+  unpacked by the system's libarchive and compared byte for byte, game controllers, the game folder and the translated shaders in the
+  Library. A check that cannot run says "skip" and why; the Simulator on a Mac without a GPU skips the GPU ones.
+- **A check that ends the app is remembered.** Each check is marked in a file before it runs; if iOS ends the app in the middle, the
+  next launch lists that check as "Ended the app" and does not run it again by itself, so one bad check cannot lock the others out.
+  The report (copy or share) has the figures of every check and no game data.
+- **What is verified:** the runner's rules by `ios/App/tests/dev_tests_test.cpp` (58 checks, ASan and UBSan), the hash by
+  `ios/App/tests/dev_code_test.cpp` (44 checks, the published SHA-256, HMAC and PBKDF2 vectors, also computed with Python's `hashlib`)
+  and the two Python tests; the UI is built by the `libs` and `ipa` jobs and photographed in the Simulator (shots 19 to 22 on the
+  `ci-screenshots` branch). **Not verified:** any check on a physical iPhone.
+- **What it does not show:** nothing here starts the game or draws a frame, so there is no game frame rate. The frame-rate setting
+  (30 by default) is still read by nothing in the engine (see "Frame rate" below); the pacing check only says whether the phone's display
+  path holds 30 Hz.
+- **MetalFX and the other projects.** MetalFX is linked weakly (`-weak_framework MetalFX`) so the app starts without it. The page lists
+  the nine projects asked about and what this build does with each, in the words of "Performance ideas from GitHub" above.
+
 ## Not done / not possible from here
 
 - **JIT on a device.** See the section above: the design for TXM phones exists and is tested as far as possible without a phone. A phone
@@ -314,6 +344,10 @@ other features the layer reads), so that the phones' real answers come back in t
   after 1 to 3 minutes at the memory guards. This port uses the Vulkan path (MoltenVK), which the README says boots and loads but does not
   draw the world. A phone chip has fewer cores, less memory bandwidth and heat limits, so nothing here supports expecting more than that
   figure. The engine's overlay (top left, `PORTBETA_HUD`) shows the frame rate once a title runs; that is where a real number will come from.
+- **A 30 fps lock in the engine: not done.** `PORTBETA_TARGET_FPS` is stored and exported but read by nothing; the title asks for its own
+  interval (33,333 microseconds in the measured run). The plan is a floor on the frame pacer's period (`d3d12_vulkan/src/frame_pacer.h`,
+  set from that variable in `XboxPresentation`) with a deterministic test on its manual clock. It would cap the rate; it cannot make a
+  slow frame faster.
 - **Host policy fix.** The iOS entry used the host's default SEH policy (log and abort); it now passes `--seh dispatch`.
 - **Graphics path.** D3D12 → Vulkan (MoltenVK) → Metal compiles; no frame has been drawn by the engine on iOS.
 - **COM objects on arm64: what the title can call, and where it stops.** The title is translated x86-64 code, so a host object's

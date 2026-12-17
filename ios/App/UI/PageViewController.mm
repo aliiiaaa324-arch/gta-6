@@ -1,6 +1,7 @@
 #import "PageViewController.h"
 
 #import "Components.h"
+#import "DeveloperMode.h"
 #import "Theme.h"
 
 @implementation VIaPageViewController {
@@ -57,6 +58,7 @@
     texts.spacing = 2;
     UIView* header = texts;
     if (logo) {
+        [VIaDeveloperMode attachUnlockTo:t];  // seven taps on the first page's title: developer options (DeveloperMode.h)
         UIView* mark = [UIView new];
         mark.layer.cornerRadius = 16;
         mark.layer.cornerCurve = kCACornerCurveContinuous;
