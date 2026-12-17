@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Builds a tiny x86-64 PE32+ executable that stands in for the title in end-to-end tests.
 
-It is NOT a game and contains no game data: a few hand-assembled instructions that call five KERNEL32 imports and report
-which step failed through ExitProcess (0 = every step passed). The Simulator test host/src/ios_synth_title_test.cpp writes it
+It is NOT a game and contains no game data: a few hand-assembled instructions that call seven KERNEL32 imports (memory, time,
+RaiseException, RtlUnwindEx), take a software exception and a hardware access violation through .pdata/UNWIND_INFO and a
+language handler, and report which step failed through ExitProcess (0 = every step passed). The Simulator test host/src/ios_synth_title_test.cpp writes it
 to a temporary package directory and starts the engine on it, so the whole path app door -> loader -> import binding -> shims
 -> FEXCore -> Win64 shim thunks -> ExitProcess runs for real.
 
@@ -16,9 +17,9 @@ import struct
 import sys
 
 IMAGE_BASE = 0x150000000
-TEXT_RVA, IDATA_RVA, RELOC_RVA = 0x1000, 0x2000, 0x3000
+TEXT_RVA, IDATA_RVA, RELOC_RVA, PDATA_RVA = 0x1000, 0x2000, 0x3000, 0x4000
 FILE_ALIGN, SECT_ALIGN = 0x200, 0x1000
-IMPORTS = ["GetCurrentProcessId", "VirtualAlloc", "VirtualFree", "GetTickCount64", "ExitProcess"]
+IMPORTS = ["GetCurrentProcessId", "VirtualAlloc", "VirtualFree", "GetTickCount64", "ExitProcess", "RaiseException", "RtlUnwindEx"]
 DLL = "KERNEL32.dll"
 
 
@@ -67,6 +68,15 @@ class Asm:
         self.raw(0x0F, op)
         self.fixups.append((len(self.b), label))
         self.b += b"\0\0\0\0"
+
+    def call_rel(self, label):
+        self.raw(0xE8)
+        self.fixups.append((len(self.b), label))
+        self.b += b"\0\0\0\0"
+
+    def align16(self):
+        while len(self.b) % 16:
+            self.b.append(0xCC)
 
     def label(self, name):
         self.labels[name] = len(self.b)
@@ -136,33 +146,117 @@ def text(iats):
     a.raw(0xBB, 7, 0, 0, 0)
     a.raw(0x48, 0x39, 0xD0)              # cmp rax, rdx
     a.jcc(0x85, "fail")
+    # 8: RaiseException(0xE0000001) in catch_fn is caught by the language handler, which unwinds to the landing pad (rax = 0x55)
+    a.call_rel("catch_fn")
+    a.raw(0xBB, 8, 0, 0, 0)
+    a.raw(0x3D, 0x55, 0, 0, 0)           # cmp eax, 0x55
+    a.jcc(0x85, "fail")
+    # 9: a hardware access violation (write to address 0x10) in fault_fn is caught the same way
+    a.call_rel("fault_fn")
+    a.raw(0xBB, 9, 0, 0, 0)
+    a.raw(0x3D, 0x55, 0, 0, 0)
+    a.jcc(0x85, "fail")
     a.raw(0x31, 0xC9)                    # xor ecx, ecx
     a.call_imp("ExitProcess")
     a.label("fail")
     a.raw(0x89, 0xD9)                    # mov ecx, ebx
     a.call_imp("ExitProcess")
     a.raw(0xCC)
-    return a.finish()
+    # The language handler shared by catch_fn and fault_fn. Handler data: the landing pad's RVA (dword).
+    a.align16()
+    a.label("handler")
+    a.raw(0x48, 0x83, 0xEC, 0x38)        # sub rsp, 0x38
+    a.raw(0xF7, 0x41, 0x04, 0x06, 0, 0, 0)  # test dword [rcx+4], 6   (EXCEPTION_UNWINDING | EXCEPTION_EXIT_UNWIND)
+    a.jcc(0x85, "handler_ret")
+    a.raw(0x4D, 0x8B, 0x51, 0x38)        # mov r10, [r9+0x38]      HandlerData
+    a.raw(0x41, 0x8B, 0x02)              # mov eax, [r10]          landing RVA
+    a.raw(0x49, 0x03, 0x41, 0x08)        # add rax, [r9+8]         + ImageBase
+    a.raw(0x4D, 0x8B, 0x59, 0x28)        # mov r11, [r9+0x28]      ContextRecord
+    a.raw(0x4C, 0x89, 0x5C, 0x24, 0x20)  # mov [rsp+0x20], r11
+    a.raw(0x4D, 0x8B, 0x59, 0x40)        # mov r11, [r9+0x40]      HistoryTable
+    a.raw(0x4C, 0x89, 0x5C, 0x24, 0x28)  # mov [rsp+0x28], r11
+    a.raw(0x49, 0x89, 0xC8)              # mov r8, rcx             ExceptionRecord
+    a.raw(0x48, 0x89, 0xD1)              # mov rcx, rdx            TargetFrame = EstablisherFrame
+    a.raw(0x48, 0x89, 0xC2)              # mov rdx, rax            TargetIp
+    a.raw(0x41, 0xB9, 0x55, 0, 0, 0)     # mov r9d, 0x55           ReturnValue
+    a.call_imp("RtlUnwindEx")
+    a.label("handler_ret")
+    a.raw(0xB8, 1, 0, 0, 0)              # mov eax, 1  (ExceptionContinueSearch)
+    a.raw(0x48, 0x83, 0xC4, 0x38)        # add rsp, 0x38
+    a.raw(0xC3)
+    a.label("handler_end")
+    a.align16()
+    a.label("catch_fn")
+    a.raw(0x48, 0x83, 0xEC, 0x38)        # sub rsp, 0x38
+    a.raw(0xB9, 0x01, 0x00, 0x00, 0xE0)  # mov ecx, 0xE0000001
+    a.raw(0x31, 0xD2)                    # xor edx, edx
+    a.raw(0x45, 0x31, 0xC0)              # xor r8d, r8d
+    a.raw(0x45, 0x31, 0xC9)              # xor r9d, r9d
+    a.call_imp("RaiseException")
+    a.raw(0xB8, 1, 0, 0, 0)              # not caught: return 1
+    a.raw(0x48, 0x83, 0xC4, 0x38)
+    a.raw(0xC3)
+    a.label("catch_land")
+    a.raw(0x48, 0x83, 0xC4, 0x38)        # add rsp, 0x38; ret  (rax = 0x55 from RtlUnwindEx)
+    a.raw(0xC3)
+    a.label("catch_end")
+    a.align16()
+    a.label("fault_fn")
+    a.raw(0x48, 0x83, 0xEC, 0x38)
+    a.raw(0xB8, 0x10, 0, 0, 0)           # mov eax, 0x10
+    a.raw(0x48, 0xC7, 0x00, 1, 0, 0, 0)  # mov qword [rax], 1     access violation
+    a.raw(0xB8, 1, 0, 0, 0)
+    a.raw(0x48, 0x83, 0xC4, 0x38)
+    a.raw(0xC3)
+    a.label("fault_land")
+    a.raw(0x48, 0x83, 0xC4, 0x38)
+    a.raw(0xC3)
+    a.label("fault_end")
+    code = a.finish()
+    return code, a.labels
+
+
+def pdata(labels):
+    """.pdata: three RUNTIME_FUNCTIONs and their UNWIND_INFOs (handler: no handler; catch_fn / fault_fn: EHANDLER)."""
+    t = lambda name: TEXT_RVA + labels[name]
+    ui_handler, ui_catch, ui_fault = PDATA_RVA + 0x30, PDATA_RVA + 0x40, PDATA_RVA + 0x60
+    buf = bytearray(0x80)
+    funcs = [("handler", "handler_end", ui_handler), ("catch_fn", "catch_end", ui_catch), ("fault_fn", "fault_end", ui_fault)]
+    for i, (b, e, u) in enumerate(funcs):
+        struct.pack_into("<III", buf, 12 * i, t(b), t(e), u)
+    codes = bytes([0x04, 0x62, 0x00, 0x00])  # at prolog offset 4: UWOP_ALLOC_SMALL 0x38 (+ one padding slot)
+    buf[0x30:0x38] = bytes([0x01, 0x04, 0x01, 0x00]) + codes[:2] + b"\0\0"
+    for off, land in ((0x40, "catch_land"), (0x60, "fault_land")):
+        buf[off:off + 8] = bytes([0x09, 0x04, 0x01, 0x00]) + codes
+        struct.pack_into("<II", buf, off + 8, t("handler"), t(land))
+    return bytes(buf), PDATA_RVA, 12 * len(funcs)
+
+
+def align(n, a):
+    return (n + a - 1) // a * a
 
 
 def build():
     id_bytes, iats, imp_dir, imp_size, iat_rva, iat_size = idata()
-    code = text(iats)
-    assert len(code) <= FILE_ALIGN
-    hdr_size = FILE_ALIGN
-    text_raw = hdr_size
-    idata_raw = text_raw + FILE_ALIGN
-    reloc_raw = idata_raw + len(id_bytes)
+    code, labels = text(iats)
+    pd, pd_rva, pd_size = pdata(labels)
     reloc = struct.pack("<IIHH", TEXT_RVA, 12, 0, 0)  # one block with two padding (ABSOLUTE) entries: nothing to patch
-    f = bytearray(reloc_raw + FILE_ALIGN)
-    # DOS header
+    assert len(code) <= SECT_ALIGN  # .text must fit its 4 KiB of address space
+    hdr_size = FILE_ALIGN
+    # (name, rva, data, characteristics), in address order; raw data follows the headers, file-aligned.
+    sections = [(b".text", TEXT_RVA, code, 0x60000020), (b".idata", IDATA_RVA, id_bytes, 0xC0000040),
+                (b".reloc", RELOC_RVA, reloc, 0x42000040), (b".pdata", PDATA_RVA, pd, 0x40000040)]
+    raw_ptr, raws = hdr_size, []
+    for _, _, data, _ in sections:
+        raws.append(raw_ptr)
+        raw_ptr += align(len(data), FILE_ALIGN)
+    f = bytearray(raw_ptr)
     f[0:2] = b"MZ"
     struct.pack_into("<I", f, 0x3C, 0x40)
-    # PE signature + COFF
     pe = 0x40
     f[pe:pe + 4] = b"PE\0\0"
     opt_size = 0xF0
-    struct.pack_into("<HHIIIHH", f, pe + 4, 0x8664, 3, 0, 0, 0, opt_size, 0x0022)  # EXECUTABLE_IMAGE | LARGE_ADDRESS_AWARE
+    struct.pack_into("<HHIIIHH", f, pe + 4, 0x8664, len(sections), 0, 0, 0, opt_size, 0x0022)  # EXECUTABLE_IMAGE | LARGE_ADDRESS_AWARE
     o = pe + 24
     struct.pack_into("<HBBIII", f, o, 0x20B, 14, 0, FILE_ALIGN, FILE_ALIGN, 0)
     struct.pack_into("<I", f, o + 16, TEXT_RVA)          # AddressOfEntryPoint
@@ -170,23 +264,19 @@ def build():
     struct.pack_into("<Q", f, o + 24, IMAGE_BASE)
     struct.pack_into("<II", f, o + 32, SECT_ALIGN, FILE_ALIGN)
     struct.pack_into("<HHHHHH", f, o + 40, 6, 0, 0, 0, 6, 0)
-    size_of_image = RELOC_RVA + SECT_ALIGN
+    size_of_image = PDATA_RVA + SECT_ALIGN
     struct.pack_into("<IIIHH", f, o + 56, size_of_image, hdr_size, 0, 3, 0x8160)  # console; DYNAMIC_BASE | HIGH_ENTROPY_VA | NX_COMPAT | TERMINAL_SERVER_AWARE
     struct.pack_into("<QQQQ", f, o + 72, 0x100000, 0x1000, 0x100000, 0x1000)
     struct.pack_into("<II", f, o + 104, 0, 16)           # LoaderFlags, NumberOfRvaAndSizes
     dd = o + 112
-    struct.pack_into("<II", f, dd + 8, imp_dir, imp_size)      # import directory (index 1)
-    struct.pack_into("<II", f, dd + 12 * 8, iat_rva, iat_size)  # IAT (index 12)
-    struct.pack_into("<II", f, dd + 5 * 8, RELOC_RVA, len(reloc))  # base relocation directory (index 5)
+    struct.pack_into("<II", f, dd + 1 * 8, imp_dir, imp_size)    # import directory
+    struct.pack_into("<II", f, dd + 3 * 8, pd_rva, pd_size)      # exception directory (.pdata)
+    struct.pack_into("<II", f, dd + 5 * 8, RELOC_RVA, len(reloc))  # base relocation directory
+    struct.pack_into("<II", f, dd + 12 * 8, iat_rva, iat_size)   # IAT
     sec = o + opt_size
-    def section(i, name, vsize, rva, raw_size, raw_ptr, flags):
-        struct.pack_into("<8sIIIIIIHHI", f, sec + 40 * i, name, vsize, rva, raw_size, raw_ptr, 0, 0, 0, 0, flags)
-    section(0, b".text", len(code), TEXT_RVA, FILE_ALIGN, text_raw, 0x60000020)
-    section(1, b".idata", len(id_bytes), IDATA_RVA, len(id_bytes), idata_raw, 0xC0000040)
-    section(2, b".reloc", len(reloc), RELOC_RVA, FILE_ALIGN, reloc_raw, 0x42000040)
-    f[text_raw:text_raw + len(code)] = code
-    f[reloc_raw:reloc_raw + len(reloc)] = reloc
-    f[idata_raw:idata_raw + len(id_bytes)] = id_bytes
+    for i, (name, rva, data, flags) in enumerate(sections):
+        struct.pack_into("<8sIIIIIIHHI", f, sec + 40 * i, name, len(data), rva, align(len(data), FILE_ALIGN), raws[i], 0, 0, 0, 0, flags)
+        f[raws[i]:raws[i] + len(data)] = data
     return bytes(f)
 
 

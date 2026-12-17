@@ -4,7 +4,8 @@
 //
 // What it does, and nothing more:
 //   - runs the host on a thread with the title's 8 MiB stack (GCD queue threads have 512 KiB, the main thread 1 MiB);
-//   - passes the arguments an iOS run needs: --no-reexec (no exec of the app), --package, --exe, --run-dir;
+//   - passes the arguments an iOS run needs: --no-reexec (no exec of the app), --seh dispatch (guest exceptions run the title's
+//     handlers; the host default only logs and aborts), --package, --exe, --run-dir;
 //   - waits for the host to return and hands its exit code back.
 // The render view is not passed down: the Win32 window shim creates its window through d3d12_vulkan/platform/ios_window.mm,
 // which adds a CAMetalLayer view to the app's key window.
@@ -47,7 +48,7 @@ std::string run_dir() {
 extern "C" int gta6rt_host_ios_main(const char* package_dir, const char* exe_path, void* /*metal_layer*/) {
     if (!package_dir || !exe_path) return -1;
     Job job;
-    job.args = {"gta6rt", "--no-reexec", "--package", package_dir, "--exe", exe_path, "--run-dir", run_dir()};
+    job.args = {"gta6rt", "--no-reexec", "--seh", "dispatch", "--package", package_dir, "--exe", exe_path, "--run-dir", run_dir()};
 
     pthread_attr_t attr;
     pthread_attr_init(&attr);

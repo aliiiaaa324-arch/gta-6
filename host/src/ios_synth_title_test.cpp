@@ -62,7 +62,7 @@ int main() {
     std::printf("synth_title: running %s (%zu bytes)\n", exe.c_str(), sizeof kSyntheticTitle);
 
     Job job;
-    job.args = {"gta6rt", "--no-reexec", "--hidden-window", "--hud", "off", "--watchdog", "120",
+    job.args = {"gta6rt", "--no-reexec", "--hidden-window", "--hud", "off", "--seh", "dispatch", "--watchdog", "120",
                 "--package", pkg, "--exe", exe, "--run-dir", run_dir};
     pthread_attr_t attr;
     pthread_attr_init(&attr);
