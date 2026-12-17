@@ -34,6 +34,7 @@
 #include <sys/sysctl.h>
 #include <sys/ucontext.h>
 #include <unistd.h>
+#include <dlfcn.h>
 
 #include <algorithm>
 #include <cinttypes>
@@ -442,6 +443,32 @@ void on_signal(int sig, siginfo_t* si, void* ucv) {
     FexThread* ft = signal_thread();
     const uint64_t pc = mc->__ss.__pc;
     if (!ft || !g_ctx || !g_ctx->IsAddressInCodeBuffer(ft->thread, pc)) {
+        // Diagnostics before the process dies: where did the host fault, and what did the call stack look like?
+        char b[512];
+        int n = snprintf(b, sizeof b,
+                         "[isa] host signal %d outside FEX JIT code: pc=%llx lr=%llx sp=%llx fp=%llx addr=%llx esr=%llx "
+                         "ft=%d depth=%u thunk_depth=%u\n",
+                         sig, (unsigned long long)pc, (unsigned long long)mc->__ss.__lr, (unsigned long long)mc->__ss.__sp,
+                         (unsigned long long)mc->__ss.__fp, (unsigned long long)reinterpret_cast<uint64_t>(si->si_addr),
+                         (unsigned long long)mc->__es.__esr, ft ? 1 : 0, ft ? ft->depth : 0, ft ? ft->thunk_depth : 0);
+        if (n > 0) (void)!write(2, b, size_t(n) < sizeof b ? size_t(n) : sizeof b - 1);
+        for (uint64_t a : {pc, uint64_t(mc->__ss.__lr)}) {
+            Dl_info di;
+            if (dladdr(reinterpret_cast<void*>(a), &di) && di.dli_sname) {
+                n = snprintf(b, sizeof b, "[isa]   %llx = %s+%llu\n", (unsigned long long)a, di.dli_sname,
+                             (unsigned long long)(a - reinterpret_cast<uint64_t>(di.dli_saddr)));
+                if (n > 0) (void)!write(2, b, size_t(n) < sizeof b ? size_t(n) : sizeof b - 1);
+            }
+        }
+        uint64_t fp = mc->__ss.__fp;
+        for (int i = 0; i < 12 && fp && !(fp & 7); ++i) {
+            const uint64_t* f = reinterpret_cast<const uint64_t*>(fp);
+            n = snprintf(b, sizeof b, "[isa]   frame %d: lr=%llx fp=%llx\n", i, (unsigned long long)f[1],
+                         (unsigned long long)f[0]);
+            if (n > 0) (void)!write(2, b, size_t(n) < sizeof b ? size_t(n) : sizeof b - 1);
+            if (f[0] <= fp) break;
+            fp = f[0];
+        }
         chain(sig, si, ucv);
         return;
     }
