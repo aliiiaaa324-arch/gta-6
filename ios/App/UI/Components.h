@@ -10,6 +10,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @interface VIaCardView : UIView
 @property(nonatomic, readonly) UIStackView* stack;  // add the card's content here
+@property(nonatomic, readonly, copy, nullable) NSString* title;  // as given (the header draws it in capitals); lets a test or a screenshot find a card
 - (instancetype)initWithTitle:(nullable NSString*)title symbol:(nullable NSString*)symbol;
 @end
 

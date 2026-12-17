@@ -2,9 +2,12 @@
 
 @implementation VIaCardView {
     UIStackView* _stack;
+    NSString* _title;
 }
+- (NSString*)title { return _title; }
 - (instancetype)initWithTitle:(NSString*)title symbol:(NSString*)symbol {
     if ((self = [super initWithFrame:CGRectZero])) {
+        _title = [title copy];
         self.backgroundColor = VIaTheme.card;
         self.layer.cornerRadius = 22;
         self.layer.cornerCurve = kCACornerCurveContinuous;

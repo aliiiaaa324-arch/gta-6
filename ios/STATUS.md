@@ -139,6 +139,7 @@ have not run on a signed install, only compiled for iPhoneOS. In the Simulator t
   ones, struct returns through a hidden pointer, `float` arguments. None of that can be called from translated code as it is; it
   needs typed slot descriptions and arm64-correct forwarding to the PC objects. Until then the call is refused on arm64
   (`E_NOTIMPL`, one explicit line in the run log) instead of handing the title a pointer that faults somewhere unrelated.
-  So the furthest a run can go today is: image mapped, imports bound, GDK start-up, window, then this refusal.
+  So the furthest a run can go today is, going by the code: image mapped, imports bound, GDK start-up, window, then this refusal.
+  That order is what an Xbox title usually does; it has not been observed, because the real title has never run on arm64 here.
 - **Signing.** CI builds an unsigned IPA. Sign it yourself (e.g. ESign) with your own certificate; never commit certificates.
 - **Logo.** The icon is original lettering, not Rockstar's artwork. To use your own, add `ios/App/Resources/custom-icon.png` (square).

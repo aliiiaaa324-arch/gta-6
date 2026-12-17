@@ -663,6 +663,12 @@ jobs:
           shot 09-gamepad-simulated -via-tab 1 -via-demo-pad 1
           shot 10-gamepad-mapping -via-tab 1 -via-demo-pad 1 -via-scroll 470
           shot 11-gamepad-features -via-tab 1 -via-demo-pad 1 -via-scroll 1000
+          # The cards further down the Device tab, each scrolled to the top by its title (nothing guessed in points).
+          # In the Simulator they say what they cannot measure here: that is the honest picture of this build.
+          shot 12-device-target-phones -via-tab 3 -via-scroll-card "Target phones"
+          shot 13-device-signing -via-tab 3 -via-scroll-card "Signing of this install"
+          shot 14-device-last-run -via-tab 3 -via-scroll-card "Last engine run"
+          shot 15-device-bottom -via-tab 3 -via-scroll -1
           ls -l shots
           xcrun simctl spawn "$UDID" log show --last 3m --predicate 'process == "PortBeta"' --style compact 2>/dev/null | tail -40 || true
 
@@ -676,7 +682,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           rm -rf /tmp/pub && mkdir /tmp/pub && cp shots/*.png /tmp/pub/
-          printf 'Screenshots of the GTA VI Port app running in the iOS Simulator (iPhone Pro Max), taken by CI for commit %s.\nThe game folder shown in 02 is a placeholder (1 MiB of zeros), not game data.\nShots 09-11 show a SIMULATED DualSense (the Simulator cannot attach a controller): a fixed pose, to show how the live test is drawn. Shot 03 shows the built-in virtual Gamepad of the Simulator (the Simulator has one even with nothing attached), not a physical controller.\n' "$GITHUB_SHA" > /tmp/pub/README.txt
+          printf 'Screenshots of the GTA VI Port app running in the iOS Simulator (iPhone Pro Max), taken by CI for commit %s.\nThe game folder shown in 02 is a placeholder (1 MiB of zeros), not game data.\nShots 09-11 show a SIMULATED DualSense (the Simulator cannot attach a controller): a fixed pose, to show how the live test is drawn. Shot 03 shows the built-in virtual Gamepad of the Simulator (the Simulator has one even with nothing attached), not a physical controller.\nShots 12-15 are the lower cards of the Device tab (Target phones, Signing of this install, Last engine run) and the bottom of that page. A Simulator build has no engine and no phone, so those cards say what they cannot measure here.\n' "$GITHUB_SHA" > /tmp/pub/README.txt
           git checkout --orphan ci-screenshots-new
           git rm -rf . -q
           cp /tmp/pub/* .

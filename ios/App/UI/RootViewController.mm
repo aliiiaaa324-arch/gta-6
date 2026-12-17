@@ -1,5 +1,6 @@
 #import "RootViewController.h"
 
+#import "Components.h"
 #import "ControlsViewController.h"
 #import "DiagnosticsViewController.h"
 #import "GraphicsViewController.h"
@@ -52,6 +53,7 @@ static UIViewController* Tab(UIViewController* vc, NSString* title, NSString* sy
     [super viewDidAppear:animated];
 #if TARGET_OS_SIMULATOR
     // Simulator-only hooks for the screenshot run: -via-tab N, -via-fixture PATH, -via-edit 1, -via-game 1, -via-scroll POINTS,
+    // -via-scroll-card TITLE (the page scrolled to the card with that title),
     // -via-demo-pad 1 (a labelled SIMULATED DualSense on the Controls tab: the Simulator cannot attach a controller),
     // -via-selftest 1 (the Device tab, and the engine self-test started on it, when the engine is part of the build).
     static dispatch_once_t once;
@@ -69,12 +71,27 @@ static UIViewController* Tab(UIViewController* vc, NSString* title, NSString* sy
             self.selectedIndex = 3;
             [_diagnostics runEngineSelfTest];
         }
-        const double scroll = [d doubleForKey:@"via-scroll"];  // -via-scroll POINTS: the selected tab, scrolled down
-        if (scroll > 0)
+        // -via-scroll POINTS: the selected tab, scrolled down by POINTS (a negative number: all the way down).
+        // -via-scroll-card TITLE: scrolled so that the card with that title (VIaCardView.title) is at the top. No guessing of offsets.
+        const double scroll = [d doubleForKey:@"via-scroll"];
+        NSString* const card = [d stringForKey:@"via-scroll-card"];
+        if (scroll != 0 || card.length)
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                 UIViewController* vc = self.selectedViewController;
-                if ([vc isKindOfClass:VIaPageViewController.class])
-                    [((VIaPageViewController*)vc).scroll setContentOffset:CGPointMake(0, scroll) animated:NO];
+                if (![vc isKindOfClass:VIaPageViewController.class]) return;
+                VIaPageViewController* page = (VIaPageViewController*)vc;
+                UIScrollView* sv = page.scroll;
+                [sv layoutIfNeeded];
+                const CGFloat top = sv.adjustedContentInset.top, bottom = sv.adjustedContentInset.bottom;
+                const CGFloat last = MAX(-top, sv.contentSize.height - sv.bounds.size.height + bottom);  // the largest offset that still shows content
+                CGFloat y = scroll;
+                if (scroll < 0) y = last;
+                for (UIView* v in page.content.arrangedSubviews) {
+                    if (![v isKindOfClass:VIaCardView.class] || ![((VIaCardView*)v).title isEqualToString:card]) continue;
+                    y = [v convertRect:v.bounds toView:sv].origin.y - top - 8;
+                    break;
+                }
+                [sv setContentOffset:CGPointMake(0, MIN(MAX(y, -top), last)) animated:NO];
             });
     });
 #endif
