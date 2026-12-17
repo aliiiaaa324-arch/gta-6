@@ -1058,8 +1058,13 @@ void* xmem_virtual_alloc(void* address, uint64_t size, uint32_t allocation_type,
         base_granularity = std::max(base_granularity, kPage64k);
     }
 
+    // A commit (or any call without MEM_RESERVE) at an address returns that address rounded down to the title's 4 KiB page, as
+    // VirtualAlloc does, not the host-page-aligned base the work below is done on (16 KiB pages on Apple silicon: the page-by-page
+    // commit test found it returning the 16 KiB boundary below).
+    void* result_address = nullptr;
     if (address) {
         const uintptr_t requested = reinterpret_cast<uintptr_t>(address);
+        if (!(host_type & kMemReserve)) result_address = reinterpret_cast<void*>(requested & ~static_cast<uintptr_t>(kSmallPage - 1));
         if (size > std::numeric_limits<uintptr_t>::max() - requested) {
             gta6rt_last_error_set(kErrInvalidParameter);
             return nullptr;
@@ -1101,14 +1106,14 @@ void* xmem_virtual_alloc(void* address, uint64_t size, uint32_t allocation_type,
         if (host_type & kMemCommit) {
             if (g_entry && (run_of(start) || (!hold_of_range(start, size) && make_run(start, size))) &&
                 commit_in_run(start, size, vm_prot))
-                return address;
+                return result_address ? result_address : address;
             note_plain_commit(size);
             if (gta6rt_vm_commit(address, size, vm_prot) != GTA6RT_OK) {
                 gta6rt_last_error_set(kErrNotEnoughMemory);
                 return nullptr;
             }
         }
-        return address;
+        return result_address ? result_address : address;
     }
     const AddressRange range = address_range(attributes);
     if (new_placeholder || window) {
@@ -1138,7 +1143,7 @@ void* xmem_virtual_alloc(void* address, uint64_t size, uint32_t allocation_type,
     const uintptr_t b = reinterpret_cast<uintptr_t>(base);
     if (fresh && g_entry) make_run(b, (size + kSmallPage - 1) & ~(kSmallPage - 1));
     if (host_type & kMemCommit) {
-        if (g_entry && commit_in_run(b, size, vm_prot)) return base;
+        if (g_entry && commit_in_run(b, size, vm_prot)) return result_address ? result_address : base;
         note_plain_commit(size);
         if (gta6rt_vm_commit(base, size, vm_prot) != GTA6RT_OK) {
             gta6rt_last_error_set(kErrNotEnoughMemory);
@@ -1149,7 +1154,7 @@ void* xmem_virtual_alloc(void* address, uint64_t size, uint32_t allocation_type,
             return nullptr;
         }
     }
-    return base;
+    return result_address ? result_address : base;
 }
 
 void* WINAPI XMemVirtualAlloc(void* address, size_t size, uint32_t allocation_type, uint64_t attributes, uint32_t protect) {

@@ -248,12 +248,15 @@ public:
         const uint32_t mid_info = info(2, 0x38, kGuestOff_st_seh_finally, {tbl});                    // UNW_FLAG_UHANDLER
         const uint32_t fault_info = info(1, 0x38, kGuestOff_st_seh_handler, {base + kGuestOff_st_seh_fault_land, unwind_ex_, tbl});
         const uint32_t veh_info = info(0, 0x28, 0, {});
+        const uint32_t handler_info = info(0, 0x38, 0, {});
         auto* table = reinterpret_cast<gta6rt_runtime_function*>(blob_ + kSehTableOff);
-        table[0] = {kGuestOff_st_seh_catch, kGuestOff_st_seh_mid, catch_info};
-        table[1] = {kGuestOff_st_seh_mid, kGuestOff_st_seh_fault, mid_info};
-        table[2] = {kGuestOff_st_seh_fault, kGuestOff_st_seh_veh_call, fault_info};
-        table[3] = {kGuestOff_st_seh_veh_call, kGuestOff_st_seh_loop, veh_info};
-        if (gta6rt_status st = gta6rt_seh_add_function_table(base, table, 4, kBlobRegion); st != GTA6RT_OK) {
+        // Sorted by address. st_seh_finally and st_seh_veh are leaves (no unwind data, like compiler-generated leaf functions).
+        table[0] = {kGuestOff_st_seh_handler, kGuestOff_st_seh_finally, handler_info};
+        table[1] = {kGuestOff_st_seh_catch, kGuestOff_st_seh_mid, catch_info};
+        table[2] = {kGuestOff_st_seh_mid, kGuestOff_st_seh_fault, mid_info};
+        table[3] = {kGuestOff_st_seh_fault, kGuestOff_st_seh_veh_call, fault_info};
+        table[4] = {kGuestOff_st_seh_veh_call, kGuestOff_st_seh_loop, veh_info};
+        if (gta6rt_status st = gta6rt_seh_add_function_table(base, table, 5, kBlobRegion); st != GTA6RT_OK) {
             *why = strf("gta6rt_seh_add_function_table: %s", gta6rt_status_name(st));
             return false;
         }

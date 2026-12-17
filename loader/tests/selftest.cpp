@@ -773,7 +773,7 @@ void test_package() {
     CHECK(gta6rt_loader_bind_imports(ce, gta6rt_loader_package_import_resolver, nullptr, &cb) == GTA6RT_OK && cb.trapped == 1);
     CHECK(gta6rt_loader_package_load("broken.dll", 0, nullptr) == GTA6RT_E_BAD_FORMAT);
     CHECK(gta6rt_loader_package_load("BROKEN.DLL", GTA6RT_PKG_LOAD_DYNAMIC, nullptr) == GTA6RT_E_BAD_FORMAT);
-    CHECK(testops::file_map_count("/broken.dll") == 1);
+    CHECK(!testops::counting() || testops::file_map_count("/broken.dll") == 1);
     gta6rt_loader_unmap(ce);
     gta6rt_loader_package_shutdown();
 
@@ -791,7 +791,7 @@ void test_package() {
         CHECK(gta6rt_loader_bind_imports(re, gta6rt_loader_package_import_resolver, nullptr, &rb) == GTA6RT_OK &&
               rb.trapped == 3);
         CHECK(gta6rt_loader_package_load("noread.dll", 0, nullptr) != GTA6RT_OK);
-        CHECK(testops::file_map_count("/noread.dll") == 1);
+        CHECK(!testops::counting() || testops::file_map_count("/noread.dll") == 1);
         gta6rt_loader_unmap(re);
         gta6rt_loader_package_shutdown();
     } else {
@@ -838,7 +838,7 @@ int main(int argc, char** argv) {
     test_malformed();
     test_package();
     test_misc();
-    CHECK(testops::reserves_with_image_flag() > 0 && testops::reserves_without_image_flag() == 0);
+    CHECK(!testops::counting() || (testops::reserves_with_image_flag() > 0 && testops::reserves_without_image_flag() == 0));
     std::printf("\nloader_selftest: %d checks passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;
 }

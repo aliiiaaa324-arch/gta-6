@@ -192,7 +192,8 @@ TEST(ws2_name_resolution_is_loopback_only) {
     CHECK(h && static_cast<uint8_t>(h->addrs[0][0]) == 127);
     CHECK(call<Hostent*>(kW, "gethostbyname", "example.com") == nullptr);
     CHECK_EQ(last(), 11001u);
-    char name[64];
-    CHECK_EQ(call<int>(kW, "gethostname", name, 64), 0);
+    // 256 bytes: a host name can be longer than 63 characters (the CI Simulator's is), and then the real function fails with WSAEFAULT.
+    char name[256];
+    CHECK_EQ(call<int>(kW, "gethostname", name, 256), 0);
     CHECK(name[0] != 0);
 }

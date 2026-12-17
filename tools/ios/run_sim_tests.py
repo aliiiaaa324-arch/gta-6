@@ -64,11 +64,13 @@ def simctl_runner(udid, codesign=False):
     return run
 
 
+_NOISE = re.compile(r"\[isa\] thread_attach: thread \d+ has a")  # one line per thread of the concurrency tests
 _FAIL_WORDS = re.compile(r"FAIL|fail|assert|Assert|error|ERROR|wanted|expected|mismatch|abort|Abort|fatal|Fatal")
 
 
 def summarize_output(lines, head=18, last=14):
     """The last `last` lines, preceded by up to `head` earlier lines that look like a failure (the reason is often not at the end)."""
+    lines = [l for l in lines if not _NOISE.search(l)]
     tail = lines[-last:]
     earlier = [l for l in lines[:-last] if _FAIL_WORDS.search(l)][:head]
     if not earlier:

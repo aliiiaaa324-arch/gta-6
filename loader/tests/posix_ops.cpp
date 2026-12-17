@@ -22,6 +22,7 @@ std::map<void*, size_t> g_regions;
 std::vector<GuestCall> g_calls;
 std::vector<std::string> g_thunks;
 const char* g_mode = "default";
+bool g_counting = false;  // true only with the POSIX host ops, which are the ones that record maps and reserves
 constexpr uint64_t kThunkBase = 0xFFFF000000000000ull;
 
 int to_prot(uint32_t p) {
@@ -180,10 +181,12 @@ void install(bool use_os) {
     o.tls_register_image = p_tls_register;
     o.tls_unregister_image = p_tls_unregister;
     gta6rt_loader_set_host_ops(&o);
+    g_counting = true;
     g_mode = "posix mmap, synthetic thunks, recording call_guest (os/isa are placeholders)";
 }
 
 const char* mode() { return g_mode; }
+bool counting() { return g_counting; }
 const std::vector<GuestCall>& guest_calls() { return g_calls; }
 void clear_guest_calls() { g_calls.clear(); }
 bool is_synthetic_thunk(uint64_t a) { return a >= kThunkBase && a < kThunkBase + 16 * g_thunks.size(); }

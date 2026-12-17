@@ -147,12 +147,13 @@ st_avx2:
 // EXCEPTION_ROUTINE st_seh_handler(rec, establisher_frame, context, dispatcher): the language handler of st_seh_catch and
 // st_seh_fault. Its handler data (dispatcher + 0x38 points at it) is { landing address, RtlUnwindEx thunk, tbl }.
 // While unwinding it only says "continue the search"; otherwise it records the exception and unwinds to the landing address.
+// RtlUnwindEx starts walking at its caller, this handler, so the handler has unwind data of its own (sub rsp, 0x38).
         .p2align 4, 0xcc
         .globl st_seh_handler
 st_seh_handler:
+        sub     rsp, 0x38
         test    dword ptr [rcx + 4], 6
         jnz     3f
-        sub     rsp, 0x38
         mov     r10, qword ptr [r9 + 0x38]
         mov     rax, qword ptr [r10 + 16]
         mov     r11d, dword ptr [rcx]
@@ -170,8 +171,8 @@ st_seh_handler:
         mov     rdx, qword ptr [r10]
         mov     r9d, 0x55
         call    rax
-        add     rsp, 0x38
 3:      mov     eax, 1
+        add     rsp, 0x38
         ret
 
 // EXCEPTION_ROUTINE st_seh_finally(...): the termination handler of st_seh_mid. Handler data: { tbl }.

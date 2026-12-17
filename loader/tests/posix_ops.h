@@ -35,5 +35,7 @@ size_t registered_tls_images();
 size_t reserves_without_image_flag();
 size_t reserves_with_image_flag();
 size_t file_map_count(const std::string& path_suffix);
+// Whether the host ops in use record file maps and reserves (the POSIX ones do; with the real gta6rt_os layer the counters stay 0).
+bool counting();
 
 }  // namespace testops
