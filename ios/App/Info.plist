@@ -29,6 +29,12 @@
         <string>UIInterfaceOrientationPortrait</string>
     </array>
     <key>UIRequiresFullScreen</key><true/>
+    <!-- Game Mode: the app says it is a game and that it supports Game Mode (GCSupportsGameMode: iOS 18 and later, LSSupportsGameMode:
+         iOS 26 and later). Apple: this makes the game eligible and the system decides at run time, for a game in full screen; it then gives
+         the game CPU and GPU priority, lowers background activity and doubles the Bluetooth sampling rate of a controller. -->
+    <key>LSApplicationCategoryType</key><string>public.app-category.games</string>
+    <key>GCSupportsGameMode</key><true/>
+    <key>LSSupportsGameMode</key><true/>
     <key>UIUserInterfaceStyle</key><string>Dark</string>
     <key>UILaunchScreen</key><dict/>
     <key>UIFileSharingEnabled</key><true/>

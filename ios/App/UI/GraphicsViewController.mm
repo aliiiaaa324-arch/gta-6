@@ -71,7 +71,7 @@ static UISegmentedControl* Segment(NSArray* items, NSInteger selected) {
     UISegmentedControl* hs = Segment(@[ @"Off", @"FPS", @"Full" ], s.hudMode);
     [hs addTarget:self action:@selector(hudChanged:) forControlEvents:UIControlEventValueChanged];
     [hud.stack addArrangedSubview:hs];
-    [hud.stack addArrangedSubview:[VIaRows caption:@"Full adds memory use and thermal state, measured on this device while the game screen is open."]];
+    [hud.stack addArrangedSubview:[VIaRows caption:@"Full adds memory use and thermal state, measured on this device while the game screen is open. For a second reading that does not come from this app, Apple documents Settings, Developer, Graphics HUD, Show Graphics HUD: it shows the average frame rate, GPU time and frame interval of the app's Metal layer, and the Developer section needs an app installed with a development provisioning profile (JIT needs one anyway). Not tried with this app yet."]];
     [c addArrangedSubview:hud];
 
     VIaCardView* pow = [[VIaCardView alloc] initWithTitle:@"Power" symbol:@"bolt.fill"];

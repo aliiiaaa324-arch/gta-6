@@ -45,7 +45,13 @@ const std::vector<std::string>& gpu_feature_names() {
         // core features
         "shaderSampledImageArrayDynamicIndexing", "shaderStorageImageArrayDynamicIndexing", "independentBlend", "dualSrcBlend",
         "geometryShader", "tessellationShader", "depthClamp", "depthBiasClamp", "fillModeNonSolid", "logicOp",
-        "samplerAnisotropy", "multiDrawIndirect"};
+        "samplerAnisotropy", "multiDrawIndirect",
+        // what the layer reads from the chosen device and passes on, and what the translated shaders declare (Int64)
+        "textureCompressionBC", "shaderInt64", "shaderFloat64", "shaderStorageImageExtendedFormats", "shaderImageGatherExtended",
+        "shaderClipDistance", "shaderCullDistance", "fragmentStoresAndAtomics", "vertexPipelineStoresAndAtomics", "sparseBinding",
+        "sparseResidencyImage2D", "occlusionQueryPrecise", "pipelineStatisticsQuery", "drawIndirectFirstInstance",
+        // Vulkan 1.1 and 1.2
+        "shaderDrawParameters", "shaderBufferInt64Atomics"};
     return names;
 }
 
@@ -190,6 +196,22 @@ GpuCaps query_vulkan_driver(const std::string& dylib_path) {
     m["logicOp"] = f.logicOp;
     m["samplerAnisotropy"] = f.samplerAnisotropy;
     m["multiDrawIndirect"] = f.multiDrawIndirect;
+    m["textureCompressionBC"] = f.textureCompressionBC;
+    m["shaderInt64"] = f.shaderInt64;
+    m["shaderFloat64"] = f.shaderFloat64;
+    m["shaderStorageImageExtendedFormats"] = f.shaderStorageImageExtendedFormats;
+    m["shaderImageGatherExtended"] = f.shaderImageGatherExtended;
+    m["shaderClipDistance"] = f.shaderClipDistance;
+    m["shaderCullDistance"] = f.shaderCullDistance;
+    m["fragmentStoresAndAtomics"] = f.fragmentStoresAndAtomics;
+    m["vertexPipelineStoresAndAtomics"] = f.vertexPipelineStoresAndAtomics;
+    m["sparseBinding"] = f.sparseBinding;
+    m["sparseResidencyImage2D"] = f.sparseResidencyImage2D;
+    m["occlusionQueryPrecise"] = f.occlusionQueryPrecise;
+    m["pipelineStatisticsQuery"] = f.pipelineStatisticsQuery;
+    m["drawIndirectFirstInstance"] = f.drawIndirectFirstInstance;
+    m["shaderDrawParameters"] = f11.shaderDrawParameters;
+    m["shaderBufferInt64Atomics"] = f12.shaderBufferInt64Atomics;
     c.loaded = true;
     return finish("");
 }
@@ -236,12 +258,32 @@ std::vector<ProbeRow> evaluate_gpu_caps(const GpuCaps& c) {
     for (const Need& n : needs)
         rows.push_back({n.key, n.title, n.ok ? ProbeStatus::Ok : ProbeStatus::Refused, n.ok ? "available" : n.why});
 
+    // Info rows: they never change the count of missing requirements (CI compares that count with tools/ios/vk_caps.c). The first two
+    // are the ones whose absence would stop the title all the same, so they say what follows from it instead of "optional".
     struct Want {
         const char* key;
         const char* title;
         bool ok;
+        const char* missing = "not available (optional)";
     };
     const Want wants[] = {
+        {"want_bc", "textureCompressionBC (the title's textures are BC1 to BC7)", feat("textureCompressionBC"),
+         "not available: the layer has no other path for BC textures, so the title's textures cannot be created"},
+        {"want_int64", "shaderInt64", feat("shaderInt64"),
+         "not available: the layer warns that the translated shaders, which all declare Int64, will not load"},
+        {"want_int64_atomics", "shaderBufferInt64Atomics", feat("shaderBufferInt64Atomics")},
+        {"want_draw_parameters", "shaderDrawParameters", feat("shaderDrawParameters")},
+        {"want_float64", "shaderFloat64", feat("shaderFloat64")},
+        {"want_extended_formats", "shaderStorageImageExtendedFormats", feat("shaderStorageImageExtendedFormats")},
+        {"want_gather_extended", "shaderImageGatherExtended", feat("shaderImageGatherExtended")},
+        {"want_clip_cull", "shaderClipDistance and shaderCullDistance", feat("shaderClipDistance") && feat("shaderCullDistance")},
+        {"want_stores_and_atomics", "fragmentStoresAndAtomics and vertexPipelineStoresAndAtomics",
+         feat("fragmentStoresAndAtomics") && feat("vertexPipelineStoresAndAtomics")},
+        {"want_sparse", "sparseBinding and sparseResidencyImage2D (D3D12 reserved resources)",
+         feat("sparseBinding") && feat("sparseResidencyImage2D")},
+        {"want_occlusion_precise", "occlusionQueryPrecise", feat("occlusionQueryPrecise")},
+        {"want_pipeline_statistics", "pipelineStatisticsQuery", feat("pipelineStatisticsQuery")},
+        {"want_draw_indirect_first_instance", "drawIndirectFirstInstance", feat("drawIndirectFirstInstance")},
         {"want_partially_bound", "descriptorBindingPartiallyBound", feat("descriptorBindingPartiallyBound")},
         {"want_draw_indirect_count", "drawIndirectCount", feat("drawIndirectCount")},
         {"want_separate_depth_stencil", "separateDepthStencilLayouts", feat("separateDepthStencilLayouts")},
@@ -272,7 +314,7 @@ std::vector<ProbeRow> evaluate_gpu_caps(const GpuCaps& c) {
         {"want_khr_fragment_shading_rate", "VK_KHR_fragment_shading_rate", ext("VK_KHR_fragment_shading_rate")},
         {"want_khr_maintenance5", "VK_KHR_maintenance5", ext("VK_KHR_maintenance5")},
     };
-    for (const Want& w : wants) rows.push_back({w.key, w.title, ProbeStatus::Info, w.ok ? "available" : "not available (optional)"});
+    for (const Want& w : wants) rows.push_back({w.key, w.title, ProbeStatus::Info, w.ok ? "available" : w.missing});
     return rows;
 }
 

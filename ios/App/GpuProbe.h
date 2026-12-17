@@ -41,7 +41,9 @@ struct GpuCaps {
 GpuCaps query_vulkan_driver(const std::string& dylib_path);
 
 // Rows in a fixed order: driver, device, gpu_heap, then six "need_*" rows (Refused when missing), then the "want_*" rows
-// (Info either way: present or not available). With !caps.loaded the only row is "driver".
+// (Info either way: present or not available; want_bc and want_int64 say what follows from their absence, because the title does
+// not run without them, but they stay Info so that missing_requirements() keeps matching tools/ios/vk_caps.c).
+// With !caps.loaded the only row is "driver".
 std::vector<ProbeRow> evaluate_gpu_caps(const GpuCaps& caps);
 
 // How many "need_*" rows are Refused (0 when the layer can run on this driver; also 0 when the driver did not load, which

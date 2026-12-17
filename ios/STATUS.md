@@ -43,9 +43,16 @@ outer call level; the signal handler now recovers that case too.
 
 `ios/App/GpuProbe.cpp` asks the bundled MoltenVK (instance, first physical device, features, extensions, memory heaps) what the
 D3D12-on-Vulkan layer needs and shows the answers in the Device tab and in the copied report: six required items (Vulkan 1.2,
-dynamicRendering, synchronization2, timelineSemaphore, bufferDeviceAddress, bindless descriptors) and 29 optional ones. In CI it runs
+dynamicRendering, synchronization2, timelineSemaphore, bufferDeviceAddress, bindless descriptors) and 42 optional ones. In CI it runs
 against MoltenVK in the iOS Simulator and is cross-checked against `tools/ios/vk_caps.c`. The Simulator's GPU lacks the descriptor
 indexing the bindless set needs (that is the Simulator, not a phone); the answer for the two target phones comes from running the app on them.
+13 of the 42 were added on 2026-12-17: what the layer reads from the chosen device and passes on (`textureCompressionBC`, `shaderInt64`,
+the sparse, query and indirect-draw features) and what the translated shaders may use (64-bit atomics, draw parameters, extended storage
+formats, clip and cull distance, stores and atomics in vertex and fragment shaders). `textureCompressionBC` and `shaderInt64` get a row of
+their own in the Device tab, because the layer has no other path for BC textures and warns that the translated shaders, which all
+declare Int64, do not load without Int64; they stay Info rows, so the count of missing requirements that CI compares with `vk_caps.c`
+does not change. By Apple's tables the A19 series has BC (see the section on performance ideas); the Simulator runs on the CI Mac's GPU,
+so what it says about BC tells nothing about a phone, and only the phone's own report settles it. `ios/App/tests/gpu_probe_test.cpp`: 1147 checks.
 
 ## Device tab (new): the two target phones
 
@@ -109,6 +116,24 @@ have not run on a signed install, only compiled for iPhoneOS. In the Simulator t
   overlay, top left, is what shows the frame rate).
 - **Which graphics path.** The README calls `d3d12_metal` (x86-64 under Rosetta) the path that reaches gameplay and `d3d12_vulkan`
   (MoltenVK) development-only; the iOS build uses `d3d12_vulkan`, because the Metal path is x86-64. That is the unproven one on an iPhone.
+- **Where the engine writes (a bug found while checking the pipeline cache, fixed).** `host/src/ios_entry.cpp` passed
+  `Library/Caches/PortBeta/run` as the run directory, and the host puts the saves (`LEONIDA_SAVE_DIR`), the overlay the title writes into, the
+  registry and the drives under it. iOS may empty `Library/Caches` when the phone runs low on storage while the app is not running, so a
+  save game could have been lost. The run directory is now `Library/Application Support/PortBeta/run` (kept, and part of the phone's backup;
+  the macOS packaging uses Application Support too). The Vulkan layer's cache folder (the boot manifest, and the pipeline cache file where
+  the driver uses it; on MoltenVK the layer neither reads nor writes that file by default, `d3d12_vulkan/STATUS.md`) stays in
+  `Library/Caches/PortBeta/pipeline_cache`, set through `LEONIDA_PIPELINE_CACHE_DIR`, because it can be rebuilt and does not belong in the
+  backup. The paths are plain functions in `host/src/ios_state_paths.h`; `host/tests/ios_state_paths_test.cpp` (14 checks, CI host-tests,
+  also run here under ASan and UBSan) pins them, and `ios_entry.cpp` compiles for `arm64-apple-ios18.0`. Not run on a phone; nothing has
+  been written there yet, so there is nothing to migrate.
+- **Game Mode.** `Info.plist` now has `LSApplicationCategoryType` = `public.app-category.games`, `GCSupportsGameMode` = true (iOS 18 and later)
+  and `LSSupportsGameMode` = true (iOS 26 and later). From an Apple DTS answer and WWDC25 session 209: the keys make the game eligible, the
+  system decides at run time (a game in full screen, which this app is), and Game Mode then gives the game CPU and GPU priority, lowers
+  background activity and doubles the Bluetooth sampling rate of a controller. Not observed on a phone; no frame-rate figure is claimed for it.
+- **A second frame-rate reading.** Apple's documentation (Xcode, "Monitoring your Metal app's graphics performance") says the Metal
+  Performance HUD, with average FPS, GPU time, frame interval, memory and whether Game Mode is on, is switched on in Settings, Developer,
+  Graphics HUD, Show Graphics HUD, and that the Developer section needs a development provisioning profile (JIT needs one anyway). The
+  Graphics tab says so. Not tried with this app.
 
 ## JIT on a phone with TXM (written and tested as far as a CI Mac and a Linux box allow; never run on a phone)
 
@@ -174,8 +199,63 @@ How the app behaves, so that nobody is surprised:
   **Not checked, because no phone was available:** that universal.js and the engine understand each other (the value of `x0`, the `x16`
   commands), that pages prepared this way run on TXM, that the first mapping may start read and execute, that `P_TRACED` is what StikDebug's
   attach leaves behind, and how long the preparation takes. The first run on a phone is therefore a test of this design, not a confirmation.
-- What the user has to provide on the phone: StikDebug installed and set up (its pairing file, the loopback VPN), the IPA signed with
+- What the user has to provide on the phone (from StikDebug's README and PAIRING.md): StikDebug installed; its pairing file (on iOS or
+  iPadOS 27 and later StikDebug makes it on the phone itself, Settings, Pair a Device; before that it takes a computer once, with
+  iloader); its loopback VPN (Clash Mi with StikDebug's `loopback.yaml` profile, turned on); Developer Mode on. The IPA signed with
   `get-task-allow`, `increased-memory-limit` and `extended-virtual-addressing` (`ios/App/Entitlements.plist`; keep them when re-signing).
+  StikDebug enables JIT only for apps that have `get-task-allow`, which a development profile grants and a distribution or enterprise
+  profile does not, so the certificate and profile the IPA is signed with must be of the development kind.
+
+## Performance ideas from GitHub, checked one by one (2026-12-17; nothing here is measured on a phone)
+
+The question was which open projects could raise the frame rate. None can be shown to, today: the world is not drawn on this path at
+all (README: the Vulkan path boots and loads), and the only measured frame is the Mac's, GPU bound in the title's own compute passes
+(`d3d12_metal/STATUS.md` section 3). What each project is, read from its GitHub repository or Apple's pages, and why it is or is not used:
+
+- **What the phones' GPUs can do (Apple's Metal Feature Set Tables, PDF dated October 23, 2026, read in full for these rows).** "BC pixel
+  formats" start at Apple9; its footnote: some Apple7 and Apple8 GPUs support BC in iPadOS (check `MTLDevice.supportsBCTextureCompression`),
+  "as of Apple9 all GPUs have support". The A19 series is Apple10, so the title's BC1 to BC7 textures need no conversion on the iPhone 17 Pro
+  Max, and a newer chip keeps it (the table has no row for the iPhone 18 Pro Max's chip; its entries are minimum families). Also from
+  the table: MetalFX spatial upscaling Apple3, temporal Apple7, frame interpolation Apple5, denoised Apple9; the full set of 64-bit
+  atomics Apple9; argument buffers tier 2 Apple6; mesh shading Apple7; sparse textures Apple6. MoltenVK v1.4.2 reads
+  `textureCompressionBC` from `supportsBCTextureCompression` (`MVKDevice.mm` lines 118 and 2786), so the driver reports what the GPU
+  says. The Device tab's GPU rows ask the real driver on the phone (the Simulator runs on the CI Mac's GPU, so its answer on BC tells
+  nothing about a phone).
+- **MoltenVK** (KhronosGroup): pinned v1.4.2, which is the newest tag (`git ls-remote`, 2026-12-17). Nothing newer to take.
+- **FEXCore** (FEX-Emu): already the CPU translator. Pinned at `3ee2539` (2026-11-25); the newest tag is FEX-2612.1, 59 commits later. The
+  ones that touch `FEXCore/Source` or `include` are new instruction sets (AVX-IFMA, AVX-VNNI-INT8 and INT16), SVE dot-product paths (Apple's
+  cores are not known to implement SVE), WOW64 and Qualcomm Oryon fixes, `DiskCache: Disable on fork`, and small lowerings such as SHUFPS with equal sources
+  as PSHUFD. Nothing aimed at Apple cores or at JIT speed, and the title is GPU bound on the Mac, so the pin stays: moving it means
+  re-applying patches 0001 to 0004 for no measurable gain.
+- **SPIRV-Tools** (KhronosGroup, newest tag vulkan-sdk-1.4.370.0): already used, `spirv-as`, `spirv-dis` and `spirv-val` in
+  `tools/setup.sh`, and the translator has its own sound SPIR-V optimizer for the RDNA2 shaders' bloat (`shaders_vk/translator/tools/spirv_opt.py`,
+  #884). Whether Khronos' `spirv-opt` on top of it saves anything is an experiment on the real shader corpus, which exists only after
+  `tools/setup.sh` ran on a Mac with the user's package; not wired, not measured.
+- **meshoptimizer** (zeux, MIT, newest v1.3): an asset-build tool for meshes. The title's meshes live in its own packages and its own code
+  draws them; the port sees only GPU buffer copies. No place to use it.
+- **ARM astc-encoder** (ARM-software, Apache-2.0, newest 5.7.1): compresses textures to ASTC. It would only matter on a GPU without BC;
+  the two phones have BC (above), and BC7 to ASTC 4x4 keeps the same 8 bits per texel, so it saves no memory and costs quality and CPU time.
+  Not used.
+- **DXC** (microsoft/DirectXShaderCompiler, newest v1.10.2611): compiles HLSL source to DXIL or SPIR-V. The title ships its shaders as
+  RDNA2 machine code, which the translator (`shaders_vk/translator`, `rdna2spirv.py`) reads; there is no HLSL for DXC to compile. Apple's
+  Metal shader converter has the same input problem (it reads DXIL).
+- **Apple Game Porting Toolkit.** On GitHub it is `apple/game-porting-toolkit` (Apache-2.0): agent skills for porting to Metal 4 and
+  MetalFX, `metal-cpp`, and a sample that ports a small 2D sprite game. The evaluation environment for Windows games (Wine and D3DMetal,
+  "evaluate your unmodified Windows executable on Apple silicon") is a download behind an Apple ID sign-in, not a GitHub ZIP; it is a Mac
+  tool, and nothing from it can be bundled into an iPhone app (its terms were not reachable from here). The skills' text is the useful
+  part and was read for MetalFX below.
+- **MetalFX temporal upscaling** is part of the OS (no download) and the phones support it. The Metal path of this project already swaps the
+  title's FSR4 for MetalFX (`d3d12_metal/upscale`); the iOS build uses the Vulkan path, which has nothing equivalent. MoltenVK v1.4.2 defines
+  `vkExportMetalObjectsEXT` (`VK_EXT_metal_objects`), the way to get the Metal textures behind Vulkan images, so a Vulkan-side upscaler
+  hook is possible. It is a feature of its own, and without a drawn frame there is nothing to feed it. The title already renders at 1280 x
+  720 before upscaling, so it would mostly give a sharper picture, not remove the GPU passes that cost 550 to 910 ms a frame on the Mac.
+- **MetalFX frame interpolation** (Apple's skill: `MTLFXFrameInterpolator` on iOS 18 and later, `MTL4FXFrameInterpolator` on iOS 26 and
+  later) needs the temporal upscaler first, plus the title's depth, motion vectors, jitter and camera values for every frame, and a present
+  thread; it doubles the displayed rate of an already running renderer ("60 fps render, 120 fps display"). With about 2 rendered frames per
+  second it would invent frames from almost nothing. Not used.
+
+What was done instead: the save-folder fix, the Game Mode keys and the Graphics HUD note above, and the Device tab's GPU rows (BC and the
+other features the layer reads), so that the phones' real answers come back in the copied report.
 
 ## Not done / not possible from here
 

@@ -204,12 +204,16 @@ static BOOL SelfTestPassed(NSString* report) {
         int wantsOK = 0, wants = 0;
         NSMutableArray<NSString*>* absent = [NSMutableArray new];
         for (const auto& r : g) {
-            if (r.key.rfind("want_", 0) == 0) {
+            // BC textures and Int64 are Info rows for the CI comparison, but the title does not run without them: they get a row of
+            // their own (green when there, amber with the consequence when not) instead of a place in the "optional" count.
+            const bool needed = r.key == "want_bc" || r.key == "want_int64";
+            if (r.key.rfind("want_", 0) == 0 && !needed) {
                 ++wants;
                 if (r.detail == "available") ++wantsOK; else [absent addObject:NS(r.title)];
                 continue;
             }
-            [gpu.stack addArrangedSubview:[VIaRows status:StatusFor(r.status) text:NS(r.title) detail:NS(r.detail)]];
+            const VIaStatus st = needed ? (r.detail == "available" ? VIaStatusOK : VIaStatusWarn) : StatusFor(r.status);
+            [gpu.stack addArrangedSubview:[VIaRows status:st text:NS(r.title) detail:NS(r.detail)]];
         }
         if (wants)
             [gpu.stack addArrangedSubview:[VIaRows status:VIaStatusInfo
@@ -486,7 +490,7 @@ static via::app::RunLogState LastRunState(size_t lines) {
     }
     [card.stack addArrangedSubview:[VIaRows caption:f.simulator
         ? @"The Simulator runs on an ordinary mapping. The stand-in makes the two-mapping arena of a phone with TXM without a debugger, to test everything but the debugger's part."
-        : @"StikDebug has to be installed and set up on this phone first (its pairing file and the loopback VPN). This app only opens it and waits for its debugger. Nothing here has been run on a phone yet."]];
+        : @"StikDebug has to be installed and set up on this phone first (its pairing file and the loopback VPN), and connected before you press the button; it may ask you to confirm. This app only opens it and waits for its debugger. StikDebug enables JIT only for an app signed with get-task-allow, a development profile. Nothing here has been run on a phone yet."]];
     [c addArrangedSubview:card];
 }
 

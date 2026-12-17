@@ -15,8 +15,12 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <string>
+#include <system_error>
 #include <vector>
+
+#include "ios_state_paths.h"
 
 // main.cpp is compiled with -Dmain=gta6rt_host_main (host/CMakeLists.txt). The compiler only exempts the function named
 // "main" from name mangling, so the renamed function has C++ linkage: declaring it extern "C" here left the symbol
@@ -42,9 +46,24 @@ void* run(void* p) {
     return nullptr;
 }
 
-std::string run_dir() {
-    const char* home = std::getenv("HOME");  // the app container
-    return std::string(home && *home ? home : "/tmp") + "/Library/Caches/PortBeta/run";
+// What the title writes (saves, overlay, registry, drives) goes to Library/Application Support, which iOS keeps; it used to be under
+// Library/Caches, which iOS may empty when the phone runs low on storage. See ios_state_paths.h.
+std::string run_dir() { return gta6rt_ios::state_dir(std::getenv("HOME")); }  // HOME: the app container
+
+// The Vulkan layer's cache folder (the boot manifest, and the pipeline cache file where the driver uses it) can be rebuilt, so it stays
+// in Library/Caches: outside the backup, and not next to the saves. The host would put it under the run directory unless
+// LEONIDA_PIPELINE_CACHE_DIR is set (host/src/main.cpp, configure_vulkan); a value set by the caller wins.
+void place_pipeline_cache() {
+    if (const char* already = std::getenv("LEONIDA_PIPELINE_CACHE_DIR"); already && *already) return;
+    const std::string dir = gta6rt_ios::pipeline_cache_dir(std::getenv("HOME"));
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    if (ec) {
+        std::fprintf(stderr, "[rt] ios: cannot create %s (%s); the pipeline cache goes under the run directory\n", dir.c_str(),
+                     ec.message().c_str());
+        return;
+    }
+    setenv("LEONIDA_PIPELINE_CACHE_DIR", dir.c_str(), 1);
 }
 
 }  // namespace
@@ -52,6 +71,7 @@ std::string run_dir() {
 extern "C" int gta6rt_host_ios_main(const char* package_dir, const char* exe_path, void* metal_layer) {
     if (!package_dir || !exe_path) return -1;
     gta6rt_ios_set_render_layer(metal_layer);
+    place_pipeline_cache();
     Job job;
     job.args = {"gta6rt", "--no-reexec", "--seh", "dispatch", "--package", package_dir, "--exe", exe_path, "--run-dir", run_dir()};
     // The app's overlay setting (Graphics tab): off, fps (the host's "min") or full. The other PORTBETA_* values are not read here:

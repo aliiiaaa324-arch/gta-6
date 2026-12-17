@@ -40,7 +40,7 @@ int main() {
     {
         const auto rows = evaluate_gpu_caps(full_caps());
         CHECK(missing_requirements(rows) == 0);
-        CHECK(rows.size() >= 9 + 29);
+        CHECK(rows.size() >= 9 + 42);
         CHECK(rows[0].key == "driver" && rows[0].status == ProbeStatus::Ok);
         CHECK(rows[1].key == "device" && rows[1].detail.find("Test GPU") != std::string::npos);
         CHECK(rows[2].key == "gpu_heap" && rows[2].detail.find("9.00 GiB") != std::string::npos);
@@ -57,7 +57,9 @@ int main() {
             }
         }
         CHECK(needs == 6);
-        CHECK(wants == 29);
+        CHECK(wants == 42);
+        CHECK(row(rows, "want_bc") && row(rows, "want_bc")->detail == "available");
+        CHECK(row(rows, "want_int64") && row(rows, "want_int64")->detail == "available");
         const ProbeRow* mesh = row(rows, "want_ext_mesh_shader");
         CHECK(mesh && mesh->detail.find("not available") != std::string::npos);
         const ProbeRow* ehi = row(rows, "want_ext_external_memory_host");
@@ -109,6 +111,38 @@ int main() {
         c = full_caps();
         c.features.erase("timelineSemaphore");  // a feature the query could not read counts as missing
         CHECK(missing_requirements(evaluate_gpu_caps(c)) == 1);
+    }
+    // ---- BC textures and Int64: Info rows (the count of missing requirements, which CI compares with vk_caps.c, does not move), and
+    //      the text says what follows from the absence. Every other new row says "optional".
+    {
+        GpuCaps c = full_caps();
+        c.features["textureCompressionBC"] = false;
+        auto rows = evaluate_gpu_caps(c);
+        CHECK(missing_requirements(rows) == 0);
+        const ProbeRow* bc = row(rows, "want_bc");
+        CHECK(bc && bc->status == ProbeStatus::Info);
+        CHECK(bc->detail.find("BC textures") != std::string::npos && bc->detail.find("optional") == std::string::npos);
+        c = full_caps();
+        c.features["shaderInt64"] = false;
+        rows = evaluate_gpu_caps(c);
+        CHECK(missing_requirements(rows) == 0);
+        const ProbeRow* i64 = row(rows, "want_int64");
+        CHECK(i64 && i64->status == ProbeStatus::Info && i64->detail.find("will not load") != std::string::npos);
+        // The combined rows need both features.
+        c = full_caps();
+        c.features["sparseResidencyImage2D"] = false;
+        CHECK(row(evaluate_gpu_caps(c), "want_sparse")->detail.find("not available") != std::string::npos);
+        c = full_caps();
+        c.features["shaderCullDistance"] = false;
+        CHECK(row(evaluate_gpu_caps(c), "want_clip_cull")->detail == "not available (optional)");
+        c = full_caps();
+        c.features["vertexPipelineStoresAndAtomics"] = false;
+        CHECK(row(evaluate_gpu_caps(c), "want_stores_and_atomics")->detail == "not available (optional)");
+        // The Metal feature set tables: BC is there from Apple9 on, so a phone with an A19 must say "available"; the probe reads it from
+        // the driver, never from the chip name, so a driver that reports false is reported as false.
+        c = full_caps();
+        c.features.erase("textureCompressionBC");  // a feature the query could not read counts as missing
+        CHECK(row(evaluate_gpu_caps(c), "want_bc")->detail.find("not available") == 0);
     }
     // ---- the report section
     {
