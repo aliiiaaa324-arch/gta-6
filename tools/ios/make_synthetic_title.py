@@ -3,7 +3,9 @@
 
 It is NOT a game and contains no game data: a few hand-assembled instructions that call seven KERNEL32 imports (memory, time,
 RaiseException, RtlUnwindEx), take a software exception and a hardware access violation through .pdata/UNWIND_INFO and a
-language handler, and report which step failed through ExitProcess (0 = every step passed). The Simulator test host/src/ios_synth_title_test.cpp writes it
+language handler, call one D3D12 export (D3D12SerializeRootSignature) and use the ID3DBlob it returns through its vtable (the proxy
+the arm64 engine hands a guest, include/gta6rt/com_proxy.hpp), and report which step failed through ExitProcess (0 = every step
+passed). The Simulator test host/src/ios_synth_title_test.cpp writes it
 to a temporary package directory and starts the engine on it, so the whole path app door -> loader -> import binding -> shims
 -> FEXCore -> Win64 shim thunks -> ExitProcess runs for real.
 
@@ -21,32 +23,47 @@ TEXT_RVA, IDATA_RVA, RELOC_RVA, PDATA_RVA = 0x1000, 0x2000, 0x3000, 0x4000
 FILE_ALIGN, SECT_ALIGN = 0x200, 0x1000
 IMPORTS = ["GetCurrentProcessId", "VirtualAlloc", "VirtualFree", "GetTickCount64", "ExitProcess", "RaiseException", "RtlUnwindEx"]
 DLL = "KERNEL32.dll"
+D3D_IMPORTS = ["D3D12SerializeRootSignature"]
+D3D_DLL = "d3d12_xs.dll"
+MODULES = [(DLL, IMPORTS), (D3D_DLL, D3D_IMPORTS)]
+ALL_IMPORTS = [n for _, names in MODULES for n in names]
 
 
 def idata():
-    """Returns (bytes, {name: iat_rva}, import_dir_rva, import_dir_size, iat_rva, iat_size)."""
-    n = len(IMPORTS)
-    desc = 0x00
-    ilt = 0x30
-    iat = ilt + (n + 1) * 8
-    dll = iat + (n + 1) * 8
-    names = dll + ((len(DLL) + 1 + 1) & ~1)
-    buf = bytearray(0x200)
-    hint_rvas = []
-    off = names
-    for i, name in enumerate(IMPORTS):
-        hint_rvas.append(IDATA_RVA + off)
-        struct.pack_into("<H", buf, off, i)
-        buf[off + 2:off + 2 + len(name)] = name.encode()
-        off += (2 + len(name) + 1 + 1) & ~1
-    assert off <= len(buf)
-    for i, r in enumerate(hint_rvas):
-        struct.pack_into("<Q", buf, ilt + 8 * i, r)
-        struct.pack_into("<Q", buf, iat + 8 * i, r)
-    buf[dll:dll + len(DLL)] = DLL.encode()
-    struct.pack_into("<IIIII", buf, desc, IDATA_RVA + ilt, 0, 0, IDATA_RVA + dll, IDATA_RVA + iat)
-    iats = {name: IDATA_RVA + iat + 8 * i for i, name in enumerate(IMPORTS)}
-    return bytes(buf), iats, IDATA_RVA + desc, 40, IDATA_RVA + iat, (n + 1) * 8
+    """Returns (bytes, {name: iat_rva}, import_dir_rva, import_dir_size, iat_rva, iat_size). One descriptor per module of MODULES, then
+    a null one; the IATs of the modules follow one another so that one IAT directory covers them all."""
+    ndesc = len(MODULES) + 1
+    off = ndesc * 20
+    ilt_off, iat_off = [], []
+    for _, names in MODULES:
+        ilt_off.append(off)
+        off += (len(names) + 1) * 8
+    iat_start = off
+    for _, names in MODULES:
+        iat_off.append(off)
+        off += (len(names) + 1) * 8
+    iat_end = off
+    dll_off = []
+    for dll, _ in MODULES:
+        dll_off.append(off)
+        off += (len(dll) + 1 + 1) & ~1
+    buf = bytearray(0x300)
+    iats = {}
+    for m_, (dll, names) in enumerate(MODULES):
+        hint_rvas = []
+        for i, name in enumerate(names):
+            hint_rvas.append(IDATA_RVA + off)
+            struct.pack_into("<H", buf, off, i)
+            buf[off + 2:off + 2 + len(name)] = name.encode()
+            off += (2 + len(name) + 1 + 1) & ~1
+            assert off <= len(buf)
+        for i, r in enumerate(hint_rvas):
+            struct.pack_into("<Q", buf, ilt_off[m_] + 8 * i, r)
+            struct.pack_into("<Q", buf, iat_off[m_] + 8 * i, r)
+            iats[names[i]] = IDATA_RVA + iat_off[m_] + 8 * i
+        buf[dll_off[m_]:dll_off[m_] + len(dll)] = dll.encode()
+        struct.pack_into("<IIIII", buf, 20 * m_, IDATA_RVA + ilt_off[m_], 0, 0, IDATA_RVA + dll_off[m_], IDATA_RVA + iat_off[m_])
+    return bytes(buf), iats, IDATA_RVA, 20 * ndesc, IDATA_RVA + iat_start, iat_end - iat_start
 
 
 class Asm:
@@ -156,12 +173,72 @@ def text(iats):
     a.raw(0xBB, 9, 0, 0, 0)
     a.raw(0x3D, 0x55, 0, 0, 0)
     a.jcc(0x85, "fail")
+    # 10-13: a D3D12 export and the COM object it returns (com_fn answers 0, or the number of the step that failed)
+    a.call_rel("com_fn")
+    a.raw(0x89, 0xC3)                    # mov ebx, eax
+    a.raw(0x85, 0xC0)                    # test eax, eax
+    a.jcc(0x85, "fail")
     a.raw(0x31, 0xC9)                    # xor ecx, ecx
     a.call_imp("ExitProcess")
     a.label("fail")
     a.raw(0x89, 0xD9)                    # mov ecx, ebx
     a.call_imp("ExitProcess")
     a.raw(0xCC)
+    # The D3D12 steps. D3D12SerializeRootSignature writes an ID3DBlob* the guest can only call through a vtable of guest-callable
+    # thunks (on arm64 the host's own vtable is code the translated guest cannot run). Frame: shadow space at +0, the (zeroed)
+    # D3D12_ROOT_SIGNATURE_DESC at +0x20 (40 bytes), the blob at +0x48, the error blob at +0x50, a saved pointer at +0x58.
+    a.align16()
+    a.label("com_fn")
+    a.raw(0x53)                          # push rbx
+    a.raw(0x48, 0x83, 0xEC, 0x60)        # sub rsp, 0x60
+    a.raw(0x31, 0xC0)                    # xor eax, eax
+    for off in (0x20, 0x28, 0x30, 0x38, 0x40, 0x48, 0x50):
+        a.raw(0x48, 0x89, 0x44, 0x24, off)  # mov [rsp+off], rax
+    # 10: D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1_0, &blob, &error) returns S_OK
+    a.raw(0x48, 0x8D, 0x4C, 0x24, 0x20)  # lea rcx, [rsp+0x20]
+    a.raw(0xBA, 1, 0, 0, 0)              # mov edx, 1
+    a.raw(0x4C, 0x8D, 0x44, 0x24, 0x48)  # lea r8, [rsp+0x48]
+    a.raw(0x4C, 0x8D, 0x4C, 0x24, 0x50)  # lea r9, [rsp+0x50]
+    a.call_imp("D3D12SerializeRootSignature")
+    a.raw(0xBB, 10, 0, 0, 0)
+    a.raw(0x85, 0xC0)                    # test eax, eax
+    a.jcc(0x85, "com_fail")
+    # 11: GetBufferPointer() (vtable slot 3) of the returned blob answers a buffer that starts with "DXBC"
+    a.raw(0xBB, 11, 0, 0, 0)
+    a.raw(0x48, 0x8B, 0x4C, 0x24, 0x48)  # mov rcx, [rsp+0x48]
+    a.raw(0x48, 0x85, 0xC9)              # test rcx, rcx
+    a.jcc(0x84, "com_fail")
+    a.raw(0x48, 0x8B, 0x01)              # mov rax, [rcx]        the vtable
+    a.raw(0xFF, 0x50, 0x18)              # call [rax+0x18]       GetBufferPointer
+    a.raw(0x48, 0x89, 0xC2)              # mov rdx, rax
+    a.raw(0x48, 0x85, 0xD2)              # test rdx, rdx
+    a.jcc(0x84, "com_fail")
+    a.raw(0x81, 0x3A, 0x44, 0x58, 0x42, 0x43)  # cmp dword [rdx], 'DXBC'
+    a.jcc(0x85, "com_fail")
+    a.raw(0x48, 0x89, 0x54, 0x24, 0x58)  # mov [rsp+0x58], rdx
+    # 12: GetBufferSize() (slot 4) equals the container's own size field (dword at +24)
+    a.raw(0xBB, 12, 0, 0, 0)
+    a.raw(0x48, 0x8B, 0x4C, 0x24, 0x48)  # mov rcx, [rsp+0x48]
+    a.raw(0x48, 0x8B, 0x01)              # mov rax, [rcx]
+    a.raw(0xFF, 0x50, 0x20)              # call [rax+0x20]       GetBufferSize
+    a.raw(0x48, 0x8B, 0x54, 0x24, 0x58)  # mov rdx, [rsp+0x58]
+    a.raw(0x8B, 0x4A, 0x18)              # mov ecx, [rdx+0x18]
+    a.raw(0x48, 0x39, 0xC8)              # cmp rax, rcx
+    a.jcc(0x85, "com_fail")
+    # 13: Release() (slot 2) of the only reference answers 0
+    a.raw(0xBB, 13, 0, 0, 0)
+    a.raw(0x48, 0x8B, 0x4C, 0x24, 0x48)  # mov rcx, [rsp+0x48]
+    a.raw(0x48, 0x8B, 0x01)              # mov rax, [rcx]
+    a.raw(0xFF, 0x50, 0x10)              # call [rax+0x10]       Release
+    a.raw(0x85, 0xC0)                    # test eax, eax
+    a.jcc(0x85, "com_fail")
+    a.raw(0x31, 0xC0)                    # xor eax, eax
+    a.raw(0xEB, 0x02)                    # jmp +2 (over "mov eax, ebx")
+    a.label("com_fail")
+    a.raw(0x89, 0xD8)                    # mov eax, ebx
+    a.raw(0x48, 0x83, 0xC4, 0x60)        # add rsp, 0x60
+    a.raw(0x5B)                          # pop rbx
+    a.raw(0xC3)
     # The language handler shared by catch_fn and fault_fn. Handler data: the landing pad's RVA (dword).
     a.align16()
     a.label("handler")

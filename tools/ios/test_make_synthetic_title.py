@@ -36,16 +36,76 @@ class SyntheticTitle(unittest.TestCase):
             self.assertLessEqual(raw_ptr + raw_size, len(d))
 
     def test_every_import_has_an_iat_slot_that_matches_its_ilt(self):
-        _, iats, _, _, iat_rva, iat_size = m.idata()
-        self.assertEqual(sorted(iats), sorted(m.IMPORTS))
-        self.assertEqual(iat_size, (len(m.IMPORTS) + 1) * 8)
+        _, iats, imp_dir, imp_size, iat_rva, iat_size = m.idata()
+        self.assertEqual(sorted(iats), sorted(m.ALL_IMPORTS))
+        self.assertEqual(iat_size, sum((len(names) + 1) * 8 for _, names in m.MODULES))
+        self.assertEqual(imp_size, (len(m.MODULES) + 1) * 20)
+        self.assertEqual(imp_dir, m.IDATA_RVA)
         self.assertTrue(all(iat_rva <= v < iat_rva + iat_size for v in iats.values()))
+
+    def test_the_import_directory_names_each_module_and_each_function(self):
+        """Reads the directory back out of the built file the way a loader does."""
+        d = self.pe
+        pe = struct.unpack_from("<I", d, 0x3C)[0]
+        o = pe + 24
+        imp_rva, imp_size = struct.unpack_from("<II", d, o + 112 + 8)
+        sec = o + 0xF0
+        sections = {}
+        for i in range(4):
+            name, vsize, rva, raw_size, raw_ptr = struct.unpack_from("<8sIIII", d, sec + 40 * i)
+            sections[name.rstrip(b"\0")] = (rva, raw_ptr)
+        base_rva, base_raw = sections[b".idata"]
+        at = lambda rva: base_raw + (rva - base_rva)
+        read_str = lambda rva: d[at(rva):d.index(b"\0", at(rva))].decode()
+        found = []
+        for k in range(imp_size // 20):
+            ilt, _, _, name_rva, iat = struct.unpack_from("<IIIII", d, at(imp_rva) + 20 * k)
+            if not name_rva:
+                break
+            funcs = []
+            j = 0
+            while True:
+                (thunk,) = struct.unpack_from("<Q", d, at(ilt) + 8 * j)
+                (bound,) = struct.unpack_from("<Q", d, at(iat) + 8 * j)
+                self.assertEqual(thunk, bound)  # the IAT starts as a copy of the ILT: names, not addresses
+                if not thunk:
+                    break
+                funcs.append(read_str(thunk + 2))
+                j += 1
+            found.append((read_str(name_rva), funcs))
+        self.assertEqual(found, [(dll, names) for dll, names in m.MODULES])
+        self.assertEqual(found[1], ("d3d12_xs.dll", ["D3D12SerializeRootSignature"]))
 
     def test_code_calls_only_declared_imports(self):
         code, labels = m.text(m.idata()[1])
         self.assertLessEqual(len(code), m.SECT_ALIGN)
         self.assertEqual(code[0], 0x53)
         self.assertEqual(labels['handler'] % 16, 0)
+        self.assertEqual(labels['com_fn'] % 16, 0)
+
+    def test_every_indirect_call_goes_through_a_declared_iat_slot(self):
+        """Each `call [rip+disp32]` (FF 15) in the code lands on the IAT slot of one of the imports, and each import is called."""
+        code, _ = m.text(m.idata()[1])
+        iats = m.idata()[1]
+        slots = {v: k for k, v in iats.items()}
+        called = set()
+        for i in range(len(code) - 5):
+            if code[i] == 0xFF and code[i + 1] == 0x15:
+                (disp,) = struct.unpack_from("<i", code, i + 2)
+                target = m.TEXT_RVA + i + 6 + disp
+                if target in slots:
+                    called.add(slots[target])
+        self.assertEqual(called, set(m.ALL_IMPORTS))
+
+    def test_main_calls_com_fn_and_fails_with_its_step_number(self):
+        code, labels = m.text(m.idata()[1])
+        # The call to com_fn is the E8 whose target is the label; find it by its target.
+        target = labels["com_fn"]
+        hits = [i for i in range(len(code) - 4) if code[i] == 0xE8 and i + 5 + struct.unpack_from("<i", code, i + 1)[0] == target]
+        self.assertEqual(len(hits), 1)
+        after = hits[0] + 5
+        self.assertEqual(code[after:after + 2], bytes([0x89, 0xC3]))       # mov ebx, eax
+        self.assertEqual(code[after + 2:after + 4], bytes([0x85, 0xC0]))   # test eax, eax
 
     def test_committed_array_is_current(self):
         self.assertEqual(subprocess.call([sys.executable, "-I", os.path.join(HERE, "make_synthetic_title.py"), "--check"]), 0)

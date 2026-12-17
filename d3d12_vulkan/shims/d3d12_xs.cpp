@@ -31,6 +31,12 @@
 #include "rts0_serializer.h"
 #include "rts0_deserializer.h"
 #include "shims.h"
+#if !defined(__x86_64__)
+// arm64 (FEXCore): the title is translated x86-64 code and cannot call a host object's arm64 vtable. With these headers in front of the
+// frame adapters below, an interface pointer an export returns (the ID3DBlob** of the serializers, REFIID + void** of the
+// deserializers) reaches the guest as a proxy whose vtable holds guest-callable thunks (include/gta6rt/com_proxy.hpp).
+#include <gta6rt/com_tables_d3d12.hpp>
+#endif
 
 namespace {
 
@@ -175,6 +181,21 @@ HRESULT WINAPI D3D12XboxCreateDevice(IUnknown* adapter, const void* params, cons
     if (!out) return result(method, E_POINTER);
     *out = nullptr;
     if (!riid) return result(method, E_POINTER);
+#if !defined(__x86_64__)
+    // The device is the Xbox-ABI proxy of d3d12_xs_device.cpp: a host object whose vtable is host code (hand-written, one function per
+    // slot, called with the Win64 convention). The title is translated x86-64 code; it jumps through that vtable and faults at the
+    // first call. Giving it a pointer it cannot use only moves the failure to a place where nothing says why, so the call stops here
+    // with a line that does, until the device is reached through guest-callable thunks (task: arm64 COM objects, ios/STATUS.md).
+    {
+        static std::atomic<bool> refused_logged{false};
+        if (!refused_logged.exchange(true, std::memory_order_relaxed))
+            std::fprintf(stderr,
+                         "[rt] d3d12_xs: D3D12XboxCreateDevice is REFUSED on arm64 (E_NOTIMPL): the device's vtable is host code that the "
+                         "translated title cannot call, and the guest-callable proxies for it do not exist yet. This is where the title "
+                         "stops. The engine got this far: image mapped, imports bound, GDK start-up done.\n");
+        return result(method, E_NOTIMPL);
+    }
+#endif
 
     const bool tracing = rt::d3d12_trace::enabled();
     if (!tracing)
@@ -287,6 +308,12 @@ HRESULT WINAPI configure_virtual_memory(void* /*desc*/) { return S_OK; }
 
 // Registered with gta6rt_shims_register_dll by platform/register.cpp (no leonida shim registry on this host).
 namespace rt::d3d12_vulkan {
+void register_guest_com_interfaces() {
+#if !defined(__x86_64__)
+    gta6rt::com::register_d3d12_interfaces();
+#endif
+}
+
 extern const rt::shims::Entry kD3d12XsExports[] = {
     {"d3d12_xs.dll", "D3D12SerializeVersionedRootSignature", reinterpret_cast<void*>(&serialize_root_signature),
      D3D12_FRAME_OF(serialize_root_signature)},

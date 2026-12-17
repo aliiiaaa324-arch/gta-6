@@ -125,5 +125,20 @@ have not run on a signed install, only compiled for iPhoneOS. In the Simulator t
   would have to run with smaller pools than it did there; whether the title can be made to fit is unknown until it runs on a phone.
 - **Host policy fix.** The iOS entry used the host's default SEH policy (log and abort); it now passes `--seh dispatch`.
 - **Graphics path.** D3D12 → Vulkan (MoltenVK) → Metal compiles; no frame has been drawn by the engine on iOS.
+- **COM objects on arm64: what the title can call, and where it stops.** The title is translated x86-64 code, so a host object's
+  vtable (arm64 code) is something it faults on at the first call. `include/gta6rt/com_proxy.hpp` (proxy objects whose vtable
+  holds guest-callable thunks, with slot tables generated from the D3D12 and DXGI headers) existed but was wired to nothing.
+  Wired now: the `d3d12_xs.dll` exports that return objects the title uses directly, the root-signature serializers (`ID3DBlob**`)
+  and deserializers (`REFIID` + `void**`); the table registration happens in `gta6rt_d3d12_vulkan_register`. The synthetic title
+  (`tools/ios/make_synthetic_title.py`) now calls `D3D12SerializeRootSignature` and uses the returned blob through its vtable
+  (`GetBufferPointer`, `GetBufferSize`, `Release`, steps 10 to 13). Evidence so far: those hand-assembled instructions run
+  natively on x86-64 against mock functions (`tools/ios/test_synth_com_native.py`, 8 checks, a mutation of the code is caught),
+  and the whole thing is compiled for iPhoneOS; the run through FEXCore and the real proxies happens in the Simulator job.
+  **Not done, and it is the wall:** `D3D12XboxCreateDevice`. Its result is the Xbox-ABI device proxy of `d3d12_xs_device.cpp`
+  (about 8,000 lines): hand-written vtables of `ms_abi`-style functions over word arguments, console slots that differ from the PC
+  ones, struct returns through a hidden pointer, `float` arguments. None of that can be called from translated code as it is; it
+  needs typed slot descriptions and arm64-correct forwarding to the PC objects. Until then the call is refused on arm64
+  (`E_NOTIMPL`, one explicit line in the run log) instead of handing the title a pointer that faults somewhere unrelated.
+  So the furthest a run can go today is: image mapped, imports bound, GDK start-up, window, then this refusal.
 - **Signing.** CI builds an unsigned IPA. Sign it yourself (e.g. ESign) with your own certificate; never commit certificates.
 - **Logo.** The icon is original lettering, not Rockstar's artwork. To use your own, add `ios/App/Resources/custom-icon.png` (square).

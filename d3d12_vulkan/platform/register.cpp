@@ -15,6 +15,9 @@
 namespace rt::d3d12_vulkan {
 extern const rt::shims::Entry kD3d12XsExports[];
 extern const std::size_t kD3d12XsExportCount;
+// d3d12_xs.cpp: on arm64 makes the D3D12 interfaces known to the COM proxy layer (REFIID + void** results find their table by IID);
+// nothing on x86_64, where the guest calls host objects directly.
+void register_guest_com_interfaces();
 }  // namespace rt::d3d12_vulkan
 
 namespace rt::d3d12_vulkan {
@@ -47,6 +50,8 @@ extern "C" gta6rt_status gta6rt_d3d12_vulkan_register(void) {
     static gta6rt_status result = GTA6RT_OK;
     std::call_once(once, [] {
         rt::d3d12_vulkan::install_title_memory_probe();
+        // REFIID + void** results (the root-signature deserializers) find their proxy table by IID: known before the first call.
+        rt::d3d12_vulkan::register_guest_com_interfaces();
         static auto* exports = new std::vector<gta6rt_shim_export>;
         for (std::size_t i = 0; i < rt::d3d12_vulkan::kD3d12XsExportCount; ++i) {
             const rt::shims::Entry& e = rt::d3d12_vulkan::kD3d12XsExports[i];

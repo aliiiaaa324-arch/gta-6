@@ -174,6 +174,8 @@ jobs:
           { echo "### Self-test guest code on real x86-64 hardware (Linux runner)"; echo '```'; tail -n 25 selftest-native.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Tests of the generator, the case list and the crash-marker names
         run: python3 -I -B -W error host/tools/test_gen_selftest_guest.py
+      - name: The synthetic title's D3D12 steps run natively against mock functions (the hand-assembled COM calls, Win64 convention)
+        run: python3 -I -B tools/ios/test_synth_com_native.py
 
   engine:
     name: Engine libraries for iOS arm64 (whole tree, informational)

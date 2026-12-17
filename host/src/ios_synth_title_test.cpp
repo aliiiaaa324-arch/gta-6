@@ -1,8 +1,9 @@
 // End-to-end test of the engine's iOS entry path with a synthetic title (tools/ios/make_synthetic_title.py): a tiny PE32+
 // that is not a game. The test writes it into a temporary package directory and runs the host the way the app does
-// (gta6rt_host_main on a thread with an 8 MiB stack), so the loader maps it, binds its KERNEL32 imports to the shims, FEXCore
-// translates its x86-64 code, the shim thunks run, and ExitProcess ends the process. Exit code 0 means every step passed; a
-// non-zero code is the number of the step that failed (see make_synthetic_title.py).
+// (gta6rt_host_main on a thread with an 8 MiB stack), so the loader maps it, binds its imports to the shims (KERNEL32, and one
+// D3D12 export whose result is a COM object the guest calls through a vtable of guest-callable thunks), FEXCore translates its
+// x86-64 code, the shim thunks run, and ExitProcess ends the process. Exit code 0 means every step passed; a non-zero code is the
+// number of the step that failed (see make_synthetic_title.py).
 #include <pthread.h>
 #include <sys/stat.h>
 #include <unistd.h>
