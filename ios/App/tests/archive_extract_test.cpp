@@ -582,10 +582,21 @@ static void test_zip_names() {
         } else {
             expect_refused(r, "cannot read here", "unicode.zip without a UTF-8 locale");
         }
-        // a system without any UTF-8 locale (switched off here): refused clearly, nothing written, no entry silently dropped
+        // A system without any UTF-8 locale (switched off here). Either the names cannot be read and the archive is refused
+        // clearly, nothing written, no entry silently dropped (glibc: libarchive converts through the locale), or this
+        // system's libarchive hands the names over without a locale (macOS's does) and then every one must be exactly right.
+        // What must never happen is an unpack that is ok with a name missing or mangled.
         ArchiveOptions off;
         off.try_utf8_locale = false;
-        expect_refused(unpack({zipf("unicode.zip")}, "uni_off", off), "cannot read here", "unicode.zip with the switch off");
+        const Run uni_off = unpack({zipf("unicode.zip")}, "uni_off", off);
+        if (uni_off.res.ok) {
+            std::printf("   unicode.zip with the switch off: unpacked without a locale (this libarchive converts the names itself)\n");
+            CHECK_TREE(uni_off.dest,
+                       ({"Game/", "Game/shaders.rpf", "Game/" + arabic, "Game/" + japan + "/", "Game/" + japan + "/" + file}));
+            CHECK(slurp(uni_off.dest + "/Game/" + arabic) == kReadme);
+        } else {
+            expect_refused(uni_off, "cannot read here", "unicode.zip with the switch off");
+        }
         // plain ASCII names do not need the locale
         const Run plain = unpack({zipf("basic_deflate.zip")}, "ascii_off", off);
         CHECK_MSG(plain.res.ok, plain.res.error);
