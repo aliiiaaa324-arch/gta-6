@@ -35,7 +35,9 @@
 // arm64 (FEXCore): the title is translated x86-64 code and cannot call a host object's arm64 vtable. With these headers in front of the
 // frame adapters below, an interface pointer an export returns (the ID3DBlob** of the serializers, REFIID + void** of the
 // deserializers) reaches the guest as a proxy whose vtable holds guest-callable thunks (include/gta6rt/com_proxy.hpp).
+#include <dxgi1_6.h>
 #include <gta6rt/com_tables_d3d12.hpp>
+#include <gta6rt/com_tables_dxgi.hpp>
 #endif
 
 namespace {
@@ -311,6 +313,10 @@ namespace rt::d3d12_vulkan {
 void register_guest_com_interfaces() {
 #if !defined(__x86_64__)
     gta6rt::com::register_d3d12_interfaces();
+    gta6rt::com::register_dxgi_interfaces();
+    // The queue, fence, heap, allocator, list and the device itself are hand-built Xbox-ABI proxies (d3d12_xs_device.cpp), not in
+    // the COM layer's registry: the layer asks this to tell what a pointer it does not know stands for.
+    gta6rt::com::Registry::get().set_foreign_resolver(&rt::d3d12_xs::resolve_hand_built_proxy);
 #endif
 }
 

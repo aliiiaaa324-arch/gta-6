@@ -70,6 +70,13 @@
 #include <windows.h>
 #include <wrl/client.h>
 #include <dxgi1_4.h>
+#if !defined(__x86_64__)
+// arm64: the title cannot call a host object, so an interface pointer in a typed entry of this file (the DXGI device's adapter and
+// surface) and the typed handlers of the PC device's methods (forward_pc_slot_typed) go through the COM layer's proxies.
+#include <dxgi1_6.h>
+#include <gta6rt/com_tables_d3d12.hpp>
+#include <gta6rt/com_tables_dxgi.hpp>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -1613,10 +1620,16 @@ IUnknown* proxy_real_object(const void* object) {
     return nullptr;
 }
 
-// `object` with a proxy replaced by its real object; anything else (a real object, null) unchanged.
+// `object` with a proxy replaced by its real object; anything else (a real object, null) unchanged. On arm64 an object the title
+// got from the COM layer (a resource, a pipeline state, a root signature: anything this file does not build by hand) is one of
+// that layer's proxies, and the host call wants the object behind it.
 inline std::uint64_t unwrap_object(std::uint64_t object) {
     IUnknown* real = proxy_real_object(reinterpret_cast<const void*>(object));
-    return real ? reinterpret_cast<std::uint64_t>(real) : object;
+    if (real) return reinterpret_cast<std::uint64_t>(real);
+#if !defined(__x86_64__)
+    if (void* host = ::gta6rt::com::host_pointer(object)) return reinterpret_cast<std::uint64_t>(host);
+#endif
+    return object;
 }
 
 // A copy of an array of interface pointers with every proxy replaced by its real object. Nothing here throws, since
@@ -7023,6 +7036,31 @@ std::uint64_t proxy_get_resource_allocation_info2(DeviceProxy* self, std::uint64
     return reinterpret_cast<std::uint64_t>(ret);
 }
 
+#if !defined(__x86_64__)
+// arm64: a PC device method that no Xbox code of this file changes. The x86-64 build forwards the words to the PC device's vtable
+// entry, which relies on the callee following the same convention as the caller (Win64: the hidden result pointer second, the
+// stack words after the register ones); a host callee on arm64 does not, and an object pointer in the words would be one of the COM
+// layer's proxies, not a host object. The COM layer's typed handler of the PC method serves the call instead, on the registers the
+// title passed (the frame of the word thunk now running): it knows the method's real signature, takes the objects the title holds
+// back to host objects (this file's own proxies through the resolver registered with the tables) and hands out the objects the call
+// made as guest-callable proxies. `self` is the device proxy, which the resolver turns into the PC device.
+std::uint64_t forward_pc_slot_typed(DeviceProxy* self, unsigned slot) {
+    const gta6rt_guest_frame* frame = ::gta6rt::frame::word_frame();
+    if (!frame) {
+        // Called by host code instead of through a thunk: there are no guest registers to read, and guessing at a convention is
+        // how the words got forwarded wrongly before. Nothing in the host does this today.
+        static std::atomic<bool> logged{false};
+        if (!logged.exchange(true, std::memory_order_relaxed))
+            std::fprintf(stderr, "[rt] d3d12_xs: device slot %u was called outside a guest thunk; it has no typed form there (E_NOTIMPL)\n",
+                         slot);
+        return hr_to_u64(E_NOTIMPL);
+    }
+    const ::gta6rt::com::SlotList& table = ::gta6rt::com::slots_of<ID3D12Device11>();
+    if (slot >= table.size()) return hr_to_u64(refuse_beyond_device(slot, static_cast<unsigned>(table.size())));
+    return ::gta6rt::com::forward_frame(table[slot], *frame, self);
+}
+#endif
+
 template <unsigned Slot>
 std::uint64_t WINAPI proxy_slot(DeviceProxy* self, std::uint64_t a1, std::uint64_t a2, std::uint64_t a3,
                                 std::uint64_t a4, std::uint64_t a5, std::uint64_t a6, std::uint64_t a7,
@@ -7299,6 +7337,9 @@ std::uint64_t WINAPI proxy_slot(DeviceProxy* self, std::uint64_t a1, std::uint64
             if constexpr (Slot == 27 || Slot == 53) {
                 return proxy_create_committed_resource<Slot>(self, a1, a2, a3, a4, a5, a6, a7, a8);
             } else {
+#if !defined(__x86_64__)
+                return forward_pc_slot_typed(self, Slot);
+#else
                 // The PC vtable entry, called with the PC device as `this`. Integer/pointer arguments, the hidden
                 // struct-return pointer and any stack arguments keep their positions; XMM registers are untouched.
                 using ForwardFn = std::uint64_t(WINAPI*)(void*, std::uint64_t, std::uint64_t, std::uint64_t,
@@ -7307,6 +7348,7 @@ std::uint64_t WINAPI proxy_slot(DeviceProxy* self, std::uint64_t a1, std::uint64
                                                          std::uint64_t, std::uint64_t, std::uint64_t);
                 auto fn = reinterpret_cast<ForwardFn>(self->real_vtable[Slot]);
                 return fn(self->real, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14);
+#endif
             }
         }
     }
@@ -7549,6 +7591,20 @@ unsigned detect_slot_count(ID3D12Device* real) {
 }  // namespace
 
 IUnknown* real_object_behind_proxy(const void* object) { return proxy_real_object(object); }
+
+// What the COM layer asks of this file for every pointer it does not know (gta6rt::com::Registry::set_foreign_resolver, set
+// where the arm64 tables are registered): the real object behind one of the hand-built proxies of this file, which are not in
+// the COM layer's registry. The pointer comes from the title, so its first word is read through the fault guard; once that word
+// is one of this file's private vtables the object is one of ours and its `real` field is read in place. Null for anything else.
+IUnknown* resolve_hand_built_proxy(std::uint64_t guest) {
+    if (!guest || (guest & 7u)) return nullptr;  // every proxy here is an 8-byte aligned heap object
+    void* first_word = nullptr;
+    if (!rthost::guarded_copy(&first_word, reinterpret_cast<const void*>(static_cast<std::uintptr_t>(guest)), sizeof first_word))
+        return nullptr;
+    if (first_word == reinterpret_cast<void*>(get_vtable()))
+        return static_cast<IUnknown*>(reinterpret_cast<const DeviceProxy*>(static_cast<std::uintptr_t>(guest))->real);
+    return proxy_real_object(reinterpret_cast<const void*>(static_cast<std::uintptr_t>(guest)));
+}
 
 D3D_FEATURE_LEVEL max_feature_level(ID3D12Device* device) {
     if (!device) return D3D_FEATURE_LEVEL(0);

@@ -272,6 +272,10 @@ ID3D12Device* device_proxy_real_device(const void* device);
 // console command-list proxy, which joins proxy_real_object), or null when `object` is none of them. For code outside
 // this file that is handed a title's object, like the XboxBvhBuilder shim's command lists.
 IUnknown* real_object_behind_proxy(const void* object);
+// The same for any guest pointer, the device proxy included: the real object behind it when `guest` (an address the title
+// handed over, read under the fault guard) is one of this file's hand-built proxies, else null. The COM layer's resolver
+// for the proxies it did not make (gta6rt::com::Registry::set_foreign_resolver); only arm64 registers it.
+IUnknown* resolve_hand_built_proxy(std::uint64_t guest);
 // Device slot 133 (the console's CreatePlacedResourceX) makes a buffer on the title's pages at `va`. The proxy does
 // not create it itself: the device behind it does, through this handler, which the Vulkan layer registers
 // (rt::d3d12::create_buffer_at_host_address). With none registered, a PC device behind the proxy, or a handler
