@@ -442,6 +442,19 @@ void on_signal(int sig, siginfo_t* si, void* ucv) {
     _STRUCT_MCONTEXT64* mc = uc->uc_mcontext;
     FexThread* ft = signal_thread();
     const uint64_t pc = mc->__ss.__pc;
+    // The call/return stack (x25) falling off its bottom is recovered by resetting it. The faulting instruction is not
+    // always in the JIT code buffer: the dispatcher's callback entry, which runs outside it, pushes on the same stack,
+    // and a resume into an outer call level (which abandons the pushes of the inner levels) lets x25 reach the bottom.
+    if (ft && ft->callret && (sig == SIGSEGV || sig == SIGBUS) && !(mc->__ss.__x[25] & 7)) {
+        const uint64_t a = reinterpret_cast<uint64_t>(si->si_addr);
+        const uint64_t cr = reinterpret_cast<uint64_t>(ft->callret);
+        if (a >= cr && a < cr + ft->callret_size && ft->thread) {
+            mc->__ss.__x[25] = reinterpret_cast<uint64_t>(ft->thread->CallRetStackBase) +
+                               FEXCore::Core::InternalThreadState::CALLRET_STACK_SIZE / 4;
+            g_callret_resets.fetch_add(1, std::memory_order_relaxed);
+            return;
+        }
+    }
     if (!ft || !g_ctx || !g_ctx->IsAddressInCodeBuffer(ft->thread, pc)) {
         // Diagnostics before the process dies: where did the host fault, and what did the call stack look like?
         char b[512];
