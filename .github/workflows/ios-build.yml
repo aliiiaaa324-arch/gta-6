@@ -733,6 +733,7 @@ jobs:
       - name: Replace the draft of this commit and keep the last three
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}   # this job has no checkout, so gh must not look for a git repository
         run: |
           ls -l ipas
           short=${GITHUB_SHA::7}
