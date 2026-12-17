@@ -1,6 +1,8 @@
 // isa/fexcore tests: guest x86-64 code (fex_guest.S, copied into non-executable memory) runs through the fexcore
 // backend's public interface in this arm64 process. --bench adds the throughput table.
 
+#include <errno.h>
+#include <unistd.h>
 #include <gta6rt/isa.h>
 #include <gta6rt/nt_layout.h>
 #include <gta6rt/os.h>
@@ -970,6 +972,10 @@ void test_atomics() {
 }
 
 void test_chkstk(const char* exe) {
+    if (access(exe, R_OK) != 0 && errno == ENOENT) {  // needs the title's executable, which CI does not have
+        std::printf("chkstk: skipped (%s does not exist)\n", exe);
+        return;
+    }
     MappedImage img;
     if (!map_pe(exe, &img)) {
         CHECK(false, "cannot map %s", exe);
