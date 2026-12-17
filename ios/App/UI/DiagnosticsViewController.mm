@@ -411,13 +411,14 @@ static via::app::RunLogState LastRunState(size_t lines) {
 
 // ---- the JIT's code memory (JitBridge.h; ios/STATUS.md, "JIT on a phone with TXM")
 
-// How long the debugger has been at work on the pages: 0 up to a minute, 1 from a minute (a long preparation is normal: it is one write per
-// 16 KiB page over the loopback connection, and nobody has timed it on a phone), 2 from five minutes (that is no longer slowness: the
-// other script of StikDebug answers nothing and never returns).
+// How long the debugger has been at work on the pages: 0 up to 20 s, 1 from 20 s, 2 from 90 s. StikDebug's universal.js writes one byte per
+// 16 KiB page in pipelined batches of 128 (StikDebug's JSDebugSupport.swift), so 256 MiB is 128 round trips and should take seconds;
+// nobody has timed it on a phone. The legacy script of StikDebug does not know this app's break instruction and never lets the process
+// go on, which looks like a preparation that never ends.
 - (int)jitSlowTierFor:(const via::app::JitFacts&)f {
     if (f.arena != via::app::ArenaState::Working || !_jitWorkingSince) return 0;
     const NSTimeInterval s = -[_jitWorkingSince timeIntervalSinceNow];
-    return s > 300 ? 2 : s > 60 ? 1 : 0;
+    return s > 90 ? 2 : s > 20 ? 1 : 0;
 }
 
 // What the card shows, as one string: when it changes, the page is rebuilt, so the time tier is part of it.
@@ -460,7 +461,7 @@ static via::app::RunLogState LastRunState(size_t lines) {
     if (slowTier == 1)
         [card.stack addArrangedSubview:[VIaRows status:VIaStatusInfo
                                                    text:@"Still preparing"
-                                                 detail:@"The debugger writes one byte into every 16 KiB page of the arena over its loopback connection, and a large arena has many thousands of them. A minute or more can be normal; this app has not been timed on a phone yet."]];
+                                                 detail:@"The debugger writes one byte into every 16 KiB page of the arena, in batches, over its loopback connection. That should take seconds; this app has not been timed on a phone yet."]];
     else if (slowTier == 2)
         [card.stack addArrangedSubview:[VIaRows status:VIaStatusWarn
                                                    text:@"The debugger is taking very long"

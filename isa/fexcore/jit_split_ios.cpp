@@ -55,6 +55,7 @@ constexpr uint32_t kDefaultArenaMiB = 256;
 constexpr uint32_t kMinArenaMiB = 72;    // four buffers of FEXCore's smallest size (16 MiB) and the dispatcher
 constexpr uint32_t kMaxArenaMiB = 2048;
 constexpr unsigned kBuffersPerArena = 4;  // the current code buffer and up to three older ones that threads still hold
+constexpr uint64_t kDebuggerAddressLimit = 1ull << 36;  // what StikDebug's universal.js can name (see map())
 
 // These live until the process ends and are never destroyed. FEXCore gives its code buffers back from the destructors of its own statics
 // (through the munmap hook, which asks the arena), and those can run after the destructors of this file's statics: a destroyed mutex
@@ -234,6 +235,17 @@ public:
             ::munmap(first, bytes);
             return false;
         }
+        // StikDebug's script can address only 36 bits of the run view: it writes the page address as nine hex digits (JSDebugSupport.swift,
+        // fillAddress) and reads registers as five bytes. A run view that ends above 64 GiB would be prepared at the wrong pages, one byte
+        // written into whatever lives at the cut-off address. iOS places an ordinary mapping far below that, so this is a guard, not an
+        // expected case. The write view is never named to the debugger and has no such limit.
+        if (!standin_ && static_cast<uint64_t>(alias) + bytes > kDebuggerAddressLimit) {
+            error = strf("the run view was placed at %p, above the 64 GiB the debugger's script can address: restart the app and prepare the JIT first",
+                         reinterpret_cast<void*>(alias));
+            vm_deallocate(mach_task_self(), alias, bytes);
+            ::munmap(first, bytes);
+            return false;
+        }
         write_ = static_cast<uint8_t*>(first);
         run_ = reinterpret_cast<uint8_t*>(alias);
         log_line(strf("mapped %zu MiB twice: run view %p (read+execute), write view %p", bytes >> 20, static_cast<void*>(run_), static_cast<void*>(write_)));
@@ -258,7 +270,9 @@ public:
             std::lock_guard<std::mutex> lk(g_mu);
             g.prepare_millis = ms;
         }
-        // universal.js leaves the start address in x0. Anything else is not that script (the legacy script answers 0xE0000069).
+        // universal.js leaves the start address in x0 (it puts it there itself, after stepping over the break). Anything else is not that
+        // script. A script that does not know the break immediate 0xf00d (StikDebug's legacy.js, maciOS.js, Geode.js) does not answer at all:
+        // it never lets the process go on, so this call does not return; the app's card says so after 90 s.
         if (r != static_cast<void*>(run_)) {
             error = strf("the debugger answered %p, not the address of the pages: it is not running the universal.js script", r);
             return false;

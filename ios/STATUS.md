@@ -119,6 +119,18 @@ none of their code is copied, StikDebug is AGPL-3.0): the app maps pages, makes 
 "prepare" the pages of the mapping that will run code (the script writes one byte per 16 KiB page, which makes them resident), makes the
 first mapping writable, tells the debugger to detach, and from then on writes code through one mapping and runs it through the other.
 
+Read in StikDebug's own source (its repository, `StikDebug/Scripts/universal.js`, `JSSupport/JSDebugSupport.swift`, `RunJSView.swift`,
+`Views/HomeView.swift`, `Services/JITExecution.swift`; read, not run): the script attaches to the pid itself (`vAttach`), continues the
+process and handles `brk #0xf00d` with the command in `x16` (0 detach, 1 prepare a region, 2 run a script), steps over the break, and for
+a region answers with the address in `x0`; the page writes are one `M<address>,1:69` packet per 16 KiB page, sent in pipelined batches of
+128; a legacy script that does not know `0xf00d` never lets the process go on. The link `stikdebug://enable-jit?bundle-id=&pid=&script-name=`
+finds `universal.js` because StikDebug copies its bundled scripts into its scripts folder, runs it only on a phone it classifies as TXM, and
+brings the app back to the front by itself once the script starts (it launches the app again without killing it). Three facts that the
+design follows: the script names addresses with 36 bits (nine hex digits in the page writes, five bytes when it reads registers), so the run
+view must lie below 64 GiB and the engine refuses a run view above that instead of letting the script write into other pages; StikDebug
+waits only 20 s for its own connection to the phone (the loopback VPN and the mounted Developer Disk Image), so it should say "connected"
+before the button is pressed; and it may ask to confirm a request that arrives from another app (its setting for external JIT requests).
+
 What was built for that, and how far each part is checked:
 
 | Part | Where | Checked how |
@@ -138,10 +150,10 @@ How the app behaves, so that nobody is surprised:
   prepared as soon as the debugger is there (the app can stop responding for a few seconds meanwhile).
 - A break instruction without a debugger ends the process, and `CS_DEBUGGED` stays set after the debugger has gone, so the engine only executes
   it while the process is also **traced** right now (`sysctl`, `P_TRACED`), checked again right before each break.
-- If StikDebug runs another script (the legacy one answers `0xE0000069`, an unknown break immediate is skipped without resuming) the prepare
-  call either fails with that answer or never returns. The card says "Still preparing" after a minute (a long preparation can be normal:
-  it is one write per 16 KiB page over the loopback connection, and nobody has timed it on a phone) and warns after five minutes that it is
-  probably another script. Quit and start again.
+- If StikDebug runs another script (its other bundled scripts, `legacy.js`, `maciOS.js` and `Geode.js`, know only the break immediates
+  `0x69`, `0x70` and `0x71` and skip any other without letting the process go on; only `universal.js` knows `0xf00d`) the prepare call
+  never returns, or returns something other than the address of the pages and fails with that. The card says "Still preparing" after 20 s (the page writes are pipelined, so
+  256 MiB should take seconds; nobody has timed it on a phone) and warns after 90 s that it is probably another script. Quit and start again.
 - While it waits for the debugger the app holds a background task (`beginBackgroundTask`, about half a minute from iOS), because the user
   leaves it to open StikDebug and an ordinary background app is suspended within seconds. A process with a debugger attached is not
   suspended, so the task only covers the time before the attach. Not tried on a phone.
