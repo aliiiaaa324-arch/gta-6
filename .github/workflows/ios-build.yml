@@ -709,6 +709,42 @@ jobs:
           name: GTA-VI-Port-engine-unsigned-ipa
           path: GTA-VI-Port-engine-unsigned.ipa
 
+  publish-draft:
+    name: Unsigned IPAs to a DRAFT release (only people with write access can see a draft), to sign them with your own certificate
+    runs-on: ubuntu-latest
+    needs: [ipa, ipa-vulkan, ipa-engine]
+    # A draft is not public: it has no tag yet and is listed only for people who can push. Signing happens outside GitHub with the
+    # owner's own certificate, so no certificate, key or password is ever stored here. Only pushes of this repository's own
+    # branches (a fork's pull request gets no write token).
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.ipa.result == 'success' }}
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: GTA-VI-Port-*-ipa
+          path: ipas
+          merge-multiple: true
+      - name: Replace the draft of this commit and keep the last three
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l ipas
+          short=${GITHUB_SHA::7}
+          title="Unsigned IPAs of $short (draft)"
+          api="repos/$GITHUB_REPOSITORY"
+          for id in $(gh api "$api/releases?per_page=100" --jq ".[] | select(.draft and .name == \"$title\") | .id"); do
+            gh api -X DELETE "$api/releases/$id"
+          done
+          gh release create "unsigned-ipa-$short" --draft --target "$GITHUB_SHA" --title "$title" \
+            --notes "Built by CI run $GITHUB_RUN_ID from commit $GITHUB_SHA. Not signed and with no game data: sign it with your own certificate." \
+            ipas/*.ipa
+          # Older drafts of this kind beyond the newest three go away.
+          for id in $(gh api "$api/releases?per_page=100" --jq '[.[] | select(.draft and (.name | startswith("Unsigned IPAs of ")))] | sort_by(.created_at) | reverse | .[3:] | .[].id'); do
+            gh api -X DELETE "$api/releases/$id"
+          done
+          gh api "$api/releases?per_page=100" --jq '.[] | select(.draft) | [.id, .name, (.assets | length)] | @tsv'
+
   screenshots:
     name: GTA VI Port UI on the iOS Simulator (real screenshots of the real app)
     runs-on: macos-15
