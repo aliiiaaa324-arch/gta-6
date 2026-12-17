@@ -18,7 +18,11 @@ on a physical iPhone yet. **The game does not run.** This file lists facts only.
 - **SEH on arm64** (`seh/src/arm64.cpp`, ISA API 8): `__except` catching RaiseException, `__finally` on the way, a vectored handler
   that continues, a hardware access violation (0xC0000005, address 0x10) and 2000 exceptions in a row all pass in `gta6rt_engine_selftest`
   (18 of 18 cases). Measured in the Simulator on a CI Mac, not a phone: about 0.7 microseconds per exception.
-- 28 engine test programs are run in the Simulator: 26 pass, 2 are skipped on purpose.
+- 29 engine test programs are run in the Simulator: 27 pass, 2 are skipped on purpose.
+- **A synthetic PE through the real host entry** (`gta6rt_synth_title_test`, `tools/ios/make_synthetic_title.py`; a 2.5 KB hand-built
+  executable that is not a game): the host boots (ISA, SEH dispatch, shims, loader, package, TLS), maps the PE, binds 7 KERNEL32
+  imports to shims, FEXCore runs its x86-64 code on an 8 MiB guest thread (memory, time, a 100000-iteration loop), a RaiseException
+  and a hardware access violation are caught through `.pdata` + a language handler + `RtlUnwindEx`, and `ExitProcess(0)` ends it.
 
 ## Written, compiled, not yet verified by a run
 
@@ -40,6 +44,7 @@ outer call level; the signal handler now recovers that case too.
 - **Game files.** The app imports a game folder the user owns (Files picker). It does not download, decrypt or convert anything.
 - **Shader cache.** `tools/setup.sh` (about 16 hours, 36 GiB) must be run on a Mac; it cannot run on the phone.
 - **Memory.** The title was developed against a 16 GB-class Mac; an iPhone's per-app memory limit is likely too small.
+- **Host policy fix.** The iOS entry used the host's default SEH policy (log and abort); it now passes `--seh dispatch`.
 - **Graphics path.** D3D12 → Vulkan (MoltenVK) → Metal compiles; no frame has been drawn by the engine on iOS.
 - **Signing.** CI builds an unsigned IPA. Sign it yourself (e.g. ESign) with your own certificate; never commit certificates.
 - **Logo.** The icon is original lettering, not Rockstar's artwork. To use your own, add `ios/App/Resources/custom-icon.png` (square).
