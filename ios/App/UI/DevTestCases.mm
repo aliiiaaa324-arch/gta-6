@@ -2,7 +2,9 @@
 
 #import <GameController/GameController.h>
 #import <Metal/Metal.h>
+#if defined(VIA_HAVE_METALFX)  // set by ios/CMakeLists.txt for device builds: the Simulator SDK has no MetalFX headers or framework
 #import <MetalFX/MetalFX.h>
+#endif
 #import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
 
@@ -267,6 +269,7 @@ static dev::Result CheckMetalCompute() {
                        gpu_ms, wall_ms));
 }
 
+#if defined(VIA_HAVE_METALFX)
 // Whether a class of MetalFX that this build has no header for (it came with a newer iOS) exists here and supports the device.
 static bool DynamicSupportsDevice(NSString* className, id<MTLDevice> device, bool* exists) {
     Class cls = NSClassFromString(className);
@@ -367,6 +370,12 @@ static dev::Result CheckMetalFX() {
                                                samples[3][0], samples[4][0], opaque ? @"opaque" : @"not opaque"));
     return dev::pass(text + "\n" + run + "\nThe output was read back and checked: red grows from left to right across the scaled picture.");
 }
+#else
+// A build for the iOS Simulator: its SDK has no MetalFX, so nothing could be asked. The IPA for a phone is built against the phone's SDK.
+static dev::Result CheckMetalFX() {
+    return dev::skip("This build is for the iOS Simulator, whose SDK has no MetalFX, so the upscalers were not asked. The IPA for a phone is built against the phone's SDK and runs this check.");
+}
+#endif
 
 // What the bundled Vulkan-on-Metal driver says about this phone (the layer the title's D3D12 runs on needs the "need" rows).
 static dev::Result CheckVulkanDriver() {

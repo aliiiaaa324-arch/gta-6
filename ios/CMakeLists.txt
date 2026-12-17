@@ -43,8 +43,13 @@ if(VIA_IOS_BUILD_APP)
     # CGAffineTransform*/CGRect* (UIKit no longer re-exports CoreGraphics at link time: the first CI link of the UI failed on these)
     "-framework CoreGraphics")
   # MetalFX only for the developer checks (App/UI/DevTestCases.mm): linked weakly, so that a system without it still starts the app and
-  # the check says "not supported" instead of the app failing to launch.
-  target_link_options(PortBeta PRIVATE "LINKER:-weak_framework,MetalFX")
+  # the check says "not supported" instead of the app failing to launch. The Simulator SDK has neither the headers nor the framework
+  # (the first CI build of the screenshots job failed on '#import <MetalFX/MetalFX.h>'): a Simulator build leaves the check as a skip.
+  string(TOLOWER "${CMAKE_OSX_SYSROOT}" _via_sysroot_lower)
+  if(NOT _via_sysroot_lower MATCHES "simulator")
+    target_link_options(PortBeta PRIVATE "LINKER:-weak_framework,MetalFX")
+    target_compile_definitions(PortBeta PRIVATE VIA_HAVE_METALFX=1)
+  endif()
   # Inside the whole-tree build the engine (host/, a static library on iOS) is linked into the app; the standalone
   # `cmake -S ios` build has no gta6rt target and produces the launcher only.
   target_link_libraries(PortBeta PRIVATE $<TARGET_NAME_IF_EXISTS:gta6rt>)
