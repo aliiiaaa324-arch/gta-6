@@ -283,6 +283,19 @@ jobs:
           set -e
           if [ -f "$STATE/selftest.marker" ]; then echo "ENDED THE PROCESS during: $(cat "$STATE/selftest.marker")" | tee -a selftest-sim.txt; fi
           { echo "### Engine self-test in the iOS Simulator"; echo '```'; cat selftest-sim.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Run the synthetic test title through the engine entry and keep the log
+        if: steps.configure.conclusion == 'success'
+        continue-on-error: true
+        run: |
+          # A tiny PE that is not a game: loader, import binding, shims, FEXCore and ExitProcess, with the host's own log.
+          SY=build/sim/host/gta6rt_synth_title_test.app/gta6rt_synth_title_test
+          if [ ! -f "$SY" ]; then echo "The synthetic title test was not built." | tee synth-sim.txt; exit 0; fi
+          codesign --force --sign - "$SY" || true
+          set +e
+          xcrun simctl spawn "$UDID" "$SY" 2>&1 | tee synth-sim.txt
+          echo "exit status ${PIPESTATUS[0]}" | tee -a synth-sim.txt
+          set -e
+          { echo "### Synthetic title through the engine entry (iOS Simulator)"; echo '```'; head -c 12000 synth-sim.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Run the engine-linked app in the simulator and screenshot its self-test card
         if: steps.configure.conclusion == 'success'
         continue-on-error: true
