@@ -87,8 +87,10 @@ def run_all(tests, runner, timeout, skip=()):
         t0 = time.time()
         rc, out, timed_out = runner(path, timeout)
         lines = [l for l in out.splitlines() if l.strip()]
-        results.append({"name": name, "status": classify(rc, timed_out), "seconds": round(time.time() - t0, 2), "rc": rc,
-                        "tail": summarize_output(lines)})
+        status = classify(rc, timed_out)
+        # A crash shows where the program stopped: keep much more of the end.
+        results.append({"name": name, "status": status, "seconds": round(time.time() - t0, 2), "rc": rc,
+                        "tail": summarize_output(lines, last=40 if status == "crash" else 14)})
     return results
 
 

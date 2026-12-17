@@ -562,6 +562,34 @@ void test_api_misc() {
     CHECK(gta6rt_seh_set_unhandled_filter(0) == 0x2000);
 }
 
+#if !defined(__x86_64__)
+
+// On arm64 the guest is x86-64 code under the ISA, so seh offers its Windows exports as FRAME thunk handlers (the x86_64 build
+// binds native Win64 functions instead). The names are what a title's imports resolve against.
+void test_arm64_frame_exports() {
+    printf("arm64 frame exports\n");
+    const gta6rt_seh_frame_export* ex = nullptr;
+    const uint32_t n = gta6rt_seh_frame_exports(&ex);
+    CHECK(n > 0 && ex != nullptr);
+    auto has = [&](const char* name, uint32_t kind) {
+        for (uint32_t i = 0; i < n; ++i)
+            if (strcmp(ex[i].name, name) == 0) return ex[i].kind == kind && ex[i].fn != nullptr;
+        return false;
+    };
+    for (const char* name : {"RtlCaptureContext", "RtlLookupFunctionEntry", "RtlVirtualUnwind", "RtlUnwindEx", "RtlUnwind",
+                             "RtlPcToFileHeader", "RtlAddFunctionTable", "RtlDeleteFunctionTable",
+                             "RtlInstallFunctionTableCallback", "RtlRestoreContext", "RtlRaiseException",
+                             "RtlCaptureStackBackTrace", "RaiseException", "AddVectoredExceptionHandler",
+                             "RemoveVectoredExceptionHandler", "AddVectoredContinueHandler", "RemoveVectoredContinueHandler",
+                             "SetUnhandledExceptionFilter", "UnhandledExceptionFilter"})
+        CHECK(has(name, 0));
+    for (const char* name : {"_CxxThrowException", "__CxxFrameHandler3", "__CxxFrameHandler4", "__C_specific_handler"})
+        CHECK(has(name, 1));
+    CHECK(!has("CreateFileW", 0) && !has("CreateFileW", 1));
+}
+
+#endif
+
 #if defined(__x86_64__)
 
 int g_veh_calls = 0;
@@ -700,9 +728,7 @@ int main() {
 #if defined(__x86_64__)
     test_x86_runtime();
 #else
-    alignas(16) CONTEXT c;
-    RtlCaptureContext(&c);
-    CHECK(c.ContextFlags == CONTEXT_FULL && c.Rip == 0);
+    test_arm64_frame_exports();
 #endif
     printf("seh_unit_test: %d checks, %d failed: %s\n", g_checks, g_fail, g_fail ? "FAIL" : "PASS");
     return g_fail ? 1 : 0;

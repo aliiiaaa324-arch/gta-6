@@ -659,6 +659,7 @@ void test_faults() {
     for (const Case& c : cases) {
         t_fault = {};
         t_fault.resume_at = fn(c.site) + c.len;
+        std::printf("fault %s: running\n", c.name);  // a crash in the case is then attributed to it (stdout is unbuffered)
         const gta6rt_guest_ret r = call(fn(c.entry), {c.arg0, c.arg1});
         std::printf("fault %-22s code 0x%08x address exe-site%+lld rip-site%+lld params 0x%llx 0x%llx\n", c.name,
                     t_fault.code, (long long)(t_fault.address - fn(c.site)), (long long)(t_fault.rip - fn(c.site)),
