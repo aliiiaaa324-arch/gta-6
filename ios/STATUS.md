@@ -107,11 +107,54 @@ have not run on a signed install, only compiled for iPhoneOS. In the Simulator t
 - **Which graphics path.** The README calls `d3d12_metal` (x86-64 under Rosetta) the path that reaches gameplay and `d3d12_vulkan`
   (MoltenVK) development-only; the iOS build uses `d3d12_vulkan`, because the Metal path is x86-64. That is the unproven one on an iPhone.
 
+## JIT on a phone with TXM (written and tested as far as a CI Mac and a Linux box allow; never run on a phone)
+
+Both target phones (iPhone 17 Pro Max, iPhone 18 Pro Max) run iOS 26 or newer on an A15-or-newer chip, which means they have TXM, the
+Trusted Execution Monitor. On such a phone a process that a debugger is attached to still does not get one mapping that is both writable
+and executable. What the public tools do instead (StikDebug's `universal.js` script, the JJTech0130 gist it follows; described here,
+none of their code is copied, StikDebug is AGPL-3.0): the app maps pages, makes a second mapping of the same pages, has the debugger
+"prepare" the pages of the mapping that will run code (the script writes one byte per 16 KiB page, which makes them resident), makes the
+first mapping writable, tells the debugger to detach, and from then on writes code through one mapping and runs it through the other.
+
+What was built for that, and how far each part is checked:
+
+| Part | Where | Checked how |
+| --- | --- | --- |
+| Arena, allocator and the order of acquiring it (Debugger, Map, Prepare, MakeWritable, Detach, Probe, Install, Ready), as pure C++ with a fake platform | `isa/fexcore/jit_arena.h`, `tests/jit_arena_test.cpp` | `guest-native` job: 48251 checks incl. a **real double mapping of memory on Linux** (written through one view, run through the other, rewritten, rerun), random model test, 8-thread stress, also under ASan+UBSan and TSan |
+| FEXCore writes all its code through the write view: emitter stores and label binds, block linking and unlinking, `LoadCachedCode`, the block copy from the temporary buffer, the dispatcher, the unaligned-access backpatching in the signal handler, code buffer sizes from the arena | patch `third_party/fex/patches/0004-split-jit.diff` (9 files, `FEXCore/Utils/SplitJIT.h`) | compiled for iOS arm64; `tests/emitter_split_test.cpp` emits a program with every kind of label into a real double mapping on Linux, compares the bytes with an ordinary buffer, and a store through the run view faults (mutation control: reverting the Bind stores crashes the test) |
+| iOS side: the two mappings, the debugger calls (`brk #0xf00d`, `jit_brk_ios.S`), the first-run marker, the allocation hooks | `isa/fexcore/jit_split_ios.cpp`, `include/gta6rt/ios_jit.h` | compiled for iPhoneOS and the Simulator; the Simulator stand-in (same two mappings, no debugger) is run by CI, see below |
+| What the Simulator kernel accepts for such mappings | `tools/ios/split_view_probe.c`, workflow `ios-probes.yml` | CI run 50042055801: all four layouts run code through the second mapping, so the stand-in is a faithful test of everything but the debugger |
+| App: TXM rule, the one decision the Device tab shows, the StikDebug link | `ios/App/JitSetup.{h,cpp}`, `tests/jit_setup_test.cpp`; `JitBridge.{h,mm}`; the Device tab's *JIT (code memory)* card | 99 checks (`host-tests`); the UI code is compiled against the iOS SDK; screenshots of the card in `sim-tests` |
+
+How the app behaves, so that nobody is surprised:
+
+- Nothing starts the engine (the self-test, a title) until the code memory is ready. On a phone with TXM a debugger attached is **not**
+  enough: starting FEXCore on a plain mapping ends the app at the first translated block. The Device tab's card says which step is next.
+- *Enable JIT with StikDebug* waits for the debugger for up to five minutes and opens `stikdebug://enable-jit?bundle-id=…&pid=…&script-name=universal.js`
+  (the link StikDebug documents in its source; `universal.js` is one of its built-in scripts). Come back to the app afterwards; the arena is
+  prepared as soon as the debugger is there (the app can stop responding for a few seconds meanwhile).
+- A break instruction without a debugger ends the process, and `CS_DEBUGGED` stays set after the debugger has gone, so the engine only executes
+  it while the process is also **traced** right now (`sysctl`, `P_TRACED`), checked again right before each break.
+- If StikDebug runs another script (the legacy one answers `0xE0000069`, an unknown break immediate is skipped without resuming) the prepare
+  call either fails with that answer or never returns; the card says so after 45 s. Quit and start again.
+- The prepared pages are resident: the default arena (256 MiB) is spent from the app's memory budget at once. The arena cannot grow, because
+  pages can only be prepared while the debugger is attached; FEXCore's code buffers (16 MiB doubling) are cut so that four fit.
+- FEXCore's on-disk code cache is not supported in this mode (it writes code from a file into code memory by another path).
+- A marker file (`jit_probe.marker`) is written before the first run of the prepared pages and removed after it. If the system ended the app
+  there, the next launch says so on the card instead of trying silently again.
+- Run by CI in the Simulator, with the debugger steps left out: the engine self-test and the synthetic title on the two-mapping arena
+  (`gta6rt_engine_selftest --jit-standin`, `gta6rt_synth_title_test --jit-standin`), and the engine-linked app preparing it and running
+  the self-test on it (screenshots on the `ci-screenshots-engine` branch). The results are in the job summary of the run, not asserted here.
+  **Not checked, because no phone was available:** that universal.js and the engine understand each other (the value of `x0`, the `x16`
+  commands), that pages prepared this way run on TXM, that the first mapping may start read and execute, that `P_TRACED` is what StikDebug's
+  attach leaves behind, and how long the preparation takes. The first run on a phone is therefore a test of this design, not a confirmation.
+- What the user has to provide on the phone: StikDebug installed and set up (its pairing file, the loopback VPN), the IPA signed with
+  `get-task-allow`, `increased-memory-limit` and `extended-virtual-addressing` (`ios/App/Entitlements.plist`; keep them when re-signing).
+
 ## Not done / not possible from here
 
-- **JIT on a device.** iOS only grants executable memory to a process that is being debugged (`CS_DEBUGGED`): start the app through
-  SideStore / StikDebug / a debugger. On iOS 26 with A15+ chips (TXM) plain RWX for debugged processes is untested and may not hold;
-  the hook point is `FEXCore::Allocator::mmap`. The Device tab has a probe that reports what the system grants.
+- **JIT on a device.** See the section above: the design for TXM phones exists and is tested as far as possible without a phone. A phone
+  without TXM needs only a debugger attached once (`CS_DEBUGGED`); that path is the old one, also unverified on a device.
 - **Game files.** The app imports a game folder the user owns (Files picker). It does not download, decrypt or convert anything.
 - **Shader cache.** `tools/setup.sh` (about 16 hours, 36 GiB) must be run on a Mac; it cannot run on the phone.
 - **Memory, on the two target phones.** The target is the iPhone 17 Pro Max and the iPhone 18 Pro Max, nothing else (other iPhones are

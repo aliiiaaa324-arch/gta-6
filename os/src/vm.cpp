@@ -471,7 +471,13 @@ gta6rt_status gta6rt_vm_protect(void* addr, size_t size, uint32_t prot, uint32_t
         int p = 0;
         if (prot & GTA6RT_PROT_READ) p |= PROT_READ;
         if (prot & GTA6RT_PROT_WRITE) p |= PROT_READ | PROT_WRITE;
+#if defined(__x86_64__)
         if (prot & GTA6RT_PROT_EXEC) p |= PROT_READ | PROT_EXEC;
+#else
+        // arm64 host: guest code runs through the JIT, never natively. A host PROT_EXEC request is wrong here, and on iOS it is
+        // refused (or, on a phone with TXM, only memory prepared through the debugger may be executable).
+        if (prot & GTA6RT_PROT_EXEC) p |= PROT_READ;
+#endif
         if (out_old_prot) {
             mach_vm_address_t ra = a;
             mach_vm_size_t rs = 0;

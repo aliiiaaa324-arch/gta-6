@@ -4,14 +4,23 @@
 // D3D12 export whose result is a COM object the guest calls through a vtable of guest-callable thunks), FEXCore translates its
 // x86-64 code, the shim thunks run, and ExitProcess ends the process. Exit code 0 means every step passed; a non-zero code is the
 // number of the step that failed (see make_synthetic_title.py).
+//
+//   gta6rt_synth_title_test [--jit-standin[=MIB]]
+//
+// --jit-standin runs the whole thing on the split code arena of a phone with TXM (two mappings of the same pages, the translator
+// writes through one and the code runs through the other; include/gta6rt/ios_jit.h) with the debugger steps left out: every store of
+// FEXCore into code memory, including the linking of blocks, then has to go through the write view or it faults.
 #include <pthread.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <vector>
+
+#include <gta6rt/ios_jit.h>
 
 #include "ios_synth_title.inc"
 
@@ -44,8 +53,23 @@ void* run(void* p) {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IOLBF, 0);
+    for (int i = 1; i < argc; ++i) {
+        if (std::strncmp(argv[i], "--jit-standin", 13) != 0) {
+            std::printf("synth_title: unknown argument %s\n", argv[i]);
+            return 99;
+        }
+        const uint32_t mib = argv[i][13] == '=' ? static_cast<uint32_t>(std::strtoul(argv[i] + 14, nullptr, 10)) : 0;
+        const int rc = gta6rt_ios_jit_acquire(GTA6RT_JIT_MODE_SPLIT_STANDIN, mib, 0);
+        gta6rt_ios_jit_status st;
+        gta6rt_ios_jit_status_get(&st);
+        std::printf("synth_title: split JIT arena (simulator stand-in): %s\n%s\n", rc == GTA6RT_JIT_OK ? "ready" : "NOT READY", st.log);
+        if (rc != GTA6RT_JIT_OK) {
+            std::printf("synth_title: error %d at stage %d: %s\n", rc, st.stage, st.message);
+            return 98;
+        }
+    }
     const char* tmp = std::getenv("TMPDIR");
     const std::string base = std::string(tmp && *tmp ? tmp : "/tmp") + "/gta6rt_synth_" + std::to_string(getpid());
     const std::string pkg = base + "/pkg", run_dir = base + "/run";

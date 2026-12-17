@@ -20,12 +20,30 @@ public:
     BufferBase = Base;
     CurrentOffset = BufferBase;
     Size = BaseSize;
+    WriteDelta = 0;
+  }
+
+  // Split ("W^X") code memory: a buffer whose bytes run through one mapping and are written through another mapping of the same
+  // pages. Addresses (the cursor, labels, GetBufferBase, anything PC-relative) stay those of the run view; every store adds
+  // WriteDelta to the address it writes. 0, the default, is ordinary memory. SetBuffer resets it.
+  void SetWriteDelta(uintptr_t Delta) {
+    WriteDelta = Delta;
+  }
+
+  uintptr_t GetWriteDelta() const {
+    return WriteDelta;
+  }
+
+  // The address to store through for the byte at RunAddress, an address of this buffer.
+  template<typename T>
+  T* WritableAddress(T* RunAddress) const {
+    return reinterpret_cast<T*>(reinterpret_cast<uintptr_t>(RunAddress) + WriteDelta);
   }
 
   template<typename T>
   requires (std::is_trivially_copyable_v<T>)
   void dcn(const T& Data) {
-    std::memcpy(CurrentOffset, &Data, sizeof(Data));
+    std::memcpy(WritableAddress(CurrentOffset), &Data, sizeof(Data));
     CurrentOffset += sizeof(Data);
   }
   void dc8(uint8_t Data) {
@@ -43,7 +61,7 @@ public:
 
   void EmitString(const char* String) {
     const auto StringLength = strlen(String);
-    memcpy(CurrentOffset, String, StringLength);
+    memcpy(WritableAddress(CurrentOffset), String, StringLength);
     CurrentOffset += StringLength;
   }
 
@@ -53,7 +71,7 @@ public:
     if (!CurrentAlignment) {
       return;
     }
-    std::memset(CurrentOffset, 0, Size - CurrentAlignment);
+    std::memset(WritableAddress(CurrentOffset), 0, Size - CurrentAlignment);
     CurrentOffset += Size - CurrentAlignment;
   }
 
@@ -96,5 +114,6 @@ protected:
   uint8_t* BufferBase;
   uint8_t* CurrentOffset;
   uint64_t Size;
+  uintptr_t WriteDelta {};
 };
 } // namespace ARMEmitter

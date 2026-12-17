@@ -7,6 +7,9 @@
 
 #include <stdint.h>
 
+// The engine's JIT memory calls and their status record (include/gta6rt/ios_jit.h).
+#include <gta6rt/ios_jit.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -20,6 +23,13 @@ int gta6rt_host_ios_main(const char* package_dir, const char* exe_path, void* me
 // -1 for bad arguments. `state_dir` receives selftest.marker (the stage being run; it stays if the run ended the app) and
 // selftest.report (the last finished report). Weak like the entry point: absent in the launcher-only build.
 int gta6rt_engine_selftest(const char* state_dir, char* report, size_t capacity) __attribute__((weak_import));
+
+// The engine's code memory (isa/fexcore/jit_split_ios.cpp, include/gta6rt/ios_jit.h; ios/App/JitBridge.h wraps them). Weak like the entry
+// point: absent in the launcher-only build, where nothing is prepared and nothing starts.
+void gta6rt_ios_jit_set_state_dir(const char* dir) __attribute__((weak_import));
+int gta6rt_ios_jit_debugger_attached(void) __attribute__((weak_import));
+int gta6rt_ios_jit_acquire(int mode, uint32_t arena_mib, uint32_t wait_for_debugger_ms) __attribute__((weak_import));
+void gta6rt_ios_jit_status_get(gta6rt_ios_jit_status* out) __attribute__((weak_import));
 
 // The on-screen controls as a virtual gamepad of the engine's GameInput layer (shims_gdk/src/gameinput_gc.mm). Weak like
 // the entry point: in the launcher-only build they are absent and the calls are skipped. `buttons` are GameInput's
@@ -39,8 +49,9 @@ typedef NS_ENUM(NSInteger, VIaEngineState) {
 
 @interface VIaEngineBridge : NSObject
 + (VIaEngineState)state;
-// Whether executable memory can be made writable then executable (needed by FEXCore's JIT). On iOS this is only true
-// while a debugger is attached or the app was started through a JIT-enabling tool.
+// Whether the engine's code memory is in the state its first translated block needs (JitBridge.h has the reasons and the steps).
+// On a phone without TXM that is a debugger attached once; on a phone with TXM, which both target phones are, it is the arena the
+// debugger prepared. A process that is merely "being debugged" does not count there: starting the engine on it ends the app.
 + (BOOL)jitAvailable;
 // Whether this build contains the engine self-test.
 + (BOOL)selfTestAvailable;

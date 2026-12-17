@@ -4,6 +4,7 @@
 
 #include <FEXCore/fextl/memory.h>
 #include <FEXCore/Utils/AllocatorHooks.h>
+#include <FEXCore/Utils/SplitJIT.h>
 #include <FEXCore/Utils/LogManager.h>
 #include <FEXCore/Utils/MathUtils.h>
 
@@ -15,6 +16,18 @@ namespace FEXCore::CPU {
 static constexpr size_t INITIAL_CODE_SIZE = 1024 * 1024 * 16;
 // We don't want to move above 128MB atm because that means we will have to encode longer jumps
 static constexpr size_t MAX_CODE_SIZE = 1024 * 1024 * 128;
+
+// While the JIT memory is split (FEXCore::Allocator::SplitJIT) it is one fixed arena that cannot grow, so every code buffer has the
+// size the embedder planned the arena for; otherwise FEXCore's own sizes.
+static size_t InitialCodeSize() {
+  const auto& Split = FEXCore::Allocator::SplitJIT;
+  return Split.Size && Split.CodeBufferBytes ? Split.CodeBufferBytes : INITIAL_CODE_SIZE;
+}
+
+static size_t MaxCodeSize() {
+  const auto& Split = FEXCore::Allocator::SplitJIT;
+  return Split.Size && Split.CodeBufferBytes ? Split.CodeBufferBytes : MAX_CODE_SIZE;
+}
 
 CodeBuffer::CodeBuffer(size_t Size, bool ShouldBeNamed)
   : AllocatedSize(Size) {
@@ -94,7 +107,7 @@ fextl::shared_ptr<CodeBuffer> SharedCodeBufferManager::AllocateNew(size_t Size) 
 
 fextl::shared_ptr<CodeBuffer> SharedCodeBufferManager::GetLatest() {
   if (!Latest) {
-    AllocateNew(INITIAL_CODE_SIZE);
+    AllocateNew(InitialCodeSize());
   }
   return Latest;
 }
@@ -106,11 +119,11 @@ fextl::shared_ptr<CodeBuffer> SharedCodeBufferManager::StartLargerCodeBuffer() {
   }
 
   auto NewCodeBufferSize = GetLatest()->TotalAllocationSize();
-  NewCodeBufferSize = std::min<size_t>(NewCodeBufferSize * 2, MAX_CODE_SIZE);
+  NewCodeBufferSize = std::min<size_t>(NewCodeBufferSize * 2, MaxCodeSize());
   return AllocateNew(NewCodeBufferSize);
 }
 
 fextl::shared_ptr<CodeBuffer> SharedCodeBufferManager::StartMaximalCodeBuffer() {
-  return AllocateNew(MAX_CODE_SIZE);
+  return AllocateNew(MaxCodeSize());
 }
 } // namespace FEXCore::CPU

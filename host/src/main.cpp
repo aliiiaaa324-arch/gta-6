@@ -36,9 +36,13 @@
 #include <vector>
 
 #include <CoreFoundation/CoreFoundation.h>
+#include <TargetConditionals.h>
 #include <mach-o/dyld.h>
 #include <mach/mach.h>
 #include <gta6rt/mach_vm_compat.h>
+#if TARGET_OS_IPHONE
+#include <gta6rt/ios_jit.h>
+#endif
 #include <dirent.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -894,9 +898,31 @@ gta6rt_status patch_marker() {
 #endif
 }
 
+// How the engine's code memory is arranged and, at the end of a run, how much of it the run used. On a phone with TXM the code lives in
+// the split arena the app prepared (include/gta6rt/ios_jit.h, ios/STATUS.md "JIT on a phone with TXM"); everywhere else it is one
+// ordinary mapping and the line says so. Always one line, so a run log shows which scheme a run used.
+void log_jit_memory(const char* when) {
+#if TARGET_OS_IPHONE
+    gta6rt_ios_jit_status st;
+    gta6rt_ios_jit_status_get(&st);
+    if (st.state != GTA6RT_JIT_STATE_READY) {
+        logf("JIT memory %s: one mapping written where it runs (code signing flag CS_DEBUGGED %s)", when, st.debugged ? "set" : "not set");
+        return;
+    }
+    logf("JIT memory %s: split arena of %" PRIu64 " MiB (%s), code buffers of %" PRIu64 " MiB, used %" PRIu64 " KiB, peak %" PRIu64
+         " KiB, largest free block %" PRIu64 " KiB, %" PRIu64 " live allocations, %" PRIu64 " refused",
+         when, st.arena_bytes >> 20, st.mode == GTA6RT_JIT_MODE_SPLIT ? "pages prepared by the debugger" : "simulator stand-in",
+         st.code_buffer_bytes >> 20, st.used_bytes >> 10, st.peak_bytes >> 10, st.largest_free_bytes >> 10, st.live_allocations,
+         st.refused_allocations);
+#else
+    logf("JIT memory %s: one mapping written where it runs", when);
+#endif
+}
+
 // Exit paths with the title past device creation: memory totals, then the D3D12 layer's compiler threads and session
 // pipeline cache (gta6rt_d3d12_vulkan_at_exit waits up to 2 s for a running build).
 void finish_run(const char* why) {
+    log_jit_memory("at the end of the run");
     if (g_args.governor.mode == host::governor::Mode::off) gta6rt_os_memory_report(why, 64ull << 20, 12);
     else host::governor::finish(why);
     const auto t0 = std::chrono::steady_clock::now();
@@ -937,6 +963,7 @@ int main(int argc, char** argv) {
     }
     setvbuf(stdout, nullptr, _IOLBF, 0);
     logf("gta6rt: arch=%s isa=%s pid=%d guest range reserved=%#zx", arch, gta6rt_isa_backend_name(), getpid(), g_guard_size);
+    log_jit_memory("at the start");
 
     install_alt_stack();
     install_fatal_handlers();

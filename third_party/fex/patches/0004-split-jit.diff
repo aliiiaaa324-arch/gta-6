@@ -1,0 +1,418 @@
+--- a/CodeEmitter/CodeEmitter/Buffer.h
++++ b/CodeEmitter/CodeEmitter/Buffer.h
+@@ -20,12 +20,30 @@
+     BufferBase = Base;
+     CurrentOffset = BufferBase;
+     Size = BaseSize;
++    WriteDelta = 0;
++  }
++
++  // Split ("W^X") code memory: a buffer whose bytes run through one mapping and are written through another mapping of the same
++  // pages. Addresses (the cursor, labels, GetBufferBase, anything PC-relative) stay those of the run view; every store adds
++  // WriteDelta to the address it writes. 0, the default, is ordinary memory. SetBuffer resets it.
++  void SetWriteDelta(uintptr_t Delta) {
++    WriteDelta = Delta;
++  }
++
++  uintptr_t GetWriteDelta() const {
++    return WriteDelta;
++  }
++
++  // The address to store through for the byte at RunAddress, an address of this buffer.
++  template<typename T>
++  T* WritableAddress(T* RunAddress) const {
++    return reinterpret_cast<T*>(reinterpret_cast<uintptr_t>(RunAddress) + WriteDelta);
+   }
+ 
+   template<typename T>
+   requires (std::is_trivially_copyable_v<T>)
+   void dcn(const T& Data) {
+-    std::memcpy(CurrentOffset, &Data, sizeof(Data));
++    std::memcpy(WritableAddress(CurrentOffset), &Data, sizeof(Data));
+     CurrentOffset += sizeof(Data);
+   }
+   void dc8(uint8_t Data) {
+@@ -43,7 +61,7 @@
+ 
+   void EmitString(const char* String) {
+     const auto StringLength = strlen(String);
+-    memcpy(CurrentOffset, String, StringLength);
++    memcpy(WritableAddress(CurrentOffset), String, StringLength);
+     CurrentOffset += StringLength;
+   }
+ 
+@@ -53,7 +71,7 @@
+     if (!CurrentAlignment) {
+       return;
+     }
+-    std::memset(CurrentOffset, 0, Size - CurrentAlignment);
++    std::memset(WritableAddress(CurrentOffset), 0, Size - CurrentAlignment);
+     CurrentOffset += Size - CurrentAlignment;
+   }
+ 
+@@ -96,5 +114,6 @@
+   uint8_t* BufferBase;
+   uint8_t* CurrentOffset;
+   uint64_t Size;
++  uintptr_t WriteDelta {};
+ };
+ } // namespace ARMEmitter
+--- a/CodeEmitter/CodeEmitter/Emitter.h
++++ b/CodeEmitter/CodeEmitter/Emitter.h
+@@ -671,7 +671,7 @@
+       uint32_t Inst = *Instruction & ~InstMask;
+       Inst |= (Offset & 0b11) << 29;
+       Inst |= (Offset >> 2) << 5;
+-      *Instruction = Inst;
++      *WritableAddress(Instruction) = Inst; // the run view of split code memory is not writable
+       break;
+     }
+     case ForwardLabel::InstType::ADRP: {
+@@ -689,7 +689,7 @@
+       uint32_t Inst = *Instruction & ~InstMask;
+       Inst |= (Offset & 0b11) << 29;
+       Inst |= (Offset >> 2) << 5;
+-      *Instruction = Inst;
++      *WritableAddress(Instruction) = Inst; // the run view of split code memory is not writable
+       break;
+     }
+     case ForwardLabel::InstType::B: {
+@@ -704,7 +704,7 @@
+       uint32_t Offset = static_cast<uint32_t>(Imm) & InstMask;
+       uint32_t Inst = *Instruction & ~InstMask;
+       Inst |= Offset;
+-      *Instruction = Inst;
++      *WritableAddress(Instruction) = Inst; // the run view of split code memory is not writable
+ 
+       break;
+     }
+@@ -720,7 +720,7 @@
+       uint32_t Offset = static_cast<uint32_t>(Imm) & InstMask;
+       uint32_t Inst = *Instruction & ~(InstMask << 5);
+       Inst |= Offset << 5;
+-      *Instruction = Inst;
++      *WritableAddress(Instruction) = Inst; // the run view of split code memory is not writable
+ 
+       break;
+     }
+@@ -737,7 +737,7 @@
+       uint32_t Offset = static_cast<uint32_t>(Imm) & InstMask;
+       uint32_t Inst = *Instruction & ~(InstMask << 5);
+       Inst |= Offset << 5;
+-      *Instruction = Inst;
++      *WritableAddress(Instruction) = Inst; // the run view of split code memory is not writable
+       break;
+     }
+     case ForwardLabel::InstType::LONG_ADDRESS_GEN: {
+--- a/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp
++++ b/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: MIT
+ 
+ #include <FEXCore/Utils/JITWriteGuard.h>
++#include <FEXCore/Utils/SplitJIT.h>
+ #include "Common/VectorRegType.h"
+ #include "Interface/Context/Context.h"
+ #include "Interface/Core/CPUBackend.h"
+@@ -42,6 +43,8 @@
+   : Arm64Emitter(ctx, FEXCore::Allocator::VirtualAlloc(MAX_DISPATCHER_CODE_SIZE, true), MAX_DISPATCHER_CODE_SIZE)
+   , CTX {ctx} {
+   FEXCore::Utils::JITWriteGuard WriteGuard;
++  // With split JIT memory (FEXCore::Allocator::SplitJIT) the dispatcher is emitted at its run address, through the writable view.
++  SetWriteDelta(FEXCore::Allocator::CodeWriteDelta(GetBufferBase()));
+   EmitDispatcher();
+ 
+   FEXCore::Allocator::VirtualName("FEXMem_Misc", reinterpret_cast<void*>(GetBufferBase()), MAX_DISPATCHER_CODE_SIZE);
+--- a/FEXCore/Source/Interface/Core/JIT/JIT.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/JIT.cpp
+@@ -12,6 +12,7 @@
+ */
+ 
+ #include <FEXCore/Utils/JITWriteGuard.h>
++#include <FEXCore/Utils/SplitJIT.h>
+ #include "Interface/Context/Context.h"
+ #include "Interface/Core/LookupCache.h"
+ #include "Interface/Core/Dispatcher/Dispatcher.h"
+@@ -507,6 +508,12 @@
+   }
+ }
+ 
++// An instruction of JIT code is written through its writable address: the address itself, unless the JIT memory is split into a
++// run view and a write view (FEXCore::Allocator::SplitJIT, an iPhone with TXM).
++static uint32_t* WritableInstruction(uintptr_t CodeAddress) {
++  return reinterpret_cast<uint32_t*>(FEXCore::Allocator::WritableCodeAddress(reinterpret_cast<void*>(CodeAddress)));
++}
++
+ static void DirectBlockDelinker(FEXCore::Context::ExitFunctionLinkData* Record, bool Call) {
+   FEXCore::Utils::JITWriteGuard WriteGuard;
+   uintptr_t JumpThunkStartAddress = reinterpret_cast<uintptr_t>(Record) - 0x10;
+@@ -522,7 +529,7 @@
+     BranchEmit.b(BranchOffset);
+   }
+ 
+-  std::atomic_ref<uint32_t>(*reinterpret_cast<uint32_t*>(CallerAddress)).store(BranchInst, std::memory_order::relaxed);
++  std::atomic_ref<uint32_t>(*WritableInstruction(CallerAddress)).store(BranchInst, std::memory_order::relaxed);
+   ARMEmitter::Emitter::ClearICache(reinterpret_cast<void*>(CallerAddress), 4);
+ }
+ 
+@@ -534,7 +541,7 @@
+   // Restore branch +2 instructions to jump to the linker block
+   BranchEmit.b(0x2);
+ 
+-  std::atomic_ref<uint32_t>(*reinterpret_cast<uint32_t*>(JumpThunkStartAddress)).store(BranchInst, std::memory_order::relaxed);
++  std::atomic_ref<uint32_t>(*WritableInstruction(JumpThunkStartAddress)).store(BranchInst, std::memory_order::relaxed);
+   ARMEmitter::Emitter::ClearICache(reinterpret_cast<void*>(JumpThunkStartAddress), 4);
+ 
+   // No need to reset HostCode here as the exit linker pointer is stored separately, and if the block is relinked it will be updated.
+@@ -602,11 +609,12 @@
+         GuestRip, Record, [](FEXCore::Context::ExitFunctionLinkData* Record) { DirectBlockDelinker(Record, false); }, lk);
+     }
+ 
+-    std::atomic_ref<uint32_t>(*reinterpret_cast<uint32_t*>(CallerAddress)).store(BranchInst, std::memory_order::relaxed);
++    std::atomic_ref<uint32_t>(*WritableInstruction(CallerAddress)).store(BranchInst, std::memory_order::relaxed);
+     ARMEmitter::Emitter::ClearICache(reinterpret_cast<void*>(CallerAddress), 4);
+   } else {
+     // This case is common between calls and jumps as the thunk callsite can be left untouched.
+-    std::atomic_ref<uint64_t>(Record->HostCode).store(HostCode, std::memory_order::seq_cst);
++    // The record lives inside the block, so with split JIT memory it is written through its writable view.
++    std::atomic_ref<uint64_t>(FEXCore::Allocator::WritableCodeAddress(Record)->HostCode).store(HostCode, std::memory_order::seq_cst);
+ #ifdef ARCHITECTURE_arm64
+     // Make memory write visible to other threads reading the same location
+     asm volatile("dc cvau, %0; dsb ish" : : "r"(Record->HostCode) :);
+@@ -615,7 +623,7 @@
+     uint32_t LdrInst = 0;
+     ARMEmitter::Emitter LdrEmit(reinterpret_cast<uint8_t*>(&LdrInst), 4);
+     LdrEmit.ldr(TMP1, reinterpret_cast<uint64_t>(&Record->HostCode) - JumpThunkStartAddress);
+-    std::atomic_ref<uint32_t>(*reinterpret_cast<uint32_t*>(JumpThunkStartAddress)).store(LdrInst, std::memory_order::relaxed);
++    std::atomic_ref<uint32_t>(*WritableInstruction(JumpThunkStartAddress)).store(LdrInst, std::memory_order::relaxed);
+     ARMEmitter::Emitter::ClearICache(reinterpret_cast<void*>(JumpThunkStartAddress), 4);
+ 
+     Thread->LookupCache->AddBlockLink(GuestRip, Record, IndirectBlockDelinker, lk);
+@@ -1140,8 +1148,8 @@
+     CodeBegin += Delta;
+     CodeData.HostCodeOffset = CodeData.BlockBegin - CurrentCodeBuffer->GetBufferBase();
+ 
+-    // Copy over CodeBuffer contents
+-    memcpy(AllocatedInfo.BufferAllocationOffset, TempCodeBuffer, CodeData.Size);
++    // Copy over CodeBuffer contents (through the writable view when the JIT memory is split)
++    memcpy(FEXCore::Allocator::WritableCodeAddress(AllocatedInfo.BufferAllocationOffset), TempCodeBuffer, CodeData.Size);
+   }
+ 
+   TempCodeBufferAllocator.DelayedDisownBuffer();
+@@ -1186,7 +1194,7 @@
+   auto AllocatedInfo = AllocateCodeBufferInSharedCache(HostBytes.size());
+ 
+   uint8_t* Dest = AllocatedInfo.BufferAllocationOffset;
+-  memcpy(Dest, HostBytes.data(), HostBytes.size());
++  memcpy(FEXCore::Allocator::WritableCodeAddress(Dest), HostBytes.data(), HostBytes.size());
+   ClearICache(Dest, HostBytes.size());
+ 
+   CPUBackend::CompiledCode Result;
+--- a/FEXCore/Source/Interface/Core/SharedCodeBufferManager.cpp
++++ b/FEXCore/Source/Interface/Core/SharedCodeBufferManager.cpp
+@@ -4,6 +4,7 @@
+ 
+ #include <FEXCore/fextl/memory.h>
+ #include <FEXCore/Utils/AllocatorHooks.h>
++#include <FEXCore/Utils/SplitJIT.h>
+ #include <FEXCore/Utils/LogManager.h>
+ #include <FEXCore/Utils/MathUtils.h>
+ 
+@@ -16,6 +17,18 @@
+ // We don't want to move above 128MB atm because that means we will have to encode longer jumps
+ static constexpr size_t MAX_CODE_SIZE = 1024 * 1024 * 128;
+ 
++// While the JIT memory is split (FEXCore::Allocator::SplitJIT) it is one fixed arena that cannot grow, so every code buffer has the
++// size the embedder planned the arena for; otherwise FEXCore's own sizes.
++static size_t InitialCodeSize() {
++  const auto& Split = FEXCore::Allocator::SplitJIT;
++  return Split.Size && Split.CodeBufferBytes ? Split.CodeBufferBytes : INITIAL_CODE_SIZE;
++}
++
++static size_t MaxCodeSize() {
++  const auto& Split = FEXCore::Allocator::SplitJIT;
++  return Split.Size && Split.CodeBufferBytes ? Split.CodeBufferBytes : MAX_CODE_SIZE;
++}
++
+ CodeBuffer::CodeBuffer(size_t Size, bool ShouldBeNamed)
+   : AllocatedSize(Size) {
+   Ptr = static_cast<uint8_t*>(FEXCore::Allocator::VirtualAlloc(Size, true));
+@@ -94,7 +107,7 @@
+ 
+ fextl::shared_ptr<CodeBuffer> SharedCodeBufferManager::GetLatest() {
+   if (!Latest) {
+-    AllocateNew(INITIAL_CODE_SIZE);
++    AllocateNew(InitialCodeSize());
+   }
+   return Latest;
+ }
+@@ -106,11 +119,11 @@
+   }
+ 
+   auto NewCodeBufferSize = GetLatest()->TotalAllocationSize();
+-  NewCodeBufferSize = std::min<size_t>(NewCodeBufferSize * 2, MAX_CODE_SIZE);
++  NewCodeBufferSize = std::min<size_t>(NewCodeBufferSize * 2, MaxCodeSize());
+   return AllocateNew(NewCodeBufferSize);
+ }
+ 
+ fextl::shared_ptr<CodeBuffer> SharedCodeBufferManager::StartMaximalCodeBuffer() {
+-  return AllocateNew(MAX_CODE_SIZE);
++  return AllocateNew(MaxCodeSize());
+ }
+ } // namespace FEXCore::CPU
+--- a/FEXCore/Source/Utils/Allocator.cpp
++++ b/FEXCore/Source/Utils/Allocator.cpp
+@@ -44,6 +44,7 @@
+ #ifndef _WIN32
+ MMAP_Hook mmap {::mmap};
+ MUNMAP_Hook munmap {::munmap};
++SplitJITView SplitJIT {};
+ 
+ using GLIBC_MALLOC_Hook = void* (*)(size_t, const void* caller);
+ using GLIBC_REALLOC_Hook = void* (*)(void*, size_t, const void* caller);
+--- a/FEXCore/Source/Utils/ArchHelpers/Arm64.cpp
++++ b/FEXCore/Source/Utils/ArchHelpers/Arm64.cpp
+@@ -9,6 +9,7 @@
+ #include <FEXCore/Utils/LogManager.h>
+ #include <FEXCore/Utils/Telemetry.h>
+ #include <FEXCore/Utils/ArchHelpers/Arm64.h>
++#include <FEXCore/Utils/SplitJIT.h>
+ 
+ #include <atomic>
+ #include <cstdint>
+@@ -2103,7 +2104,10 @@
+   // Lock code mutex during any SIGBUS handling that potentially changes code.
+   // Due to code buffer sharing between threads, code must be carefully backpatched from last to first.
+   // Multiple threads can be attempting to handle the SIGBUS or even be executing the code being backpatched.
+-  FEXCore::Utils::SpinWaitLock::UniqueSpinMutex lk(&InlineTail->SpinLockFutex);
++  // With split JIT memory (FEXCore::Allocator::SplitJIT) the code is stored through its writable view: the lock word lives inside the
++  // block's tail, and the instructions below are patched in place. Loads stay on the run view.
++  FEXCore::Utils::SpinWaitLock::UniqueSpinMutex lk(FEXCore::Allocator::WritableCodeAddress(&InlineTail->SpinLockFutex));
++  uint32_t* const WPC = FEXCore::Allocator::WritableCodeAddress(PC);
+ 
+   if ((Instr & LDAXR_MASK) == LDAR_INST ||  // LDAR*
+       (Instr & LDAXR_MASK) == LDAPR_INST) { // LDAPR*
+@@ -2113,9 +2117,9 @@
+     LDR |= DataReg;
+     if (HandleType != UnalignedHandlerType::NonAtomic) {
+       // Ordering matters with cross-thread visibility!
+-      std::atomic_ref<uint32_t>(PC[1]).store(DMB_LD, std::memory_order_release); // Back-patch the half-barrier.
++      std::atomic_ref<uint32_t>(WPC[1]).store(DMB_LD, std::memory_order_release); // Back-patch the half-barrier.
+     }
+-    std::atomic_ref<uint32_t>(PC[0]).store(LDR, std::memory_order_release);
++    std::atomic_ref<uint32_t>(WPC[0]).store(LDR, std::memory_order_release);
+     ClearICache(&PC[0], 8);
+     // With the instruction modified, now execute again.
+     return 0;
+@@ -2125,9 +2129,9 @@
+     STR |= AddrReg << 5;
+     STR |= DataReg;
+     if (HandleType != UnalignedHandlerType::NonAtomic) {
+-      std::atomic_ref<uint32_t>(PC[-1]).store(DMB, std::memory_order_release); // Back-patch the half-barrier.
++      std::atomic_ref<uint32_t>(WPC[-1]).store(DMB, std::memory_order_release); // Back-patch the half-barrier.
+     }
+-    std::atomic_ref<uint32_t>(PC[0]).store(STR, std::memory_order_release);
++    std::atomic_ref<uint32_t>(WPC[0]).store(STR, std::memory_order_release);
+     ClearICache(&PC[-1], 8);
+     // Back up one instruction and have another go
+     return -4;
+@@ -2140,9 +2144,9 @@
+     LDUR |= Instr & (0b1'1111'1111 << 12);
+     if (HandleType != UnalignedHandlerType::NonAtomic) {
+       // Ordering matters with cross-thread visibility!
+-      std::atomic_ref<uint32_t>(PC[1]).store(DMB_LD, std::memory_order_release); // Back-patch the half-barrier.
++      std::atomic_ref<uint32_t>(WPC[1]).store(DMB_LD, std::memory_order_release); // Back-patch the half-barrier.
+     }
+-    std::atomic_ref<uint32_t>(PC[0]).store(LDUR, std::memory_order_release);
++    std::atomic_ref<uint32_t>(WPC[0]).store(LDUR, std::memory_order_release);
+     ClearICache(&PC[0], 8);
+     // With the instruction modified, now execute again.
+     return 0;
+@@ -2153,9 +2157,9 @@
+     STUR |= DataReg;
+     STUR |= Instr & (0b1'1111'1111 << 12);
+     if (HandleType != UnalignedHandlerType::NonAtomic) {
+-      std::atomic_ref<uint32_t>(PC[-1]).store(DMB, std::memory_order_release); // Back-patch the half-barrier.
++      std::atomic_ref<uint32_t>(WPC[-1]).store(DMB, std::memory_order_release); // Back-patch the half-barrier.
+     }
+-    std::atomic_ref<uint32_t>(PC[0]).store(STUR, std::memory_order_release);
++    std::atomic_ref<uint32_t>(WPC[0]).store(STUR, std::memory_order_release);
+ 
+     ClearICache(&PC[-1], 8);
+     // Back up one instruction and have another go
+--- a/FEXCore/include/FEXCore/Utils/AllocatorHooks.h
++++ b/FEXCore/include/FEXCore/Utils/AllocatorHooks.h
+@@ -3,6 +3,7 @@
+ #include <FEXCore/Utils/CompilerDefs.h>
+ #include <FEXCore/Utils/EnumOperators.h>
+ #include <FEXCore/Utils/LogManager.h>
++#include <FEXCore/Utils/SplitJIT.h>
+ 
+ #ifndef _WIN32
+ #include <stdlib.h>
+@@ -122,8 +123,9 @@
+ inline constexpr int ExecMapFlags = MAP_JIT;
+ #else
+ // iOS: plain RWX anonymous mappings, granted only to a debugged (CS_DEBUGGED) process. There is no per-thread toggle,
+-// so JITWriteGuard is empty. If a device or OS version needs another scheme, the embedder replaces
+-// FEXCore::Allocator::mmap, which VirtualAlloc goes through.
++// so JITWriteGuard is empty. A phone with TXM grants no RWX mapping at all: the embedder then replaces
++// FEXCore::Allocator::mmap (which VirtualAlloc goes through) with one that hands out the run view of split memory and fills in
++// FEXCore::Allocator::SplitJIT (SplitJIT.h), and every store into code goes through the writable view.
+ inline constexpr int ExecMapFlags = 0;
+ #endif
+ 
+--- /dev/null
++++ b/FEXCore/include/FEXCore/Utils/SplitJIT.h
+@@ -0,0 +1,51 @@
++// SPDX-License-Identifier: MIT
++#pragma once
++
++#include <FEXCore/Utils/CompilerDefs.h>
++
++#include <cstddef>
++#include <cstdint>
++
++// Split ("W^X") JIT memory.
++//
++// Normally code memory is one mapping that is written where it runs (Linux RWX, macOS MAP_JIT with a per-thread write toggle).
++// An iPhone with TXM allows no such mapping: its code has to run through one mapping and be written through a second, writable
++// mapping of the same pages. The embedder that has set that up fills in SplitJIT before FEXCore allocates any executable memory
++// (FEXCore::Allocator::mmap must hand out addresses of the run view; see isa/fexcore/jit_arena.h in the embedding project).
++//
++// Everything FEXCore holds (code pointers, labels, the emitter cursor, PC-relative math) stays an address of the run view. The
++// few places that store into code (block copy, link/unlink patching, unaligned-access backpatching, the dispatcher's emitter) add
++// the delta below to get the byte they may write. With Size == 0 nothing changes and every helper returns its argument.
++namespace FEXCore::Allocator {
++
++struct SplitJITView {
++  uintptr_t RunBase {};     // first byte of the run view
++  uintptr_t Size {};        // bytes of the run view; 0: not split
++  uintptr_t WriteDelta {};  // write address - run address (added with wrap-around, like a pointer difference)
++  uintptr_t CodeBufferBytes {}; // size of every code buffer while split (0: FEXCore's own sizes). The arena is fixed, so the
++                                // buffers are sized to it instead of growing from 16 MiB to 128 MiB.
++};
++
++FEX_DEFAULT_VISIBILITY extern SplitJITView SplitJIT;
++
++inline bool IsSplitJIT() {
++  return SplitJIT.Size != 0;
++}
++
++// The delta to write through for a byte at RunAddress (0 when it is not in the split view).
++inline uintptr_t CodeWriteDelta(const void* RunAddress) {
++  const auto A = reinterpret_cast<uintptr_t>(RunAddress);
++  return (A - SplitJIT.RunBase < SplitJIT.Size) ? SplitJIT.WriteDelta : 0;
++}
++
++// The address to store through for the byte at RunAddress (RunAddress itself when it is not in the split view).
++inline void* WritableCodeAddress(const void* RunAddress) {
++  return reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(RunAddress) + CodeWriteDelta(RunAddress));
++}
++
++template<typename T>
++inline T* WritableCodeAddress(T* RunAddress) {
++  return reinterpret_cast<T*>(WritableCodeAddress(static_cast<const void*>(RunAddress)));
++}
++
++} // namespace FEXCore::Allocator

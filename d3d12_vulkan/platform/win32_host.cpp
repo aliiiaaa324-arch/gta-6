@@ -243,8 +243,14 @@ std::uint32_t win_to_prot(DWORD p) {
 }
 
 int posix_prot(std::uint32_t prot) {
+#if defined(__x86_64__)
     return (prot & GTA6RT_PROT_READ ? PROT_READ : 0) | (prot & GTA6RT_PROT_WRITE ? PROT_WRITE : 0) |
            (prot & GTA6RT_PROT_EXEC ? PROT_EXEC : 0);
+#else
+    // arm64 host: guest code runs through the JIT and is only ever read, never executed natively, so a guest "execute" page is
+    // readable on the host (an execute request is refused on iOS, and on a phone with TXM it must not be made at all).
+    return (prot & (GTA6RT_PROT_READ | GTA6RT_PROT_EXEC) ? PROT_READ : 0) | (prot & GTA6RT_PROT_WRITE ? PROT_WRITE : 0);
+#endif
 }
 
 // Host fallback region table for VirtualAlloc/VirtualFree and MapViewOfFile/UnmapViewOfFile.

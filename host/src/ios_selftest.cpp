@@ -1,7 +1,9 @@
 // The engine self-test, run on the device (or in the iOS Simulator): real x86-64 code, the bytes of ios_selftest_guest.inc,
 // executed by FEXCore inside this very process, with the same call paths the title uses (host -> guest calls, guest -> host
 // thunks, a host function that calls back into the guest). It is the smallest honest answer to "does the engine run here?":
-//   - the JIT memory the system grants this process (a refusal is reported, FEX is not started on top of it);
+//   - the JIT memory the system grants this process (a refusal is reported, FEX is not started on top of it): on a phone with TXM
+//     that is the split arena the app prepared before this call (include/gta6rt/ios_jit.h), anywhere else one writable and
+//     executable mapping;
 //   - FEXCore initialisation, thread attach (the TEB), guest code registration;
 //   - the cases of selftest_core.h, whose expected values were checked on real x86-64 hardware (tools/selftest_native_test.cpp);
 //   - timings of the translated code.
@@ -29,6 +31,7 @@
 #include <cstring>
 #include <string>
 
+#include <gta6rt/ios_jit.h>
 #include <gta6rt/isa.h>
 #include <gta6rt/seh.h>
 
@@ -99,9 +102,32 @@ struct JitCheck {
     std::string detail;
 };
 
+// What the arena of a phone with TXM has become, in words (the app asks for it before the self-test, ios/App/EngineBridge.mm).
+std::string arena_text(const gta6rt_ios_jit_status& st) {
+    return strf("split arena of %llu MiB (%s), code buffers of %llu MiB: FEXCore writes through one mapping, the code runs through the other",
+                static_cast<unsigned long long>(st.arena_bytes >> 20),
+                st.mode == GTA6RT_JIT_MODE_SPLIT ? "pages prepared by the debugger" : "simulator stand-in without a debugger",
+                static_cast<unsigned long long>(st.code_buffer_bytes >> 20));
+}
+
 // The mapping FEXCore will ask for (see ExecMapFlags in third_party/fex/.../AllocatorHooks.h): plain RWX on a device, MAP_JIT
-// RWX in the Simulator (and on macOS). Only the mapping is tried here; no code is run on it.
+// RWX in the Simulator (and on macOS). Only the mapping is tried here; no code is run on it. When the split arena was asked for
+// (gta6rt_ios_jit_acquire) the answer is the arena's state instead: FEXCore must not start on a plain mapping then.
 JitCheck check_jit_memory() {
+    gta6rt_ios_jit_status st;
+    gta6rt_ios_jit_status_get(&st);
+    if (st.state == GTA6RT_JIT_STATE_READY) {
+        JitCheck r;
+        r.ok = true;
+        r.detail = arena_text(st);
+        return r;
+    }
+    if (st.state == GTA6RT_JIT_STATE_FAILED || st.state == GTA6RT_JIT_STATE_WAITING_FOR_DEBUGGER || st.state == GTA6RT_JIT_STATE_WORKING) {
+        JitCheck r;
+        r.detail = st.state == GTA6RT_JIT_STATE_FAILED ? strf("the split arena could not be prepared (stage %d): %s", st.stage, st.message)
+                                                       : std::string("the split arena is still being prepared");
+        return r;
+    }
     const char* scheme = kDevice ? "plain RWX" : "MAP_JIT RWX";
     int flags = MAP_PRIVATE | MAP_ANON;
 #ifdef MAP_JIT
@@ -419,7 +445,8 @@ void* run_on_thread(void* p) {
     if (!jit.ok) {
         out += "result: FEXCore was not started, it cannot translate code without executable memory\n";
         if (kDevice)
-            out += "hint: iOS grants this only to a process that is being debugged; start the app through a JIT-enabling tool\n";
+            out += "hint: iOS grants this only to a process that is being debugged; start the app through a JIT-enabling tool, and on a "
+                   "phone with TXM prepare the JIT first (Device tab, JIT card)\n";
         finish(2);
         return nullptr;
     }
@@ -469,6 +496,13 @@ void* run_on_thread(void* p) {
         rep.cases.push_back(std::move(cr));
     }
     out += format_report(rep);
+    gta6rt_ios_jit_status after;
+    gta6rt_ios_jit_status_get(&after);
+    if (after.state == GTA6RT_JIT_STATE_READY)
+        out += strf("JIT arena after the cases: %llu KiB used (peak %llu KiB) of %llu MiB, %llu live allocations, %llu refused\n",
+                    static_cast<unsigned long long>(after.used_bytes >> 10), static_cast<unsigned long long>(after.peak_bytes >> 10),
+                    static_cast<unsigned long long>(after.arena_bytes >> 20), static_cast<unsigned long long>(after.live_allocations),
+                    static_cast<unsigned long long>(after.refused_allocations));
     gta6rt_isa_thread_detach();
     finish(rep.ok() ? 0 : 1);
     return nullptr;

@@ -28,14 +28,15 @@ target_link_libraries(via_ios_surface PUBLIC via_ios_shader)
 option(VIA_IOS_BUILD_APP "Build the PortBeta app bundle" ON)
 if(VIA_IOS_BUILD_APP)
   file(GLOB VIA_UI_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/App/UI/*.mm)
-  set(VIA_APP_SOURCES App/main.mm App/AppDelegate.mm App/EngineBridge.mm App/GameFolder.cpp App/MemoryProbe.cpp App/GpuProbe.cpp App/TargetPhones.cpp App/RunLog.cpp App/SigningInfo.cpp App/PadProfile.cpp ${VIA_UI_SOURCES})
+  set(VIA_APP_SOURCES App/main.mm App/AppDelegate.mm App/EngineBridge.mm App/JitBridge.mm App/JitSetup.cpp App/GameFolder.cpp App/MemoryProbe.cpp App/GpuProbe.cpp App/TargetPhones.cpp App/RunLog.cpp App/SigningInfo.cpp App/PadProfile.cpp ${VIA_UI_SOURCES})
   add_executable(PortBeta MACOSX_BUNDLE ${VIA_APP_SOURCES})
-  set_source_files_properties(App/main.mm App/AppDelegate.mm App/EngineBridge.mm ${VIA_UI_SOURCES}
+  set_source_files_properties(App/main.mm App/AppDelegate.mm App/EngineBridge.mm App/JitBridge.mm ${VIA_UI_SOURCES}
                               PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
   target_compile_features(PortBeta PRIVATE cxx_std_20)
   # GpuProbe.cpp reads the Vulkan driver through function pointers only (dlopen): the headers are all it needs.
+  # ../include is only for gta6rt/ios_jit.h, the record the engine fills in about its code memory (App/EngineBridge.h).
   target_include_directories(PortBeta PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/App ${CMAKE_CURRENT_SOURCE_DIR}/App/UI
-                             ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/Vulkan-Headers/include)
+                             ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/Vulkan-Headers/include ${CMAKE_CURRENT_SOURCE_DIR}/../include)
   target_link_libraries(PortBeta PRIVATE via_ios_surface
     "-framework UIKit" "-framework Foundation" "-framework UniformTypeIdentifiers" "-framework Metal" "-framework QuartzCore"
     "-framework GameController" "-framework CoreHaptics"
@@ -46,7 +47,9 @@ if(VIA_IOS_BUILD_APP)
   target_link_libraries(PortBeta PRIVATE $<TARGET_NAME_IF_EXISTS:gta6rt>)
   # The engine entry point is weak-imported (App/EngineBridge.h); allow it to stay undefined until the host links.
   target_link_options(PortBeta PRIVATE "LINKER:-U,_gta6rt_host_ios_main" "LINKER:-U,_gta6rt_engine_selftest"
-                      "LINKER:-U,_gta6rt_gameinput_touch_enable" "LINKER:-U,_gta6rt_gameinput_touch_state")
+                      "LINKER:-U,_gta6rt_gameinput_touch_enable" "LINKER:-U,_gta6rt_gameinput_touch_state"
+                      "LINKER:-U,_gta6rt_ios_jit_set_state_dir" "LINKER:-U,_gta6rt_ios_jit_debugger_attached"
+                      "LINKER:-U,_gta6rt_ios_jit_acquire" "LINKER:-U,_gta6rt_ios_jit_status_get")
   # The Ninja and Makefile generators copy Info.plist into the bundle when they generate, so an edit of it has to re-run CMake.
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/App/Info.plist)
   set_target_properties(PortBeta PROPERTIES
@@ -70,8 +73,9 @@ if(VIA_IOS_BUILD_APP)
   add_executable(portbeta_target_phones_test App/tests/target_phones_test.cpp App/TargetPhones.cpp)
   add_executable(portbeta_run_log_test App/tests/run_log_test.cpp App/RunLog.cpp)
   add_executable(portbeta_signing_info_test App/tests/signing_info_test.cpp App/SigningInfo.cpp)
+  add_executable(portbeta_jit_setup_test App/tests/jit_setup_test.cpp App/JitSetup.cpp)
   target_include_directories(portbeta_gpu_probe_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/Vulkan-Headers/include)
-  foreach(t portbeta_pad_profile_test portbeta_memory_probe_test portbeta_gpu_probe_test portbeta_target_phones_test portbeta_run_log_test portbeta_signing_info_test)
+  foreach(t portbeta_pad_profile_test portbeta_memory_probe_test portbeta_gpu_probe_test portbeta_target_phones_test portbeta_run_log_test portbeta_signing_info_test portbeta_jit_setup_test)
     target_compile_features(${t} PRIVATE cxx_std_20)
   endforeach()
   # The engine's window shim (d3d12_vulkan/platform/ios_window.mm) on its own: windows made on the title's thread, the layer the app

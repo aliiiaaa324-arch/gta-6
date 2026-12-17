@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 #include <FEXCore/Utils/JITWriteGuard.h>
+#include <FEXCore/Utils/SplitJIT.h>
 #include "Common/VectorRegType.h"
 #include "Interface/Context/Context.h"
 #include "Interface/Core/CPUBackend.h"
@@ -42,6 +43,8 @@ Dispatcher::Dispatcher(FEXCore::Context::ContextImpl* ctx)
   : Arm64Emitter(ctx, FEXCore::Allocator::VirtualAlloc(MAX_DISPATCHER_CODE_SIZE, true), MAX_DISPATCHER_CODE_SIZE)
   , CTX {ctx} {
   FEXCore::Utils::JITWriteGuard WriteGuard;
+  // With split JIT memory (FEXCore::Allocator::SplitJIT) the dispatcher is emitted at its run address, through the writable view.
+  SetWriteDelta(FEXCore::Allocator::CodeWriteDelta(GetBufferBase()));
   EmitDispatcher();
 
   FEXCore::Allocator::VirtualName("FEXMem_Misc", reinterpret_cast<void*>(GetBufferBase()), MAX_DISPATCHER_CODE_SIZE);

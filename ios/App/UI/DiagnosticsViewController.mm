@@ -5,6 +5,7 @@
 #import "EngineBridge.h"
 #import "GameFolder.h"
 #import "GpuProbe.h"
+#import "JitBridge.h"
 #import "LogBuffer.h"
 #import "MemoryProbe.h"
 #import "RunLog.h"
@@ -45,6 +46,17 @@ static VIaStatus StatusFor(via::app::ProbeStatus s) {
         case via::app::ProbeStatus::Refused: return VIaStatusBad;
         default: return VIaStatusInfo;
     }
+}
+
+static VIaStatus StatusFor(via::app::JitHealth h) {
+    switch (h) {
+        case via::app::JitHealth::Ready: return VIaStatusOK;
+        case via::app::JitHealth::Needs: return VIaStatusWarn;
+        case via::app::JitHealth::Failed: return VIaStatusBad;
+        case via::app::JitHealth::Waiting:
+        case via::app::JitHealth::Unavailable: break;
+    }
+    return VIaStatusInfo;
 }
 
 static VIaStatus StatusFor(via::app::Fit f) {
@@ -114,6 +126,9 @@ static BOOL SelfTestPassed(NSString* report) {
     NSMutableDictionary<NSString*, UILabel*>* _live;
     BOOL _selfTestRunning;
     NSString* _selfTestReport;  // the report of a run made in this launch; older ones are read from the state directory
+    NSString* _jitSignature;    // what the JIT card showed at the last rebuild; the page is rebuilt when it changes
+    NSDate* _jitWorkingSince;   // when the debugger started preparing the pages (a script that does not answer shows as endless work)
+    NSString* _jitNote;         // the outcome of the last Enable JIT or Prepare tap, until the next one
 }
 
 - (void)viewDidLoad {
@@ -146,15 +161,15 @@ static BOOL SelfTestPassed(NSString* report) {
     // ---- readiness
     VIaCardView* ready = [[VIaCardView alloc] initWithTitle:@"Readiness" symbol:@"checklist"];
     const BOOL linked = [VIaEngineBridge state] == VIaEngineStateLinked;
-    const BOOL jit = [VIaEngineBridge jitAvailable];
+    const via::app::JitAdvice jitAdvice = [VIaJit advice];
     const uint64_t phys = [VIaDeviceInfo physicalMemory];
     const uint64_t free = [VIaDeviceInfo freeDiskBytes];
     [ready.stack addArrangedSubview:[VIaRows status:linked ? VIaStatusOK : VIaStatusBad
                                                text:linked ? @"Engine is part of this build" : @"Engine is not part of this build"
                                              detail:linked ? nil : @"The host is still being ported to iOS (gta6rt_host_ios_main is not linked)."]];
-    [ready.stack addArrangedSubview:[VIaRows status:jit ? VIaStatusOK : VIaStatusBad
-                                               text:jit ? @"JIT is enabled" : @"JIT is off for this process"
-                                             detail:jit ? nil : @"x86-64 translation needs executable memory: launch through a JIT-enabling tool (a debugger must be attached)."]];
+    [ready.stack addArrangedSubview:[VIaRows status:StatusFor(jitAdvice.health)
+                                               text:NS(jitAdvice.headline)
+                                             detail:jitAdvice.health == via::app::JitHealth::Ready ? nil : NS(jitAdvice.detail)]];
     // What iOS lets this app hold in total, against what the title held on a Mac (Series S profile, under Rosetta): see the Target
     // phones card for each phase. The status is that card's overall answer.
     const double heldGiB = ([VIaDeviceInfo residentMemory] + [VIaDeviceInfo availableMemory]) / double(1ull << 30);
@@ -176,6 +191,7 @@ static BOOL SelfTestPassed(NSString* report) {
                                                text:[NSString stringWithFormat:@"GPU: %@", [VIaDeviceInfo metalDeviceName]]
                                              detail:[NSString stringWithFormat:@"GPU memory in use right now: %@. GPU and CPU memory share the same pool on iPhone.", [VIaTheme formatBytes:[VIaDeviceInfo gpuAllocatedBytes]]]]];
     [c addArrangedSubview:ready];
+    [self addJitCardTo:c];
     [self addTargetPhonesCardTo:c];
     [self addSigningCardTo:c];
     [self addSelfTestCardTo:c];
@@ -393,6 +409,113 @@ static via::app::RunLogState LastRunState(size_t lines) {
     [c addArrangedSubview:card];
 }
 
+// ---- the JIT's code memory (JitBridge.h; ios/STATUS.md, "JIT on a phone with TXM")
+
+// What the card shows, as one string: when it changes, the page is rebuilt. After the debugger has been preparing for 45 s the hint of a
+// wrong script is added, so the time is part of it.
+- (NSString*)jitSignatureFor:(const via::app::JitFacts&)f advice:(const via::app::JitAdvice&)a {
+    const BOOL slow = f.arena == via::app::ArenaState::Working && _jitWorkingSince && -[_jitWorkingSince timeIntervalSinceNow] > 45;
+    return [NSString stringWithFormat:@"%d|%@|%d|%d|%d|%d", static_cast<int>(a.health), NS(a.headline), f.attached, f.debugged, [VIaJit busy], slow];
+}
+
+- (void)addJitCardTo:(UIStackView*)c {
+    using namespace via::app;
+    VIaCardView* card = [[VIaCardView alloc] initWithTitle:@"JIT (code memory)" symbol:@"bolt.fill"];
+    const JitFacts f = [VIaJit facts];
+    const JitAdvice a = advise(f);
+    const BOOL busy = [VIaJit busy];
+    if (f.arena == ArenaState::Working) {
+        if (!_jitWorkingSince) _jitWorkingSince = [NSDate date];
+    } else {
+        _jitWorkingSince = nil;
+    }
+    _jitSignature = [self jitSignatureFor:f advice:a];
+    [card.stack addArrangedSubview:[VIaRows status:StatusFor(a.health) text:NS(a.headline) detail:NS(a.detail)]];
+    if (_jitNote.length) [card.stack addArrangedSubview:[VIaRows status:VIaStatusWarn text:_jitNote detail:nil]];
+    if (f.engine_linked && !f.simulator) {
+        [card.stack addArrangedSubview:[VIaRows separator]];
+        [card.stack addArrangedSubview:[VIaRows key:@"Phone has TXM" value:NS(txm_name(f.txm))]];
+        [card.stack addArrangedSubview:[VIaRows key:@"Debugger attached now" value:f.attached ? @"yes" : @"no"]];
+        [card.stack addArrangedSubview:[VIaRows key:@"CS_DEBUGGED flag" value:f.debugged ? @"set" : @"not set"]];
+        if (a.needs_split) {
+            NSString* arena = @"not prepared";
+            if (f.arena == ArenaState::Ready)
+                arena = [NSString stringWithFormat:@"%@ ready%@", [VIaTheme formatBytes:f.arena_bytes],
+                                                    f.prepare_millis ? [NSString stringWithFormat:@", prepared in %@", NS(format_millis(f.prepare_millis))] : @""];
+            else if (f.arena == ArenaState::Working) arena = @"being prepared";
+            else if (f.arena == ArenaState::WaitingForDebugger) arena = @"waiting for the debugger";
+            else if (f.arena == ArenaState::Failed) arena = @"failed";
+            [card.stack addArrangedSubview:[VIaRows key:@"Code arena" value:arena]];
+        }
+        if (a.can_open_stikdebug) [card.stack addArrangedSubview:[VIaRows key:@"StikDebug" value:[VIaJit stikDebugInstalled] ? @"found on this phone" : @"not found"]];
+    }
+    if (f.arena == ArenaState::Working && _jitWorkingSince && -[_jitWorkingSince timeIntervalSinceNow] > 45)
+        [card.stack addArrangedSubview:[VIaRows status:VIaStatusWarn
+                                                   text:@"The debugger is taking long"
+                                                 detail:@"StikDebug is probably running another script. Quit this app, start it again, and let StikDebug use universal.js (the Enable JIT button asks for it by name)."]];
+    if (f.engine_linked && a.can_prepare) {
+        NSString* title = f.simulator ? @"Prepare the simulator stand-in"
+                          : f.attached ? @"Prepare JIT" : @"Enable JIT with StikDebug";
+        VIaGradientButton* go = [VIaGradientButton buttonWithTitle:busy ? @"Working..." : title symbol:@"bolt.fill" style:VIaButtonStylePrimary];
+        go.enabled = !busy;
+        [go addTarget:self action:@selector(jitPrepareTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [card.stack addArrangedSubview:go];
+    }
+    if (f.engine_linked && !f.simulator && a.can_open_stikdebug && a.needs_split && f.arena != ArenaState::Ready) {
+        VIaGradientButton* open = [VIaGradientButton buttonWithTitle:@"Open StikDebug" symbol:@"arrow.up.forward.app" style:VIaButtonStyleSecondary];
+        [open addTarget:self action:@selector(jitOpenStikDebugTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [card.stack addArrangedSubview:open];
+    }
+    if (f.engine_linked) {
+        VIaGradientButton* copy = [VIaGradientButton buttonWithTitle:@"Copy the JIT report" symbol:@"doc.on.doc" style:VIaButtonStyleSecondary];
+        [copy addTarget:self action:@selector(jitCopyTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [card.stack addArrangedSubview:copy];
+    }
+    [card.stack addArrangedSubview:[VIaRows caption:f.simulator
+        ? @"The Simulator runs on an ordinary mapping. The stand-in makes the two-mapping arena of a phone with TXM without a debugger, to test everything but the debugger's part."
+        : @"StikDebug has to be installed and set up on this phone first (its pairing file and the loopback VPN). This app only opens it and waits for its debugger. Nothing here has been run on a phone yet."]];
+    [c addArrangedSubview:card];
+}
+
+- (void)startJitPrepare {
+    _jitNote = nil;
+    __weak VIaDiagnosticsViewController* weakSelf = self;
+    [VIaJit prepare:^(NSString* error) {
+        VIaDiagnosticsViewController* strongSelf = weakSelf;
+        if (!strongSelf) return;
+        strongSelf->_jitNote = error;
+        [strongSelf rebuild];
+    }];
+}
+
+- (void)jitPrepareTapped:(UIView*)sender {
+    const via::app::JitFacts f = [VIaJit facts];
+    const BOOL needsDebugger = !f.simulator && !f.attached;
+    [self startJitPrepare];
+    if (needsDebugger) [self jitOpenStikDebugTapped:sender];
+    [self rebuild];
+}
+
+- (void)jitOpenStikDebugTapped:(UIView*)sender {
+    __weak VIaDiagnosticsViewController* weakSelf = self;
+    [VIaJit openStikDebug:^(BOOL opened) {
+        VIaDiagnosticsViewController* strongSelf = weakSelf;
+        if (!strongSelf || opened) return;
+        strongSelf->_jitNote = @"StikDebug did not open. Install it and set it up first (its pairing file and the loopback VPN), then try again.";
+        [strongSelf rebuild];
+    }];
+}
+
+- (void)jitCopyTapped:(UIView*)sender {
+    UIPasteboard.generalPasteboard.string = [VIaJit reportText];
+    [VIaLog add:@"JIT report copied to the clipboard"];
+}
+
+// For the screenshot run (RootViewController): the same as the Prepare button, without a tap.
+- (void)prepareJitForScreenshot {
+    [self startJitPrepare];
+}
+
 // ---- the engine self-test: real x86-64 code through FEXCore in this process (host/src/ios_selftest.cpp)
 
 - (void)addSelfTestCardTo:(UIStackView*)c {
@@ -483,6 +606,14 @@ static via::app::RunLogState LastRunState(size_t lines) {
 }
 
 - (void)refreshLive {
+    {
+        // The engine's state moves while it works (waiting for the debugger, preparing, ready); the page follows it.
+        const via::app::JitFacts f = [VIaJit facts];
+        if (_jitSignature && ![[self jitSignatureFor:f advice:via::app::advise(f)] isEqualToString:_jitSignature]) {
+            [self rebuild];
+            return;
+        }
+    }
     _live[@"App memory"].text = [VIaTheme formatBytes:[VIaDeviceInfo residentMemory]];
     _live[@"Still allowed"].text = [VIaTheme formatBytes:[VIaDeviceInfo availableMemory]];
     UILabel* th = _live[@"Thermal"];
@@ -497,8 +628,7 @@ static via::app::RunLogState LastRunState(size_t lines) {
                        [VIaDeviceInfo isSimulator] ? @" (Simulator)" : @""];
     [head appendFormat:@"memory: %@, still allowed for this app: %@\n", [VIaTheme formatBytes:[VIaDeviceInfo physicalMemory]],
                        [VIaTheme formatBytes:[VIaDeviceInfo availableMemory]]];
-    [head appendFormat:@"engine linked: %@, debugger attached (CS_DEBUGGED): %@", [VIaEngineBridge state] == VIaEngineStateLinked ? @"yes" : @"no",
-                       [VIaEngineBridge jitAvailable] ? @"yes" : @"no"];
+    [head appendFormat:@"engine linked: %@\n%@", [VIaEngineBridge state] == VIaEngineStateLinked ? @"yes" : @"no", [VIaJit reportText]];
     [head appendFormat:@"\n\n%@", NS(via::app::format_target_report(ThisPhone(), [VIaDeviceInfo physicalMemory], MayHoldBytes(),
                                                                        via::app::evaluate_memory_fit(MayHoldBytes())))];
     [head appendFormat:@"\n%@", NS(via::app::format_signing_report(SigningFacts()))];

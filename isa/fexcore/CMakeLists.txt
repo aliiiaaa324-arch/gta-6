@@ -2,6 +2,11 @@
 include("${GTA6RT_THIRD_PARTY}/fex/fex.cmake")
 
 add_library(gta6rt_isa_backend OBJECT fexcore_backend.cpp fexcore_native.cpp fexcore_asm.S)
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  # The split JIT arena of a phone with TXM (jit_arena.h is the platform-independent part, tested on Linux), the debugger's break
+  # instructions, and the C API of include/gta6rt/ios_jit.h.
+  target_sources(gta6rt_isa_backend PRIVATE jit_split_ios.cpp jit_brk_ios.S)
+endif()
 target_include_directories(gta6rt_isa_backend PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../common")
 target_link_libraries(gta6rt_isa_backend PRIVATE gta6rt_interfaces gta6rt_build_options gta6rt_fex gta6rt_os)
 target_compile_options(gta6rt_isa_backend PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions -fno-strict-aliasing>)

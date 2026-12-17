@@ -3,6 +3,7 @@
 #include <FEXCore/Utils/CompilerDefs.h>
 #include <FEXCore/Utils/EnumOperators.h>
 #include <FEXCore/Utils/LogManager.h>
+#include <FEXCore/Utils/SplitJIT.h>
 
 #ifndef _WIN32
 #include <stdlib.h>
@@ -122,8 +123,9 @@ FEX_DEFAULT_VISIBILITY extern void VirtualName(const char* Name, void* Ptr, size
 inline constexpr int ExecMapFlags = MAP_JIT;
 #else
 // iOS: plain RWX anonymous mappings, granted only to a debugged (CS_DEBUGGED) process. There is no per-thread toggle,
-// so JITWriteGuard is empty. If a device or OS version needs another scheme, the embedder replaces
-// FEXCore::Allocator::mmap, which VirtualAlloc goes through.
+// so JITWriteGuard is empty. A phone with TXM grants no RWX mapping at all: the embedder then replaces
+// FEXCore::Allocator::mmap (which VirtualAlloc goes through) with one that hands out the run view of split memory and fills in
+// FEXCore::Allocator::SplitJIT (SplitJIT.h), and every store into code goes through the writable view.
 inline constexpr int ExecMapFlags = 0;
 #endif
 

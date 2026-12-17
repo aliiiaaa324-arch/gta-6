@@ -55,7 +55,8 @@ static UIViewController* Tab(UIViewController* vc, NSString* title, NSString* sy
     // Simulator-only hooks for the screenshot run: -via-tab N, -via-fixture PATH, -via-edit 1, -via-game 1, -via-scroll POINTS,
     // -via-scroll-card TITLE (the page scrolled to the card with that title),
     // -via-demo-pad 1 (a labelled SIMULATED DualSense on the Controls tab: the Simulator cannot attach a controller),
-    // -via-selftest 1 (the Device tab, and the engine self-test started on it, when the engine is part of the build).
+    // -via-selftest 1 (the Device tab, and the engine self-test started on it, when the engine is part of the build),
+    // -via-jit-standin 1 (the Device tab, with the code memory prepared as a phone with TXM has it, minus the debugger: two mappings).
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
@@ -67,6 +68,10 @@ static UIViewController* Tab(UIViewController* vc, NSString* title, NSString* sy
             [_controls setEditingLayout:YES];
         }
         if ([d boolForKey:@"via-game"]) [_library presentGameScreen];
+        if ([d boolForKey:@"via-jit-standin"]) {
+            self.selectedIndex = 3;
+            [_diagnostics prepareJitForScreenshot];
+        }
         if ([d boolForKey:@"via-selftest"]) {
             self.selectedIndex = 3;
             [_diagnostics runEngineSelfTest];

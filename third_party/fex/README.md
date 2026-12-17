@@ -9,7 +9,7 @@
 
 ## What is here
 
-- `src/`: FEX at the pin plus the two patches below. Pruned (not needed to build FEXCore, see `verify_vendor.sh`):
+- `src/`: FEX at the pin plus the patches below. Pruned (not needed to build FEXCore, see `verify_vendor.sh`):
   `Source/` (Linux and Windows frontends), `ThunkLibs/`, `docs/`, `unittests/`, `Data/{AppConfig,binfmts,CI,nix}`,
   `External/{vixl,zydis,rpmalloc,Catch2,Vulkan-Headers,drm-headers,fex-*,jemalloc_glibc,tracy,code-format-helper}`,
   the tests/docs/examples of `External/{fmt,range-v3,unordered_dense,xxhash}`, and the top-level
@@ -32,6 +32,20 @@
   libc++ 18): 155/159 translation units before, 159/159 after (`Core.cpp`, `Dispatcher.cpp`, `JIT.cpp`: the unavailable
   call; `Allocator.cpp`: the missing header). Not run on a device: whether the kernel of a given iPhone and iOS version
   grants the RWX mapping has not been tested.
+- `patches/0004-split-jit.diff`: new here, for an iOS phone with TXM, where no mapping is both writable and executable. 9 files
+  (`FEXCore/Utils/SplitJIT.h` is new, the rest are small edits). Code memory can be a *split arena*: two mappings of the same pages, the
+  run view (read+execute, where the code lives and runs) and the write view (read+write, at a fixed distance, `SplitJIT.WriteDelta`).
+  The embedder (`isa/fexcore/jit_split_ios.cpp`) fills in `FEXCore::Allocator::SplitJIT` and points `FEXCore::Allocator::mmap` at the
+  arena. When it does, every store into code memory goes through `WritableCodeAddress()`: the emitter's `dcn`/`EmitString`/`Align` and
+  the label binds (`CodeEmitter/Buffer.h`, `Emitter.h`; `Buffer.h` keeps a `WriteDelta`, set by `Dispatcher.cpp` for the dispatcher),
+  block linking and unlinking, the block copy from the temporary buffer and `LoadCachedCode` (`JIT.cpp`), and the unaligned-access
+  backpatching in the signal handler (`Arm64.cpp`). Instruction-cache maintenance stays on the run view addresses. The shared code
+  buffer sizes come from `SplitJIT.CodeBufferBytes` (`SharedCodeBufferManager.cpp`) so that several fit in the arena, which cannot grow.
+  With `SplitJIT.Size == 0` (the default) `WritableCodeAddress` is the identity and nothing changes: macOS, the Simulator's ordinary mode
+  and a phone without TXM run the old paths. The disk code cache (`CodeCache.cpp`) is not supported in split mode.
+  Checked: compiled for `arm64-apple-ios18.0`; `isa/fexcore/tests/emitter_split_test.cpp` emits through the real emitter into a real double
+  mapping on Linux and compares the bytes with an ordinary buffer (a store through the run view faults; reverting the Bind stores
+  crashes the test); applying the patch to the tree without it reproduces `src/` byte for byte. Not run on a phone.
 - `compat/`: the spike's Darwin shim (`fex_darwin_compat.{h,cpp}`, `malloc.h`, `syscall.h`, `linux/`, `sys/`),
   force-included into every FEX translation unit and into `isa/fexcore`'s C++ sources (FEX headers use `SYS_futex`
   and `MADV_*` inline). Changed from the spike (review round 3): futex emulates Linux on `os_sync_wait_on_address`;
@@ -45,10 +59,10 @@
   per source and fail wherever the scanner and the compiler do not see the same flags).
 - `verify_vendor.sh`: rebuilds `src/` from a FEX clone (`git archive` of the pin and
   of the four submodules, then the patches) and compares; it printed `verify_vendor: PASS` on 2026-11-26 (with patches 0001 and 0002; it needs the FEX clone of the X6 spike,
-  which is not in this repository, so it was not re-run for 0003: that patch was checked by applying it to the tree
-  without it and comparing the result with `src/`, identical).
+  which is not in this repository, so it was not re-run for 0003 and 0004: those patches were checked by applying them to the tree
+  without them and comparing the result with `src/`, identical).
 
-FEX's `AGENTS.md` says AI must not be used to generate code for contributions to FEX. All three patches are AI-written, so
+FEX's `AGENTS.md` says AI must not be used to generate code for contributions to FEX. All four patches are AI-written, so
 they stay a private fork and are rebased by us on every pin bump; an upstream Darwin port would have to be written by
 a person.
 

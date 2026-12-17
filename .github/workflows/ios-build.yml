@@ -3,6 +3,10 @@ name: iOS build
 on:
   push:
     branches: [ "claude/**", main ]
+    # The split-view probe has a workflow of its own (ios-probes.yml); touching it must not start this one.
+    paths-ignore:
+      - "tools/ios/split_view_probe.c"
+      - ".github/workflows/ios-probes.yml"
   workflow_dispatch:
 
 jobs:
@@ -105,6 +109,10 @@ jobs:
         run: |
           clang++ -std=c++17 -Wall -Wextra -fsanitize=address,undefined ios/App/tests/pad_profile_test.cpp ios/App/PadProfile.cpp -o /tmp/pad_profile_test
           /tmp/pad_profile_test
+      - name: JIT setup test (which phones have TXM, what the Device tab says for each state of the engine's code memory, the StikDebug link)
+        run: |
+          clang++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined ios/App/tests/jit_setup_test.cpp ios/App/JitSetup.cpp -o /tmp/jit_setup_test
+          /tmp/jit_setup_test
       - name: Memory probe test (the Device tab's memory and JIT checks; logic, guarded call, marker file)
         run: |
           clang++ -std=c++17 -Wall -Wextra ios/App/tests/memory_probe_test.cpp ios/App/MemoryProbe.cpp -o /tmp/memory_probe_test
@@ -176,6 +184,22 @@ jobs:
         run: python3 -I -B -W error host/tools/test_gen_selftest_guest.py
       - name: The synthetic title's D3D12 steps run natively against mock functions (the hand-assembled COM calls, Win64 convention)
         run: python3 -I -B tools/ios/test_synth_com_native.py
+      - name: Split JIT arena logic (allocator, the order of acquiring it, a real double mapping of memory), plain and under sanitizers
+        run: |
+          g++ -std=c++17 -O1 -Wall -Wextra -Werror -pthread -I isa/fexcore isa/fexcore/tests/jit_arena_test.cpp -o jit_arena_test
+          ./jit_arena_test | tee jit-arena-test.txt
+          g++ -std=c++17 -O1 -g -Wall -Wextra -Werror -pthread -fsanitize=address,undefined -I isa/fexcore isa/fexcore/tests/jit_arena_test.cpp -o jit_arena_test_asan
+          ./jit_arena_test_asan
+          g++ -std=c++17 -O1 -g -Wall -Wextra -Werror -pthread -fsanitize=thread -I isa/fexcore isa/fexcore/tests/jit_arena_test.cpp -o jit_arena_test_tsan
+          ./jit_arena_test_tsan
+          { echo "### Split JIT arena logic (Linux runner)"; echo '```'; tail -n 12 jit-arena-test.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: FEXCore's code emitter writes through the write view (a real double mapping on Linux, a store through the run view must fault)
+        run: |
+          F=third_party/fex/src
+          clang++ -std=c++20 -O1 -Wall -Wextra -Werror -isystem $F/CodeEmitter -isystem $F/FEXCore/include -isystem $F/External/fmt/include \
+            -isystem $F -isystem $F/FEXHeaderUtils isa/fexcore/tests/emitter_split_test.cpp -o emitter_split_test
+          ./emitter_split_test | tee emitter-split-test.txt
+          { echo "### FEXCore emitter on a double mapping (Linux runner)"; echo '```'; tail -n 12 emitter-split-test.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   engine:
     name: Engine libraries for iOS arm64 (whole tree, informational)
@@ -216,6 +240,8 @@ jobs:
           python3 -I -B tools/ios/verify_binary.py "$APP/PortBeta" --require-defined _gta6rt_host_ios_main \
             --require-defined _gta6rt_engine_selftest \
             --require-defined _gta6rt_gameinput_touch_enable --require-defined _gta6rt_gameinput_touch_state \
+            --require-defined _gta6rt_ios_jit_acquire --require-defined _gta6rt_ios_jit_status_get --require-defined _gta6rt_ios_jit_set_state_dir \
+            --require-defined _gta6rt_jit26_prepare_region --require-defined _gta6rt_jit26_detach \
             --require-defined-contains FEXCore --require-defined-contains d3d12 --summary "$GITHUB_STEP_SUMMARY"
           # A Ninja build does not expand Xcode placeholders in Info.plist: this fails on an app that could not be installed.
           python3 -I -B tools/ios/check_bundle.py "$APP" --summary "$GITHUB_STEP_SUMMARY"
@@ -252,6 +278,8 @@ jobs:
     if: ${{ !cancelled() }}
     continue-on-error: true   # informational: the table shows which engine tests pass on the iOS build
     timeout-minutes: 90
+    permissions:
+      contents: write   # the screenshots of the engine-linked app go to the ci-screenshots-engine branch
     steps:
       - uses: actions/checkout@v4
       - name: Tools
@@ -318,6 +346,34 @@ jobs:
           echo "exit status ${PIPESTATUS[0]}" | tee -a synth-sim.txt
           set -e
           { echo "### Synthetic title through the engine entry (iOS Simulator)"; echo '```'; head -c 12000 synth-sim.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Run the engine self-test on the split code arena of a phone with TXM (two mappings, no debugger in the Simulator)
+        if: steps.configure.conclusion == 'success'
+        continue-on-error: true
+        run: |
+          # The same two mappings a phone with TXM needs (FEXCore writes through one, the code runs through the other), without the debugger
+          # steps. A store that goes straight into the pages that run code is a fault here, so this run proves the write path.
+          ST=build/sim/host/gta6rt_engine_selftest.app/gta6rt_engine_selftest
+          if [ ! -f "$ST" ]; then echo "The self-test program was not built." | tee selftest-split-sim.txt; exit 0; fi
+          codesign --force --sign - "$ST" || true
+          STATE="$RUNNER_TEMP/selftest-split-state"; rm -rf "$STATE"; mkdir -p "$STATE"
+          set +e
+          xcrun simctl spawn "$UDID" "$ST" "$STATE" --jit-standin 2>&1 | tee selftest-split-sim.txt
+          echo "exit status ${PIPESTATUS[0]}" | tee -a selftest-split-sim.txt
+          set -e
+          if [ -f "$STATE/selftest.marker" ]; then echo "ENDED THE PROCESS during: $(cat "$STATE/selftest.marker")" | tee -a selftest-split-sim.txt; fi
+          { echo "### Engine self-test on the split code arena (iOS Simulator stand-in)"; echo '```'; cat selftest-split-sim.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Run the synthetic test title on the split code arena (two mappings, no debugger in the Simulator)
+        if: steps.configure.conclusion == 'success'
+        continue-on-error: true
+        run: |
+          SY=build/sim/host/gta6rt_synth_title_test.app/gta6rt_synth_title_test
+          if [ ! -f "$SY" ]; then echo "The synthetic title test was not built." | tee synth-split-sim.txt; exit 0; fi
+          codesign --force --sign - "$SY" || true
+          set +e
+          xcrun simctl spawn "$UDID" "$SY" --jit-standin 2>&1 | tee synth-split-sim.txt
+          echo "exit status ${PIPESTATUS[0]}" | tee -a synth-split-sim.txt
+          set -e
+          { echo "### Synthetic title on the split code arena (iOS Simulator stand-in)"; echo '```'; head -c 12000 synth-split-sim.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Run the engine-linked app in the simulator and screenshot its self-test card
         if: steps.configure.conclusion == 'success'
         continue-on-error: true
@@ -339,6 +395,20 @@ jobs:
           xcrun simctl launch "$UDID" "$BID" -via-tab 3 -via-selftest 1 -via-scroll 520 || true
           sleep 30
           xcrun simctl io "$UDID" screenshot shots-engine/13-engine-self-test-card.png || true
+          # The JIT card as the app shows it before and after the code memory is prepared (the Simulator's stand-in: the two mappings of a
+          # phone with TXM, without the debugger), and the self-test run on that arena inside the app.
+          xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
+          xcrun simctl launch "$UDID" "$BID" -via-tab 3 -via-scroll-card "JIT (code memory)" || true
+          sleep 10
+          xcrun simctl io "$UDID" screenshot shots-engine/14-jit-card-before.png || true
+          xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
+          xcrun simctl launch "$UDID" "$BID" -via-tab 3 -via-jit-standin 1 -via-scroll-card "JIT (code memory)" || true
+          sleep 15
+          xcrun simctl io "$UDID" screenshot shots-engine/15-jit-card-arena-ready.png || true
+          xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
+          xcrun simctl launch "$UDID" "$BID" -via-tab 3 -via-jit-standin 1 -via-selftest 1 -via-scroll-card "Engine self-test" || true
+          sleep 40
+          xcrun simctl io "$UDID" screenshot shots-engine/16-self-test-on-split-arena.png || true
           xcrun simctl spawn "$UDID" log show --last 5m --predicate 'process == "PortBeta"' --style compact 2>/dev/null | tail -60 > app-log.txt || true
           ls -l shots-engine
       - uses: actions/upload-artifact@v4
@@ -347,6 +417,20 @@ jobs:
           name: sim-engine-app-screenshots
           path: shots-engine/*.png
           if-no-files-found: ignore
+      - name: Publish the screenshots of the engine-linked app to the ci-screenshots-engine branch
+        if: always() && hashFiles('shots-engine/*.png') != ''
+        continue-on-error: true
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          rm -rf /tmp/pub-engine && mkdir /tmp/pub-engine && cp shots-engine/*.png /tmp/pub-engine/
+          printf 'Screenshots of the GTA VI Port app built WITH the engine, running in the iOS Simulator, taken by CI for commit %s.\nThe Simulator has no debugger for the code memory: 15 and 16 use its stand-in (the same two mappings of the same pages a phone with TXM needs, no debugger steps). Nothing here ran on a phone.\n' "$GITHUB_SHA" > /tmp/pub-engine/README.txt
+          git checkout --orphan ci-screenshots-engine-new
+          git rm -rf . -q
+          cp /tmp/pub-engine/* .
+          git add -- ./*.png README.txt
+          git commit -q -m "Engine-linked app screenshots for $GITHUB_SHA"
+          git push -f origin HEAD:ci-screenshots-engine
       - name: Summary of a failed configure
         if: failure() && steps.configure.conclusion == 'failure'
         run: |
@@ -361,6 +445,9 @@ jobs:
             sim-tests.txt
             sim-tests.json
             selftest-sim.txt
+            selftest-split-sim.txt
+            synth-sim.txt
+            synth-split-sim.txt
             app-log.txt
             build/sim/third_party/fex-build/gta6rt-configure.log
             build/sim/third_party/fex-build/gta6rt-build.log
@@ -517,7 +604,7 @@ jobs:
         run: |
           APP=$(find build/ios-app -name PortBeta.app -type d | head -1)
           # The engine door is a weak, dynamic-lookup symbol here: this app is built without the engine.
-          python3 -I -B tools/ios/verify_binary.py "$APP/PortBeta" --allow-undefined _gta6rt_host_ios_main --allow-undefined _gta6rt_engine_selftest --allow-undefined _gta6rt_gameinput_touch_enable --allow-undefined _gta6rt_gameinput_touch_state --summary "$GITHUB_STEP_SUMMARY"
+          python3 -I -B tools/ios/verify_binary.py "$APP/PortBeta" --allow-undefined _gta6rt_host_ios_main --allow-undefined _gta6rt_engine_selftest --allow-undefined _gta6rt_gameinput_touch_enable --allow-undefined _gta6rt_gameinput_touch_state --allow-undefined _gta6rt_ios_jit_set_state_dir --allow-undefined _gta6rt_ios_jit_debugger_attached --allow-undefined _gta6rt_ios_jit_acquire --allow-undefined _gta6rt_ios_jit_status_get --summary "$GITHUB_STEP_SUMMARY"
       - name: Check the app name and icon inside the built bundle
         run: |
           APP=$(find build/ios-app -name PortBeta.app -type d | head -1)
@@ -669,6 +756,7 @@ jobs:
           shot 13-device-signing -via-tab 3 -via-scroll-card "Signing of this install"
           shot 14-device-last-run -via-tab 3 -via-scroll-card "Last engine run"
           shot 15-device-bottom -via-tab 3 -via-scroll -1
+          shot 16-device-jit -via-tab 3 -via-scroll-card "JIT (code memory)"
           ls -l shots
           xcrun simctl spawn "$UDID" log show --last 3m --predicate 'process == "PortBeta"' --style compact 2>/dev/null | tail -40 || true
 

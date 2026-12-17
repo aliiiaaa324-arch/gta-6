@@ -1,19 +1,14 @@
 #import "EngineBridge.h"
 
+#import "JitBridge.h"
 #import "RunLog.h"
 #import "UI/DeviceInfo.h"
 #import "UI/LogBuffer.h"
 #import "UI/Settings.h"
 
-#include <sys/types.h>
-#include <unistd.h>
-
 #include <vector>
 
-// Not in the public SDK headers; the same call every JIT-enabling tool uses to read the code-signing status.
-extern "C" int csops(pid_t pid, unsigned int ops, void* useraddr, size_t usersize);
-static const unsigned int kCsOpsStatus = 0;
-static const uint32_t kCsDebugged = 0x10000000;
+static NSString* NS(const std::string& s) { return [NSString stringWithUTF8String:s.c_str()] ?: @""; }
 
 @implementation VIaEngineBridge
 
@@ -50,6 +45,13 @@ static const uint32_t kCsDebugged = 0x10000000;
                    -2);
         return;
     }
+    // The engine's translator is started only on code memory it can run: on a phone with TXM a debugger attached is not enough, the pages
+    // have to be prepared first, and a start without that ends the app at the first translated block.
+    if (![VIaJit engineMayStart]) {
+        const via::app::JitAdvice why = [VIaJit advice];
+        completion([NSString stringWithFormat:@"The engine self-test was not started: %@. %@", NS(why.headline), NS(why.detail)], 2);
+        return;
+    }
     NSString* dir = [self selfTestStateDir];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         std::vector<char> buffer(1 << 16);
@@ -74,7 +76,7 @@ static const uint32_t kCsDebugged = 0x10000000;
     [h appendFormat:@"device: %@, iOS %@\n", [VIaDeviceInfo modelIdentifier], [VIaDeviceInfo systemVersion]];
     [h appendFormat:@"memory: %.2f GiB physical, this app holds %.2f GiB and may allocate %.2f GiB more\n",
                     [VIaDeviceInfo physicalMemory] / GiB, [VIaDeviceInfo residentMemory] / GiB, [VIaDeviceInfo availableMemory] / GiB];
-    [h appendFormat:@"debugger attached (CS_DEBUGGED): %@\n", [self jitAvailable] ? @"yes" : @"no"];
+    [h appendString:[VIaJit reportText]];
     [h appendFormat:@"package: %@\nexe: %@\nshaders: %@\n", pkg, exe, shaderDir.length ? shaderDir : @"none found (no pipeline that needs a shader can be built)"];
     [[VIaSettings shared].engineEnvironment enumerateKeysAndObjectsUsingBlock:^(NSString* k, NSString* v, BOOL*) {
         [h appendFormat:@"env: %@=%@\n", k, v];
@@ -83,9 +85,7 @@ static const uint32_t kCsDebugged = 0x10000000;
 }
 
 + (BOOL)jitAvailable {
-    uint32_t flags = 0;
-    if (csops(getpid(), kCsOpsStatus, &flags, sizeof flags) != 0) return NO;
-    return (flags & kCsDebugged) != 0;
+    return [VIaJit engineMayStart];
 }
 
 + (void)launchWithPackageDir:(NSString*)packageDir
@@ -99,8 +99,8 @@ static const uint32_t kCsDebugged = 0x10000000;
         return;
     }
     if (![self jitAvailable]) {
-        completion(@"JIT is not enabled for this process. Start the app through a JIT-enabling tool (a debugger must be "
-                   @"attached) and try again.");
+        const via::app::JitAdvice why = [VIaJit advice];
+        completion([NSString stringWithFormat:@"JIT is not ready: %@. %@", NS(why.headline), NS(why.detail)]);
         return;
     }
     // The engine reads its tunables from the environment (PORTBETA_TARGET_FPS, PORTBETA_RENDER_SCALE, PORTBETA_HUD).

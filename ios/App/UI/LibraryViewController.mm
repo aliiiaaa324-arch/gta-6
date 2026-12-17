@@ -5,6 +5,7 @@
 #import "Components.h"
 #import "DeviceInfo.h"
 #import "EngineBridge.h"
+#import "JitBridge.h"
 #import "GameFolder.h"
 #import "GameViewController.h"
 #import "LogBuffer.h"
@@ -199,7 +200,7 @@ static NSString* const kBookmarkKey = @"via.gameFolderBookmark";
     if ([VIaEngineBridge state] == VIaEngineStateNotLinked)
         note = @"The engine is not part of this build yet, so Play opens the game screen and reports that plainly instead of starting a title.";
     else if (![VIaEngineBridge jitAvailable])
-        note = @"JIT is off for this process. Start the app through a JIT-enabling tool, then press Play.";
+        note = [NSString stringWithFormat:@"%@. Open the Device tab and follow the JIT card, then press Play.", [NSString stringWithUTF8String:[VIaJit advice].headline.c_str()] ?: @"JIT is not ready"];
     else if (!ready)
         note = @"Import a game folder to enable Play.";
     if (note) [c addArrangedSubview:[VIaRows caption:note]];
