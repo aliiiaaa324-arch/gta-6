@@ -12,6 +12,8 @@ Failures (exit status 1):
   * any Info.plist string still holds a build-setting placeholder, $(...) or ${...}: Xcode expands those, a Ninja or Makefile
     build does not, and an app whose CFBundleExecutable is "$(EXECUTABLE_NAME)" cannot be installed
   * CFBundleExecutable is not a file of the bundle (built bundles only), or CFBundleIdentifier is not a reverse-DNS name
+  * MinimumOSVersion is missing or not a version number (Xcode adds it; a Ninja build only has what Info.plist holds, and the signing
+    tools read it)
   * CFBundleIcons / CFBundlePrimaryIcon / CFBundleIconFiles is missing or empty
   * an icon file named there has no "@2x" (120 px) or "@3x" (180 px) PNG, or one is the wrong size, or one has an alpha channel
     (iOS rejects transparent app icons; a PNG that Xcode converted to its own optimized format cannot be judged and is noted)
@@ -27,6 +29,7 @@ APP_NAME = "GTA VI Port"
 ICON_PX = {"@2x": 120, "@3x": 180}  # a 60 pt iPhone icon at 2x and 3x
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*(\.[A-Za-z0-9-]+)+$")
+VERSION = re.compile(r"^[0-9]+(\.[0-9]+){1,2}$")
 
 
 class PngInfo:
@@ -137,6 +140,9 @@ def check_plist(plist_path, icon_dir, bundle_dir=None):
     ident = plist.get("CFBundleIdentifier")
     good_id = isinstance(ident, str) and IDENTIFIER.match(ident) is not None
     res.append((good_id, "CFBundleIdentifier is %r%s" % (ident, "" if good_id else ", not a reverse-DNS identifier")))
+    minimum = plist.get("MinimumOSVersion")
+    good_min = isinstance(minimum, str) and VERSION.match(minimum) is not None
+    res.append((good_min, "MinimumOSVersion is %r%s" % (minimum, "" if good_min else ", expected a version such as '18.0'")))
     names = icon_names(plist)
     if names is None:
         res.append((False, "Info.plist has no CFBundleIcons / CFBundlePrimaryIcon / CFBundleIconFiles"))

@@ -20,6 +20,9 @@
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
     <key>CFBundleVersion</key><string>1</string>
     <key>LSRequiresIPhoneOS</key><true/>
+    <!-- Xcode adds this from the deployment target (the same 18.0); a Ninja build does not, and signing tools (ESign and others) read it.
+         CFBundleSupportedPlatforms is left to Xcode: it differs between the device and the Simulator. -->
+    <key>MinimumOSVersion</key><string>18.0</string>
     <key>UIDeviceFamily</key><array><integer>1</integer></array>
     <key>UIRequiredDeviceCapabilities</key><array><string>arm64</string><string>metal</string></array>
     <key>UISupportedInterfaceOrientations</key>

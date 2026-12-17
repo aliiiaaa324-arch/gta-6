@@ -33,8 +33,10 @@ def png(w, h, colour_type=2, cgbi=False, trns=False):
 
 
 def plist(name=cb.APP_NAME, display=cb.APP_NAME, icons=("AppIcon60x60",), with_icons=True, executable="PortBeta",
-          identifier="com.portbeta.app"):
+          identifier="com.portbeta.app", minimum="18.0"):
     d = {"CFBundleName": name, "CFBundleDisplayName": display, "CFBundleExecutable": executable, "CFBundleIdentifier": identifier}
+    if minimum is not None:
+        d["MinimumOSVersion"] = minimum
     if with_icons:
         d["CFBundleIcons"] = {"CFBundlePrimaryIcon": {"CFBundleIconFiles": list(icons)}}
     return d
@@ -74,6 +76,15 @@ class BundleTests(unittest.TestCase):
 
     def test_binary_plist_is_read(self):
         self.assertEqual(failures(Bundle(self, fmt=plistlib.FMT_BINARY).run()), [])
+
+    def test_minimum_os_version(self):
+        # a Ninja build had none (the engine IPA of 5b5dc0a): the checker must say so
+        f = failures(Bundle(self, info=plist(minimum=None)).run())
+        self.assertEqual(len(f), 1)
+        self.assertTrue("MinimumOSVersion" in f[0])
+        self.assertEqual(len(failures(Bundle(self, info=plist(minimum="eighteen")).run())), 1)
+        self.assertEqual(len(failures(Bundle(self, info=plist(minimum="26")).run())), 1)  # a bare major is not a version here
+        self.assertEqual(failures(Bundle(self, info=plist(minimum="26.0")).run()), [])
 
     def test_wrong_name(self):
         f = failures(Bundle(self, info=plist(name="PORT BETA", display="PORT BETA")).run())
@@ -215,7 +226,7 @@ class RealSourcesTests(unittest.TestCase):
     def test_sources_pass(self):
         res = cb.check_plist(os.path.join(REPO, "ios", "App", "Info.plist"), os.path.join(REPO, "ios", "App", "Resources"))
         self.assertEqual(failures(res), [])
-        self.assertEqual(len(res), 8)  # two names, no placeholders, executable, identifier, the icon list, two icon sizes
+        self.assertEqual(len(res), 9)  # two names, no placeholders, executable, identifier, minimum OS, the icon list, two icon sizes
 
     def test_source_mode_from_the_command_line(self):
         r = subprocess.run([sys.executable, "-I", "-B", os.path.join(HERE, "check_bundle.py"), "--source", os.path.join(REPO, "ios", "App")],
