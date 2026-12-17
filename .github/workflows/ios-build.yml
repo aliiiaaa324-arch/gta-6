@@ -109,6 +109,14 @@ jobs:
         run: |
           clang++ -std=c++17 -Wall -Wextra ios/App/tests/memory_probe_test.cpp ios/App/MemoryProbe.cpp -o /tmp/memory_probe_test
           /tmp/memory_probe_test
+      - name: iOS memory budget test (the governor's per-process limit arithmetic)
+        run: |
+          clang++ -std=c++17 -Wall -Wextra host/tests/budget_test.cpp -o /tmp/budget_test
+          /tmp/budget_test
+      - name: GPU probe test (the Device tab's Vulkan checks on hand-made driver answers, and the loader's error path)
+        run: |
+          clang++ -std=c++17 -Wall -Wextra -Ithird_party/Vulkan-Headers/include ios/App/tests/gpu_probe_test.cpp ios/App/GpuProbe.cpp -o /tmp/gpu_probe_test
+          /tmp/gpu_probe_test
       - name: Memory probe on this runner, generated code included (informational, shows what macOS arm64 allows)
         continue-on-error: true
         run: |
@@ -429,12 +437,32 @@ jobs:
           xcrun simctl spawn "$UDID" "$PWD/out/sim/vk_caps" "$PWD/out/sim/libMoltenVK.dylib" 2>&1 | tee vk_caps_report.txt
           echo "exit status of vk_caps: ${PIPESTATUS[0]}" | tee -a vk_caps_report.txt
           { echo "### MoltenVK $MVK_TAG in the iOS Simulator (CI runner GPU, not an iPhone)"; echo '```'; cat vk_caps_report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: The app's own GPU probe against the same driver, cross-checked with vk_caps
+        continue-on-error: true
+        run: |
+          # ios/App/GpuProbe.cpp is what the Device tab runs on the phone. Here it runs in the Simulator against MoltenVK and
+          # must report the same number of missing requirements as tools/ios/vk_caps.c.
+          xcrun --sdk iphonesimulator clang++ -arch arm64 -mios-simulator-version-min=18.0 -std=c++17 -Wall -Wextra \
+            -Ithird_party/Vulkan-Headers/include ios/App/tests/gpu_probe_test.cpp ios/App/GpuProbe.cpp -o out/sim/gpu_probe_test
+          codesign --force --sign - out/sim/gpu_probe_test
+          UDID=$(xcrun simctl list devices available | grep -E "iPhone 16 Pro" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          [ -n "$UDID" ] || UDID=$(xcrun simctl list devices available | grep -E "iPhone" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          set +e
+          SIMCTL_CHILD_GPU_PROBE_DRIVER="$PWD/out/sim/libMoltenVK.dylib" xcrun simctl spawn "$UDID" "$PWD/out/sim/gpu_probe_test" 2>&1 | tee gpu_probe_report.txt
+          echo "exit status of gpu_probe_test: ${PIPESTATUS[0]}" | tee -a gpu_probe_report.txt
+          set -e
+          A=$(grep -E "^RESULT:" vk_caps_report.txt | head -1)
+          B=$(grep -E "^RESULT:" gpu_probe_report.txt | head -1)
+          echo "vk_caps:   $A"; echo "GpuProbe:  $B"
+          { echo "### The app's GPU probe in the iOS Simulator (same driver)"; echo '```'; cat gpu_probe_report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          [ -n "$A" ] && [ "$A" = "$B" ]
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: moltenvk-probe
           path: |
             vk_caps_report.txt
+            gpu_probe_report.txt
             mvk/dependenciesbuild.log
           if-no-files-found: ignore
 

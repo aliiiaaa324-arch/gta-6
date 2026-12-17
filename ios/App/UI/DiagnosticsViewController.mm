@@ -4,6 +4,7 @@
 #import "DeviceInfo.h"
 #import "EngineBridge.h"
 #import "GameFolder.h"
+#import "GpuProbe.h"
 #import "LogBuffer.h"
 #import "MemoryProbe.h"
 #import "Theme.h"
@@ -16,6 +17,23 @@ static NSString* ProbeStateDir() {
     NSString* dir = [caches stringByAppendingPathComponent:@"PortBeta"];
     [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
     return dir;
+}
+
+// What the bundled Vulkan driver says about this phone's GPU, asked once per launch (an instance is created and destroyed).
+static const std::vector<via::app::ProbeRow>& GpuRows() {
+    static std::vector<via::app::ProbeRow>* rows = nullptr;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSString* path = [VIaDeviceInfo bundledVulkanDriverPath];
+        if (!path) {
+            rows = new std::vector<via::app::ProbeRow>{
+                {"driver", "Vulkan driver", via::app::ProbeStatus::Info, "libMoltenVK.dylib is not in this build"}};
+        } else {
+            rows = new std::vector<via::app::ProbeRow>(
+                via::app::evaluate_gpu_caps(via::app::query_vulkan_driver(path.fileSystemRepresentation)));
+        }
+    });
+    return *rows;
 }
 
 static VIaStatus StatusFor(via::app::ProbeStatus s) {
@@ -95,9 +113,16 @@ static BOOL SelfTestPassed(NSString* report) {
     [ready.stack addArrangedSubview:[VIaRows status:jit ? VIaStatusOK : VIaStatusBad
                                                text:jit ? @"JIT is enabled" : @"JIT is off for this process"
                                              detail:jit ? nil : @"x86-64 translation needs executable memory: launch through a JIT-enabling tool (a debugger must be attached)."]];
-    [ready.stack addArrangedSubview:[VIaRows status:phys >= (7ull << 30) ? VIaStatusOK : VIaStatusWarn
-                                               text:[NSString stringWithFormat:@"%.0f GB of memory", phys / 1e9]
-                                             detail:@"The title needs far more than the default per-app limit; the app asks for the increased-memory-limit entitlement."]];
+    // What iOS lets this app hold in total (what it holds now plus what it may still allocate). The title's own need was measured on a
+    // Mac (Series S profile, under Rosetta): about 4 to 6 GiB at the landing page and menus, 11 to 14 GiB in the open world.
+    const uint64_t canHold = [VIaDeviceInfo residentMemory] + [VIaDeviceInfo availableMemory];
+    const double heldGiB = canHold / double(1ull << 30);
+    const VIaStatus memStatus = [VIaDeviceInfo isSimulator] ? VIaStatusInfo : heldGiB >= 12.0 ? VIaStatusOK : heldGiB >= 6.0 ? VIaStatusWarn : VIaStatusBad;
+    [ready.stack addArrangedSubview:[VIaRows status:memStatus
+                                               text:[NSString stringWithFormat:@"%.0f GB of memory, this app may hold about %.1f GiB", phys / 1e9, heldGiB]
+                                             detail:[VIaDeviceInfo isSimulator]
+                                                 ? @"Simulator: these figures describe the Mac."
+                                                 : @"Measured on this phone with the increased-memory-limit entitlement. On a Mac the title held about 4 to 6 GiB at the menus and 11 to 14 GiB in the open world (not measured on a phone)."]];
     [ready.stack addArrangedSubview:[VIaRows status:free >= via::app::kRequiredFreeBytes ? VIaStatusOK : VIaStatusWarn
                                                text:[NSString stringWithFormat:@"%@ free storage", [VIaTheme formatBytes:free]]
                                              detail:[NSString stringWithFormat:@"%.0f GiB are needed next to the game for caches and translated shaders.", via::app::kRequiredFreeBytes / double(1ull << 30)]]];
@@ -111,6 +136,28 @@ static BOOL SelfTestPassed(NSString* report) {
                                              detail:[NSString stringWithFormat:@"GPU memory in use right now: %@. GPU and CPU memory share the same pool on iPhone.", [VIaTheme formatBytes:[VIaDeviceInfo gpuAllocatedBytes]]]]];
     [c addArrangedSubview:ready];
     [self addSelfTestCardTo:c];
+
+    // ---- the GPU layer: what the D3D12-on-Vulkan layer needs, asked of this phone's driver
+    {
+        VIaCardView* gpu = [[VIaCardView alloc] initWithTitle:@"GPU layer (Vulkan on Metal)" symbol:@"square.stack.3d.up"];
+        const std::vector<via::app::ProbeRow>& g = GpuRows();
+        int wantsOK = 0, wants = 0;
+        NSMutableArray<NSString*>* absent = [NSMutableArray new];
+        for (const auto& r : g) {
+            if (r.key.rfind("want_", 0) == 0) {
+                ++wants;
+                if (r.detail == "available") ++wantsOK; else [absent addObject:NS(r.title)];
+                continue;
+            }
+            [gpu.stack addArrangedSubview:[VIaRows status:StatusFor(r.status) text:NS(r.title) detail:NS(r.detail)]];
+        }
+        if (wants)
+            [gpu.stack addArrangedSubview:[VIaRows status:VIaStatusInfo
+                                                       text:[NSString stringWithFormat:@"Optional features: %d of %d available", wantsOK, wants]
+                                                     detail:absent.count ? [@"Not available: " stringByAppendingString:[absent componentsJoinedByString:@", "]] : nil]];
+        [gpu.stack addArrangedSubview:[VIaRows caption:@"Asked of the driver on this phone; nothing here is assumed. The report you copy below lists every row."]];
+        [c addArrangedSubview:gpu];
+    }
 
     // ---- memory and JIT, measured by doing it (nothing is guessed)
     VIaCardView* mem = [[VIaCardView alloc] initWithTitle:@"Memory and JIT checks" symbol:@"memorychip"];
@@ -277,13 +324,14 @@ static BOOL SelfTestPassed(NSString* report) {
 }
 
 - (NSString*)probeReportText {
-    NSMutableString* head = [NSMutableString stringWithString:@"GTA VI Port memory and JIT report\n"];
+    NSMutableString* head = [NSMutableString stringWithString:@"GTA VI Port device report (memory, JIT, GPU)\n"];
     [head appendFormat:@"device: %@, iOS %@%@\n", [VIaDeviceInfo modelIdentifier], [VIaDeviceInfo systemVersion],
                        [VIaDeviceInfo isSimulator] ? @" (Simulator)" : @""];
     [head appendFormat:@"memory: %@, still allowed for this app: %@\n", [VIaTheme formatBytes:[VIaDeviceInfo physicalMemory]],
                        [VIaTheme formatBytes:[VIaDeviceInfo availableMemory]]];
     [head appendFormat:@"engine linked: %@, debugger attached (CS_DEBUGGED): %@", [VIaEngineBridge state] == VIaEngineStateLinked ? @"yes" : @"no",
                        [VIaEngineBridge jitAvailable] ? @"yes" : @"no"];
+    [head appendFormat:@"\n\n%@", NS(via::app::format_gpu_report(GpuRows()))];
     const std::string text = via::app::format_report(head.UTF8String, via::app::run_memory_probe(),
                                                      via::app::load_execute_results(ProbeStateDir().UTF8String));
     return NS(text);

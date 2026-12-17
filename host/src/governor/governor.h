@@ -31,6 +31,8 @@ struct Budget {
     uint64_t dynamic_ceiling = 0;
     uint64_t budget = 0;
     bool fixed = false;
+    // iOS: what this process may hold before the system ends it (its own footprint plus os_proc_available_memory()); 0 elsewhere.
+    uint64_t process_limit = 0;
     uint64_t title_s = 0, title_x = 0, host_add = 0;
 };
 

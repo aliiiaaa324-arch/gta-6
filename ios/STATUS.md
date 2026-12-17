@@ -36,6 +36,14 @@ None at the moment: 26 of 28 engine test programs pass, 2 are skipped on purpose
 `isa_fex_test` Bus error was the call/return stack (x25) reaching its guard page inside the dispatcher after a resume into an
 outer call level; the signal handler now recovers that case too.
 
+## Device tab (new): GPU layer checks
+
+`ios/App/GpuProbe.cpp` asks the bundled MoltenVK (instance, first physical device, features, extensions, memory heaps) what the
+D3D12-on-Vulkan layer needs and shows the answers in the Device tab and in the copied report: six required items (Vulkan 1.2,
+dynamicRendering, synchronization2, timelineSemaphore, bufferDeviceAddress, bindless descriptors) and 29 optional ones. In CI it runs
+against MoltenVK in the iOS Simulator and is cross-checked against `tools/ios/vk_caps.c`. The Simulator's GPU lacks the descriptor
+indexing the bindless set needs (that is the Simulator, not a phone); the answer for the 18 Pro Max comes from running the app on it.
+
 ## Not done / not possible from here
 
 - **JIT on a device.** iOS only grants executable memory to a process that is being debugged (`CS_DEBUGGED`): start the app through
@@ -43,7 +51,13 @@ outer call level; the signal handler now recovers that case too.
   the hook point is `FEXCore::Allocator::mmap`. The Device tab has a probe that reports what the system grants.
 - **Game files.** The app imports a game folder the user owns (Files picker). It does not download, decrypt or convert anything.
 - **Shader cache.** `tools/setup.sh` (about 16 hours, 36 GiB) must be run on a Mac; it cannot run on the phone.
-- **Memory.** The title was developed against a 16 GB-class Mac; an iPhone's per-app memory limit is likely too small.
+- **Memory, on the target device (iPhone 18 Pro Max only).** The app is built for that one phone, so nothing here is sized for other iPhones.
+  Its RAM and the per-app limit iOS grants with the increased-memory-limit entitlement are not known from here: the Device tab
+  measures them on the phone (`os_proc_available_memory`), and the engine's governor now takes its budget from that limit
+  (`host/src/governor/budget.h`, unit-tested) instead of the Mac rule. What the title needs was measured on a Mac under Rosetta
+  with the Series S profile (`host/src/governor/STATUS.md`): footprint about 4.1 GiB at the landing page, 5.9 GiB at first-run pages,
+  6.3 GiB at story load, 11.0 to 13.7 GiB in the open world (peak 11.4 GiB in the final run), of which about 5 GiB is GPU memory
+  (iPhone shares it with the CPU). Whether the phone's limit covers the open world is unknown until it is measured there.
 - **Host policy fix.** The iOS entry used the host's default SEH policy (log and abort); it now passes `--seh dispatch`.
 - **Graphics path.** D3D12 → Vulkan (MoltenVK) → Metal compiles; no frame has been drawn by the engine on iOS.
 - **Signing.** CI builds an unsigned IPA. Sign it yourself (e.g. ESign) with your own certificate; never commit certificates.

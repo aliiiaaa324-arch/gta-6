@@ -1,3 +1,4 @@
+#include <TargetConditionals.h>
 #include "governor.h"
 
 #include <gta6rt/governor.h>
@@ -27,6 +28,11 @@
 #include <thread>
 #include <vector>
 
+#if TARGET_OS_IPHONE && !TARGET_OS_SIMULATOR
+#include <os/proc.h>
+#endif
+
+#include "budget.h"
 #include "gpu_metal.h"
 #include "title_hooks.h"
 #include "xmem.h"
@@ -693,6 +699,22 @@ Budget compute_budget(uint64_t own_footprint) {
     Budget b;
     size_t n = sizeof b.physical;
     sysctlbyname("hw.memsize", &b.physical, &n, nullptr, 0);
+    bool per_process = false;
+#if TARGET_OS_IPHONE && !TARGET_OS_SIMULATOR
+    // An iPhone app is ended at a per-process limit, not by memory pressure; ask the system how far away it is.
+    per_process = ios_budget(b.physical, own_footprint, os_proc_available_memory(), &b);
+#endif
+    if (per_process) {
+        b.title_s = kTitleS;
+        b.title_x = kTitleX;
+        b.host_add = kHostAdd;
+        uint64_t fixed_ios = 0;
+        if (g_opt.budget != "auto" && parse_size(g_opt.budget.c_str(), &fixed_ios)) {
+            b.fixed = true;
+            b.budget = fixed_ios;
+        }
+        return b;
+    }
     b.os_reserve = std::clamp<uint64_t>(b.physical / 4, 4 * kGiB, 8 * kGiB);
     b.static_ceiling = b.physical > b.os_reserve ? b.physical - b.os_reserve : b.physical / 2;
     b.available_now = uint64_t(double(memorystatus_level()) / 100.0 * double(b.physical));
@@ -714,14 +736,23 @@ Budget compute_budget(uint64_t own_footprint) {
 
 const char* profile_for_budget(const Budget& b, std::string* why) {
     const bool x = b.budget >= b.title_x + b.host_add;
-    char buf[320];
-    std::snprintf(buf, sizeof buf,
-                  "budget %.1f GiB (%s; physical %.0f GiB less an OS reserve of %.1f GiB, and at most own footprint + available now %.1f GiB "
-                  "less 15%% of physical); Series X needs %.1f GiB "
-                  "(13.5 title + %.1f host), Series S %.1f GiB",
-                  double(b.budget) / kGiB, b.fixed ? "--memory-budget" : "auto", double(b.physical) / kGiB,
-                  double(b.os_reserve) / kGiB, double(b.available_now) / kGiB, double(b.title_x + b.host_add) / kGiB,
-                  double(b.host_add) / kGiB, double(b.title_s + b.host_add) / kGiB);
+    char buf[360];
+    if (b.process_limit) {
+        std::snprintf(buf, sizeof buf,
+                      "budget %.1f GiB (%s; iOS lets this app hold %.1f GiB of the phone's %.0f GiB before it ends it, less a margin); "
+                      "Series X needs %.1f GiB (13.5 title + %.1f host), Series S %.1f GiB",
+                      double(b.budget) / kGiB, b.fixed ? "--memory-budget" : "auto", double(b.process_limit) / kGiB,
+                      double(b.physical) / kGiB, double(b.title_x + b.host_add) / kGiB, double(b.host_add) / kGiB,
+                      double(b.title_s + b.host_add) / kGiB);
+    } else {
+        std::snprintf(buf, sizeof buf,
+                      "budget %.1f GiB (%s; physical %.0f GiB less an OS reserve of %.1f GiB, and at most own footprint + available now %.1f GiB "
+                      "less 15%% of physical); Series X needs %.1f GiB "
+                      "(13.5 title + %.1f host), Series S %.1f GiB",
+                      double(b.budget) / kGiB, b.fixed ? "--memory-budget" : "auto", double(b.physical) / kGiB,
+                      double(b.os_reserve) / kGiB, double(b.available_now) / kGiB, double(b.title_x + b.host_add) / kGiB,
+                      double(b.host_add) / kGiB, double(b.title_s + b.host_add) / kGiB);
+    }
     if (why) *why = buf;
     return x ? "series-x" : "series-s";
 }
