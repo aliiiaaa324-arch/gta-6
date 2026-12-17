@@ -13,18 +13,23 @@ on a physical iPhone yet. **The game does not run.** This file lists facts only.
 | Whole engine tree (loader, shims, seh, isa, d3d12_vulkan, metal, host) compiles and links for iOS | `engine` job, `PortBeta` linked with the engine in `ipa-engine` |
 | Unit tests of the engine run in the Simulator | `tools/ios/run_sim_tests.py` summary in the `sim-tests`-style step of the `engine` job (some still fail, see below) |
 
+## Verified in the Simulator since
+
+- **SEH on arm64** (`seh/src/arm64.cpp`, ISA API 8): `__except` catching RaiseException, `__finally` on the way, a vectored handler
+  that continues, a hardware access violation (0xC0000005, address 0x10) and 2000 exceptions in a row all pass in `gta6rt_engine_selftest`
+  (18 of 18 cases). Measured in the Simulator on a CI Mac, not a phone: about 0.7 microseconds per exception.
+- 28 engine test programs are run in the Simulator: 27 pass or are skipped on purpose, **1 crashes** (see below).
+
 ## Written, compiled, not yet verified by a run
 
-- **SEH on arm64** (`seh/src/arm64.cpp`, ISA API 8 in `isa/fexcore`): exception dispatch, unwinding through guest frames and resuming
-  in an outer call level. Self-test cases (`st_seh_*` in `host/tools/selftest_guest.S`: `__except`, `__finally`, vectored handler,
-  hardware fault, 2000 exceptions in a row) run in the Simulator; their first results decide whether this works.
 - **DualSense / DualShock 4 / Xbox pad** support (`ios/App/UI/PadHub.mm`, `App/PadProfile.cpp`): compiled, unit-tested and screenshotted
   in the Simulator, which only offers a virtual gamepad. No physical controller was tested.
 - On-screen touch controls feed the engine as a virtual `GameInput` gamepad (compiled only).
 
 ## Known failing in the Simulator (under investigation)
 
-`isa_fex_test`, `loader_selftest`, `shims_core_test` (the Xbox memory pool assumes 4 KiB commits; iOS pages are 16 KiB).
+`isa_fex_test` dies with a Bus error in `test_resume_outer_call` (resuming an outer host-to-guest call across two abandoned nested
+calls). The single-level resume used by SEH works. The test prints the faulting pc and registers to help locate it.
 
 ## Not done / not possible from here
 
