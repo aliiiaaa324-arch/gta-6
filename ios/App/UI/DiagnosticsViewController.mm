@@ -8,6 +8,7 @@
 #import "LogBuffer.h"
 #import "MemoryProbe.h"
 #import "RunLog.h"
+#import "SigningInfo.h"
 #import "TargetPhones.h"
 #import "Theme.h"
 
@@ -62,6 +63,23 @@ static uint64_t MayHoldBytes() {
     if ([VIaDeviceInfo isSimulator]) return 0;
     const uint64_t more = [VIaDeviceInfo availableMemory];
     return more ? [VIaDeviceInfo residentMemory] + more : 0;
+}
+
+// What this install's signature and embedded profile say about the entitlements the port asks for.
+static std::vector<via::app::EntitlementFact> SigningFacts() {
+    using via::app::Tri;
+    NSMutableArray<NSString*>* keys = [NSMutableArray new];
+    for (const std::string& k : via::app::wanted_entitlements()) [keys addObject:NS(k)];
+    NSDictionary<NSString*, NSNumber*>* sig = nil;
+    NSDictionary<NSString*, NSNumber*>* prof = nil;
+    [VIaDeviceInfo readEntitlements:keys signature:&sig profile:&prof];
+    std::vector<via::app::EntitlementFact> out;
+    for (const std::string& k : via::app::wanted_entitlements()) {
+        NSNumber* a = sig[NS(k)];
+        NSNumber* b = prof[NS(k)];
+        out.push_back({k, a ? (a.boolValue ? Tri::Yes : Tri::No) : Tri::Unknown, b ? (b.boolValue ? Tri::Yes : Tri::No) : Tri::Unknown});
+    }
+    return out;
 }
 
 static via::app::PhoneMatch ThisPhone() {
@@ -159,6 +177,7 @@ static BOOL SelfTestPassed(NSString* report) {
                                              detail:[NSString stringWithFormat:@"GPU memory in use right now: %@. GPU and CPU memory share the same pool on iPhone.", [VIaTheme formatBytes:[VIaDeviceInfo gpuAllocatedBytes]]]]];
     [c addArrangedSubview:ready];
     [self addTargetPhonesCardTo:c];
+    [self addSigningCardTo:c];
     [self addSelfTestCardTo:c];
     [self addLastRunCardTo:c];
 
@@ -248,6 +267,18 @@ static BOOL SelfTestPassed(NSString* report) {
     [c addArrangedSubview:log];
     [self logChanged];
     [self refreshLive];
+}
+
+// ---- the entitlements of this install (SigningInfo.h): memory limit and JIT depend on how the IPA was signed
+
+- (void)addSigningCardTo:(UIStackView*)c {
+    VIaCardView* card = [[VIaCardView alloc] initWithTitle:@"Signing of this install" symbol:@"signature"];
+    for (const auto& r : via::app::evaluate_signing(SigningFacts(), [VIaDeviceInfo isSimulator])) {
+        const VIaStatus st = r.level == via::app::Level::Ok ? VIaStatusOK : r.level == via::app::Level::Warn ? VIaStatusWarn : VIaStatusInfo;
+        [card.stack addArrangedSubview:[VIaRows status:st text:NS(r.title) detail:NS(r.detail)]];
+    }
+    [card.stack addArrangedSubview:[VIaRows caption:@"Read from this install, not from the build: a signing tool replaces the signature and the profile, and can leave an entitlement out."]];
+    [c addArrangedSubview:card];
 }
 
 // ---- the engine's saved output: what the last run printed, and how it ended (RunLog.h)
@@ -470,6 +501,7 @@ static via::app::RunLogState LastRunState(size_t lines) {
                        [VIaEngineBridge jitAvailable] ? @"yes" : @"no"];
     [head appendFormat:@"\n\n%@", NS(via::app::format_target_report(ThisPhone(), [VIaDeviceInfo physicalMemory], MayHoldBytes(),
                                                                        via::app::evaluate_memory_fit(MayHoldBytes())))];
+    [head appendFormat:@"\n%@", NS(via::app::format_signing_report(SigningFacts()))];
     [head appendFormat:@"\n%@", NS(via::app::format_gpu_report(GpuRows()))];
     {
         const via::app::RunLogState st = LastRunState(40);

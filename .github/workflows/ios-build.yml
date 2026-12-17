@@ -125,6 +125,10 @@ jobs:
         run: |
           clang++ -std=c++20 -Wall -Wextra -Werror -pthread ios/App/tests/run_log_test.cpp ios/App/RunLog.cpp -o /tmp/run_log_test
           /tmp/run_log_test
+      - name: Signing info test (rows for the entitlements this install has, the plist inside a provisioning profile)
+        run: |
+          clang++ -std=c++20 -Wall -Wextra -Werror ios/App/tests/signing_info_test.cpp ios/App/SigningInfo.cpp -o /tmp/signing_info_test
+          /tmp/signing_info_test
       - name: Memory probe on this runner, generated code included (informational, shows what macOS arm64 allows)
         continue-on-error: true
         run: |

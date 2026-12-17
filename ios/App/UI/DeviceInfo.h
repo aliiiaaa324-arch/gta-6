@@ -28,6 +28,13 @@ NS_ASSUME_NONNULL_BEGIN
 // dlopen()s the bundled driver and asks it for its instance version and extension count.
 // Returns YES when the driver answered; `summary` says what it answered or why not.
 + (BOOL)probeVulkanDriver:(NSString* _Nullable* _Nonnull)summary;
+
+// ---- Signing: two readings of each named entitlement, YES/NO per key (a key is missing when that reading could not be made).
+// `signature` is asked of this running process (its code signature, which is what iOS enforces); `profile` is what the embedded
+// provisioning profile lists. Both are nil in the Simulator, where an install carries neither.
++ (void)readEntitlements:(NSArray<NSString*>*)keys
+               signature:(NSDictionary<NSString*, NSNumber*>* _Nullable* _Nonnull)signature
+                 profile:(NSDictionary<NSString*, NSNumber*>* _Nullable* _Nonnull)profile;
 @end
 
 NS_ASSUME_NONNULL_END

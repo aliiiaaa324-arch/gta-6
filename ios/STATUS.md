@@ -68,6 +68,17 @@ its newest part. Tested by `ios/App/tests/run_log_test.cpp` (44 checks: what std
 endings, rotation, the cap, stderr restored); it runs in `host-tests` and as an iOS program in the Simulator. Nothing in it has
 seen a real crash on a phone yet.
 
+## Device tab (new): signing of this install
+
+A signing tool (ESign, SideStore, a development profile) re-signs the IPA and can leave out what the port asks for
+(`ios/App/Entitlements.plist`: `get-task-allow` for JIT through a debugger, `increased-memory-limit` and `extended-virtual-addressing`
+for memory). Without a message, the title would just run with iOS's default limit. The "Signing of this install" card reads each
+entitlement twice (`ios/App/UI/DeviceInfo.mm`): from the running app's own code signature (`SecTaskCopyValueForEntitlement`, looked up
+with `dlsym` because the iOS SDK does not declare it) and from `embedded.mobileprovision` (the plist is cut out of the CMS envelope by
+`extract_plist_xml`); the signature wins when it can be read, and a profile that allows what the signature lacks is said so. The rows
+(`SigningInfo.cpp`, 53 host checks in `ios/App/tests/signing_info_test.cpp`) are tested; the two readings themselves are not: they
+have not run on a signed install, only compiled for iPhoneOS. In the Simulator the card says there is nothing to read.
+
 ## Not done / not possible from here
 
 - **JIT on a device.** iOS only grants executable memory to a process that is being debugged (`CS_DEBUGGED`): start the app through

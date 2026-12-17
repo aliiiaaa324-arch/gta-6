@@ -1,5 +1,7 @@
 #import "DeviceInfo.h"
 
+#import "SigningInfo.h"
+
 #import <Metal/Metal.h>
 #import <UIKit/UIKit.h>
 #include <dlfcn.h>
@@ -8,6 +10,17 @@
 #import <os/proc.h>
 #include <sys/sysctl.h>
 #include <sys/utsname.h>
+
+// SecTask is how a process reads its own entitlements. The SDK does not declare these two for iOS, so they are looked up at run time.
+typedef const void* (*SecTaskCreateFromSelfFn)(CFAllocatorRef);
+typedef CFTypeRef (*SecTaskCopyValueForEntitlementFn)(const void* task, CFStringRef entitlement, CFErrorRef* error);
+
+// An entitlement is on when it is there and not a boolean false.
+static BOOL EntitlementIsOn(id value) {
+    if (!value) return NO;
+    if ([value isKindOfClass:NSNumber.class]) return [value boolValue];
+    return YES;
+}
 
 @implementation VIaDeviceInfo
 + (BOOL)isSimulator {
@@ -74,6 +87,48 @@
     NSString* p = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"libMoltenVK.dylib"];
     return [NSFileManager.defaultManager fileExistsAtPath:p] ? p : nil;
 }
++ (void)readEntitlements:(NSArray<NSString*>*)keys
+               signature:(NSDictionary<NSString*, NSNumber*>**)signature
+                 profile:(NSDictionary<NSString*, NSNumber*>**)profile {
+    *signature = nil;
+    *profile = nil;
+#if !TARGET_OS_SIMULATOR
+    // 1. The running process's own code signature.
+    SecTaskCreateFromSelfFn create = (SecTaskCreateFromSelfFn)dlsym(RTLD_DEFAULT, "SecTaskCreateFromSelf");
+    SecTaskCopyValueForEntitlementFn copyValue = (SecTaskCopyValueForEntitlementFn)dlsym(RTLD_DEFAULT, "SecTaskCopyValueForEntitlement");
+    if (create && copyValue) {
+        const void* task = create(kCFAllocatorDefault);
+        if (task) {
+            NSMutableDictionary<NSString*, NSNumber*>* out = [NSMutableDictionary new];
+            for (NSString* key in keys) {
+                CFTypeRef v = copyValue(task, (__bridge CFStringRef)key, NULL);
+                out[key] = @(EntitlementIsOn((__bridge id)v));
+                if (v) CFRelease(v);
+            }
+            CFRelease(task);
+            *signature = out;
+        }
+    }
+    // 2. The embedded provisioning profile: a CMS envelope with the XML plist in the clear.
+    NSString* path = [NSBundle.mainBundle pathForResource:@"embedded" ofType:@"mobileprovision"];
+    NSData* data = path ? [NSData dataWithContentsOfFile:path] : nil;
+    if (data.length) {
+        const std::string blob(static_cast<const char*>(data.bytes), data.length);
+        const std::string xml = via::app::extract_plist_xml(blob);
+        if (!xml.empty()) {
+            NSData* plistData = [NSData dataWithBytes:xml.data() length:xml.size()];
+            id plist = [NSPropertyListSerialization propertyListWithData:plistData options:NSPropertyListImmutable format:nil error:nil];
+            NSDictionary* ents = [plist isKindOfClass:NSDictionary.class] ? plist[@"Entitlements"] : nil;
+            if ([ents isKindOfClass:NSDictionary.class]) {
+                NSMutableDictionary<NSString*, NSNumber*>* out = [NSMutableDictionary new];
+                for (NSString* key in keys) out[key] = @(EntitlementIsOn(ents[key]));
+                *profile = out;
+            }
+        }
+    }
+#endif
+}
+
 + (BOOL)probeVulkanDriver:(NSString**)summary {
     NSString* path = [self bundledVulkanDriverPath];
     if (!path) {
