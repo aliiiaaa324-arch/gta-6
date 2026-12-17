@@ -1,0 +1,41 @@
+name: iOS probes
+
+# Small questions put to the iOS Simulator (a Mac kernel), answered in minutes and kept apart from the big build workflow.
+# Information only: nothing here blocks anything, and nothing here says what a phone does.
+
+on:
+  push:
+    branches: [ "claude/**" ]
+    paths:
+      - tools/ios/split_view_probe.c
+      - .github/workflows/ios-probes.yml
+  workflow_dispatch:
+
+jobs:
+  split-probe:
+    name: Which split write and run layouts of JIT memory the iOS Simulator kernel accepts
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile the probe for the simulator
+        run: |
+          xcrun --sdk iphonesimulator clang -arch arm64 -mios-simulator-version-min=18.0 -Wall -Wextra -O1 \
+            tools/ios/split_view_probe.c -o split_view_probe
+          codesign --force --sign - split_view_probe
+      - name: Boot a simulator and run each variant in a process of its own
+        run: |
+          UDID=$(xcrun simctl list devices available | grep -E "iPhone 16 Pro Max" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          [ -n "$UDID" ] || UDID=$(xcrun simctl list devices available | grep -E "iPhone" | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl spawn "$UDID" "$PWD/split_view_probe" | tee probe.txt
+          for n in 1 2 3 4; do
+            set +e
+            out=$(xcrun simctl spawn "$UDID" "$PWD/split_view_probe" "$n" 2>&1)
+            rc=$?
+            set -e
+            echo "---- variant $n, exit status $rc"
+            echo "$out"
+          done | tee -a probe.txt
+          { echo "### Split write and run layouts of JIT memory in the iOS Simulator (a Mac kernel, not a phone)"; echo '```'; cat probe.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
