@@ -143,6 +143,13 @@ void test_tables() {
     // slot positions match the compiler's vtable of a real class: call a fake through the table's slot order
     CHECK(slot_of<ID3D12Fence>("ID3D12Fence::Signal") == 10);
     CHECK(slot_of<ID3D12Fence>("ID3D12Object::SetName") == 6);
+    // the console list's slot 146 is the enhanced Barrier, which d3d12_xs_device.cpp maps to PC slot 80 (static_assert there): the
+    // table must have the method at that slot, and as a real handler (it was a stub that dropped every barrier)
+    CHECK(slot_of<ID3D12GraphicsCommandList8>("ID3D12GraphicsCommandList7::Barrier") == 80);
+    CHECK(slot_of<ID3D12GraphicsCommandList8>("ID3D12GraphicsCommandList::Reset") == 10);
+    SlotList lists;
+    InterfaceTraits<ID3D12GraphicsCommandList8>::slots<ID3D12GraphicsCommandList8>(lists);
+    CHECK(lists.size() > 80 && std::string(lists[80].name) == "ID3D12GraphicsCommandList7::Barrier");
 }
 
 void test_fence_and_queue() {
@@ -218,6 +225,205 @@ void test_barriers() {
     ArgHolder<const D3D12_TEXTURE_COPY_LOCATION*, void> hl(&f2, 1);
     CHECK(hl.get()->pResource == b && hl.get()->SubresourceIndex == 9);
 
+    call(pa, 2);
+    call(pb, 2);
+    CHECK(g_live == 0);
+}
+
+// The enhanced barriers (Barrier on ID3D12GraphicsCommandList7): groups of texture, buffer and global barriers. The resources inside
+// the texture and buffer groups are the guest's proxies and must reach the host as the host objects; nothing of the guest's is written.
+void test_barrier_groups() {
+    FakeResource *a = new FakeResource, *b = new FakeResource;
+    const void* pa = wrap<ID3D12Resource>(a, true);
+    const void* pb = wrap<ID3D12Resource>(b, true);
+    auto res = [](const void* p) { return reinterpret_cast<ID3D12Resource*>(const_cast<void*>(p)); };
+
+    D3D12_TEXTURE_BARRIER tex[3] = {};
+    tex[0].pResource = res(pa);
+    tex[0].LayoutBefore = D3D12_BARRIER_LAYOUT_COPY_DEST;
+    tex[0].LayoutAfter = D3D12_BARRIER_LAYOUT_SHADER_RESOURCE;
+    tex[0].Subresources.IndexOrFirstMipLevel = 2;
+    tex[1].pResource = res(pb);
+    tex[1].SyncBefore = D3D12_BARRIER_SYNC_COPY;
+    tex[2].pResource = res(pa);
+    tex[2].Flags = D3D12_TEXTURE_BARRIER_FLAG_DISCARD;
+    D3D12_BUFFER_BARRIER buf[2] = {};
+    buf[0].pResource = res(pb);
+    buf[0].Offset = 64;
+    buf[0].Size = 4096;
+    buf[1].pResource = res(pa);
+    buf[1].AccessAfter = D3D12_BARRIER_ACCESS_UNORDERED_ACCESS;
+    D3D12_GLOBAL_BARRIER glob[1] = {};
+    glob[0].SyncBefore = D3D12_BARRIER_SYNC_ALL;
+
+    D3D12_BARRIER_GROUP groups[4] = {};
+    groups[0].Type = D3D12_BARRIER_TYPE_TEXTURE;
+    groups[0].NumBarriers = 2;
+    groups[0].pTextureBarriers = tex;
+    groups[1].Type = D3D12_BARRIER_TYPE_BUFFER;
+    groups[1].NumBarriers = 2;
+    groups[1].pBufferBarriers = buf;
+    groups[2].Type = D3D12_BARRIER_TYPE_GLOBAL;
+    groups[2].NumBarriers = 1;
+    groups[2].pGlobalBarriers = glob;
+    groups[3].Type = D3D12_BARRIER_TYPE_TEXTURE;      // a second texture group: the copies must not overlap the first's
+    groups[3].NumBarriers = 1;
+    groups[3].pTextureBarriers = tex + 2;
+
+    gta6rt_guest_frame f{};
+    f.rcx = 4;            // NumBarrierGroups
+    f.rdx = u(groups);    // pBarrierGroups
+    ArgHolder<const D3D12_BARRIER_GROUP*, UINT32> h(&f, 1);
+    const D3D12_BARRIER_GROUP* out = h.get();
+    CHECK(out != nullptr && out != groups);
+    CHECK(out[0].Type == D3D12_BARRIER_TYPE_TEXTURE && out[0].NumBarriers == 2);
+    CHECK(out[0].pTextureBarriers != tex && out[0].pTextureBarriers[0].pResource == a && out[0].pTextureBarriers[1].pResource == b);
+    CHECK(out[0].pTextureBarriers[0].LayoutBefore == D3D12_BARRIER_LAYOUT_COPY_DEST &&
+          out[0].pTextureBarriers[0].LayoutAfter == D3D12_BARRIER_LAYOUT_SHADER_RESOURCE &&
+          out[0].pTextureBarriers[0].Subresources.IndexOrFirstMipLevel == 2);
+    CHECK(out[0].pTextureBarriers[1].SyncBefore == D3D12_BARRIER_SYNC_COPY);
+    CHECK(out[1].Type == D3D12_BARRIER_TYPE_BUFFER && out[1].NumBarriers == 2);
+    CHECK(out[1].pBufferBarriers != buf && out[1].pBufferBarriers[0].pResource == b && out[1].pBufferBarriers[1].pResource == a);
+    CHECK(out[1].pBufferBarriers[0].Offset == 64 && out[1].pBufferBarriers[0].Size == 4096);
+    CHECK(out[1].pBufferBarriers[1].AccessAfter == D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
+    CHECK(out[2].Type == D3D12_BARRIER_TYPE_GLOBAL && out[2].NumBarriers == 1 && out[2].pGlobalBarriers == glob);   // names no object
+    CHECK(out[3].Type == D3D12_BARRIER_TYPE_TEXTURE && out[3].NumBarriers == 1 && out[3].pTextureBarriers != tex + 2);
+    CHECK(out[3].pTextureBarriers[0].pResource == a && out[3].pTextureBarriers[0].Flags == D3D12_TEXTURE_BARRIER_FLAG_DISCARD);
+    // the two texture groups' copies do not overlap: the second one's resource is intact after the first one's were rewritten
+    CHECK(out[3].pTextureBarriers != out[0].pTextureBarriers && out[3].pTextureBarriers != out[0].pTextureBarriers + 1);
+    // the guest's own arrays are not modified: they still name the proxies
+    CHECK(tex[0].pResource == res(pa) && tex[1].pResource == res(pb) && tex[2].pResource == res(pa));
+    CHECK(buf[0].pResource == res(pb) && buf[1].pResource == res(pa));
+    CHECK(groups[0].pTextureBarriers == tex && groups[1].pBufferBarriers == buf && groups[2].pGlobalBarriers == glob);
+    CHECK(groups[3].pTextureBarriers == tex + 2);
+
+    // no groups at all: a null array stays null; a count of zero never reads the array (a pointer that cannot be read is fine)
+    gta6rt_guest_frame none{};
+    ArgHolder<const D3D12_BARRIER_GROUP*, UINT32> hn(&none, 1);
+    CHECK(hn.get() == nullptr);
+    gta6rt_guest_frame zero{};
+    zero.rcx = 0;
+    zero.rdx = 0x10;
+    ArgHolder<const D3D12_BARRIER_GROUP*, UINT32> hz(&zero, 1);
+    (void)hz.get();   // reaching here without a fault is the check
+    CHECK(true);
+
+    // a group that says "texture" with a null array and a count (the title's mistake) is passed through without a read
+    D3D12_BARRIER_GROUP odd[2] = {};
+    odd[0].Type = D3D12_BARRIER_TYPE_TEXTURE;
+    odd[0].NumBarriers = 3;
+    odd[0].pTextureBarriers = nullptr;
+    odd[1].Type = D3D12_BARRIER_TYPE_BUFFER;
+    odd[1].NumBarriers = 0;
+    odd[1].pBufferBarriers = nullptr;
+    gta6rt_guest_frame fo{};
+    fo.rcx = 2;
+    fo.rdx = u(odd);
+    ArgHolder<const D3D12_BARRIER_GROUP*, UINT32> ho(&fo, 1);
+    CHECK(ho.get() != nullptr && ho.get()[0].pTextureBarriers == nullptr && ho.get()[1].NumBarriers == 0);
+
+    call(pa, 2);
+    call(pb, 2);
+    CHECK(g_live == 0);
+}
+
+// The same method through the proxy's table, the way the console list's slot 146 reaches it on arm64 (a host list behind a proxy, the
+// typed handler of PC slot 80 called with the title's words). The host list is an object whose vtable is built by hand: the list
+// interface has more than a hundred methods and only this one matters here; any other slot called is counted.
+struct BarrierSpy {
+    void* const* vtbl;   // first: the object is handed around as a COM interface pointer
+    unsigned refs = 1;
+    unsigned calls = 0;
+    unsigned other_calls = 0;
+    UINT32 group_count = 0;
+    const void* groups_seen = nullptr;
+    int types[4] = {};
+    UINT32 nums[4] = {};
+    ID3D12Resource* texture_resource = nullptr;
+    ID3D12Resource* buffer_resource = nullptr;
+    const void* global_array = nullptr;
+    UINT64 buffer_size = 0;
+    D3D12_BARRIER_LAYOUT layout_after = D3D12_BARRIER_LAYOUT_UNDEFINED;
+};
+HRESULT spy_query_interface(BarrierSpy*, const IID*, void** out) { *out = nullptr; return E_NOINTERFACE; }
+ULONG spy_add_ref(BarrierSpy* self) { return ++self->refs; }
+ULONG spy_release(BarrierSpy* self) {
+    const unsigned r = --self->refs;
+    if (!r) { --g_live; delete self; }
+    return r;
+}
+void spy_other(BarrierSpy* self) { ++self->other_calls; }
+void spy_barrier(BarrierSpy* self, UINT32 n, const D3D12_BARRIER_GROUP* groups) {
+    ++self->calls;
+    self->group_count = n;
+    self->groups_seen = groups;
+    for (UINT32 i = 0; groups && i < n && i < 4; ++i) {   // the arrays are the call's: read them now
+        self->types[i] = groups[i].Type;
+        self->nums[i] = groups[i].NumBarriers;
+        if (groups[i].Type == D3D12_BARRIER_TYPE_TEXTURE && groups[i].NumBarriers && groups[i].pTextureBarriers) {
+            self->texture_resource = groups[i].pTextureBarriers[0].pResource;
+            self->layout_after = groups[i].pTextureBarriers[0].LayoutAfter;
+        } else if (groups[i].Type == D3D12_BARRIER_TYPE_BUFFER && groups[i].NumBarriers && groups[i].pBufferBarriers) {
+            self->buffer_resource = groups[i].pBufferBarriers[0].pResource;
+            self->buffer_size = groups[i].pBufferBarriers[0].Size;
+        } else if (groups[i].Type == D3D12_BARRIER_TYPE_GLOBAL) {
+            self->global_array = groups[i].pGlobalBarriers;
+        }
+    }
+}
+
+void test_barrier_slot() {
+    SlotList lists;
+    InterfaceTraits<ID3D12GraphicsCommandList7>::slots<ID3D12GraphicsCommandList7>(lists);
+    constexpr unsigned kBarrier = 80;
+    CHECK(lists.size() > kBarrier && std::string(lists[kBarrier].name) == "ID3D12GraphicsCommandList7::Barrier");
+    if (lists.size() <= kBarrier) return;
+    std::vector<void*> vtbl(lists.size(), reinterpret_cast<void*>(&spy_other));
+    vtbl[0] = reinterpret_cast<void*>(&spy_query_interface);
+    vtbl[1] = reinterpret_cast<void*>(&spy_add_ref);
+    vtbl[2] = reinterpret_cast<void*>(&spy_release);
+    vtbl[kBarrier] = reinterpret_cast<void*>(&spy_barrier);
+    auto* spy = new BarrierSpy;
+    ++g_live;
+    spy->vtbl = vtbl.data();
+    const void* list = wrap<ID3D12GraphicsCommandList7>(reinterpret_cast<ID3D12GraphicsCommandList7*>(spy), true);
+
+    FakeResource *a = new FakeResource, *b = new FakeResource;
+    const void* pa = wrap<ID3D12Resource>(a, true);
+    const void* pb = wrap<ID3D12Resource>(b, true);
+    auto res = [](const void* p) { return reinterpret_cast<ID3D12Resource*>(const_cast<void*>(p)); };
+    D3D12_TEXTURE_BARRIER tex{};
+    tex.pResource = res(pa);
+    tex.LayoutAfter = D3D12_BARRIER_LAYOUT_RENDER_TARGET;
+    D3D12_BUFFER_BARRIER buf{};
+    buf.pResource = res(pb);
+    buf.Size = 512;
+    D3D12_GLOBAL_BARRIER glob{};
+    D3D12_BARRIER_GROUP groups[3] = {};
+    groups[0].Type = D3D12_BARRIER_TYPE_TEXTURE;
+    groups[0].NumBarriers = 1;
+    groups[0].pTextureBarriers = &tex;
+    groups[1].Type = D3D12_BARRIER_TYPE_BUFFER;
+    groups[1].NumBarriers = 1;
+    groups[1].pBufferBarriers = &buf;
+    groups[2].Type = D3D12_BARRIER_TYPE_GLOBAL;
+    groups[2].NumBarriers = 1;
+    groups[2].pGlobalBarriers = &glob;
+
+    call(list, kBarrier, 3, u(groups));
+    CHECK(spy->calls == 1 && spy->other_calls == 0);   // the host method ran (a stub would not have reached it)
+    CHECK(spy->group_count == 3 && spy->groups_seen != nullptr && spy->groups_seen != groups);
+    CHECK(spy->types[0] == D3D12_BARRIER_TYPE_TEXTURE && spy->types[1] == D3D12_BARRIER_TYPE_BUFFER && spy->types[2] == D3D12_BARRIER_TYPE_GLOBAL);
+    CHECK(spy->texture_resource == a && spy->layout_after == D3D12_BARRIER_LAYOUT_RENDER_TARGET);   // the host objects, not the proxies
+    CHECK(spy->buffer_resource == b && spy->buffer_size == 512);
+    CHECK(spy->global_array == &glob);
+    CHECK(tex.pResource == res(pa) && buf.pResource == res(pb) && groups[0].pTextureBarriers == &tex);   // the guest's own data untouched
+
+    // no groups: the host is called with a null array and a zero count
+    call(list, kBarrier, 0, 0);
+    CHECK(spy->calls == 2 && spy->group_count == 0 && spy->groups_seen == nullptr && spy->other_calls == 0);
+
+    call(list, 2);
     call(pa, 2);
     call(pb, 2);
     CHECK(g_live == 0);
@@ -344,6 +550,8 @@ int main() {
     test_tables();
     test_fence_and_queue();
     test_barriers();
+    test_barrier_groups();
+    test_barrier_slot();
     test_pipeline_descs();
     test_stub();
     test_specs();

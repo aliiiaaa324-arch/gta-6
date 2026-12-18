@@ -206,6 +206,16 @@ struct FakeList final : ID3D12GraphicsCommandList8Stubs {
     ID3D12PipelineState* pso = nullptr;
     ID3D12RootSignature* graphics_root = nullptr;
     UINT draw_vertices = 0, draw_instances = 0, draw_first = 0, draw_first_instance = 0;
+    // Barrier (the enhanced barriers): what the host list was given. The arrays the call carries are only valid during it, so the
+    // values are read here.
+    unsigned barrier_calls = 0;
+    UINT32 barrier_group_count = 0;
+    const D3D12_BARRIER_GROUP* barrier_groups = nullptr;
+    int barrier_types[4] = {};
+    ID3D12Resource* barrier_texture_resource = nullptr;
+    ID3D12Resource* barrier_buffer_resource = nullptr;
+    D3D12_BARRIER_LAYOUT barrier_layout_after = D3D12_BARRIER_LAYOUT_UNDEFINED;
+    UINT64 barrier_buffer_size = 0;
     FAKE_IUNKNOWN()
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override {
         *out = nullptr;
@@ -240,6 +250,21 @@ struct FakeList final : ID3D12GraphicsCommandList8Stubs {
         draw_instances = instances;
         draw_first = first;
         draw_first_instance = first_instance;
+    }
+    void STDMETHODCALLTYPE Barrier(UINT32 count, const D3D12_BARRIER_GROUP* groups) override {
+        ++barrier_calls;
+        barrier_group_count = count;
+        barrier_groups = groups;
+        for (UINT32 i = 0; groups && i < count && i < 4; ++i) {
+            barrier_types[i] = groups[i].Type;
+            if (groups[i].Type == D3D12_BARRIER_TYPE_TEXTURE && groups[i].NumBarriers && groups[i].pTextureBarriers) {
+                barrier_texture_resource = groups[i].pTextureBarriers[0].pResource;
+                barrier_layout_after = groups[i].pTextureBarriers[0].LayoutAfter;
+            } else if (groups[i].Type == D3D12_BARRIER_TYPE_BUFFER && groups[i].NumBarriers && groups[i].pBufferBarriers) {
+                barrier_buffer_resource = groups[i].pBufferBarriers[0].pResource;
+                barrier_buffer_size = groups[i].pBufferBarriers[0].Size;
+            }
+        }
     }
 };
 
@@ -743,7 +768,7 @@ CommandObjects run_command_objects(void* device, FakeDevice* fake, void* root, v
     CommandObjects made;
     constexpr unsigned kDeviceCreateCommandQueue = 8, kDeviceCreateCommandAllocator = 9, kDeviceCreateCommandList = 12;
     constexpr unsigned kAllocatorReset = 8;
-    constexpr unsigned kListClose = 9, kListDrawInstanced = 12, kListSetPipelineState = 25, kConsoleReset = 139;
+    constexpr unsigned kListClose = 9, kListDrawInstanced = 12, kListSetPipelineState = 25, kConsoleReset = 139, kConsoleBarrier = 146;
     constexpr unsigned kQueueExecuteCommandLists = 10, kQueueSignal = 14;
     const unsigned set_graphics_root = console_slot_of(30);
     std::printf("---- the command objects of a frame: allocator, command list and queue behind the proxies ----\n");
@@ -801,6 +826,45 @@ CommandObjects run_command_objects(void* device, FakeDevice* fake, void* root, v
               "SetGraphicsRootSignature got the host root signature");
         vcall<void>(list, kListDrawInstanced, std::uint64_t(3), std::uint64_t(1), std::uint64_t(0), std::uint64_t(0));
         check(real && real->draw_vertices == 3 && real->draw_instances == 1, "DrawInstanced(3, 1, 0, 0) reached the fake list");
+
+        // The enhanced barrier (console slot 146, PC slot 80): groups whose arrays name the title's resources. A COM-layer proxy
+        // (the root signature's) stands in for a resource here; what matters is that the host list is given the host object behind
+        // it and copies of the arrays, and that the title's own arrays are left alone.
+        std::printf("     entering the list's slot 146 (Barrier): a texture, a buffer and a global group\n");
+        std::fflush(stdout);
+        D3D12_TEXTURE_BARRIER texture{};
+        texture.pResource = reinterpret_cast<ID3D12Resource*>(root);
+        texture.LayoutBefore = D3D12_BARRIER_LAYOUT_COPY_DEST;
+        texture.LayoutAfter = D3D12_BARRIER_LAYOUT_SHADER_RESOURCE;
+        D3D12_BUFFER_BARRIER buffer{};
+        buffer.pResource = reinterpret_cast<ID3D12Resource*>(root);
+        buffer.Size = 256;
+        D3D12_GLOBAL_BARRIER global{};
+        D3D12_BARRIER_GROUP groups[3] = {};
+        groups[0].Type = D3D12_BARRIER_TYPE_TEXTURE;
+        groups[0].NumBarriers = 1;
+        groups[0].pTextureBarriers = &texture;
+        groups[1].Type = D3D12_BARRIER_TYPE_BUFFER;
+        groups[1].NumBarriers = 1;
+        groups[1].pBufferBarriers = &buffer;
+        groups[2].Type = D3D12_BARRIER_TYPE_GLOBAL;
+        groups[2].NumBarriers = 1;
+        groups[2].pGlobalBarriers = &global;
+        vcall<void>(list, kConsoleBarrier, UINT(3), static_cast<const D3D12_BARRIER_GROUP*>(groups));
+        check(real && real->barrier_calls == 1 && real->barrier_group_count == 3, "Barrier (slot 146) reached the fake list with three groups");
+        check(real && real->barrier_groups != nullptr && real->barrier_groups != groups, "the host list got a copy of the groups, not the title's array");
+        check(real && real->barrier_types[0] == D3D12_BARRIER_TYPE_TEXTURE && real->barrier_types[1] == D3D12_BARRIER_TYPE_BUFFER &&
+                  real->barrier_types[2] == D3D12_BARRIER_TYPE_GLOBAL,
+              "the three groups arrived in order, with their types");
+        check(real && fake->last_root && real->barrier_texture_resource == reinterpret_cast<ID3D12Resource*>(static_cast<ID3D12RootSignature*>(fake->last_root)),
+              "the texture barrier's resource is the host object, not the title's proxy");
+        check(real && fake->last_root && real->barrier_buffer_resource == reinterpret_cast<ID3D12Resource*>(static_cast<ID3D12RootSignature*>(fake->last_root)),
+              "the buffer barrier's resource is the host object, not the title's proxy");
+        check(real && real->barrier_layout_after == D3D12_BARRIER_LAYOUT_SHADER_RESOURCE && real->barrier_buffer_size == 256,
+              "the other fields of the barriers came through");
+        check(texture.pResource == reinterpret_cast<ID3D12Resource*>(root) && buffer.pResource == reinterpret_cast<ID3D12Resource*>(root) &&
+                  groups[0].pTextureBarriers == &texture && groups[1].pBufferBarriers == &buffer,
+              "the title's own arrays still name its proxies");
     }
 
     // ---- a queue (slot 8) and the list submitted to it ----

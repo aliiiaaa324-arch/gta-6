@@ -405,7 +405,7 @@ other features the layer reads), so that the phones' real answers come back in t
   and 56 (they were raw host functions in the table; now guest-callable thunks). State objects (slot 101) are not mapped: the Vulkan device
   has no `CreateStateObject`, so the slot is refused before the description is read; (5) `GetDevice` on an object the COM layer wraps
   gives the title the Xbox device proxy it holds (`Registry::set_object_mapper`, `device_proxy_for_host`). Checks: `com_proxy_test` 186
-  (host objects scope and object mapper included), `com_d3d12_test` 70.
+  (host objects scope and object mapper included), `com_d3d12_test` 104 (the enhanced barriers included, see below).
   **Run since (2026-12-18):** `d3d12_vulkan/tests/xs_wall_test.cpp` (target `d3d12vk_xs_wall_test`) builds the real device proxy
   over fake host objects (the generated stubs of the D3D12 interfaces with a few methods filled in) and enters its table entries as
   guest code through FEXCore, in the iOS Simulator job. At commit 33d1e5e it passed on the CI Mac: the first entry through a raw guest
@@ -429,10 +429,21 @@ other features the layer reads), so that the phones' real answers come back in t
   copies the planes with each resource taken back to the host object (`UnwrappedPlanes`, `d3d12_xs_device.cpp`; the title's own memory
   is not written; more than 4 planes or 4 resources per plane are refused), for the attached presentation and the device's own alike.
   `xs_wall_test` enters slot 30 as guest code and checks what the presentation receives (a copy, the host object, the other fields as
-  set, no planes passing as none, the refusals); a real resource made through slot 27 is tried too, as a finding. **Not done:** descriptor
-  heaps, resource creation as a title does it, barriers, copies and the other list slots are not entered by any test yet, nor is
-  `D3D12XboxCreateDevice` itself (it needs a Vulkan device, which the Simulator job has no GPU for), so the first fault of a real run is
-  expected there, and the run log will show it.
+  set, no planes passing as none, the refusals); a real resource made through slot 27 is tried too, as a finding.
+  **A second gap found by reading, and closed:** the enhanced `Barrier` (console list slot 146, PC slot 80 of `ID3D12GraphicsCommandList7`;
+  the package confirms that the title uses it) was a stub in the generated COM tables: no translator existed for `D3D12_BARRIER_GROUP`,
+  so on arm64 the method answered E_NOTIMPL, logged once, and every enhanced barrier the title recorded was dropped. `com_d3d12_structs.hpp`
+  now has the translator: the groups are copied, each texture and buffer barrier's resource is taken back to the host object, global
+  barriers (which name no object) keep the title's array, and nothing of the title's is written. Checks: `com_d3d12_test` (the codec
+  alone; the method through the generated table, reached on a host list whose vtable is built by hand, which fails against the old stub
+  table, tried) and `xs_wall_test` (console slot 146 entered as guest code over the fake list: the host list gets a copy and the host
+  object). What the host list then does with the barrier is the Vulkan layer's `Barrier` (`d3d12_com.cpp`), not run here. Still stubs in
+  the tables, because the host layer has no counterpart: `CreateStateObject` and `AddToStateObject` (the Vulkan device has no state
+  objects), `ID3D12GraphicsCommandList4::BeginRenderPass`, `StoreStateObjectDesc`; `SetEventOnMultipleFenceCompletion` is handled by the
+  device proxy itself.
+  **Not done:** descriptor heaps, resource creation as a title does it, copies and the other list slots are not entered by any test yet,
+  nor is `D3D12XboxCreateDevice` itself (it needs a Vulkan device, which the Simulator job has no GPU for), so the first fault of a real
+  run is expected there, and the run log will show it.
   None of this yields a frame by itself: the translated shaders (below) are still missing.
   **The Mac is not a target of this port.** The x86-64 configuration of the shims (`tools/ios/check_xs_shims.sh` used to build it) is no
   longer compiled or checked in CI; the `#if defined(__x86_64__)` branches are left in the sources, unmaintained.

@@ -1084,7 +1084,7 @@ struct InterfaceTraits<ID3D12GraphicsCommandList7> {
     template <class Leaf>
     static void slots(SlotList& out) {
         InterfaceTraits<ID3D12GraphicsCommandList6>::template slots<Leaf>(out);
-        GTA6RT_COM_SLOT_STUB(out, Leaf, ID3D12GraphicsCommandList7, Barrier, void (ID3D12GraphicsCommandList7::*)(UINT32, const D3D12_BARRIER_GROUP*));
+        GTA6RT_COM_SLOT(out, Leaf, ID3D12GraphicsCommandList7, Barrier, void (ID3D12GraphicsCommandList7::*)(UINT32, const D3D12_BARRIER_GROUP*));
     }
 };
 
