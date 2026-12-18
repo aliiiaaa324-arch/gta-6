@@ -3477,14 +3477,23 @@ void run_present(void* device, FakeDevice* fake, void* queue, void* root, unsign
         vcall<ULONG>(resource, kRelease);
     }
 
-    // The other layout's PresentX slot (30 and 32 are each other's) is a console-only method here: it answers S_OK and presents nothing.
+    // The other layout's PresentX slot (30 and 32 are each other's) is no PresentX here. A queue whose presentation a handler manages (this one: the
+    // handler was attached through set_presentation_handler) does not acknowledge a slot in the presentation range that no route leads to: it
+    // answers E_NOTIMPL, so that nothing is presented and no window of the device's own is opened or a suspend is acknowledged by a guess.
+    // (At 978fc71 this check expected S_OK and failed twice, once per layout; the proxy is right and the expectation was wrong.)
     spy = PresentSpy{};
     held[0] = reinterpret_cast<ID3D12Resource*>(root);
     const unsigned other_slot = present_slot == kQueuePresentX ? kQueuePresentX + 2 : kQueuePresentX;
     hr = vcall<HRESULT>(queue, other_slot, std::uint64_t(1), &plane, &params);
-    check(hr == S_OK && spy.calls == 0, "the other layout's PresentX slot is no PresentX here: it answers S_OK and presents nothing");
+    check(hr == E_NOTIMPL && spy.calls == 0,
+          "the other layout's PresentX slot is no PresentX here: it presents nothing and answers E_NOTIMPL (the queue's presentation is managed by the caller)");
 
     check(rt::d3d12_xs::set_presentation_handler(device, nullptr), "the presentation handler is detached again");
+    // A detached handler does not hand the queue back to the device's own presenter: the queue stays explicitly managed, and PresentX has nowhere to go.
+    spy = PresentSpy{};
+    hr = vcall<HRESULT>(queue, present_slot, std::uint64_t(1), &plane, &params);
+    check(hr == E_NOTIMPL && spy.calls == 0,
+          "with the handler detached PresentX answers E_NOTIMPL: no fallback to a window of the device's own, nothing presented");
     std::printf("---- PresentX done ----\n");
     std::fflush(stdout);
 }
