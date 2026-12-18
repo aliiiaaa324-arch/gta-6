@@ -170,6 +170,39 @@ class RunAll(unittest.TestCase):
             self.assertEqual(rt.format_text([r]).count("line 999"), 1)
             self.assertNotIn("<summary>a_extra_test: fail</summary>", rt.format_markdown([r]))
 
+    def test_show_output_keeps_the_failed_checks_of_the_omitted_middle(self):
+        with tempfile.TemporaryDirectory() as d:
+            make_app(d, "m", "a_extra_test")
+            # stdout first (the checks, then the count), then 400 stderr lines: the failed check is in the middle of the whole
+            out = "".join("ok   check %d\n" % i for i in range(300))
+            out = out.replace("ok   check 150\n", "FAIL the one that matters\n").replace("ok   check 151\n", "FAIL the second one\n")
+            out += "xs_wall_test: 300 checks, 2 failed\n" + "".join("[rt] line %d\n" % i for i in range(400))
+            run, _ = self.fake({"a_extra_test": (1, out, False)})
+            r = rt.run_all(rt.discover(d), run, 5, show=["extra"])[0]
+            text = r["output"]
+            self.assertIn("FAIL the one that matters", text)
+            self.assertIn("FAIL the second one", text)
+            self.assertIn("xs_wall_test: 300 checks, 2 failed", text)
+            self.assertIn("3 that report a failed check", text)
+            self.assertLess(text.index("FAIL the one that matters"), text.index("FAIL the second one"))
+            self.assertLess(text.index("xs_wall_test: 300 checks"), text.index("[rt] line 399"))
+            self.assertEqual(text.splitlines()[0], "ok   check 0")
+            self.assertEqual(text.splitlines()[-1], "[rt] line 399")
+            self.assertEqual(len(text.splitlines()), 150 + 1 + 3 + 1 + 150)
+
+    def test_show_output_keeps_at_most_sixty_failed_checks_and_says_so(self):
+        with tempfile.TemporaryDirectory() as d:
+            make_app(d, "m", "a_extra_test")
+            out = "".join("FAIL check %d\n" % i for i in range(500)) + "".join("[rt] line %d\n" % i for i in range(100))
+            run, _ = self.fake({"a_extra_test": (1, out, False)})
+            text = rt.run_all(rt.discover(d), run, 5, show=["extra"])[0]["output"]
+            lines = text.splitlines()
+            self.assertEqual(len(lines), 150 + 1 + 60 + 1 + 150)
+            self.assertIn("the first 60", text)
+            self.assertIn("FAIL check 209", lines)       # the first 60 of the part left out are 150 to 209
+            self.assertNotIn("FAIL check 210", lines)
+            self.assertIn("FAIL check 499", lines)       # and the last lines are the program's own
+
     def test_main_passes_show_output_through(self):
         with tempfile.TemporaryDirectory() as d:
             make_app(d, "m", "a_extra_test")

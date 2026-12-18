@@ -15,6 +15,8 @@ simulator runtime (the iOS SDK build of the code, executed), with a time limit. 
 
 A program whose name contains a --show-output TEXT has its whole output printed (up to 300 lines) even when it passes: for the programs
 that report what happened step by step (xs_wall_test lists every call it makes into the proxies and what reached the fakes).
+A longer output is cut in the middle, but the lines of the omitted part that report a failed check ("FAIL ..." or "N checks, M failed")
+are kept, because stderr comes after stdout and the line that names the failed check would otherwise be the one that is hidden.
 
 The exit status of this script is 0 whatever the results are: the table is the product (CI marks the job informational).
 """
@@ -81,13 +83,29 @@ def summarize_output(lines, head=18, last=14):
     return "\n".join(earlier + ["   ..."] + tail)
 
 
-def capped_output(lines, limit=300):
-    """All the lines (noise removed), or the first and last limit/2 with a marker between when there are more."""
+# A line that reports a failed check (the wall test prints "FAIL <what>" and ends with "N checks, M failed").
+_FAILED_CHECK = re.compile(r"^\s*(FAIL|not ok)\b|\b\d+ checks?, \d+ failed\b")
+
+
+def capped_output(lines, limit=300, keep_failed=60):
+    """All the lines (noise removed), or the first and last limit/2 with a marker between when there are more.
+
+    The runner puts a program's stderr after its stdout, so the line that names a failed check sits in the middle of a long
+    output and the cap would hide exactly the line that matters. The omitted part is searched for those lines and up to
+    `keep_failed` of them are kept, in order, right after the marker (a program with nothing to report gets the same output as before).
+    """
     lines = [l for l in lines if not _NOISE.search(l)]
     if len(lines) <= limit:
         return "\n".join(lines)
     half = limit // 2
-    return "\n".join(lines[:half] + ["   ... (%d lines left out)" % (len(lines) - 2 * half)] + lines[-half:])
+    middle = lines[half:len(lines) - half]
+    kept = [l for l in middle if _FAILED_CHECK.search(l)]
+    if not kept:
+        return "\n".join(lines[:half] + ["   ... (%d lines left out)" % len(middle)] + lines[len(lines) - half:])
+    shown = kept[:keep_failed]
+    marker = "   ... (%d lines left out; the %d that report a failed check or the count of checks follow" % (len(middle), len(kept))
+    marker += ")" if len(shown) == len(kept) else ", the first %d)" % len(shown)
+    return "\n".join(lines[:half] + [marker] + shown + ["   ... (end of the part left out)"] + lines[len(lines) - half:])
 
 
 def run_all(tests, runner, timeout, skip=(), show=()):
