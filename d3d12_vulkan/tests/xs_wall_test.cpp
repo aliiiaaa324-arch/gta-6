@@ -13,12 +13,14 @@
 //     presentation the proxy is given, here a FramePacer on a clock that only moves when the test says so, so the frames the title is
 //     released for in a second can be counted: 60 for a title that asks for 60, and 30 once the 30 fps floor is on.
 //
-// No GPU and no title: the fakes are the generated stubs of d3d12_stubs.h with a few methods filled in. arm64 only: on x86-64
-// the table entries are host functions and there is no wall to test.
+//   - the command objects of a frame: an allocator, a list made over it, commands recorded through the list's console slots, a
+//     queue, the list submitted to it and a fence signalled: each must reach the host as the host object;
+//   - PresentX (queue slot 30) must hand the presentation a copy of the planes whose resources are the host's, never the proxies
+//     the title holds (the presentation is host code that calls methods on them).
 //
-// Built twice from this file: d3d12vk_xs_wall_test (the promises above, a failure fails the test) and, with XS_WALL_EXTRAS,
-// d3d12vk_xs_wall_extra_test (what is only worth knowing for now: command allocators, lists and queues behind the proxies; its
-// findings are printed as "info", and only a crash fails it).
+// No GPU and no title: the fakes are the generated stubs of d3d12_stubs.h with a few methods filled in. arm64 only: on x86-64
+// the table entries are host functions and there is no wall to test. What is only worth knowing, not yet a promise, is printed
+// as "info" (a real resource made through slot 27 and presented): it never fails the test, a crash does.
 #include <windows.h>
 #include <d3d12.h>
 
@@ -33,6 +35,7 @@
 #include <gta6rt/shims.h>
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -158,7 +161,21 @@ struct FakeFence final : ID3D12Fence1Stubs {
     }
 };
 
-// The command objects the fake device makes for the extras phase (nothing in the strict part calls them).
+// A resource, for the plane a title presents (nothing here reads its contents).
+struct FakeResource final : ID3D12ResourceStubs {
+    FAKE_IUNKNOWN()
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override {
+        *out = nullptr;
+        if (is_child_iid(riid) || IsEqualIID(riid, __uuidof(ID3D12Pageable)) || IsEqualIID(riid, __uuidof(ID3D12Resource))) {
+            *out = static_cast<ID3D12Resource*>(this);
+            AddRef();
+            return S_OK;
+        }
+        return E_NOINTERFACE;
+    }
+};
+
+// The command objects of a frame: an allocator, a list, a queue.
 
 struct FakeAllocator final : ID3D12CommandAllocatorStubs {
     unsigned resets = 0;
@@ -269,9 +286,11 @@ struct FakeDevice final : ID3D12Device11Stubs {
     UINT64 seen_stream_size = 0;
     UINT seen_node_mask = ~0u;
     SIZE_T seen_blob_size = 0;
-    FakeAllocator* last_allocator = nullptr;  // not owned: the objects of the extras phase
+    FakeAllocator* last_allocator = nullptr;  // not owned: the command objects of a frame
     FakeList* last_list = nullptr;
     FakeQueue* last_queue = nullptr;
+    FakeResource* last_resource = nullptr;
+    UINT seen_resource_state = ~0u;
     ID3D12CommandAllocator* seen_list_allocator = nullptr;  // what CreateCommandList was given
     ID3D12PipelineState* seen_list_pso = nullptr;
 
@@ -337,6 +356,16 @@ struct FakeDevice final : ID3D12Device11Stubs {
         signature->Release();
         return hr;
     }
+    HRESULT STDMETHODCALLTYPE CreateCommittedResource(const D3D12_HEAP_PROPERTIES*, D3D12_HEAP_FLAGS, const D3D12_RESOURCE_DESC*,
+                                                      D3D12_RESOURCE_STATES state, const D3D12_CLEAR_VALUE*, REFIID riid,
+                                                      void** out) override {
+        seen_resource_state = static_cast<UINT>(state);
+        auto* resource = new FakeResource;
+        const HRESULT hr = resource->QueryInterface(riid, out);
+        if (SUCCEEDED(hr)) last_resource = resource;
+        resource->Release();
+        return hr;
+    }
     HRESULT STDMETHODCALLTYPE CreateCommandQueue(const D3D12_COMMAND_QUEUE_DESC*, REFIID riid, void** out) override {
         auto* queue = new FakeQueue;
         const HRESULT hr = queue->QueryInterface(riid, out);
@@ -385,6 +414,8 @@ constexpr unsigned kDeviceCreateComputePipelineState = 62;  // the Xbox slot: (d
 constexpr unsigned kDeviceCreatePipelineState = 86;         // the Xbox slot: (stream, riid, out)
 constexpr unsigned kChildGetDevice = 7;                     // ID3D12DeviceChild::GetDevice, after IUnknown (3) and ID3D12Object (4)
 constexpr unsigned kFenceSignal = 10;
+constexpr unsigned kDeviceCreateCommittedResource = 27;     // PC order; the console's initial state is mapped on the way
+constexpr unsigned kQueuePresentX = 30;                     // the older runtime layout's slot (the default; 32 in the newer one)
 
 // What the COM layer's proxy stands for: the host object behind a pointer the title holds, null for any other pointer.
 void* host_behind(void* guest) { return gta6rt::com::host_pointer(reinterpret_cast<std::uint64_t>(guest)); }
@@ -442,9 +473,68 @@ unsigned frames_released(void* device, FrameLoop& loop, unsigned interval_us, st
     return frames;
 }
 
-#if defined(XS_WALL_EXTRAS)
-void run_extras(void* device, FakeDevice* fake, void* root, void* pso, void* fence);
-#endif
+// ---- PresentX -------------------------------------------------------------------------------------------------------
+
+// D3D12XBOX_PRESENT_PLANE_PARAMETERS as the title lays it out (the console's x64 layout, 0x48 bytes: xbox_present.h).
+struct TitlePlane {
+    std::uint64_t Token;
+    UINT ResourceCount;
+    ID3D12Resource* const* ppResources;
+    const void* pSrcViewRects;
+    const void* pDestPlacementBase;
+    int ColorSpace;
+    int ScaleFilter;
+    UINT ExtendedDescCount;
+    const void* pExtendedDescs;
+    UINT Flags;
+};
+static_assert(sizeof(TitlePlane) == 0x48 && offsetof(TitlePlane, ResourceCount) == 0x08 && offsetof(TitlePlane, ppResources) == 0x10,
+              "the console's plane layout");
+
+// What the presentation sees: the host code the proxy hands PresentX to, here a recorder that reads the first plane the way
+// XboxPresentation does (Token, ResourceCount, ppResources[0], the rest).
+struct PresentSpy {
+    unsigned calls = 0;
+    UINT plane_count = ~0u;
+    const void* planes = nullptr;
+    const void* params = nullptr;
+    std::uint64_t token = 0;
+    UINT resource_count = 0;
+    ID3D12Resource* const* resources = nullptr;
+    void* first_resource = nullptr;
+    const void* src_rects = nullptr;
+    int color_space = -1;
+    int scale_filter = -1;
+    UINT flags = ~0u;
+};
+HRESULT spy_present_x(void* ctx, UINT plane_count, const void* planes, const void* params) {
+    auto* spy = static_cast<PresentSpy*>(ctx);
+    ++spy->calls;
+    spy->plane_count = plane_count;
+    spy->planes = planes;
+    spy->params = params;
+    if (planes && plane_count) {
+        const auto* plane = static_cast<const TitlePlane*>(planes);
+        spy->token = plane->Token;
+        spy->resource_count = plane->ResourceCount;
+        spy->resources = plane->ppResources;
+        spy->first_resource = plane->ppResources ? static_cast<void*>(plane->ppResources[0]) : nullptr;
+        spy->src_rects = plane->pSrcViewRects;
+        spy->color_space = plane->ColorSpace;
+        spy->scale_filter = plane->ScaleFilter;
+        spy->flags = plane->Flags;
+    }
+    return S_OK;
+}
+
+// The command objects a frame uses, left alive for the PresentX phase and released by the caller.
+struct CommandObjects {
+    void* allocator = nullptr;
+    void* list = nullptr;
+    void* queue = nullptr;
+};
+CommandObjects run_command_objects(void* device, FakeDevice* fake, void* root, void* pso, void* fence);
+void run_present(void* device, FakeDevice* fake, void* queue, void* root);
 
 }  // namespace
 
@@ -616,13 +706,14 @@ int main() {
         }
     }
 
-#if defined(XS_WALL_EXTRAS)
-    std::printf("xs_wall_test (strict part): %d checks, %d failed\n", g_checks, g_failed);
-    std::fflush(stdout);
-    run_extras(device, fake, root, compute, fence);
-#endif
+    // ---- the command objects of a frame, then PresentX on the queue ----
+    CommandObjects frame = run_command_objects(device, fake, root, compute, fence);
+    if (frame.queue) run_present(device, fake, frame.queue, root);
 
     // ---- let go of everything; nothing may stay alive ----
+    if (frame.queue) vcall<ULONG>(frame.queue, kRelease);
+    if (frame.list) vcall<ULONG>(frame.list, kRelease);
+    if (frame.allocator) vcall<ULONG>(frame.allocator, kRelease);
     if (fence) vcall<ULONG>(fence, kRelease);
     if (signature) vcall<ULONG>(signature, kRelease);
     if (streamed) vcall<ULONG>(streamed, kRelease);
@@ -630,20 +721,13 @@ int main() {
     vcall<ULONG>(root, kRelease);
     // The device proxy owns the reference of this test's fake: its last Release is the fake's.
     const ULONG last = vcall<ULONG>(device, kRelease);
-#if defined(XS_WALL_EXTRAS)
-    // In the extras build the objects of the extras phase are part of the count: what they leave is a finding, not a failure.
-    info(last == 0, "the last Release of the device proxy reaches zero");
-    info(g_alive.load() == 0, "no fake object is left alive");
-#else
     check(last == 0, "the last Release of the device proxy reaches zero");
     check(g_alive.load() == 0, "no fake object is left alive");
-#endif
 
     std::printf("xs_wall_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }
 
-#if defined(XS_WALL_EXTRAS)
 namespace {
 
 // The console slot of a PC list slot, found through the same table the proxy uses (first match).
@@ -654,46 +738,47 @@ unsigned console_slot_of(unsigned pc_slot) {
 }
 
 // What a title does right after it has a device: an allocator, a list made over it, commands recorded and the list submitted to a
-// queue. Each answer is a finding ("info"); nothing here is a promise yet. The first run of these proxies by translated code is where
-// the next faults show, so the phase prints before each step and only a crash fails it.
-void run_extras(void* device, FakeDevice* fake, void* root, void* pso, void* fence) {
-    std::printf("---- extras (findings only): allocator, command list and queue behind the proxies ----\n");
-    std::fflush(stdout);
+// queue. Each step prints before it runs, so that a crash shows which slot was entered last (in the CI log of this program).
+CommandObjects run_command_objects(void* device, FakeDevice* fake, void* root, void* pso, void* fence) {
+    CommandObjects made;
     constexpr unsigned kDeviceCreateCommandQueue = 8, kDeviceCreateCommandAllocator = 9, kDeviceCreateCommandList = 12;
     constexpr unsigned kAllocatorReset = 8;
     constexpr unsigned kListClose = 9, kListDrawInstanced = 12, kListSetPipelineState = 25, kConsoleReset = 139;
     constexpr unsigned kQueueExecuteCommandLists = 10, kQueueSignal = 14;
     const unsigned set_graphics_root = console_slot_of(30);
+    std::printf("---- the command objects of a frame: allocator, command list and queue behind the proxies ----\n");
     std::printf("     console slot of SetGraphicsRootSignature: %u\n", set_graphics_root);
+    std::fflush(stdout);
 
-    // ---- an allocator (slot 9): wrapped only because it answers the Vulkan layer's tag ----
-    void* allocator = nullptr;
+    // ---- an allocator (slot 9): wrapped because it answers the Vulkan layer's tag ----
+    void*& allocator = made.allocator;
     std::printf("     entering slot 9 (CreateCommandAllocator)\n");
     std::fflush(stdout);
     HRESULT hr = vcall<HRESULT>(device, kDeviceCreateCommandAllocator, std::uint64_t(D3D12_COMMAND_LIST_TYPE_DIRECT),
                                 &__uuidof(ID3D12CommandAllocator), &allocator);
-    info(SUCCEEDED(hr) && allocator != nullptr, "CreateCommandAllocator returns an object");
-    info(allocator && rt::d3d12_xs::is_allocator_proxy(allocator), "it is the hand-built allocator proxy (the fake answered the tag)");
+    check(SUCCEEDED(hr) && allocator != nullptr, "CreateCommandAllocator returns an object");
+    check(allocator && rt::d3d12_xs::is_allocator_proxy(allocator), "it is the hand-built allocator proxy (the fake answered the tag)");
     if (allocator) {
         std::printf("     entering allocator slot 8 (Reset)\n");
         std::fflush(stdout);
         const HRESULT reset = vcall<HRESULT>(allocator, kAllocatorReset);
-        info(SUCCEEDED(reset) && fake->last_allocator && fake->last_allocator->resets == 1, "Reset through the proxy reached the fake allocator");
+        check(SUCCEEDED(reset) && fake->last_allocator && fake->last_allocator->resets == 1, "Reset through the proxy reached the fake allocator");
     }
 
     // ---- a command list over it (slot 12): the title's allocator proxy has to reach the host as the host allocator ----
-    void* list = nullptr;
+    void*& list = made.list;
     if (allocator) {
         std::printf("     entering slot 12 (CreateCommandList)\n");
         std::fflush(stdout);
         hr = vcall<HRESULT>(device, kDeviceCreateCommandList, std::uint64_t(0), std::uint64_t(D3D12_COMMAND_LIST_TYPE_DIRECT),
                             reinterpret_cast<std::uint64_t>(allocator), std::uint64_t(0), &__uuidof(ID3D12GraphicsCommandList), &list);
-        info(SUCCEEDED(hr) && list != nullptr, "CreateCommandList returns an object");
-        info(fake->seen_list_allocator == static_cast<ID3D12CommandAllocator*>(fake->last_allocator),
-             "the fake saw the host allocator, not the proxy");
-        info(list && rt::d3d12_xs::is_list_proxy(list), "it is the console-shaped list proxy");
-        info(list && rt::d3d12_xs::list_proxy_real_list(list) == static_cast<ID3D12CommandList*>(static_cast<ID3D12GraphicsCommandList8*>(fake->last_list)),
-             "the list proxy wraps the fake list");
+        check(SUCCEEDED(hr) && list != nullptr, "CreateCommandList returns an object");
+        check(fake->seen_list_allocator == static_cast<ID3D12CommandAllocator*>(fake->last_allocator),
+              "the fake saw the host allocator, not the proxy");
+        check(list && rt::d3d12_xs::is_list_proxy(list), "it is the console-shaped list proxy");
+        check(list && rt::d3d12_xs::list_proxy_real_list(list) ==
+                          static_cast<ID3D12CommandList*>(static_cast<ID3D12GraphicsCommandList8*>(fake->last_list)),
+              "the list proxy wraps the fake list");
     }
 
     // ---- commands through the console slots ----
@@ -701,33 +786,33 @@ void run_extras(void* device, FakeDevice* fake, void* root, void* pso, void* fen
         std::printf("     entering the list's console slots: Close, Reset, SetPipelineState, SetGraphicsRootSignature, DrawInstanced\n");
         std::fflush(stdout);
         FakeList* const real = fake->last_list;
-        info(SUCCEEDED(vcall<HRESULT>(list, kListClose)) && real && real->closes == 1, "Close (slot 9) reached the fake list");
-        info(SUCCEEDED(vcall<HRESULT>(list, kConsoleReset, reinterpret_cast<std::uint64_t>(allocator), reinterpret_cast<std::uint64_t>(pso))) &&
-                 real && real->resets == 1,
-             "Reset (slot 139) reached the fake list");
-        info(real && real->reset_allocator == static_cast<ID3D12CommandAllocator*>(fake->last_allocator), "Reset got the host allocator");
-        info(real && pso && real->reset_pso != nullptr && real->reset_pso != reinterpret_cast<ID3D12PipelineState*>(pso),
-             "Reset got a pipeline state that is not the title's proxy");
+        check(SUCCEEDED(vcall<HRESULT>(list, kListClose)) && real && real->closes == 1, "Close (slot 9) reached the fake list");
+        check(SUCCEEDED(vcall<HRESULT>(list, kConsoleReset, reinterpret_cast<std::uint64_t>(allocator), reinterpret_cast<std::uint64_t>(pso))) &&
+                  real && real->resets == 1,
+              "Reset (slot 139) reached the fake list");
+        check(real && real->reset_allocator == static_cast<ID3D12CommandAllocator*>(fake->last_allocator), "Reset got the host allocator");
+        check(real && pso && real->reset_pso != nullptr && real->reset_pso != reinterpret_cast<ID3D12PipelineState*>(pso),
+              "Reset got a pipeline state that is not the title's proxy");
         vcall<void>(list, kListSetPipelineState, reinterpret_cast<std::uint64_t>(pso));
-        info(real && real->pso != nullptr && real->pso != reinterpret_cast<ID3D12PipelineState*>(pso),
-             "SetPipelineState (slot 25) got the host pipeline state");
+        check(real && real->pso != nullptr && real->pso != reinterpret_cast<ID3D12PipelineState*>(pso),
+              "SetPipelineState (slot 25) got the host pipeline state");
         if (set_graphics_root) vcall<void>(list, set_graphics_root, reinterpret_cast<std::uint64_t>(root));
-        info(set_graphics_root && real && real->graphics_root == static_cast<ID3D12RootSignature*>(fake->last_root),
-             "SetGraphicsRootSignature got the host root signature");
+        check(set_graphics_root && real && real->graphics_root == static_cast<ID3D12RootSignature*>(fake->last_root),
+              "SetGraphicsRootSignature got the host root signature");
         vcall<void>(list, kListDrawInstanced, std::uint64_t(3), std::uint64_t(1), std::uint64_t(0), std::uint64_t(0));
-        info(real && real->draw_vertices == 3 && real->draw_instances == 1, "DrawInstanced(3, 1, 0, 0) reached the fake list");
+        check(real && real->draw_vertices == 3 && real->draw_instances == 1, "DrawInstanced(3, 1, 0, 0) reached the fake list");
     }
 
     // ---- a queue (slot 8) and the list submitted to it ----
-    void* queue = nullptr;
+    void*& queue = made.queue;
     {
         D3D12_COMMAND_QUEUE_DESC desc{};
         desc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
         std::printf("     entering slot 8 (CreateCommandQueue)\n");
         std::fflush(stdout);
         hr = vcall<HRESULT>(device, kDeviceCreateCommandQueue, &desc, &__uuidof(ID3D12CommandQueue), &queue);
-        info(SUCCEEDED(hr) && queue != nullptr, "CreateCommandQueue returns an object");
-        info(queue && rt::d3d12_xs::is_queue_proxy(queue), "it is the hand-built queue proxy");
+        check(SUCCEEDED(hr) && queue != nullptr, "CreateCommandQueue returns an object");
+        check(queue && rt::d3d12_xs::is_queue_proxy(queue), "it is the hand-built queue proxy");
     }
     if (queue && list) {
         std::printf("     entering queue slots 10 (ExecuteCommandLists) and 14 (Signal)\n");
@@ -735,26 +820,118 @@ void run_extras(void* device, FakeDevice* fake, void* root, void* pso, void* fen
         void* lists[1] = {list};
         vcall<void>(queue, kQueueExecuteCommandLists, UINT(1), static_cast<void* const*>(lists));
         FakeQueue* const q = fake->last_queue;
-        info(q && q->executes == 1 && q->executed_count == 1, "ExecuteCommandLists reached the fake queue");
-        info(q && q->executed_first == static_cast<ID3D12CommandList*>(static_cast<ID3D12GraphicsCommandList8*>(fake->last_list)),
-             "it saw the host list, not the proxy");
+        check(q && q->executes == 1 && q->executed_count == 1, "ExecuteCommandLists reached the fake queue");
+        check(q && q->executed_first == static_cast<ID3D12CommandList*>(static_cast<ID3D12GraphicsCommandList8*>(fake->last_list)),
+              "it saw the host list, not the proxy");
     }
     if (queue && fence) {
         const HRESULT sig = vcall<HRESULT>(queue, kQueueSignal, reinterpret_cast<std::uint64_t>(fence), std::uint64_t(9));
         FakeQueue* const q = fake->last_queue;
-        info(SUCCEEDED(sig) && q && q->signaled_value == 9, "Signal(fence, 9) reached the fake queue");
-        info(q && q->signaled_fence == static_cast<ID3D12Fence*>(static_cast<ID3D12Fence1*>(fake->last_fence)),
-             "it saw the host fence, not the proxy");
+        check(SUCCEEDED(sig) && q && q->signaled_value == 9, "Signal(fence, 9) reached the fake queue");
+        check(q && q->signaled_fence == static_cast<ID3D12Fence*>(static_cast<ID3D12Fence1*>(fake->last_fence)),
+              "it saw the host fence, not the proxy");
+    }
+    std::printf("---- the command objects done ----\n");
+    std::fflush(stdout);
+    return made;
+}
+
+// The title's PresentX(plane_count, planes, params): queue slot 30, entered as guest code, with the presentation a recorder. What
+// the title holds in ppResources is a COM-layer proxy; the presentation must be given the host object, in a copy, and the title's
+// own memory must stay as it was.
+void run_present(void* device, FakeDevice* fake, void* queue, void* root) {
+    std::printf("---- PresentX through the queue proxy ----\n");
+    std::fflush(stdout);
+    PresentSpy spy;
+    rt::d3d12_xs::PresentationHandler handler{};
+    handler.context = &spy;
+    handler.present_x = spy_present_x;
+    check(rt::d3d12_xs::set_presentation_handler(device, &handler), "a presentation handler with PresentX is attached");
+
+    // The proxy the title holds, standing for any COM-layer object a plane could hold: the unwrapping does not look at the kind.
+    // (The root signature is used because its host object is known to be the fake's; a real resource is tried below.)
+    void* const host_root = static_cast<void*>(static_cast<ID3D12RootSignature*>(fake->last_root));
+    ID3D12Resource* held[1] = {reinterpret_cast<ID3D12Resource*>(root)};
+    const D3D12_RECT source{0, 0, 1920, 1080};
+    TitlePlane plane{};
+    plane.Token = 0x1234;
+    plane.ResourceCount = 1;
+    plane.ppResources = held;
+    plane.pSrcViewRects = &source;
+    plane.ColorSpace = 12;
+    plane.ScaleFilter = 2;
+    plane.Flags = 3;
+    const float params = 25.0f;  // the first four bytes of the title's parameter block: ImmediateThresholdPercent
+
+    std::printf("     entering queue slot %u (PresentX), one plane\n", kQueuePresentX);
+    std::fflush(stdout);
+    HRESULT hr = vcall<HRESULT>(queue, kQueuePresentX, std::uint64_t(1), &plane, &params);
+    check(hr == S_OK, "PresentX reached the presentation and its answer came back to the title");
+    check(spy.calls == 1 && spy.plane_count == 1, "it was called once, with one plane");
+    check(spy.planes != nullptr && spy.planes != &plane, "the presentation got a copy of the planes, not the title's memory");
+    check(spy.resources != nullptr && spy.resources != held, "the copy has its own array of resources");
+    check(spy.first_resource == host_root, "the resource the presentation got is the host object, not the title's proxy");
+    check(held[0] == reinterpret_cast<ID3D12Resource*>(root) && plane.ppResources == held,
+          "the title's own plane and resource array were not written");
+    check(spy.token == 0x1234 && spy.resource_count == 1 && spy.src_rects == &source && spy.color_space == 12 &&
+              spy.scale_filter == 2 && spy.flags == 3,
+          "the other fields of the plane arrived as the title set them");
+    check(spy.params == &params, "the parameter block is passed on as it is");
+
+    // No planes: a black frame; there is nothing to copy and no pointer is made up.
+    spy = PresentSpy{};
+    hr = vcall<HRESULT>(queue, kQueuePresentX, std::uint64_t(0), std::uint64_t(0), std::uint64_t(0));
+    check(hr == S_OK && spy.calls == 1 && spy.plane_count == 0 && spy.planes == nullptr, "no planes: the presentation is called with none");
+
+    // More resources than a plane can have (the presentation refuses any count but 1): refused here, nothing handed over.
+    spy = PresentSpy{};
+    plane.ResourceCount = 9;
+    hr = vcall<HRESULT>(queue, kQueuePresentX, std::uint64_t(1), &plane, &params);
+    check(hr == DXGI_ERROR_UNSUPPORTED && spy.calls == 0, "a plane with 9 resources is refused (DXGI_ERROR_UNSUPPORTED), not passed on");
+    plane.ResourceCount = 1;
+
+    // More planes than the console has.
+    spy = PresentSpy{};
+    TitlePlane five[5] = {plane, plane, plane, plane, plane};
+    hr = vcall<HRESULT>(queue, kQueuePresentX, std::uint64_t(5), five, &params);
+    check(hr == E_INVALIDARG && spy.calls == 0, "five planes are refused (E_INVALIDARG), not passed on");
+
+    // A resource the host made through slot 27: findings only. The title's call has seven arguments after the device, the console's
+    // initial state is mapped on the way, and the answer is a COM-layer proxy like any other object.
+    void* resource = nullptr;
+    {
+        D3D12_HEAP_PROPERTIES heap{};
+        heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+        D3D12_RESOURCE_DESC desc{};
+        desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        desc.Width = 1920;
+        desc.Height = 1080;
+        desc.DepthOrArraySize = 1;
+        desc.MipLevels = 1;
+        desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        desc.SampleDesc.Count = 1;
+        std::printf("     entering slot 27 (CreateCommittedResource)\n");
+        std::fflush(stdout);
+        hr = vcall<HRESULT>(device, kDeviceCreateCommittedResource, &heap, std::uint64_t(0), &desc,
+                            std::uint64_t(D3D12_RESOURCE_STATE_COMMON), std::uint64_t(0), &__uuidof(ID3D12Resource), &resource);
+        info(SUCCEEDED(hr) && resource != nullptr, "CreateCommittedResource (slot 27) returns an object");
+        info(resource && fake->last_resource && host_behind(resource) == static_cast<void*>(static_cast<ID3D12Resource*>(fake->last_resource)),
+             "it is the COM layer's proxy of the fake resource");
+    }
+    if (resource) {
+        spy = PresentSpy{};
+        held[0] = reinterpret_cast<ID3D12Resource*>(resource);
+        hr = vcall<HRESULT>(queue, kQueuePresentX, std::uint64_t(1), &plane, &params);
+        info(hr == S_OK && spy.calls == 1 && fake->last_resource &&
+                 spy.first_resource == static_cast<void*>(static_cast<ID3D12Resource*>(fake->last_resource)),
+             "presenting that resource gives the presentation the fake resource");
+        vcall<ULONG>(resource, kRelease);
     }
 
-    // ---- let go ----
-    if (queue) vcall<ULONG>(queue, kRelease);
-    if (list) vcall<ULONG>(list, kRelease);
-    if (allocator) vcall<ULONG>(allocator, kRelease);
-    std::printf("---- extras done ----\n");
+    check(rt::d3d12_xs::set_presentation_handler(device, nullptr), "the presentation handler is detached again");
+    std::printf("---- PresentX done ----\n");
     std::fflush(stdout);
 }
 }  // namespace
-#endif
 
 #endif

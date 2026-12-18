@@ -371,7 +371,7 @@ jobs:
         run: |
           # present_clear needs a GPU window and a game package; everything else is plain logic and system calls.
           python3 -I -B tools/ios/run_sim_tests.py build/sim --udid "$UDID" --timeout 180 --codesign \
-            --skip present_clear --skip rect_list_vertex --show-output xs_wall_extra --summary "$GITHUB_STEP_SUMMARY" --json sim-tests.json | tee sim-tests.txt
+            --skip present_clear --skip rect_list_vertex --show-output xs_wall_test --summary "$GITHUB_STEP_SUMMARY" --json sim-tests.json | tee sim-tests.txt
       - name: Run the engine self-test in the simulator and keep its report
         if: steps.configure.conclusion == 'success'
         continue-on-error: true

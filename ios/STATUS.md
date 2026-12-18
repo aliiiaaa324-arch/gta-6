@@ -18,7 +18,9 @@ on a physical iPhone yet. **The game does not run.** This file lists facts only.
 - **SEH on arm64** (`seh/src/arm64.cpp`, ISA API 8): `__except` catching RaiseException, `__finally` on the way, a vectored handler
   that continues, a hardware access violation (0xC0000005, address 0x10) and 2000 exceptions in a row all pass in `gta6rt_engine_selftest`
   (18 of 18 cases). Measured in the Simulator on a CI Mac, not a phone: about 0.7 microseconds per exception.
-- 29 engine test programs are run in the Simulator: 27 pass, 2 are skipped on purpose.
+- The engine's test programs run in the Simulator (`tools/ios/run_sim_tests.py`; the table is in the `sim-tests` job's summary and
+  log): at commit 64cb030, 41 programs, 39 pass, 2 skipped on purpose (`d3d12vk_present_clear_test` and `d3d12vk_rect_list_vertex_test`
+  need a Vulkan device and a window, or a translated shader, which that job does not have).
 - **A synthetic PE through the real host entry** (`gta6rt_synth_title_test`, `tools/ios/make_synthetic_title.py`; a 2.5 KB hand-built
   executable that is not a game): the host boots (ISA, SEH dispatch, shims, loader, package, TLS), maps the PE, binds 7 KERNEL32
   imports to shims, FEXCore runs its x86-64 code on an 8 MiB guest thread (memory, time, a 100000-iteration loop), a RaiseException
@@ -35,7 +37,7 @@ on a physical iPhone yet. **The game does not run.** This file lists facts only.
 
 ## Known failing in the Simulator
 
-None at the moment: 26 of 28 engine test programs pass, 2 are skipped on purpose (they need the title's files). The earlier
+None at the moment: every engine test program passes except two skipped on purpose (see above). The earlier
 `isa_fex_test` Bus error was the call/return stack (x25) reaching its guard page inside the dispatcher after a resume into an
 outer call level; the signal handler now recovers that case too.
 
@@ -404,17 +406,33 @@ other features the layer reads), so that the phones' real answers come back in t
   has no `CreateStateObject`, so the slot is refused before the description is read; (5) `GetDevice` on an object the COM layer wraps
   gives the title the Xbox device proxy it holds (`Registry::set_object_mapper`, `device_proxy_for_host`). Checks: `com_proxy_test` 186
   (host objects scope and object mapper included), `com_d3d12_test` 70.
-  **Run since (2026-12-18), step 6:** `d3d12_vulkan/tests/xs_wall_test.cpp` (target `d3d12vk_xs_wall_test`) builds the real device proxy
-  over a fake `ID3D12Device11` and enters its table entries as guest code through FEXCore, in the iOS Simulator job. It passed on the CI
-  Mac (commit 33d1e5e; the sim-tests table said 39 programs, 37 pass, 2 skipped): the first entry through a raw guest call (AddRef,
-  Release), QueryInterface, `GetNodeCount`, `CreateRootSignature` answered with a COM-layer proxy whose host object is the fake's, a child
-  object's `GetDevice` giving back the device proxy, the compute PSO (slot 62), the PSO stream (slot 86) and the command signature
-  (slot 41) all seeing the host root signature and never writing the title's own memory, the hand-built fence proxy (slot 36) reaching
-  the fake fence, and every reference released at the end. That is a run of the proxies by translated code, not of the title, and on a
-  Mac's Simulator, not on a phone. **Then the refusal was lifted:** on arm64 `D3D12XboxCreateDevice` now hands the title the proxy and
-  logs one line saying which slots translated code has entered (only the ones above). **Not done:** the allocator, command list and
-  queue proxies are not entered by any test yet, nor is the call itself (it needs a Vulkan device, which the Simulator job has no GPU
-  for), so the first fault of a real run is expected there, and the run log will show it.
+  **Run since (2026-12-18):** `d3d12_vulkan/tests/xs_wall_test.cpp` (target `d3d12vk_xs_wall_test`) builds the real device proxy
+  over fake host objects (the generated stubs of the D3D12 interfaces with a few methods filled in) and enters its table entries as
+  guest code through FEXCore, in the iOS Simulator job. At commit 33d1e5e it passed on the CI Mac: the first entry through a raw guest
+  call (AddRef, Release), QueryInterface, `GetNodeCount`, `CreateRootSignature` answered with a COM-layer proxy whose host object is the
+  fake's, a child object's `GetDevice` giving back the device proxy, the compute PSO (slot 62), the PSO stream (slot 86) and the command
+  signature (slot 41) all seeing the host root signature and never writing the title's own memory, the hand-built fence proxy (slot 36)
+  reaching the fake fence, and every reference released at the end. At commit 64cb030 (43 checks, 0 failed; the sim-tests table said 41
+  programs, 39 pass, 2 skipped) the same program also passed: **the frame loop**, device slots 78 to 80 entered as guest code over a
+  frame pacer on a clock that only moves when the test says so (60 frames released in one second for a title that asks for 60, and 30
+  with the 30 fps floor, tokens 1, 2, 3 ...), and, run as findings at that commit, **the command objects of a frame**, all as hoped:
+  an allocator (slot 9, wrapped because it answers the Vulkan layer's tag; Reset reaches the fake), `CreateCommandList` (slot 12) seeing
+  the host allocator and not the proxy, the list's console slots Close (9), Reset (139), SetPipelineState (25), SetGraphicsRootSignature
+  (34) and DrawInstanced (12) reaching the fake list with the host allocator, pipeline state and root signature, a queue (slot 8),
+  ExecuteCommandLists (10) handing the fake queue the host list, Signal (14) the host fence, and no fake object left alive. Those
+  findings are now checks of the same program. That is a run of the proxies by translated code, not of the title, and on a Mac's
+  Simulator, not on a phone. **The refusal was lifted:** on arm64 `D3D12XboxCreateDevice` hands the title the proxy and logs one line
+  saying which slots translated code has entered.
+  **A fault found by reading, not by a run, and fixed:** `PresentX` (queue slot 30, console only) passed the title's plane array on to
+  the presentation, and `XboxPresentation::PresentX` calls methods on `planes[i].ppResources[0]` and looks for the image behind it. On
+  arm64 the title holds the COM layer's proxy there, so the first present of a real run would have faulted in host code. The proxy now
+  copies the planes with each resource taken back to the host object (`UnwrappedPlanes`, `d3d12_xs_device.cpp`; the title's own memory
+  is not written; more than 4 planes or 4 resources per plane are refused), for the attached presentation and the device's own alike.
+  `xs_wall_test` enters slot 30 as guest code and checks what the presentation receives (a copy, the host object, the other fields as
+  set, no planes passing as none, the refusals); a real resource made through slot 27 is tried too, as a finding. **Not done:** descriptor
+  heaps, resource creation as a title does it, barriers, copies and the other list slots are not entered by any test yet, nor is
+  `D3D12XboxCreateDevice` itself (it needs a Vulkan device, which the Simulator job has no GPU for), so the first fault of a real run is
+  expected there, and the run log will show it.
   None of this yields a frame by itself: the translated shaders (below) are still missing.
   **The Mac is not a target of this port.** The x86-64 configuration of the shims (`tools/ios/check_xs_shims.sh` used to build it) is no
   longer compiled or checked in CI; the `#if defined(__x86_64__)` branches are left in the sources, unmaintained.

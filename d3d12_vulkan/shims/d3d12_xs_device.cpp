@@ -1751,6 +1751,59 @@ private:
     std::uint64_t* data_ = nullptr;
 };
 
+// The planes of a queue's PresentX(plane_count, planes, params): an array of D3D12XBOX_PRESENT_PLANE_PARAMETERS in the title's
+// memory, 0x48 bytes each (Token @0x00, ResourceCount @0x08, ppResources @0x10, the rest plain data: xbox_present.h). ppResources
+// points at ResourceCount resource pointers the title holds, and on arm64 those are the COM layer's proxies (the resource came
+// from CreateCommittedResource through that layer), while the presentation is host code that calls methods on them and looks for
+// the image behind them. So the presentation is given a copy of the planes whose ppResources point at a copy of those pointers
+// with each proxy replaced by the host resource; the title's own planes and arrays are not written. Nothing here throws (the
+// copy lives inline, up to 4 planes of up to 4 resources: the console presents 1 or 2 planes of 1 resource, and the
+// presentation refuses a plane whose count is not 1).
+class UnwrappedPlanes {
+public:
+    static constexpr std::uint32_t kMaxPlanes = 4;
+    static constexpr std::uint32_t kMaxResources = 4;
+    static constexpr std::size_t kPlaneBytes = 0x48;
+    static constexpr std::size_t kResourceCountOffset = 0x08;
+    static constexpr std::size_t kResourcesOffset = 0x10;
+
+    // S_OK with data() set to the copy, or S_OK with data() 0 when there are no planes to copy (a black frame, or the
+    // title's own null pointer: the call then goes on unchanged). E_INVALIDARG for more planes than the console has;
+    // DXGI_ERROR_UNSUPPORTED for a plane with more resources than the presentation could use (it refuses any count
+    // other than 1 itself, and must never be handed a proxy it cannot call).
+    HRESULT fill(std::uint64_t planes, std::uint64_t count_word) {
+        const auto count = static_cast<std::uint32_t>(count_word);
+        if (!planes || !count) return S_OK;
+        if (count > kMaxPlanes) return E_INVALIDARG;
+        const auto* in = reinterpret_cast<const unsigned char*>(planes);
+        for (std::uint32_t i = 0; i < count; ++i) {
+            std::memcpy(planes_[i].bytes, in + i * kPlaneBytes, kPlaneBytes);
+            std::uint32_t resource_count = 0;
+            std::uint64_t held = 0;
+            std::memcpy(&resource_count, planes_[i].bytes + kResourceCountOffset, sizeof(resource_count));
+            std::memcpy(&held, planes_[i].bytes + kResourcesOffset, sizeof(held));
+            if (!held || !resource_count) continue;  // the presentation refuses such a plane (E_INVALIDARG) without a call
+            if (resource_count > kMaxResources) return DXGI_ERROR_UNSUPPORTED;
+            const auto* in_resources = reinterpret_cast<const std::uint64_t*>(held);
+            for (std::uint32_t r = 0; r < resource_count; ++r) resources_[i][r] = unwrap_object(in_resources[r]);
+            const auto copy = reinterpret_cast<std::uint64_t>(resources_[i]);
+            std::memcpy(planes_[i].bytes + kResourcesOffset, &copy, sizeof(copy));
+        }
+        data_ = planes_;
+        return S_OK;
+    }
+    // The copy to pass on, or 0 when there was nothing to copy.
+    std::uint64_t data() const { return reinterpret_cast<std::uint64_t>(data_); }
+
+private:
+    struct Plane {
+        alignas(8) unsigned char bytes[kPlaneBytes];
+    };
+    Plane planes_[kMaxPlanes];
+    std::uint64_t resources_[kMaxPlanes][kMaxResources];
+    const Plane* data_ = nullptr;
+};
+
 // The vtable read for a slot past a table faults in the reservation behind it; name the slot. Only reads the
 // exception record and writes with WriteFile, so it is safe whatever the faulting thread holds.
 template <ChildKind K>
@@ -1943,6 +1996,14 @@ rt::d3d12::XboxPresentation* device_presentation(DeviceProxy* device) {
     const auto* state = static_cast<PresentState*>(device->present_state);
     return state ? state->xbox.get() : nullptr;
 }
+
+// UnwrappedPlanes copies the planes by offset (this file also builds without xbox_present.h): the struct it stands for is here.
+static_assert(sizeof(rt::d3d12::XboxPresentPlaneParameters) == UnwrappedPlanes::kPlaneBytes,
+              "UnwrappedPlanes: the plane is 0x48 bytes");
+static_assert(offsetof(rt::d3d12::XboxPresentPlaneParameters, ResourceCount) == UnwrappedPlanes::kResourceCountOffset,
+              "UnwrappedPlanes: ResourceCount is at 0x08");
+static_assert(offsetof(rt::d3d12::XboxPresentPlaneParameters, ppResources) == UnwrappedPlanes::kResourcesOffset,
+              "UnwrappedPlanes: ppResources is at 0x10");
 
 std::uint64_t queue_present_x(ChildProxy* self, std::uint64_t plane_count, std::uint64_t planes,
                               std::uint64_t params) {
@@ -2604,10 +2665,27 @@ std::uint64_t WINAPI child_slot(ChildProxy* self, std::uint64_t a1, std::uint64_
             if (Slot >= self->slot_count) {
                 HRESULT hr = S_OK;
                 bool external_queue = false;
+                // PresentX: both routes below (an attached presentation, the device's own) are host code, so they are
+                // given the planes with the resources the title holds taken back to the host's (UnwrappedPlanes).
+                UnwrappedPlanes unwrapped_planes;
+                std::uint64_t planes_word = a2;
+                if (Slot == present_x_slot) {
+                    const HRESULT copied = unwrapped_planes.fill(a2, a1);
+                    if (FAILED(copied)) {
+                        static std::atomic<bool> logged{false};
+                        if (!logged.exchange(true, std::memory_order_relaxed))
+                            std::fprintf(stderr,
+                                         "[rt] d3d12_xs: PresentX refused (0x%08lx): %llu planes, planes at 0x%llx\n",
+                                         static_cast<unsigned long>(copied), static_cast<unsigned long long>(a1),
+                                         static_cast<unsigned long long>(a2));
+                        return hr_to_u64(copied);
+                    }
+                    if (unwrapped_planes.data()) planes_word = unwrapped_planes.data();
+                }
                 if (call_presentation(self->device, [&](const PresentationHandler& p) {
                         external_queue = self->device->external_presentation_mode;
                         if (Slot == present_x_slot && p.present_x) {
-                            hr = p.present_x(p.context, static_cast<UINT>(a1), reinterpret_cast<const void*>(a2),
+                            hr = p.present_x(p.context, static_cast<UINT>(a1), reinterpret_cast<const void*>(planes_word),
                                              reinterpret_cast<const void*>(a3));
                             return true;
                         }
@@ -2628,7 +2706,7 @@ std::uint64_t WINAPI child_slot(ChildProxy* self, std::uint64_t a1, std::uint64_
                                        Slot == qroutes.suspend_x || Slot == qroutes.resume_x))
                     return hr_to_u64(E_NOTIMPL);
                 if (Slot == present_x_slot) {
-                    const std::uint64_t presented = queue_present_x(self, a1, a2, a3);
+                    const std::uint64_t presented = queue_present_x(self, a1, planes_word, a3);
                     // LOCAL: one trace line per present, so a run's presents can be counted.
                     d3d12_trace::record("XboxID3D12CommandQueue::PresentX",
                                         static_cast<HRESULT>(presented) < 0 ? "failed" : "ok");

@@ -856,8 +856,11 @@ adapter as `GTA6RT_SHIM_CODE_FRAME`; a row without an adapter is logged and skip
 On arm64 the registration and the frame adapters are covered by `tests/register_test.cpp` with hand-packed
 `gta6rt_guest_frame`s. The COM objects behind `D3D12XboxCreateDevice` are guest-callable proxies on arm64 (every table entry
 a thunk, `word_handler`; the story is in ios/STATUS.md): `tests/xs_wall_test.cpp` enters the device proxy's slots as guest code
-through FEXCore over a fake `ID3D12Device11` in the iOS Simulator job (passing in CI), and `D3D12XboxCreateDevice` no longer
-refuses on arm64. The allocator, list and queue proxies' own slots are not entered by any test yet.
+through FEXCore over fake host objects in the iOS Simulator job (passing in CI: the device's slots, the frame loop of slots 78 to
+80 at 60 and at 30 frames a second, the allocator, a command list's console slots and a queue's ExecuteCommandLists and Signal), and
+`D3D12XboxCreateDevice` no longer refuses on arm64. `PresentX` hands the presentation a copy of the planes with the resources the title
+holds (COM-layer proxies on arm64) taken back to the host objects (`UnwrappedPlanes`); descriptor heaps, resource creation and the
+other list slots are not entered by any test yet.
 
 **Root signatures:** `D3D12SerializeVersionedRootSignature` / `D3D12SerializeRootSignature` write a DXBC container
 with one RTS0 part (`platform/rts0_serializer.cpp`, S1 integration). The two deserializers still return `E_NOTIMPL`.

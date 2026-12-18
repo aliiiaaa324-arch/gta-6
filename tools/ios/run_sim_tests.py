@@ -14,7 +14,7 @@ simulator runtime (the iOS SDK build of the code, executed), with a time limit. 
   skipped   named with --skip (needs a GPU window, a game package, ...)
 
 A program whose name contains a --show-output TEXT has its whole output printed (up to 300 lines) even when it passes: for the programs
-that report findings rather than promises (xs_wall_extra_test lists what the allocator, list and queue proxies did).
+that report what happened step by step (xs_wall_test lists every call it makes into the proxies and what reached the fakes).
 
 The exit status of this script is 0 whatever the results are: the table is the product (CI marks the job informational).
 """

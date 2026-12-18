@@ -186,16 +186,19 @@ HRESULT WINAPI D3D12XboxCreateDevice(IUnknown* adapter, const void* params, cons
 #if !defined(__x86_64__)
     // arm64 (FEXCore): the title is translated x86-64 code, so the device it gets must be a proxy whose table entries are guest-callable
     // thunks (word_handler, d3d12_xs_device.cpp). Until 2026-12-18 this call was refused here because no translated code had ever run
-    // them. d3d12vk_xs_wall_test now does, in the Simulator, over a fake PC device (the slots it covers are listed in ios/STATUS.md), so
-    // the call goes on. What no test enters yet (the allocator, list and queue proxies' own slots, the swap chain) is where the first fault
-    // of a real run will show; the engine's SEH dispatcher reports it in the run log, with this line above it.
+    // them. d3d12vk_xs_wall_test now does, in the Simulator, over fake host objects (the slots it covers are listed in ios/STATUS.md), so
+    // the call goes on. What no test enters yet (descriptor heaps, resource creation, most of the list's slots, the real presenter behind
+    // PresentX) is where the first fault of a real run will show; the engine's SEH dispatcher reports it in the run log, with this line
+    // above it.
     {
         static std::atomic<bool> noted{false};
         if (!noted.exchange(true, std::memory_order_relaxed))
             std::fprintf(stderr,
-                         "[rt] d3d12_xs: D3D12XboxCreateDevice on arm64: the device is the guest-callable proxy. Translated code has entered "
-                         "its covered slots only in the Simulator test (device, root signature, pipeline state, command signature, fence); "
-                         "the allocator, list and queue proxies are not covered, so a fault after this line is theirs until shown otherwise.\n");
+                         "[rt] d3d12_xs: D3D12XboxCreateDevice on arm64: the device is the guest-callable proxy. Translated code has entered, "
+                         "in the Simulator test over fake host objects, these slots only: device (root signature, pipeline states, command "
+                         "signature, fence, frame loop), allocator, command list (Close, Reset, SetPipelineState, SetGraphicsRootSignature, "
+                         "DrawInstanced), queue (ExecuteCommandLists, Signal, PresentX). Descriptor heaps, resources and the other list "
+                         "slots are not covered, so a fault after this line is theirs until shown otherwise.\n");
     }
 #endif
 

@@ -52,7 +52,4 @@ for f in d3d12_vulkan/shims/d3d12_xs.cpp d3d12_vulkan/shims/d3d12_xs_device.cpp 
     check ios-arm64 "$f" "$ios_clang" -isysroot "$ios_sdk" -target arm64-apple-ios18.0 \
         -DGTA6RT_HOST_ARCH_arm64=1 -DGTA6RT_ISA_BACKEND_FEXCORE=1
 done
-# The same test with its extras phase (command allocator, list and queue behind the proxies: findings, not promises).
-check ios-arm64-extras d3d12_vulkan/tests/xs_wall_test.cpp "$ios_clang" -isysroot "$ios_sdk" -target arm64-apple-ios18.0 \
-    -DGTA6RT_HOST_ARCH_arm64=1 -DGTA6RT_ISA_BACKEND_FEXCORE=1 -DXS_WALL_EXTRAS=1
 exit $status
