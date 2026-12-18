@@ -128,6 +128,19 @@ gta6rt_guest_frame call(const void* proxy, unsigned slot, uint64_t a1 = 0, uint6
     return f;
 }
 
+// The console's C convention for a method that returns a struct: the result buffer in RCX, the object in RDX (the retail title was
+// measured calling the device's GetCustomHeapProperties like this). The PC form, which `call` makes, has the object in RCX.
+gta6rt_guest_frame call_c_form(const void* proxy, unsigned slot, uint64_t buffer, uint64_t a2 = 0, uint64_t a3 = 0) {
+    const auto* p = static_cast<const Proxy*>(proxy);
+    gta6rt_guest_frame f{};
+    f.rcx = buffer;
+    f.rdx = u(proxy);
+    f.r8 = a2;
+    f.r9 = a3;
+    reinterpret_cast<gta6rt_frame_handler>(const_cast<void*>(p->vtable[slot]))(&f, nullptr);
+    return f;
+}
+
 void test_tables() {
     register_d3d12_interfaces();
     CHECK(Registry::get().find(InterfaceTraits<ID3D12Fence>::iid) != nullptr);
@@ -183,6 +196,51 @@ void test_fence_and_queue() {
     CHECK(call(arr[0], 2).rax == 0);
     CHECK(call(arr[1], 2).rax == 0);
     CHECK(call(fp, 2).rax == 0);
+    CHECK(g_live == 0);
+}
+
+// A method that returns a struct is called in the PC order (the object first) and in the console's (the result buffer first): both reach
+// the host object, in the same way for every method of the RetVal form, and anything else is refused without writing.
+void test_struct_return_forms() {
+    FakeResource* res = new FakeResource;
+    const void* rp = wrap<ID3D12Resource>(res, true);
+    const unsigned get_desc = slot_of<ID3D12Resource>("ID3D12Resource::GetDesc");
+
+    D3D12_RESOURCE_DESC pc{};
+    gta6rt_guest_frame f = call(rp, get_desc, u(&pc));
+    CHECK(pc.Width == 4096 && f.rax == u(&pc));
+
+    D3D12_RESOURCE_DESC console{};
+    f = call_c_form(rp, get_desc, u(&console));
+    CHECK(console.Width == 4096 && f.rax == u(&console));
+
+    // methods of the same object that return in a register are not touched by either order
+    CHECK(call(rp, slot_of<ID3D12Resource>("ID3D12Resource::GetGPUVirtualAddress")).rax == 0x1122334455ull);
+
+    // two words that are no proxy: nothing is written through either, whichever order they are in
+    D3D12_RESOURCE_DESC none{}, other{};
+    gta6rt_guest_frame bad{};
+    bad.rcx = u(&other);
+    bad.rdx = u(&none);
+    reinterpret_cast<gta6rt_frame_handler>(const_cast<void*>(static_cast<const Proxy*>(rp)->vtable[get_desc]))(&bad, nullptr);
+    CHECK(none.Width == 0 && other.Width == 0);
+    // a null object: refused, the buffer untouched
+    D3D12_RESOURCE_DESC untouched{};
+    gta6rt_guest_frame null_object{};
+    null_object.rcx = u(&untouched);
+    null_object.rdx = 0;
+    reinterpret_cast<gta6rt_frame_handler>(const_cast<void*>(static_cast<const Proxy*>(rp)->vtable[get_desc]))(&null_object, nullptr);
+    CHECK(untouched.Width == 0);
+
+    // the other struct-returning method of the queue, in the console's order
+    FakeQueue* q = new FakeQueue;
+    const void* qp = wrap<ID3D12CommandQueue>(q, true);
+    D3D12_COMMAND_QUEUE_DESC qdesc{};
+    f = call_c_form(qp, slot_of<ID3D12CommandQueue>("ID3D12CommandQueue::GetDesc"), u(&qdesc));
+    CHECK(qdesc.Priority == 77 && qdesc.NodeMask == 5 && f.rax == u(&qdesc));
+
+    CHECK(call(rp, 2).rax == 0);
+    CHECK(call(qp, 2).rax == 0);
     CHECK(g_live == 0);
 }
 
@@ -549,6 +607,7 @@ void test_specs() {
 int main() {
     test_tables();
     test_fence_and_queue();
+    test_struct_return_forms();
     test_barriers();
     test_barrier_groups();
     test_barrier_slot();

@@ -161,9 +161,17 @@ struct FakeFence final : ID3D12Fence1Stubs {
     }
 };
 
-// A resource, for the plane a title presents (nothing here reads its contents).
+// A resource, for the plane a title presents and for the views a title writes (nothing here reads its contents). It keeps the description
+// the device was asked for, so that a GetDesc that reaches it can be told from one that does not.
+constexpr UINT64 kFakeResourceVa = 0x7000000010ull;
 struct FakeResource final : ID3D12ResourceStubs {
+    D3D12_RESOURCE_DESC desc{};
     FAKE_IUNKNOWN()
+    D3D12_RESOURCE_DESC* STDMETHODCALLTYPE GetDesc(D3D12_RESOURCE_DESC* result) override {
+        *result = desc;
+        return result;
+    }
+    D3D12_GPU_VIRTUAL_ADDRESS STDMETHODCALLTYPE GetGPUVirtualAddress() override { return kFakeResourceVa; }
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override {
         *out = nullptr;
         if (is_child_iid(riid) || IsEqualIID(riid, __uuidof(ID3D12Pageable)) || IsEqualIID(riid, __uuidof(ID3D12Resource))) {
@@ -177,6 +185,8 @@ struct FakeResource final : ID3D12ResourceStubs {
 
 // A descriptor heap: what the heap proxy of device slot 14 wraps. Its CPU and GPU starts are values of the test's own (low numbers, nowhere
 // near memory a title could hold), so that what the title is told and what the host later sees can be compared.
+constexpr DWORD kFakeLuidLow = 0x11223344;
+constexpr LONG kFakeLuidHigh = 0x55;
 constexpr SIZE_T kFakeCpuStart = 0x1000;
 constexpr UINT64 kFakeGpuStart = 0x2000;
 constexpr UINT kFakeDescriptorSize = 32;
@@ -468,11 +478,56 @@ struct FakeDevice final : ID3D12Device11Stubs {
         signature->Release();
         return hr;
     }
-    HRESULT STDMETHODCALLTYPE CreateCommittedResource(const D3D12_HEAP_PROPERTIES*, D3D12_HEAP_FLAGS, const D3D12_RESOURCE_DESC*,
-                                                      D3D12_RESOURCE_STATES state, const D3D12_CLEAR_VALUE*, REFIID riid,
+    unsigned committed_calls = 0;  // CreateCommittedResource (PC slot 27): what the committed paths of the console's slots asked for
+    D3D12_HEAP_TYPE seen_committed_heap_type = D3D12_HEAP_TYPE_CUSTOM;
+    bool seen_committed_clear_given = false;
+    D3D12_CLEAR_VALUE seen_committed_clear{};
+    HRESULT STDMETHODCALLTYPE CreateCommittedResource(const D3D12_HEAP_PROPERTIES* heap, D3D12_HEAP_FLAGS, const D3D12_RESOURCE_DESC* desc,
+                                                      D3D12_RESOURCE_STATES state, const D3D12_CLEAR_VALUE* clear, REFIID riid,
                                                       void** out) override {
+        ++committed_calls;
+        if (heap) seen_committed_heap_type = heap->Type;
+        seen_committed_clear_given = clear != nullptr;
+        if (clear) seen_committed_clear = *clear;
         seen_resource_state = static_cast<UINT>(state);
         auto* resource = new FakeResource;
+        if (desc) resource->desc = *desc;
+        const HRESULT hr = resource->QueryInterface(riid, out);
+        if (SUCCEEDED(hr)) last_resource = resource;
+        resource->Release();
+        return hr;
+    }
+    LUID* STDMETHODCALLTYPE GetAdapterLuid(LUID* result) override {
+        result->LowPart = kFakeLuidLow;
+        result->HighPart = kFakeLuidHigh;
+        return result;
+    }
+    // ID3D12Device10::CreateCommittedResource3, which device slot 127 of the console reaches: what the host device was asked for.
+    unsigned committed3_calls = 0;
+    D3D12_HEAP_TYPE seen3_heap_type = D3D12_HEAP_TYPE_CUSTOM;
+    D3D12_RESOURCE_DESC1 seen3_desc{};
+    UINT seen3_layout = 0;
+    bool seen3_clear_given = false;
+    D3D12_CLEAR_VALUE seen3_clear{};
+    UINT seen3_castable_count = ~0u;
+    HRESULT STDMETHODCALLTYPE CreateCommittedResource3(const D3D12_HEAP_PROPERTIES* heap, D3D12_HEAP_FLAGS, const D3D12_RESOURCE_DESC1* desc,
+                                                       D3D12_BARRIER_LAYOUT layout, const D3D12_CLEAR_VALUE* clear,
+                                                       ID3D12ProtectedResourceSession*, UINT32 castable_count, const DXGI_FORMAT*, REFIID riid,
+                                                       void** out) override {
+        ++committed3_calls;
+        if (heap) seen3_heap_type = heap->Type;
+        if (desc) seen3_desc = *desc;
+        seen3_layout = static_cast<UINT>(layout);
+        seen3_clear_given = clear != nullptr;
+        if (clear) seen3_clear = *clear;
+        seen3_castable_count = castable_count;
+        auto* resource = new FakeResource;
+        if (desc) {
+            resource->desc.Dimension = desc->Dimension;
+            resource->desc.Width = desc->Width;
+            resource->desc.Height = desc->Height;
+            resource->desc.Format = desc->Format;
+        }
         const HRESULT hr = resource->QueryInterface(riid, out);
         if (SUCCEEDED(hr)) last_resource = resource;
         resource->Release();
@@ -668,6 +723,7 @@ struct CommandObjects {
 CommandObjects run_command_objects(void* device, FakeDevice* fake, void* root, void* pso, void* fence);
 void run_present(void* device, FakeDevice* fake, void* queue, void* root);
 void run_descriptors(void* device, FakeDevice* fake, void* list);
+void run_title_resources(void* device, FakeDevice* fake);
 
 }  // namespace
 
@@ -723,6 +779,21 @@ int main() {
 
     // ---- a PC method that no Xbox code changes: the typed handler of the COM layer, the fake behind it ----
     check(vcall<UINT>(device, kDeviceGetNodeCount) == 1, "GetNodeCount through the thunk answers the fake's 1");
+
+    // ---- GetAdapterLuid (slot 43): eight bytes, so the title expects the value in RAX and has no result buffer in RDX; a host caller ----
+    // ---- (the runtime's own tests) gets the PC form with the buffer. The classifier of the guest's images is a stand-in for this call.
+    {
+        constexpr unsigned kDeviceGetAdapterLuid = 43;
+        LUID pc_form{};
+        vcall<void>(device, kDeviceGetAdapterLuid, &pc_form);
+        check(pc_form.LowPart == kFakeLuidLow && pc_form.HighPart == kFakeLuidHigh,
+              "GetAdapterLuid (slot 43) from a host caller: the PC form writes the buffer");
+        rt::d3d12_xs::set_console_caller([](std::uint64_t) { return true; });
+        const std::uint64_t in_rax = vcall<std::uint64_t>(device, kDeviceGetAdapterLuid);
+        rt::d3d12_xs::set_console_caller(nullptr);
+        check(in_rax == ((std::uint64_t{static_cast<std::uint32_t>(kFakeLuidHigh)} << 32) | kFakeLuidLow),
+              "GetAdapterLuid (slot 43) from the title: the eight bytes come back in RAX, nothing is written through RDX");
+    }
 
     // ---- an object the host makes comes back as a proxy the title can call ----
     void* root = nullptr;
@@ -842,6 +913,7 @@ int main() {
     // ---- the command objects of a frame, then PresentX on the queue ----
     CommandObjects frame = run_command_objects(device, fake, root, compute, fence);
     if (frame.list) run_descriptors(device, fake, frame.list);
+    run_title_resources(device, fake);
     if (frame.queue) run_present(device, fake, frame.queue, root);
 
     // ---- let go of everything; nothing may stay alive ----
@@ -1073,6 +1145,15 @@ void run_descriptors(void* device, FakeDevice* fake, void* list) {
     std::fflush(stdout);
     vcall<void>(heap, kHeapGetDesc, &got);
     check(got.Type == desc.Type && got.NumDescriptors == 4 && got.Flags == desc.Flags, "GetDesc (slot 8) wrote the description through the hidden pointer");
+    // The same call in the order the retail title makes such a call (measured for the device's GetCustomHeapProperties): the result buffer
+    // in RCX and the heap in RDX, where the order above has the heap first.
+    D3D12_DESCRIPTOR_HEAP_DESC got_c{};
+    got_c.NumDescriptors = 999;
+    void* const answered_c = gta6rt::guest::call<void*, void*, void*>(
+        reinterpret_cast<gta6rt_gva>((*reinterpret_cast<void***>(heap))[kHeapGetDesc]), &got_c, heap);
+    check(got_c.Type == desc.Type && got_c.NumDescriptors == 4 && got_c.Flags == desc.Flags,
+          "GetDesc (slot 8) called with the result buffer first (the console's order) wrote the description too");
+    check(answered_c == &got_c, "and answered the buffer");
 
     // The start handles come back in RAX.
     const std::uint64_t cpu = vcall<std::uint64_t>(heap, kHeapGetCpuStart);
@@ -1107,6 +1188,24 @@ void run_descriptors(void* device, FakeDevice* fake, void* list) {
         check(fake->srv_calls == 1 && fake->seen_srv_resource == static_cast<ID3D12Resource*>(fake->last_resource),
               "CreateShaderResourceView (slot 18) got the host resource, not the title's proxy");
         check(fake->seen_srv_dest == kFakeCpuStart + 2 * stride, "its destination is descriptor 2 of the fake heap");
+
+        // Methods of the resource the title calls itself. GetDesc returns 56 bytes through a hidden pointer; the title makes such a call
+        // with the result buffer first and the resource second (see the heap above), a caller of the PC form the other way round.
+        constexpr unsigned kResourceGetDesc = 10, kResourceGetGpuVirtualAddress = 11;
+        D3D12_RESOURCE_DESC pc_order{};
+        pc_order.Width = 1;
+        vcall<void>(resource, kResourceGetDesc, &pc_order);
+        check(pc_order.Width == 1920 && pc_order.Height == 1080 && pc_order.Format == DXGI_FORMAT_R8G8B8A8_UNORM,
+              "ID3D12Resource::GetDesc (slot 10), object first, returns the description the host resource was made with");
+        D3D12_RESOURCE_DESC console_order{};
+        console_order.Width = 1;
+        void* const answered = gta6rt::guest::call<void*, void*, void*>(
+            reinterpret_cast<gta6rt_gva>((*reinterpret_cast<void***>(resource))[kResourceGetDesc]), &console_order, resource);
+        check(console_order.Width == 1920 && console_order.Height == 1080 && console_order.Format == DXGI_FORMAT_R8G8B8A8_UNORM,
+              "GetDesc called with the result buffer first (the console's order) returns it too");
+        check(answered == &console_order, "and answers the buffer");
+        check(vcall<std::uint64_t>(resource, kResourceGetGpuVirtualAddress) == kFakeResourceVa,
+              "ID3D12Resource::GetGPUVirtualAddress (slot 11) answers the host resource's address in RAX");
         vcall<ULONG>(resource, kRelease);
     }
 
@@ -1155,6 +1254,174 @@ void run_descriptors(void* device, FakeDevice* fake, void* list) {
 
     vcall<ULONG>(heap, kRelease);
     std::printf("---- descriptor heaps done ----\n");
+    std::fflush(stdout);
+}
+
+// The resources the retail title makes: its render targets go through device slot 127 (the argument list of ID3D12Device10::
+// CreateCommittedResource3, with the console's layout word in the description and Xbox bits above the PC resource flags), not through
+// slot 27. The host device must be asked for the PC form of what the title asked for; the title's own memory must stay as it was; and what
+// comes back is an object the title can call.
+void run_title_resources(void* device, FakeDevice* fake) {
+    constexpr unsigned kDeviceCreateCommittedResource3X = 127;
+    constexpr std::uint32_t kXboxOnlyFlag = 0x00200000;  // a bit above the PC resource flags
+    constexpr std::uint32_t kXboxTiledLayout = 0x101;    // the console's layout word for a tiled texture
+    std::printf("---- the title's resources: committed resources through slot 127 ----\n");
+    std::fflush(stdout);
+
+    D3D12_HEAP_PROPERTIES heap{};
+    heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+    D3D12_RESOURCE_DESC1 desc{};
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    desc.Width = 3840;
+    desc.Height = 2160;
+    desc.DepthOrArraySize = 1;
+    desc.MipLevels = 1;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    desc.Layout = static_cast<D3D12_TEXTURE_LAYOUT>(kXboxTiledLayout);
+    desc.Flags = static_cast<D3D12_RESOURCE_FLAGS>(D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | kXboxOnlyFlag);
+    D3D12_CLEAR_VALUE clear{};
+    clear.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    clear.Color[3] = 1.0f;
+    void* resource = nullptr;
+    std::printf("     entering slot 127 (CreateCommittedResource3X, ten arguments after the device)\n");
+    std::fflush(stdout);
+    HRESULT hr = vcall<HRESULT>(device, kDeviceCreateCommittedResource3X, &heap, std::uint64_t(0), &desc, std::uint64_t(0xFFFFFFFFull), &clear,
+                                std::uint64_t(0), std::uint64_t(0), std::uint64_t(0), &__uuidof(ID3D12Resource), &resource);
+    check(SUCCEEDED(hr) && resource != nullptr, "CreateCommittedResource3X (slot 127) returns an object");
+    check(fake->committed3_calls == 1, "it reached the host device's CreateCommittedResource3");
+    check(fake->seen3_heap_type == D3D12_HEAP_TYPE_DEFAULT && fake->seen3_desc.Width == 3840 && fake->seen3_desc.Height == 2160 &&
+              fake->seen3_desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM,
+          "the host saw the heap and the shape the title asked for");
+    check(fake->seen3_desc.Layout == D3D12_TEXTURE_LAYOUT_UNKNOWN, "the console's layout word was replaced by the PC's UNKNOWN for a texture");
+    check(fake->seen3_desc.Flags == D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, "the Xbox-only flag bit was dropped, the PC bit kept");
+    check(fake->seen3_layout == 0xFFFFFFFFu, "the initial layout went on as the title passed it (UNDEFINED)");
+    check(fake->seen3_clear_given && fake->seen3_clear.Format == DXGI_FORMAT_R8G8B8A8_UNORM && fake->seen3_clear.Color[3] == 1.0f,
+          "the optimized clear value arrived");
+    check(fake->seen3_castable_count == 0, "the castable format count arrived");
+    check(static_cast<std::uint32_t>(desc.Layout) == kXboxTiledLayout &&
+              static_cast<std::uint32_t>(desc.Flags) == (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | kXboxOnlyFlag),
+          "the title's own description was not written");
+    if (resource && fake->last_resource) {
+        check(host_behind(resource) == static_cast<void*>(static_cast<ID3D12Resource*>(fake->last_resource)),
+              "what the title holds is the COM layer's proxy of the host resource");
+        D3D12_RESOURCE_DESC got{};
+        vcall<void>(resource, 10, &got);
+        check(got.Width == 3840 && got.Height == 2160, "the proxy can be called: GetDesc (slot 10) answers the host resource's shape");
+    }
+    if (resource) vcall<ULONG>(resource, kRelease);
+
+    // A buffer takes the row-major layout, not the texture's UNKNOWN.
+    D3D12_RESOURCE_DESC1 buffer{};
+    buffer.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    buffer.Width = 65536;
+    buffer.Height = 1;
+    buffer.DepthOrArraySize = 1;
+    buffer.MipLevels = 1;
+    buffer.SampleDesc.Count = 1;
+    buffer.Layout = static_cast<D3D12_TEXTURE_LAYOUT>(1);
+    buffer.Flags = static_cast<D3D12_RESOURCE_FLAGS>(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS | kXboxOnlyFlag);
+    void* buffer_resource = nullptr;
+    hr = vcall<HRESULT>(device, kDeviceCreateCommittedResource3X, &heap, std::uint64_t(0), &buffer, std::uint64_t(0xFFFFFFFFull),
+                        static_cast<const D3D12_CLEAR_VALUE*>(nullptr), std::uint64_t(0), std::uint64_t(0), std::uint64_t(0),
+                        &__uuidof(ID3D12Resource), &buffer_resource);
+    check(SUCCEEDED(hr) && buffer_resource != nullptr && fake->committed3_calls == 2, "a buffer through slot 127 reaches the host too");
+    check(fake->seen3_desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER && fake->seen3_desc.Layout == D3D12_TEXTURE_LAYOUT_ROW_MAJOR &&
+              fake->seen3_desc.Flags == D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS && fake->seen3_desc.Width == 65536,
+          "the host saw a ROW_MAJOR buffer with the PC flag only");
+    check(!fake->seen3_clear_given, "no clear value for a buffer: none is passed on");
+    if (buffer_resource) vcall<ULONG>(buffer_resource, kRelease);
+
+    // Without a description, or without a place for the answer, the call is refused and the host is not asked.
+    void* none = reinterpret_cast<void*>(0x1);
+    hr = vcall<HRESULT>(device, kDeviceCreateCommittedResource3X, &heap, std::uint64_t(0), static_cast<const D3D12_RESOURCE_DESC1*>(nullptr),
+                        std::uint64_t(0xFFFFFFFFull), &clear, std::uint64_t(0), std::uint64_t(0), std::uint64_t(0),
+                        &__uuidof(ID3D12Resource), &none);
+    check(FAILED(hr) && none == nullptr && fake->committed3_calls == 2, "a call without a description fails, clears the out pointer and never reaches the host");
+
+    // Slot 133, CreatePlacedResourceX(va, desc, state, clear, riid, out): the title places a resource on memory it has mapped. No handler
+    // for buffers on the title's own pages is registered here, so the host makes the stand-in: a committed resource of the PC shape.
+    // The title must get an object it can call, with the console's words (layout, state 0xFFFFFFFF, the Xbox flag bit) turned into PC ones.
+    constexpr unsigned kDeviceCreatePlacedResourceX = 133;
+    constexpr std::uint64_t kFakePlacementVa = 0x2'0000'0000ull;
+    D3D12_RESOURCE_DESC placed{};
+    placed.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    placed.Width = 1920;
+    placed.Height = 1080;
+    placed.DepthOrArraySize = 1;
+    placed.MipLevels = 1;
+    placed.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    placed.SampleDesc.Count = 1;
+    placed.Layout = static_cast<D3D12_TEXTURE_LAYOUT>(kXboxTiledLayout);
+    placed.Flags = static_cast<D3D12_RESOURCE_FLAGS>(D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | kXboxOnlyFlag);
+    void* placed_resource = nullptr;
+    const unsigned committed_before = fake->committed_calls;
+    std::printf("     entering slot 133 (CreatePlacedResourceX, six arguments after the device)\n");
+    std::fflush(stdout);
+    hr = vcall<HRESULT>(device, kDeviceCreatePlacedResourceX, kFakePlacementVa, &placed, std::uint64_t(0xFFFFFFFFull), &clear,
+                        &__uuidof(ID3D12Resource), &placed_resource);
+    check(SUCCEEDED(hr) && placed_resource != nullptr, "CreatePlacedResourceX (slot 133) returns an object");
+    check(fake->committed_calls == committed_before + 1, "a texture the title places is made by the host as a committed resource");
+    check(fake->seen_committed_heap_type == D3D12_HEAP_TYPE_DEFAULT, "in a DEFAULT heap");
+    check(fake->seen_resource_state == static_cast<UINT>(D3D12_RESOURCE_STATE_COMMON), "its state 0xFFFFFFFF became COMMON, a state the PC runtime has");
+    if (fake->last_resource) {
+        check(fake->last_resource->desc.Width == 1920 && fake->last_resource->desc.Height == 1080 &&
+                  fake->last_resource->desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM,
+              "the host saw the shape the title asked for");
+        check(fake->last_resource->desc.Layout == D3D12_TEXTURE_LAYOUT_UNKNOWN, "the console's layout word was replaced by UNKNOWN for a texture");
+        check(fake->last_resource->desc.Flags == D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, "the Xbox-only flag bit was dropped, the PC bit kept");
+    }
+    check(fake->seen_committed_clear_given && fake->seen_committed_clear.Format == DXGI_FORMAT_R8G8B8A8_UNORM && fake->seen_committed_clear.Color[3] == 1.0f,
+          "a render target gets the clear value the title passed");
+    check(static_cast<std::uint32_t>(placed.Layout) == kXboxTiledLayout &&
+              static_cast<std::uint32_t>(placed.Flags) == (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | kXboxOnlyFlag),
+          "the title's own description was not written");
+    if (placed_resource && fake->last_resource) {
+        check(host_behind(placed_resource) == static_cast<void*>(static_cast<ID3D12Resource*>(fake->last_resource)),
+              "what the title holds is the COM layer's proxy of the host resource");
+        D3D12_RESOURCE_DESC got{};
+        vcall<void>(placed_resource, 10, &got);
+        check(got.Width == 1920 && got.Height == 1080, "the proxy can be called: GetDesc (slot 10) answers the host resource's shape");
+    }
+    if (placed_resource) vcall<ULONG>(placed_resource, kRelease);
+
+    // A texture that is no render target or depth target gets no clear value, even when the title passed one; a buffer takes ROW_MAJOR.
+    placed.Flags = static_cast<D3D12_RESOURCE_FLAGS>(kXboxOnlyFlag);
+    void* sampled = nullptr;
+    hr = vcall<HRESULT>(device, kDeviceCreatePlacedResourceX, kFakePlacementVa, &placed, std::uint64_t(0xFFFFFFFFull), &clear,
+                        &__uuidof(ID3D12Resource), &sampled);
+    check(SUCCEEDED(hr) && sampled != nullptr && fake->committed_calls == committed_before + 2, "a sampled texture is made too");
+    check(!fake->seen_committed_clear_given, "no clear value for a texture that is no render or depth target");
+    if (fake->last_resource) check(fake->last_resource->desc.Flags == D3D12_RESOURCE_FLAG_NONE, "only Xbox bits asked for: no PC flag is set");
+    if (sampled) vcall<ULONG>(sampled, kRelease);
+
+    D3D12_RESOURCE_DESC placed_buffer{};
+    placed_buffer.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    placed_buffer.Width = 1u << 20;
+    placed_buffer.Height = 1;
+    placed_buffer.DepthOrArraySize = 1;
+    placed_buffer.MipLevels = 1;
+    placed_buffer.SampleDesc.Count = 1;
+    placed_buffer.Layout = static_cast<D3D12_TEXTURE_LAYOUT>(1);
+    placed_buffer.Flags = static_cast<D3D12_RESOURCE_FLAGS>(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS | kXboxOnlyFlag);
+    void* placed_buffer_resource = nullptr;
+    hr = vcall<HRESULT>(device, kDeviceCreatePlacedResourceX, kFakePlacementVa, &placed_buffer, std::uint64_t(0xFFFFFFFFull),
+                        static_cast<const D3D12_CLEAR_VALUE*>(nullptr), &__uuidof(ID3D12Resource), &placed_buffer_resource);
+    check(SUCCEEDED(hr) && placed_buffer_resource != nullptr && fake->committed_calls == committed_before + 3, "a buffer the title places is made too");
+    if (fake->last_resource) {
+        check(fake->last_resource->desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER && fake->last_resource->desc.Layout == D3D12_TEXTURE_LAYOUT_ROW_MAJOR &&
+                  fake->last_resource->desc.Flags == D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS && fake->last_resource->desc.Width == (1u << 20),
+              "the host saw a ROW_MAJOR buffer with the PC flag only");
+    }
+    if (placed_buffer_resource) vcall<ULONG>(placed_buffer_resource, kRelease);
+
+    // Without a description the call is refused, the out pointer is cleared and the host is not asked.
+    void* placed_none = reinterpret_cast<void*>(0x1);
+    hr = vcall<HRESULT>(device, kDeviceCreatePlacedResourceX, kFakePlacementVa, static_cast<const D3D12_RESOURCE_DESC*>(nullptr),
+                        std::uint64_t(0xFFFFFFFFull), &clear, &__uuidof(ID3D12Resource), &placed_none);
+    check(FAILED(hr) && placed_none == nullptr && fake->committed_calls == committed_before + 3,
+          "a placement without a description fails, clears the out pointer and never reaches the host");
+    std::printf("---- the title's resources done ----\n");
     std::fflush(stdout);
 }
 

@@ -557,6 +557,24 @@ constexpr SlotSpec spec_of_type() {
     }
 }
 
+// A method of the RetVal form, `T* GetDesc(T* RetVal)`: the generated tables use it for every method that returns a struct, so the
+// result buffer is the method's first argument and the method answers that same pointer.
+template <class Ret, class Args, bool = (std::tuple_size_v<Args> >= 1)>
+struct IsRetValForm : std::false_type {};
+template <class Ret, class Args>
+struct IsRetValForm<Ret, Args, true>
+    : std::bool_constant<std::is_pointer_v<Ret> && !std::is_void_v<std::remove_pointer_t<Ret>> &&
+                         !IsCom<std::remove_cv_t<std::remove_pointer_t<Ret>>> && std::is_same_v<std::tuple_element_t<0, Args>, Ret>> {};
+
+// True for a guest pointer that is one of this layer's proxies or one a hand-built layer can name; no complaint is logged for anything
+// else (unwrap() logs one), because the caller is asking which of two words is the object.
+inline bool is_object_word(uint64_t guest) {
+    if (!guest) return false;
+    Registry& reg = Registry::get();
+    if (reg.lookup(reinterpret_cast<const void*>(static_cast<uintptr_t>(guest)))) return true;
+    return reg.resolve_foreign(guest) != nullptr;
+}
+
 template <class Leaf, auto PMF, size_t... K>
 void method_invoke(gta6rt_guest_frame* f, std::index_sequence<K...>) {
     using Tr = MethodTraits<decltype(PMF)>;
@@ -566,6 +584,13 @@ void method_invoke(gta6rt_guest_frame* f, std::index_sequence<K...>) {
     // the result address second (rcx = this, rdx = result), which is the `T* GetDesc(T* RetVal)` form of the headers.
     constexpr bool kHidden = ::gta6rt::frame::HiddenReturn<Ret>::value;
     constexpr unsigned kBase = kHidden ? 2u : 1u;
+    if constexpr (IsRetValForm<Ret, Args>::value) {
+        // The title is called in the other order too: the retail title was measured calling the device's GetCustomHeapProperties with the
+        // result buffer in RCX and the device in RDX (the console's C convention; d3d12_xs_device.h, slot 26), and a method of another
+        // object that returns a struct is called the same way by the same compiler. Only the first two words differ (the rest of the
+        // arguments follow in R8, R9 and the stack either way), so whichever of the two is one of our proxies is `this`.
+        if (!is_object_word(f->rcx) && is_object_word(f->rdx)) std::swap(f->rcx, f->rdx);
+    }
     Leaf* self = unwrap<Leaf>(f->rcx);
     if (!self) {
         // `this` is not one of our proxies: fail the way COM does for a bad pointer instead of crashing the host.

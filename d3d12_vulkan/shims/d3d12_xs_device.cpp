@@ -1101,6 +1101,15 @@ std::uint64_t WINAPI heap_slot(HeapProxy* self, std::uint64_t a1, std::uint64_t 
     } else {
         note_heap_slot(Slot);
 #if !defined(__x86_64__)
+        if constexpr (Slot == 8) {
+            // GetDesc returns 16 bytes through a hidden pointer. The title calls a method like that with the console's C convention: the
+            // result buffer in RCX and the object in RDX (measured for the device's GetCustomHeapProperties, slot 26), where the PC form has
+            // the object in RCX. Whichever of the two is this proxy is the heap; the typed handler is given the PC order.
+            if (!is_heap_proxy(self) && is_heap_proxy(reinterpret_cast<const void*>(a1))) {
+                if (gta6rt_guest_frame* const frame = ::gta6rt::frame::word_frame()) frame->rdx = reinterpret_cast<std::uint64_t>(self);
+                return forward_typed(::gta6rt::com::slots_of<ID3D12DescriptorHeap>(), Slot, reinterpret_cast<const HeapProxy*>(a1));
+            }
+        }
         return forward_typed(::gta6rt::com::slots_of<ID3D12DescriptorHeap>(), Slot, self);
 #else
         using ForwardFn = std::uint64_t(WINAPI*)(void*, std::uint64_t, std::uint64_t, std::uint64_t,
@@ -5948,7 +5957,10 @@ void note_4k_placement(const D3D12_RESOURCE_DESC& desc, std::uint64_t va, const 
                           static_cast<unsigned long long>(va));
     const auto* words = static_cast<const std::uint64_t*>(frame);
     for (int i = 0, found = 0; i < 2048 && found < 10 && n < int(sizeof text) - 24; ++i) {
-        const std::uint64_t w = words[i];
+        // A diagnostic must not be the thing that kills the run: the 16 KiB above the frame can reach past the top of a thread's
+        // stack on a shallow call chain, so each word is read through the fault guard and the scan ends at the first one that faults.
+        std::uint64_t w = 0;
+        if (!rthost::guarded_copy(&w, words + i, sizeof w)) break;
         if (w < 0x10000 || !is_console_caller(reinterpret_cast<const void*>(w))) continue;
         n += std::snprintf(text + n, sizeof text - n, " 0x%llx", static_cast<unsigned long long>(w));
         ++found;
@@ -7364,6 +7376,30 @@ std::uint64_t WINAPI proxy_slot_impl(DeviceProxy* self, std::uint64_t a1, std::u
                                                   reinterpret_cast<void**>(a3)));
     } else if constexpr (Slot == 31 || Slot == 34 || Slot == 35 || Slot == 45 || Slot == 46 || Slot == 50) {
         return hr_to_u64(proxy_unwrapping_call<Slot>(self, a1, a2, a3, a4, a5));
+    } else if constexpr (Slot == 43) {
+        // GetAdapterLuid returns the 8-byte LUID. A compiler that follows the Win64 rules returns a struct of that size in RAX with no hidden
+        // pointer (the descriptor heap's two start handles are the measured case), so the title's call has no result buffer in RDX, and the
+        // PC form, which takes one there, would write through whatever the register held. A caller in an image the guest loader mapped gets the
+        // value in RAX; a host caller (the runtime's own tests) keeps the PC method, below.
+        note_slot(Slot);
+        if (is_console_caller(XS_CALLER_ADDRESS())) {
+            LUID luid{};
+            self->real->GetAdapterLuid(&luid);
+            std::uint64_t raw = 0;
+            std::memcpy(&raw, &luid, sizeof raw);
+            return raw;
+        }
+        if (Slot >= self->slot_count) return hr_to_u64(refuse_beyond_device(Slot, self->slot_count));
+#if !defined(__x86_64__)
+        return forward_pc_slot_typed(self, Slot);  // the typed handler of the PC method (see forward_pc_slot_typed)
+#else
+        using ForwardFn = std::uint64_t(WINAPI*)(void*, std::uint64_t, std::uint64_t, std::uint64_t,
+                                                 std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t,
+                                                 std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t,
+                                                 std::uint64_t, std::uint64_t, std::uint64_t);
+        auto fn = reinterpret_cast<ForwardFn>(self->real_vtable[Slot]);
+        return fn(self->real, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14);
+#endif
     } else if constexpr (Slot == 74) {
         std::uint64_t routed = 0;
         if (route_xbox_device_slot(self, Slot, a1, a2, a3, a4, a5, routed)) return routed;  // an override moved a route here
@@ -7732,8 +7768,8 @@ void fill_vtable(void** vtable, std::index_sequence<I...>) {
 //           no call site measured yet)
 //   slot 26 GetCustomHeapProperties   -> D3D12_HEAP_PROPERTIES (20 bytes): measured; it has its own thunk above
 //           (proxy_get_custom_heap_properties), not this one
-// Not changed: slot 43 GetAdapterLuid (an 8-byte LUID; by the same rule the title would expect it in RAX, but no call
-// site is measured yet, so it still forwards in the PC form).
+// Slot 43 GetAdapterLuid (an 8-byte LUID): the title's call gets the value in RAX (the Win64 rule for a struct of that
+// size, as the heap's two start handles are measured); no call site is measured yet. A host caller keeps the PC form.
 void** get_vtable();
 
 struct StructReturnCall {
