@@ -25,7 +25,8 @@ tools/mac/GTA-VI-Port-Mac.command play      # job 2 again, after it finished onc
 
 In Finder, double-click the file; the first time right-click it and choose Open (it is not signed). If that fails: in Terminal,
 `bash ` followed by the file dragged into the window. Missing tools are listed with their command (`brew install python llvm
-spirv-tools` for job 1; the README's list for job 2); the launcher installs nothing.
+spirv-tools` for job 1; the README's list for job 2); the launcher installs nothing. On a Mac older than macOS 26.4 it refuses job 2
+(the Mac binary's declared minimum; `GTA_MAC_FORCE=1` tries anyway); job 1 does not depend on the macOS version.
 
 After job 1, copy the whole `apple` folder (it holds `spirv` and `dxbc`) into the game folder you import in the iPhone app. The
 Library tab then says "Translated shaders found". The tool does the same on any computer:

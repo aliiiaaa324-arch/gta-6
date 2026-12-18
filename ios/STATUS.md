@@ -375,6 +375,36 @@ The owner asked for a version for their MacBook. What exists, and what each part
   16 hours and 36 GiB. The Vulkan route (the one the iPhone uses) boots to the UI and does not draw the world, even on that Mac.
   No frame-rate number for either iPhone exists.
 
+## Mandy 2.1.1 reviewed (2026-12-18; a reference only, no code taken, nothing of it is in this repository)
+
+The user supplied `mandy-2.1.1.zip` (the source: Rust, about 250,000 lines in 12 crates, GPLv3, like this repository) and
+`mandy-win64.zip` (the Windows build; its SHA-256 matches the `SHA256SUMS` file that came with it; the source zip's checksum was not in
+that file). Mandy runs the Xbox Series build of the title on **Windows with Direct3D 12 only**. Its README says it contains no game files
+and that nothing in it decrypts or works around protection. It has no Metal, iOS or ARM64 graphics path (only its audio unit tests are
+meant to run on macOS arm64), so it cannot be ported to a phone as it is; it is the same kind of project as the host here, for another
+target. What it documents about the title is useful, and one thing in it changed this port:
+
+- **The 30 s hang watchdog** ("freeze for 30 seconds followed by crash"; `LEONIDA_TITLE_WATCHDOG=0` keeps it kicked). Heavy first-time
+  shader compilation or I/O stalls trigger it. The host here already had the same switch (`--title-watchdog`), the iOS entry did not
+  pass it; it does now (see "The title's own hang watchdog" above).
+- Its shader path translates the console GPU's machine code to host DXIL while pipelines are made (first start about 22 minutes on an
+  RTX 3090, about 92 on an RTX 4060). This port translates ahead of time, once, to SPIR-V on a computer (`tools/ios/build_shader_corpus.py`),
+  which is why the phone needs the translated shader folder. Nothing was compared between the two translators.
+- Zen 2 only instructions the title uses (`clzero`, `rdpru`, `monitorx`, `mwaitx`, SSE4a `extrq`/`insertq`, `rdpid`, `clwb`) are
+  emulated by Mandy. On the FEXCore backend here (`isa/fexcore/STATUS.md`) SSE4a, `clzero`, `clwb`/`clflushopt` and `monitorx`/`mwaitx`
+  are covered (`mwaitx` still spins there; `clzero` zeroes one line with `DC ZVA`, checked for a 64-byte line on the Mac that measured
+  it, not on an iPhone); `rdpru` and `rdpid` are not mentioned in that file, and no check of them was made.
+- The title does not need ray tracing: Mandy's exit code 78 is Mandy's own "no DXR" stop, and `LEONIDA_ALLOW_NO_RT=1` runs anyway. The
+  Vulkan layer here reports ray tracing as not supported.
+- A package-mount failure crashes the title when `appdata0.rpf` is missing or renamed, or when the executable is not in the same
+  directory as the `.rpf` files (Mandy's troubleshooting page). The Library here accepts the executable in the package folder or beside
+  it; whether this host's package mapping makes the difference irrelevant has not been checked.
+- A grey idle screen after the start is expected until Start/A is pressed. A streaming-budget deadlock is reported when the stream
+  budget is far below what the title is sized for (about 4000 MB for the Series S profile, 6000 MB for the Series X). Whether this
+  matters for the memory budget of the two phones is not known.
+- `pipeline-recipes.bin` (57 MB, format `LNPRCP01`, about 90,000 pipeline descriptions keyed by container hashes) could in principle
+  feed the world pipeline lists that this port lacks (`d3d12_vulkan/STATUS.md`). The formats differ and nothing was tried.
+
 ## Not done / not possible from here
 
 - **JIT on a device.** See the section above: the design for TXM phones exists and is tested as far as possible without a phone. A phone
