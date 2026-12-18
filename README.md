@@ -1,8 +1,9 @@
 # GTA VI Port
 
-Runs the Xbox Series build of a certain open-world game on Apple hardware, from game files you own: no Wine, no CrossOver, no
-virtual machine. The game's own x86-64 executable runs unchanged, the project supplies everything it expects from the console
-around it, and the picture is drawn through Metal.
+A host for the Xbox Series build of a certain open-world game on Apple hardware, started from game files you own: no Wine, no
+CrossOver, no virtual machine. The game's own x86-64 executable runs unchanged, the project supplies everything it expects from the
+console around it, and the picture is drawn through Metal. Two targets: the iPhone, and the MacBook, which is the one that has
+reached gameplay.
 
 **This repository contains no game files, code or assets, and none are provided anywhere.** You need your own copy of
 the game's Xbox Series package and executable. The project is not affiliated with or endorsed by the game's developer or
