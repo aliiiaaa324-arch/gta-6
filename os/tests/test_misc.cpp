@@ -76,7 +76,9 @@ static void test_time() {
     m0 = gta6rt_time_monotonic_ns();
     Sleep(0);
     SleepEx(0, FALSE);
-    CHECK(t_ms_since(m0) < 100);
+    // A yield, not a sleep: it must not wait for a timer. 100 ms was too tight for a loaded CI machine (one run took longer while
+    // the machine was busy), 500 ms still tells a yield from a wait of any timer quantum.
+    CHECK(t_ms_since(m0) < 500);
     m0 = gta6rt_time_monotonic_ns();
     Sleep(20);
     CHECK(t_ms_since(m0) >= 19.5);

@@ -175,6 +175,40 @@ struct FakeResource final : ID3D12ResourceStubs {
     }
 };
 
+// A descriptor heap: what the heap proxy of device slot 14 wraps. Its CPU and GPU starts are values of the test's own (low numbers, nowhere
+// near memory a title could hold), so that what the title is told and what the host later sees can be compared.
+constexpr SIZE_T kFakeCpuStart = 0x1000;
+constexpr UINT64 kFakeGpuStart = 0x2000;
+constexpr UINT kFakeDescriptorSize = 32;
+
+struct FakeHeap final : ID3D12DescriptorHeapStubs {
+    D3D12_DESCRIPTOR_HEAP_DESC desc;
+    explicit FakeHeap(const D3D12_DESCRIPTOR_HEAP_DESC& d) : desc(d) {}
+    FAKE_IUNKNOWN()
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override {
+        *out = nullptr;
+        if (is_child_iid(riid) || IsEqualIID(riid, __uuidof(ID3D12Pageable)) || IsEqualIID(riid, __uuidof(ID3D12DescriptorHeap))) {
+            *out = static_cast<ID3D12DescriptorHeap*>(this);
+            AddRef();
+            return S_OK;
+        }
+        return E_NOINTERFACE;
+    }
+    // The PC methods return their structs through a hidden pointer (the header of this build is the RetVal form).
+    D3D12_DESCRIPTOR_HEAP_DESC* STDMETHODCALLTYPE GetDesc(D3D12_DESCRIPTOR_HEAP_DESC* result) override {
+        *result = desc;
+        return result;
+    }
+    D3D12_CPU_DESCRIPTOR_HANDLE* STDMETHODCALLTYPE GetCPUDescriptorHandleForHeapStart(D3D12_CPU_DESCRIPTOR_HANDLE* result) override {
+        result->ptr = kFakeCpuStart;
+        return result;
+    }
+    D3D12_GPU_DESCRIPTOR_HANDLE* STDMETHODCALLTYPE GetGPUDescriptorHandleForHeapStart(D3D12_GPU_DESCRIPTOR_HANDLE* result) override {
+        result->ptr = kFakeGpuStart;
+        return result;
+    }
+};
+
 // The command objects of a frame: an allocator, a list, a queue.
 
 struct FakeAllocator final : ID3D12CommandAllocatorStubs {
@@ -251,6 +285,54 @@ struct FakeList final : ID3D12GraphicsCommandList8Stubs {
         draw_first = first;
         draw_first_instance = first_instance;
     }
+    // OMSetRenderTargets and ClearDepthStencilView: what the host list was given (the clear's depth is a float, the title's XMM3).
+    unsigned set_targets_calls = 0;
+    UINT seen_target_count = 0;
+    SIZE_T seen_targets[2] = {};
+    BOOL seen_targets_single = TRUE;
+    SIZE_T seen_target_dsv = 0;
+    unsigned clear_dsv_calls = 0;
+    SIZE_T seen_clear_dsv = 0;
+    UINT seen_clear_flags = 0;
+    FLOAT seen_clear_depth = -1.0f;
+    UINT seen_clear_stencil = 0;
+    UINT seen_clear_rect_count = 0;
+    LONG seen_clear_rect_right = 0;
+    void STDMETHODCALLTYPE OMSetRenderTargets(UINT count, const D3D12_CPU_DESCRIPTOR_HANDLE* rtvs, BOOL single,
+                                              const D3D12_CPU_DESCRIPTOR_HANDLE* dsv) override {
+        ++set_targets_calls;
+        seen_target_count = count;
+        seen_targets_single = single;
+        for (UINT i = 0; rtvs && i < count && i < 2; ++i) seen_targets[i] = rtvs[i].ptr;
+        seen_target_dsv = dsv ? dsv->ptr : 0;
+    }
+    void STDMETHODCALLTYPE ClearDepthStencilView(D3D12_CPU_DESCRIPTOR_HANDLE dsv, D3D12_CLEAR_FLAGS flags, FLOAT depth, UINT8 stencil,
+                                                 UINT rect_count, const D3D12_RECT* rects) override {
+        ++clear_dsv_calls;
+        seen_clear_dsv = dsv.ptr;
+        seen_clear_flags = static_cast<UINT>(flags);
+        seen_clear_depth = depth;
+        seen_clear_stencil = stencil;
+        seen_clear_rect_count = rect_count;
+        seen_clear_rect_right = rects && rect_count ? rects[0].right : 0;
+    }
+    // SetDescriptorHeaps and SetGraphicsRootDescriptorTable: what the host list was given.
+    unsigned set_heaps_calls = 0;
+    UINT seen_heap_count = 0;
+    ID3D12DescriptorHeap* seen_heaps[4] = {};
+    unsigned table_calls = 0;
+    UINT seen_table_index = ~0u;
+    UINT64 seen_table_base = 0;
+    void STDMETHODCALLTYPE SetDescriptorHeaps(UINT count, ID3D12DescriptorHeap* const* heaps) override {
+        ++set_heaps_calls;
+        seen_heap_count = count;
+        for (UINT i = 0; heaps && i < count && i < 4; ++i) seen_heaps[i] = heaps[i];
+    }
+    void STDMETHODCALLTYPE SetGraphicsRootDescriptorTable(UINT index, D3D12_GPU_DESCRIPTOR_HANDLE base) override {
+        ++table_calls;
+        seen_table_index = index;
+        seen_table_base = base.ptr;
+    }
     void STDMETHODCALLTYPE Barrier(UINT32 count, const D3D12_BARRIER_GROUP* groups) override {
         ++barrier_calls;
         barrier_group_count = count;
@@ -315,6 +397,11 @@ struct FakeDevice final : ID3D12Device11Stubs {
     FakeList* last_list = nullptr;
     FakeQueue* last_queue = nullptr;
     FakeResource* last_resource = nullptr;
+    FakeHeap* last_heap = nullptr;                   // not owned
+    unsigned cbv_calls = 0, srv_calls = 0;           // the view creators: what they were given
+    SIZE_T seen_cbv_dest = 0, seen_srv_dest = 0;
+    UINT seen_cbv_size = 0;
+    ID3D12Resource* seen_srv_resource = nullptr;
     UINT seen_resource_state = ~0u;
     ID3D12CommandAllocator* seen_list_allocator = nullptr;  // what CreateCommandList was given
     ID3D12PipelineState* seen_list_pso = nullptr;
@@ -390,6 +477,26 @@ struct FakeDevice final : ID3D12Device11Stubs {
         if (SUCCEEDED(hr)) last_resource = resource;
         resource->Release();
         return hr;
+    }
+    HRESULT STDMETHODCALLTYPE CreateDescriptorHeap(const D3D12_DESCRIPTOR_HEAP_DESC* desc, REFIID riid, void** out) override {
+        if (!desc) return E_INVALIDARG;
+        auto* heap = new FakeHeap(*desc);
+        const HRESULT hr = heap->QueryInterface(riid, out);
+        if (SUCCEEDED(hr)) last_heap = heap;
+        heap->Release();
+        return hr;
+    }
+    UINT STDMETHODCALLTYPE GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE) override { return kFakeDescriptorSize; }
+    void STDMETHODCALLTYPE CreateConstantBufferView(const D3D12_CONSTANT_BUFFER_VIEW_DESC* desc, D3D12_CPU_DESCRIPTOR_HANDLE dest) override {
+        ++cbv_calls;
+        seen_cbv_dest = dest.ptr;
+        seen_cbv_size = desc ? desc->SizeInBytes : 0;
+    }
+    void STDMETHODCALLTYPE CreateShaderResourceView(ID3D12Resource* resource, const D3D12_SHADER_RESOURCE_VIEW_DESC*,
+                                                    D3D12_CPU_DESCRIPTOR_HANDLE dest) override {
+        ++srv_calls;
+        seen_srv_dest = dest.ptr;
+        seen_srv_resource = resource;
     }
     HRESULT STDMETHODCALLTYPE CreateCommandQueue(const D3D12_COMMAND_QUEUE_DESC*, REFIID riid, void** out) override {
         auto* queue = new FakeQueue;
@@ -560,6 +667,7 @@ struct CommandObjects {
 };
 CommandObjects run_command_objects(void* device, FakeDevice* fake, void* root, void* pso, void* fence);
 void run_present(void* device, FakeDevice* fake, void* queue, void* root);
+void run_descriptors(void* device, FakeDevice* fake, void* list);
 
 }  // namespace
 
@@ -733,6 +841,7 @@ int main() {
 
     // ---- the command objects of a frame, then PresentX on the queue ----
     CommandObjects frame = run_command_objects(device, fake, root, compute, fence);
+    if (frame.list) run_descriptors(device, fake, frame.list);
     if (frame.queue) run_present(device, fake, frame.queue, root);
 
     // ---- let go of everything; nothing may stay alive ----
@@ -925,6 +1034,128 @@ CommandObjects run_command_objects(void* device, FakeDevice* fake, void* root, v
     std::printf("---- the command objects done ----\n");
     std::fflush(stdout);
     return made;
+}
+
+// The descriptor heaps a title makes first: a heap (device slot 14), the heap's start handles (slots 9 and 10, which answer in RAX, as the
+// console's do), views written through those handles (device slots 17 and 18) and the heap table of a command list (console slots 32 and
+// 36). What the title is told for a CPU start is either the fake's own value or, when the title's XMem hook backs the heap with memory
+// of its own, that address; either way a view written at a handle the title computed must reach the host at the same offset into the
+// host heap, and that is what is checked.
+void run_descriptors(void* device, FakeDevice* fake, void* list) {
+    constexpr unsigned kDeviceCreateDescriptorHeap = 14, kDeviceGetDescriptorHandleIncrementSize = 15;
+    constexpr unsigned kDeviceCreateConstantBufferView = 17, kDeviceCreateShaderResourceView = 18;
+    constexpr unsigned kHeapGetDesc = 8, kHeapGetCpuStart = 9, kHeapGetGpuStart = 10;
+    const unsigned set_heaps = console_slot_of(28), set_table = console_slot_of(32);
+    std::printf("---- descriptor heaps: a heap, its start handles, views written through them, the list's heap table ----\n");
+    std::printf("     console slots of SetDescriptorHeaps and SetGraphicsRootDescriptorTable: %u and %u\n", set_heaps, set_table);
+    std::fflush(stdout);
+
+    D3D12_DESCRIPTOR_HEAP_DESC desc{};
+    desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+    desc.NumDescriptors = 4;
+    desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+    void* heap = nullptr;
+    std::printf("     entering slot 14 (CreateDescriptorHeap)\n");
+    std::fflush(stdout);
+    HRESULT hr = vcall<HRESULT>(device, kDeviceCreateDescriptorHeap, &desc, &__uuidof(ID3D12DescriptorHeap), &heap);
+    check(SUCCEEDED(hr) && heap != nullptr, "CreateDescriptorHeap (slot 14) returns an object");
+    FakeHeap* const host = fake->last_heap;
+    check(host != nullptr && host->desc.Type == desc.Type && host->desc.NumDescriptors == 4 && host->desc.Flags == desc.Flags,
+          "the fake saw the title's description");
+    if (!heap || !host) return;
+    check(rt::d3d12_xs::is_heap_proxy(heap), "it is the hand-built descriptor heap proxy");
+    check(rt::d3d12_xs::heap_proxy_real_heap(heap) == static_cast<ID3D12DescriptorHeap*>(host), "the heap proxy wraps the fake heap");
+
+    // GetDesc (slot 8): sixteen bytes, so the result comes back through the hidden pointer in RDX.
+    D3D12_DESCRIPTOR_HEAP_DESC got{};
+    got.NumDescriptors = 999;
+    std::printf("     entering heap slots 8, 9 and 10 (GetDesc and the start handles)\n");
+    std::fflush(stdout);
+    vcall<void>(heap, kHeapGetDesc, &got);
+    check(got.Type == desc.Type && got.NumDescriptors == 4 && got.Flags == desc.Flags, "GetDesc (slot 8) wrote the description through the hidden pointer");
+
+    // The start handles come back in RAX.
+    const std::uint64_t cpu = vcall<std::uint64_t>(heap, kHeapGetCpuStart);
+    const std::uint64_t gpu = vcall<std::uint64_t>(heap, kHeapGetGpuStart);
+    const bool own_memory = cpu != kFakeCpuStart;
+    std::printf("     CPU start the title is told: %#llx (the fake heap's %#llx)%s; GPU start %#llx (the fake heap's %#llx)\n",
+                static_cast<unsigned long long>(cpu), static_cast<unsigned long long>(kFakeCpuStart),
+                own_memory ? ", memory of the title's own" : "", static_cast<unsigned long long>(gpu),
+                static_cast<unsigned long long>(kFakeGpuStart));
+    check(cpu != 0, "GetCPUDescriptorHandleForHeapStart (slot 9) answers a handle in RAX");
+    check(gpu == kFakeGpuStart, "GetGPUDescriptorHandleForHeapStart (slot 10) answers the fake heap's GPU start in RAX");
+
+    const UINT stride = vcall<UINT>(device, kDeviceGetDescriptorHandleIncrementSize, std::uint64_t(desc.Type));
+    check(stride == kFakeDescriptorSize, "GetDescriptorHandleIncrementSize (slot 15) answers the fake's");
+
+    // A constant buffer view at descriptor 1.
+    D3D12_CONSTANT_BUFFER_VIEW_DESC cbv{};
+    cbv.BufferLocation = 0x40000;
+    cbv.SizeInBytes = 256;
+    std::printf("     entering slots 17 (CreateConstantBufferView) and 18 (CreateShaderResourceView)\n");
+    std::fflush(stdout);
+    vcall<void>(device, kDeviceCreateConstantBufferView, &cbv, std::uint64_t(cpu + std::uint64_t{stride}));
+    check(fake->cbv_calls == 1 && fake->seen_cbv_size == 256, "CreateConstantBufferView (slot 17) reached the fake with the title's description");
+    check(fake->seen_cbv_dest == kFakeCpuStart + stride, "its destination is descriptor 1 of the fake heap, whatever handle the title was told");
+
+    // A shader resource view at descriptor 2, over a resource the title holds (the COM layer's proxy).
+    void* resource = make_resource(device);
+    check(resource != nullptr && fake->last_resource != nullptr, "a resource for the view is made through slot 27");
+    if (resource && fake->last_resource) {
+        vcall<void>(device, kDeviceCreateShaderResourceView, resource, static_cast<const D3D12_SHADER_RESOURCE_VIEW_DESC*>(nullptr),
+                    std::uint64_t(cpu + 2 * std::uint64_t{stride}));
+        check(fake->srv_calls == 1 && fake->seen_srv_resource == static_cast<ID3D12Resource*>(fake->last_resource),
+              "CreateShaderResourceView (slot 18) got the host resource, not the title's proxy");
+        check(fake->seen_srv_dest == kFakeCpuStart + 2 * stride, "its destination is descriptor 2 of the fake heap");
+        vcall<ULONG>(resource, kRelease);
+    }
+
+    // The list's heap table: the heap proxy in the array has to reach the host list as the host heap.
+    FakeList* const real = fake->last_list;
+    if (list && real) {
+        check(set_heaps == 32 && set_table == 36, "the console slots of the heap table are 32 and 36");
+        void* heaps[1] = {heap};
+        std::printf("     entering the list's slots %u (SetDescriptorHeaps) and %u (SetGraphicsRootDescriptorTable)\n", set_heaps, set_table);
+        std::fflush(stdout);
+        vcall<void>(list, set_heaps, UINT(1), static_cast<void* const*>(heaps));
+        check(real->set_heaps_calls == 1 && real->seen_heap_count == 1, "SetDescriptorHeaps reached the fake list with one heap");
+        check(real->seen_heaps[0] == static_cast<ID3D12DescriptorHeap*>(host), "it saw the host heap, not the proxy");
+        check(heaps[0] == heap, "the title's own array was not written");
+        vcall<void>(list, set_table, UINT(0), std::uint64_t(gpu));
+        check(real->table_calls == 1 && real->seen_table_index == 0, "SetGraphicsRootDescriptorTable reached the fake list with root parameter 0");
+        info(real->seen_table_base == kFakeGpuStart, "the GPU handle the host list got is the fake heap's start");
+
+        // Render targets (console slot 50): the title's handles are translated into a copy, the title's own array is left alone.
+        constexpr unsigned kConsoleOMSetRenderTargets = 50, kConsoleClearDepthStencilView = 51;
+        D3D12_CPU_DESCRIPTOR_HANDLE rtvs[2] = {{static_cast<SIZE_T>(cpu)}, {static_cast<SIZE_T>(cpu + stride)}};
+        D3D12_CPU_DESCRIPTOR_HANDLE dsv = {static_cast<SIZE_T>(cpu + 3 * std::uint64_t{stride})};
+        std::printf("     entering the list's slots 50 (OMSetRenderTargets) and 51 (ClearDepthStencilView, the depth is a float)\n");
+        std::fflush(stdout);
+        vcall<void>(list, kConsoleOMSetRenderTargets, UINT(2), static_cast<const D3D12_CPU_DESCRIPTOR_HANDLE*>(rtvs), BOOL(FALSE),
+                    static_cast<const D3D12_CPU_DESCRIPTOR_HANDLE*>(&dsv));
+        check(real->set_targets_calls == 1 && real->seen_target_count == 2 && real->seen_targets_single == FALSE,
+              "OMSetRenderTargets (slot 50) reached the fake list with two targets");
+        check(real->seen_targets[0] == kFakeCpuStart && real->seen_targets[1] == kFakeCpuStart + stride &&
+                  real->seen_target_dsv == kFakeCpuStart + 3 * stride,
+              "its target and depth handles are descriptors 0, 1 and 3 of the fake heap, whatever handles the title was told");
+        check(rtvs[0].ptr == cpu && rtvs[1].ptr == cpu + stride && dsv.ptr == cpu + 3 * std::uint64_t{stride},
+              "the title's own handle arrays were not written");
+
+        // The fourth argument is a float: XMM3 in the Win64 frame; the stencil, the rect count and the rects follow on the stack.
+        D3D12_RECT rect{1, 2, 3, 4};
+        vcall<void>(list, kConsoleClearDepthStencilView, std::uint64_t(dsv.ptr), UINT(D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL),
+                    0.25f, std::uint8_t(7), UINT(1), static_cast<const D3D12_RECT*>(&rect));
+        check(real->clear_dsv_calls == 1, "ClearDepthStencilView (slot 51) reached the fake list");
+        check(real->seen_clear_depth == 0.25f, "its depth arrived as 0.25 (the float travels in XMM3)");
+        check(real->seen_clear_stencil == 7 && real->seen_clear_flags == (D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL),
+              "its stencil and flags arrived");
+        check(real->seen_clear_rect_count == 1 && real->seen_clear_rect_right == 3, "its rectangle arrived (count and pointer from the stack)");
+        check(real->seen_clear_dsv == kFakeCpuStart + 3 * stride, "its view is descriptor 3 of the fake heap");
+    }
+
+    vcall<ULONG>(heap, kRelease);
+    std::printf("---- descriptor heaps done ----\n");
+    std::fflush(stdout);
 }
 
 // The title's PresentX(plane_count, planes, params): queue slot 30, entered as guest code, with the presentation a recorder. What
