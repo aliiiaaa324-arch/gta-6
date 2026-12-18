@@ -15,8 +15,14 @@
 //
 //   - the command objects of a frame: an allocator, a list made over it, commands recorded through the list's console slots, a
 //     queue, the list submitted to it and a fence signalled: each must reach the host as the host object;
-//   - PresentX (queue slot 30) must hand the presentation a copy of the planes whose resources are the host's, never the proxies
-//     the title holds (the presentation is host code that calls methods on them).
+//   - PresentX (queue slot 30, or 32 on the newer layout) must hand the presentation a copy of the planes whose resources are the
+//     host's, never the proxies the title holds (the presentation is host code that calls methods on them);
+//   - the device's questions (CheckFeatureSupport, GetResourceAllocationInfo, GetCustomHeapProperties: the structs come back through the
+//     buffer in the order the title calls them), the queue's other calls (Wait, the markers, the timestamp frequency the title reads from
+//     slot 18, two lists in one submission) and the resource's own Map, Unmap, WriteToSubresource, ReadFromSubresource and
+//     GetHeapProperties;
+//   - the newer queue layout the retail title is measured on (Signal 16, Wait 17, frequency 18, SignalX 25, PresentX 32), on a device
+//     proxy of its own, because the proxy keeps the layout it found out in the device.
 //
 // No GPU and no title: the fakes are the generated stubs of d3d12_stubs.h with a few methods filled in. arm64 only: on x86-64
 // the table entries are host functions and there is no wall to test. What is only worth knowing, not yet a promise, is printed
@@ -187,14 +193,69 @@ struct FakeResource final : ID3D12ResourceStubs {
     // Map hands out memory of its own (as large as the description says, zeroed pages that are only touched when written): the upload arena of the
     // device proxy maps one buffer per chunk and gives the title pointers into it.
     std::uint8_t* backing = nullptr;
-    unsigned maps = 0;
-    HRESULT STDMETHODCALLTYPE Map(UINT, const D3D12_RANGE*, void** data) override {
+    unsigned maps = 0, unmaps = 0;
+    UINT seen_map_sub = ~0u, seen_unmap_sub = ~0u;
+    bool seen_map_range_given = true, seen_unmap_range_given = true;
+    SIZE_T seen_map_range_begin = 0, seen_map_range_end = 0, seen_unmap_range_begin = 0, seen_unmap_range_end = 0;
+    HRESULT STDMETHODCALLTYPE Map(UINT sub, const D3D12_RANGE* range, void** data) override {
         ++maps;
+        seen_map_sub = sub;
+        seen_map_range_given = range != nullptr;
+        if (range) {
+            seen_map_range_begin = range->Begin;
+            seen_map_range_end = range->End;
+        }
         if (!backing) backing = static_cast<std::uint8_t*>(std::calloc(static_cast<std::size_t>(desc.Width), 1));
         if (data) *data = backing;
         return backing ? S_OK : E_OUTOFMEMORY;
     }
-    void STDMETHODCALLTYPE Unmap(UINT, const D3D12_RANGE*) override {}
+    void STDMETHODCALLTYPE Unmap(UINT sub, const D3D12_RANGE* range) override {
+        ++unmaps;
+        seen_unmap_sub = sub;
+        seen_unmap_range_given = range != nullptr;
+        if (range) {
+            seen_unmap_range_begin = range->Begin;
+            seen_unmap_range_end = range->End;
+        }
+    }
+    // WriteToSubresource has five arguments (the last two travel on the stack), ReadFromSubresource five with the pointer first, and
+    // GetHeapProperties two out pointers.
+    unsigned writes = 0, reads = 0;
+    UINT seen_write_sub = ~0u, seen_write_row = 0, seen_write_depth = 0, seen_read_row = 0, seen_read_depth = 0, seen_read_sub = ~0u;
+    bool seen_write_box_given = false, seen_read_box_given = false;
+    D3D12_BOX seen_write_box{}, seen_read_box{};
+    const void* seen_write_src = nullptr;
+    void* seen_read_dst = nullptr;
+    HRESULT STDMETHODCALLTYPE WriteToSubresource(UINT sub, const D3D12_BOX* box, const void* src, UINT row, UINT depth) override {
+        ++writes;
+        seen_write_sub = sub;
+        seen_write_box_given = box != nullptr;
+        if (box) seen_write_box = *box;
+        seen_write_src = src;
+        seen_write_row = row;
+        seen_write_depth = depth;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE ReadFromSubresource(void* dst, UINT row, UINT depth, UINT sub, const D3D12_BOX* box) override {
+        ++reads;
+        seen_read_dst = dst;
+        seen_read_row = row;
+        seen_read_depth = depth;
+        seen_read_sub = sub;
+        seen_read_box_given = box != nullptr;
+        if (box) seen_read_box = *box;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetHeapProperties(D3D12_HEAP_PROPERTIES* props, D3D12_HEAP_FLAGS* flags) override {
+        if (props) {
+            *props = {};
+            props->Type = D3D12_HEAP_TYPE_UPLOAD;
+            props->CreationNodeMask = 1;
+            props->VisibleNodeMask = 1;
+        }
+        if (flags) *flags = D3D12_HEAP_FLAG_SHARED;
+        return S_OK;
+    }
     ~FakeResource() { std::free(backing); }
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override {
         *out = nullptr;
@@ -746,8 +807,15 @@ struct FakeQueue final : ID3D12CommandQueueStubs {
     unsigned executes = 0;
     UINT executed_count = 0;
     ID3D12CommandList* executed_first = nullptr;
+    ID3D12CommandList* executed_lists[3] = {};
     ID3D12Fence* signaled_fence = nullptr;
     UINT64 signaled_value = 0;
+    unsigned signals = 0, waits = 0;
+    ID3D12Fence* waited_fence = nullptr;
+    UINT64 waited_value = 0;
+    unsigned markers = 0, begin_events = 0, end_events = 0;
+    UINT seen_marker_metadata = 0, seen_marker_size = 0, seen_event_metadata = 0;
+    const void* seen_marker_data = nullptr;
     FAKE_IUNKNOWN()
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override {
         *out = nullptr;
@@ -762,11 +830,47 @@ struct FakeQueue final : ID3D12CommandQueueStubs {
         ++executes;
         executed_count = count;
         executed_first = count && lists ? lists[0] : nullptr;
+        for (UINT i = 0; i < 3; ++i) executed_lists[i] = lists && i < count ? lists[i] : nullptr;
     }
     HRESULT STDMETHODCALLTYPE Signal(ID3D12Fence* fence, UINT64 value) override {
+        ++signals;
         signaled_fence = fence;
         signaled_value = value;
         return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Wait(ID3D12Fence* fence, UINT64 value) override {
+        ++waits;
+        waited_fence = fence;
+        waited_value = value;
+        return S_OK;
+    }
+    // The debug markers (slots 11 to 13 in both layouts), the timestamp frequency the retail title reads every frame, the calibration and GetDesc.
+    void STDMETHODCALLTYPE SetMarker(UINT metadata, const void* data, UINT size) override {
+        ++markers;
+        seen_marker_metadata = metadata;
+        seen_marker_data = data;
+        seen_marker_size = size;
+    }
+    void STDMETHODCALLTYPE BeginEvent(UINT metadata, const void*, UINT) override {
+        ++begin_events;
+        seen_event_metadata = metadata;
+    }
+    void STDMETHODCALLTYPE EndEvent() override { ++end_events; }
+    HRESULT STDMETHODCALLTYPE GetTimestampFrequency(UINT64* frequency) override {
+        if (frequency) *frequency = 25000000;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetClockCalibration(UINT64* gpu, UINT64* cpu) override {
+        if (gpu) *gpu = 111;
+        if (cpu) *cpu = 222;
+        return S_OK;
+    }
+    D3D12_COMMAND_QUEUE_DESC* STDMETHODCALLTYPE GetDesc(D3D12_COMMAND_QUEUE_DESC* result) override {
+        result->Type = D3D12_COMMAND_LIST_TYPE_COMPUTE;
+        result->Priority = 100;
+        result->Flags = D3D12_COMMAND_QUEUE_FLAG_NONE;
+        result->NodeMask = 1;
+        return result;
     }
 };
 
@@ -911,6 +1015,58 @@ struct FakeDevice final : ID3D12Device11Stubs {
     LUID* STDMETHODCALLTYPE GetAdapterLuid(LUID* result) override {
         result->LowPart = kFakeLuidLow;
         result->HighPart = kFakeLuidHigh;
+        return result;
+    }
+    // What the title asks the device while it starts: CheckFeatureSupport (slot 13; the proxy marks a console caller's query for the device behind
+    // it), GetResourceAllocationInfo (25, sixteen bytes back) and GetCustomHeapProperties (26, twenty bytes back).
+    unsigned feature_calls = 0;
+    int seen_feature = -1;
+    UINT seen_feature_size = 0;
+    bool seen_feature_console = false;
+    HRESULT STDMETHODCALLTYPE CheckFeatureSupport(D3D12_FEATURE feature, void* data, UINT size) override {
+        ++feature_calls;
+        seen_feature = static_cast<int>(feature);
+        seen_feature_size = size;
+        seen_feature_console = rt::d3d12_xs::console_feature_query();
+        if (feature == D3D12_FEATURE_FORMAT_INFO && data && size == sizeof(D3D12_FEATURE_DATA_FORMAT_INFO))
+            static_cast<D3D12_FEATURE_DATA_FORMAT_INFO*>(data)->PlaneCount = 1;
+        if (feature == D3D12_FEATURE_D3D12_OPTIONS && data && size == sizeof(D3D12_FEATURE_DATA_D3D12_OPTIONS))
+            static_cast<D3D12_FEATURE_DATA_D3D12_OPTIONS*>(data)->ResourceBindingTier = D3D12_RESOURCE_BINDING_TIER_3;
+        return S_OK;
+    }
+    unsigned alloc_calls = 0;
+    UINT seen_alloc_mask = ~0u, seen_alloc_count = 0;
+    const D3D12_RESOURCE_DESC* seen_alloc_descs = nullptr;
+    D3D12_RESOURCE_DESC seen_alloc_first{}, seen_alloc_second{};
+    D3D12_RESOURCE_ALLOCATION_INFO* STDMETHODCALLTYPE GetResourceAllocationInfo(D3D12_RESOURCE_ALLOCATION_INFO* result, UINT mask, UINT count,
+                                                                                const D3D12_RESOURCE_DESC* descs) override {
+        ++alloc_calls;
+        seen_alloc_mask = mask;
+        seen_alloc_count = count;
+        seen_alloc_descs = descs;
+        UINT64 total = 0;
+        for (UINT i = 0; descs && i < count; ++i) {
+            if (i == 0) seen_alloc_first = descs[i];
+            if (i == 1) seen_alloc_second = descs[i];
+            total += (descs[i].Width + 0xffff) & ~UINT64{0xffff};  // a buffer: its width in 64 KiB units
+        }
+        result->SizeInBytes = total;
+        result->Alignment = 0x10000;
+        return result;
+    }
+    unsigned heap_props_calls = 0;
+    UINT seen_heap_props_node = ~0u;
+    int seen_heap_props_type = -1;
+    D3D12_HEAP_PROPERTIES* STDMETHODCALLTYPE GetCustomHeapProperties(D3D12_HEAP_PROPERTIES* result, UINT node_mask,
+                                                                     D3D12_HEAP_TYPE type) override {
+        ++heap_props_calls;
+        seen_heap_props_node = node_mask;
+        seen_heap_props_type = static_cast<int>(type);
+        result->Type = D3D12_HEAP_TYPE_CUSTOM;
+        result->CPUPageProperty = type == D3D12_HEAP_TYPE_UPLOAD ? D3D12_CPU_PAGE_PROPERTY_WRITE_COMBINE : D3D12_CPU_PAGE_PROPERTY_NOT_AVAILABLE;
+        result->MemoryPoolPreference = type == D3D12_HEAP_TYPE_UPLOAD ? D3D12_MEMORY_POOL_L0 : D3D12_MEMORY_POOL_L1;
+        result->CreationNodeMask = node_mask;
+        result->VisibleNodeMask = node_mask;
         return result;
     }
     // ID3D12Device10::CreateCommittedResource3, which device slot 127 of the console reaches: what the host device was asked for.
@@ -1257,12 +1413,14 @@ struct CommandObjects {
     void* queue = nullptr;
 };
 CommandObjects run_command_objects(void* device, FakeDevice* fake, void* root, void* pso, void* fence);
-void run_present(void* device, FakeDevice* fake, void* queue, void* root);
+void run_present(void* device, FakeDevice* fake, void* queue, void* root, unsigned present_slot = kQueuePresentX);
 void run_descriptors(void* device, FakeDevice* fake, void* list);
 void run_list_copies(void* device, FakeDevice* fake, void* list, void* signature);
 void run_list_state(void* device, FakeDevice* fake, void* list);
 void run_device_views(void* device, FakeDevice* fake);
 void run_list_queries(void* device, FakeDevice* fake, void* list, void* allocator);
+void run_device_info(void* device, FakeDevice* fake, void* queue, void* fence, void* allocator, void* list);
+void run_newer_queue_layout();
 void run_title_resources(void* device, FakeDevice* fake);
 
 }  // namespace
@@ -1488,7 +1646,9 @@ int main() {
     run_device_views(device, fake);
     if (frame.list) run_list_queries(device, fake, frame.list, frame.allocator);
     run_title_resources(device, fake);
+    run_device_info(device, fake, frame.queue, fence, frame.allocator, frame.list);
     if (frame.queue) run_present(device, fake, frame.queue, root);
+    run_newer_queue_layout();
 
     // ---- let go of everything; nothing may stay alive ----
     if (frame.queue) vcall<ULONG>(frame.queue, kRelease);
@@ -2536,6 +2696,311 @@ void run_list_queries(void* device, FakeDevice* fake, void* list, void* allocato
     std::fflush(stdout);
 }
 
+// The calls a title makes about the device and the queue besides the frame itself, entered as guest code: CheckFeatureSupport (device slot 13, where
+// the console answers the formats desktop DXGI has no number for), the two struct returns GetResourceAllocationInfo (slot 25, sixteen bytes) and
+// GetCustomHeapProperties (slot 26, twenty bytes) in the order the retail title calls them (the result buffer in RCX, the device in RDX) and in the
+// PC order, the queue's Wait (slot 15), its debug markers (11 to 13), the timestamp frequency the retail title reads every frame (slot 18, called
+// with one pointer to eight bytes) and ExecuteCommandLists with two lists, and the resource's own Map, Unmap, WriteToSubresource,
+// ReadFromSubresource and GetHeapProperties. None of them had been entered below the title before.
+void run_device_info(void* device, FakeDevice* fake, void* queue, void* fence, void* allocator, void* list) {
+    constexpr unsigned kDeviceCreateCommandList = 12, kDeviceCheckFeatureSupport = 13, kDeviceGetResourceAllocationInfo = 25,
+                       kDeviceGetCustomHeapProperties = 26;
+    constexpr unsigned kQueueExecuteCommandLists = 10, kQueueSetMarker = 11, kQueueBeginEvent = 12, kQueueEndEvent = 13, kQueueWait = 15,
+                       kQueueFrequency = 18;
+    std::printf("---- the device's questions, the queue's other calls and the resource's own methods ----\n");
+    std::fflush(stdout);
+
+    // ---- CheckFeatureSupport (slot 13): (feature, data, size) ----
+    {
+        std::printf("     entering device slot 13 (CheckFeatureSupport)\n");
+        std::fflush(stdout);
+        D3D12_FEATURE_DATA_D3D12_OPTIONS options{};
+        HRESULT hr = vcall<HRESULT>(device, kDeviceCheckFeatureSupport, UINT(D3D12_FEATURE_D3D12_OPTIONS), &options, UINT(sizeof options));
+        check(SUCCEEDED(hr) && fake->feature_calls == 1 && fake->seen_feature == D3D12_FEATURE_D3D12_OPTIONS &&
+                  fake->seen_feature_size == sizeof options,
+              "CheckFeatureSupport (slot 13) reached the fake with the feature and the size");
+        check(options.ResourceBindingTier == D3D12_RESOURCE_BINDING_TIER_3, "what the fake wrote came back through the title's own structure");
+        check(!fake->seen_feature_console && !rt::d3d12_xs::console_feature_query(), "a host caller's query is not marked as a console one");
+
+        // The console's depth formats (118 to 120) have no slot on desktop DXGI: the title is told two planes without the host device being asked.
+        // A host caller is not the title: the host device answers.
+        D3D12_FEATURE_DATA_FORMAT_INFO host_asked{static_cast<DXGI_FORMAT>(118), 0};
+        hr = vcall<HRESULT>(device, kDeviceCheckFeatureSupport, UINT(D3D12_FEATURE_FORMAT_INFO), &host_asked, UINT(sizeof host_asked));
+        check(SUCCEEDED(hr) && fake->feature_calls == 2 && host_asked.PlaneCount == 1,
+              "format 118 asked by a host caller goes to the host device (one plane)");
+
+        rt::d3d12_xs::set_console_caller([](std::uint64_t) { return true; });
+        for (const unsigned format : {118u, 119u, 120u}) {
+            D3D12_FEATURE_DATA_FORMAT_INFO info{static_cast<DXGI_FORMAT>(format), 0};
+            const unsigned before = fake->feature_calls;
+            hr = vcall<HRESULT>(device, kDeviceCheckFeatureSupport, UINT(D3D12_FEATURE_FORMAT_INFO), &info, UINT(sizeof info));
+            check(SUCCEEDED(hr) && info.PlaneCount == 2 && fake->feature_calls == before,
+                  "a console depth format (118 to 120) asked by the title is answered with two planes, the host device is not asked");
+        }
+        D3D12_FEATURE_DATA_FORMAT_INFO plain{DXGI_FORMAT_R8G8B8A8_UNORM, 0};
+        hr = vcall<HRESULT>(device, kDeviceCheckFeatureSupport, UINT(D3D12_FEATURE_FORMAT_INFO), &plain, UINT(sizeof plain));
+        check(SUCCEEDED(hr) && plain.PlaneCount == 1 && fake->feature_calls == 3 && fake->seen_feature_console,
+              "another format asked by the title goes to the host device, which sees the query marked as the console's");
+        check(!rt::d3d12_xs::console_feature_query(), "the mark is gone again once the call has returned");
+        D3D12_FEATURE_DATA_FORMAT_INFO wrong_size{static_cast<DXGI_FORMAT>(118), 0};
+        hr = vcall<HRESULT>(device, kDeviceCheckFeatureSupport, UINT(D3D12_FEATURE_FORMAT_INFO), &wrong_size, UINT(4));
+        check(SUCCEEDED(hr) && fake->feature_calls == 4 && fake->seen_feature_size == 4 && wrong_size.PlaneCount == 0,
+              "a size that is not the structure's is not answered by the proxy: the host device gets it as it is");
+        rt::d3d12_xs::set_console_caller(nullptr);
+    }
+
+    // ---- GetResourceAllocationInfo (slot 25): (mask, count, descriptions) and sixteen bytes back ----
+    {
+        std::printf("     entering device slots 25 (GetResourceAllocationInfo) and 26 (GetCustomHeapProperties)\n");
+        std::fflush(stdout);
+        void** const table = *reinterpret_cast<void***>(device);
+        D3D12_RESOURCE_DESC descs[2] = {};
+        for (auto& d : descs) {
+            d.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+            d.Height = 1;
+            d.DepthOrArraySize = 1;
+            d.MipLevels = 1;
+            d.SampleDesc.Count = 1;
+            d.Flags = static_cast<D3D12_RESOURCE_FLAGS>(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS | 0x00400000u);  // and a bit only the console has
+        }
+        descs[0].Width = 100000;
+        descs[0].Layout = static_cast<D3D12_TEXTURE_LAYOUT>(0x101);  // the console's tiled word, which a buffer cannot have on the PC
+        descs[1].Width = 4096;
+        descs[1].Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        const D3D12_RESOURCE_FLAGS console_flags = descs[0].Flags;
+
+        D3D12_RESOURCE_ALLOCATION_INFO got{7, 7};
+        void* const answered = gta6rt::guest::call<void*, void*, void*, UINT, UINT, const D3D12_RESOURCE_DESC*>(
+            reinterpret_cast<gta6rt_gva>(table[kDeviceGetResourceAllocationInfo]), &got, device, UINT(1), UINT(2), descs);
+        check(answered == &got, "GetResourceAllocationInfo (slot 25) called with the result buffer first (the console's order) answers the buffer");
+        check(got.SizeInBytes == 0x30000 && got.Alignment == 0x10000, "and wrote the host device's answer into it (two buffers: 128 KiB and 64 KiB)");
+        check(fake->alloc_calls == 1 && fake->seen_alloc_mask == 1 && fake->seen_alloc_count == 2, "the host device got the mask and the count");
+        check(fake->seen_alloc_descs != nullptr && fake->seen_alloc_descs != descs, "it got a copy of the descriptions, not the title's array");
+        check(fake->seen_alloc_first.Layout == D3D12_TEXTURE_LAYOUT_ROW_MAJOR && fake->seen_alloc_second.Layout == D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+              "the console's layout word of a buffer is a row-major layout on the PC; a row-major one stays");
+        check(fake->seen_alloc_first.Flags == D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS &&
+                  fake->seen_alloc_second.Flags == D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+              "the flag bits only the console has were taken off, the PC ones kept");
+        check(fake->seen_alloc_first.Width == 100000 && fake->seen_alloc_second.Width == 4096, "the widths came through");
+        check(descs[0].Layout == static_cast<D3D12_TEXTURE_LAYOUT>(0x101) && descs[0].Flags == console_flags && descs[1].Flags == console_flags,
+              "the title's own descriptions were not written");
+
+        // The same call in the PC order (a caller that is not the title): the device first, the buffer second. Layout and flags go on as they are.
+        D3D12_RESOURCE_ALLOCATION_INFO got_pc{7, 7};
+        void* const answered_pc = vcall<void*>(device, kDeviceGetResourceAllocationInfo, &got_pc, UINT(0), UINT(1), static_cast<const D3D12_RESOURCE_DESC*>(&descs[1]));
+        check(answered_pc == &got_pc && got_pc.SizeInBytes == 0x10000 && got_pc.Alignment == 0x10000,
+              "GetResourceAllocationInfo (slot 25) in the PC order writes the buffer too (one 4096-byte buffer: 64 KiB)");
+        check(fake->alloc_calls == 2 && fake->seen_alloc_mask == 0 && fake->seen_alloc_count == 1, "its mask and count arrived");
+        check(fake->seen_alloc_first.Flags == console_flags && fake->seen_alloc_first.Layout == D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+              "the description reached the host device as the caller wrote it (a PC-order caller is not cleaned)");
+
+        // ---- GetCustomHeapProperties (slot 26): (node mask, heap type), twenty bytes back ----
+        D3D12_HEAP_PROPERTIES props{};
+        props.Type = D3D12_HEAP_TYPE_READBACK;  // not what the host writes: the call has to overwrite it
+        void* const answered_heap = gta6rt::guest::call<void*, void*, void*, UINT, UINT>(
+            reinterpret_cast<gta6rt_gva>(table[kDeviceGetCustomHeapProperties]), &props, device, UINT(1), UINT(D3D12_HEAP_TYPE_UPLOAD));
+        check(answered_heap == &props, "GetCustomHeapProperties (slot 26) called with the result buffer first (the console's order) answers the buffer");
+        check(props.Type == D3D12_HEAP_TYPE_CUSTOM && props.CPUPageProperty == D3D12_CPU_PAGE_PROPERTY_WRITE_COMBINE &&
+                  props.MemoryPoolPreference == D3D12_MEMORY_POOL_L0 && props.CreationNodeMask == 1,
+              "and wrote the host device's answer into it");
+        check(fake->heap_props_calls == 1 && fake->seen_heap_props_node == 1 && fake->seen_heap_props_type == D3D12_HEAP_TYPE_UPLOAD,
+              "the node mask and the heap type reached the host device");
+        D3D12_HEAP_PROPERTIES props_pc{};
+        void* const answered_heap_pc = vcall<void*>(device, kDeviceGetCustomHeapProperties, &props_pc, UINT(1), UINT(D3D12_HEAP_TYPE_DEFAULT));
+        check(answered_heap_pc == &props_pc && props_pc.Type == D3D12_HEAP_TYPE_CUSTOM && props_pc.MemoryPoolPreference == D3D12_MEMORY_POOL_L1 &&
+                  fake->heap_props_calls == 2 && fake->seen_heap_props_type == D3D12_HEAP_TYPE_DEFAULT,
+              "GetCustomHeapProperties (slot 26) in the PC order (the device first) writes the buffer too");
+    }
+
+    // ---- the queue: Wait (15), the markers (11 to 13), the frequency the title reads (18) and a submission of two lists ----
+    FakeQueue* const q = fake->last_queue;
+    if (queue && fence && q) {
+        std::printf("     entering queue slots 15 (Wait), 11 to 13 (markers), 18 (frequency) and 10 (two lists)\n");
+        std::fflush(stdout);
+        IUnknown* const host_fence = rt::d3d12_xs::real_object_behind_proxy(fence);
+        const HRESULT whr = vcall<HRESULT>(queue, kQueueWait, reinterpret_cast<std::uint64_t>(fence), std::uint64_t(33));
+        check(SUCCEEDED(whr) && q->waits == 1 && q->waited_value == 33, "Wait(fence, 33) (queue slot 15) reached the fake queue");
+        check(host_fence != nullptr && static_cast<IUnknown*>(q->waited_fence) == host_fence, "it saw the host fence, not the proxy");
+
+        const char text[8] = "frame";
+        vcall<void>(queue, kQueueSetMarker, UINT(2), static_cast<const void*>(text), UINT(sizeof text));
+        check(q->markers == 1 && q->seen_marker_metadata == 2 && q->seen_marker_data == text && q->seen_marker_size == sizeof text,
+              "SetMarker (queue slot 11) reached the fake queue with its metadata, data pointer and size");
+        vcall<void>(queue, kQueueBeginEvent, UINT(3), static_cast<const void*>(text), UINT(sizeof text));
+        vcall<void>(queue, kQueueEndEvent);
+        check(q->begin_events == 1 && q->seen_event_metadata == 3 && q->end_events == 1, "BeginEvent and EndEvent (queue slots 12 and 13) reached the fake queue");
+
+        // The retail title reads slot 18 every frame with one pointer to eight bytes (a frequency); the PC's slot 18 is GetDesc, which writes
+        // sixteen. Behind the eight bytes the canary must stay.
+        struct Frequency {
+            std::uint64_t value;
+            std::uint64_t canary;
+        } frequency{0, 0x5a5a5a5a5a5a5a5aull};
+        rt::d3d12_xs::set_console_caller([](std::uint64_t) { return true; });
+        const HRESULT fhr = vcall<HRESULT>(queue, kQueueFrequency, &frequency);
+        rt::d3d12_xs::set_console_caller(nullptr);
+        check(SUCCEEDED(fhr) && frequency.value == 25000000, "queue slot 18 called by the title is the timestamp frequency: eight bytes, 25 MHz");
+        check(frequency.canary == 0x5a5a5a5a5a5a5a5aull, "and nothing behind them (the PC's GetDesc would have written sixteen)");
+        D3D12_COMMAND_QUEUE_DESC qdesc{};
+        qdesc.Priority = -1;
+        vcall<void>(queue, kQueueFrequency, &qdesc);  // a host caller: the PC's slot 18
+        check(qdesc.Type == D3D12_COMMAND_LIST_TYPE_COMPUTE && qdesc.Priority == 100 && qdesc.NodeMask == 1,
+              "queue slot 18 called by a host caller is the PC's GetDesc: the description is written through the pointer");
+
+        // Two lists in one submission: the array is unwrapped as a whole, in order, and the title's own array is left alone.
+        void* second_list = nullptr;
+        FakeList* const main_real_list = fake->last_list;  // the phases after this one take the list of the frame as the fake's last
+        const HRESULT lhr = vcall<HRESULT>(device, kDeviceCreateCommandList, std::uint64_t(0), std::uint64_t(D3D12_COMMAND_LIST_TYPE_DIRECT),
+                                           reinterpret_cast<std::uint64_t>(allocator), std::uint64_t(0), &__uuidof(ID3D12GraphicsCommandList),
+                                           &second_list);
+        check(SUCCEEDED(lhr) && second_list != nullptr && list != nullptr, "a second command list is made through slot 12");
+        if (second_list && list) {
+            ID3D12CommandList* const host_first = rt::d3d12_xs::list_proxy_real_list(list);
+            ID3D12CommandList* const host_second = rt::d3d12_xs::list_proxy_real_list(second_list);
+            void* lists[2] = {second_list, list};
+            const unsigned before = q->executes;
+            vcall<void>(queue, kQueueExecuteCommandLists, UINT(2), static_cast<void* const*>(lists));
+            check(q->executes == before + 1 && q->executed_count == 2, "ExecuteCommandLists with two lists reached the fake queue once, with a count of two");
+            check(host_first != nullptr && host_second != nullptr && q->executed_lists[0] == host_second && q->executed_lists[1] == host_first,
+                  "it saw the two host lists, in the title's order");
+            check(lists[0] == second_list && lists[1] == list, "the title's own array was not written");
+            vcall<ULONG>(second_list, kRelease);
+        }
+        fake->last_list = main_real_list;
+    }
+
+    // ---- the resource's own methods: Map 8, Unmap 9, WriteToSubresource 12, ReadFromSubresource 13, GetHeapProperties 14 ----
+    void* resource = make_resource(device);
+    check(resource != nullptr && fake->last_resource != nullptr, "a resource for its own methods is made through slot 27");
+    if (resource && fake->last_resource) {
+        constexpr unsigned kResourceMap = 8, kResourceUnmap = 9, kResourceWrite = 12, kResourceRead = 13, kResourceGetHeapProperties = 14;
+        FakeResource* const host = fake->last_resource;
+        std::printf("     entering resource slots 8 (Map), 9 (Unmap), 12, 13 (Write and ReadFromSubresource) and 14 (GetHeapProperties)\n");
+        std::fflush(stdout);
+        const D3D12_RANGE read_range{16, 64};
+        void* mapped = nullptr;
+        const HRESULT mhr = vcall<HRESULT>(resource, kResourceMap, UINT(3), static_cast<const D3D12_RANGE*>(&read_range), &mapped);
+        check(SUCCEEDED(mhr) && host->maps == 1 && host->seen_map_sub == 3 && host->seen_map_range_given && host->seen_map_range_begin == 16 &&
+                  host->seen_map_range_end == 64,
+              "Map (slot 8) reached the host resource with its subresource and range");
+        check(mapped != nullptr && mapped == host->backing, "the pointer the host mapped came back through the title's void**");
+        vcall<void>(resource, kResourceUnmap, UINT(3), static_cast<const D3D12_RANGE*>(nullptr));
+        check(host->unmaps == 1 && host->seen_unmap_sub == 3 && !host->seen_unmap_range_given, "Unmap (slot 9) reached the host resource, a null range stays null");
+        const D3D12_RANGE written{0, 8};
+        vcall<void>(resource, kResourceUnmap, UINT(0), static_cast<const D3D12_RANGE*>(&written));
+        check(host->unmaps == 2 && host->seen_unmap_range_given && host->seen_unmap_range_end == 8, "Unmap with a written range passes the range on");
+
+        // The last two of WriteToSubresource's five arguments travel on the stack.
+        const D3D12_BOX box{1, 2, 3, 4, 5, 6};
+        unsigned char pixels[16] = {};
+        const HRESULT whr2 = vcall<HRESULT>(resource, kResourceWrite, UINT(2), static_cast<const D3D12_BOX*>(&box), static_cast<const void*>(pixels),
+                                            UINT(256), UINT(4096));
+        check(SUCCEEDED(whr2) && host->writes == 1 && host->seen_write_sub == 2 && host->seen_write_box_given && host->seen_write_box.left == 1 &&
+                  host->seen_write_box.back == 6 && host->seen_write_src == pixels,
+              "WriteToSubresource (slot 12) reached the host resource with its subresource, box and source");
+        check(host->seen_write_row == 256 && host->seen_write_depth == 4096, "its row and depth pitches (on the stack) arrived");
+        const HRESULT rhr = vcall<HRESULT>(resource, kResourceRead, static_cast<void*>(pixels), UINT(128), UINT(2048), UINT(1),
+                                           static_cast<const D3D12_BOX*>(nullptr));
+        check(SUCCEEDED(rhr) && host->reads == 1 && host->seen_read_dst == pixels && host->seen_read_row == 128 && host->seen_read_depth == 2048 &&
+                  host->seen_read_sub == 1 && !host->seen_read_box_given,
+              "ReadFromSubresource (slot 13) reached the host resource: destination, pitches, subresource, and the box (null on the stack) as given");
+        D3D12_HEAP_PROPERTIES props{};
+        D3D12_HEAP_FLAGS flags = D3D12_HEAP_FLAG_NONE;
+        const HRESULT ghr = vcall<HRESULT>(resource, kResourceGetHeapProperties, &props, &flags);
+        check(SUCCEEDED(ghr) && props.Type == D3D12_HEAP_TYPE_UPLOAD && props.CreationNodeMask == 1 && flags == D3D12_HEAP_FLAG_SHARED,
+              "GetHeapProperties (slot 14) wrote both out pointers of the title");
+        vcall<ULONG>(resource, kRelease);
+    }
+    std::printf("---- the device's questions, the queue's other calls and the resource's own methods done ----\n");
+    std::fflush(stdout);
+}
+
+// The newer layout of the queue, which the retail title is measured on (it reads slot 18 as the timestamp frequency every frame): two methods
+// are inserted before Signal, so Signal is slot 16, Wait 17, the frequency 18, the calibration 19, GetDesc 20, SignalX 25 and PresentX 32. The
+// layout is found out from the first fence that reaches slot 16 or 17, and the finding is kept in the device proxy for every queue, so this phase
+// has a device of its own (the phases above ran on the older layout: Signal 14, PresentX 30).
+void run_newer_queue_layout() {
+    constexpr unsigned kDeviceCreateCommandQueue = 8;
+    constexpr unsigned kSignalNewer = 16, kWaitNewer = 17, kFrequencyNewer = 18, kCalibrationNewer = 19, kGetDescNewer = 20, kSignalXNewer = 25,
+                       kOlderSignal = 14, kNewerPresentX = 32;
+    std::printf("---- the newer queue layout: Signal 16, Wait 17, frequency 18, SignalX 25, PresentX 32 ----\n");
+    std::fflush(stdout);
+    auto* fake = new FakeDevice;
+    void* device = nullptr;
+    HRESULT hr = rt::d3d12_xs::create_device_proxy(fake, __uuidof(ID3D12Device), &device, /*console_lists=*/true);
+    check(SUCCEEDED(hr) && device != nullptr, "a second device proxy is made over a second fake, for the newer layout");
+    if (!device) {
+        delete fake;
+        return;
+    }
+    void* queue = nullptr;
+    D3D12_COMMAND_QUEUE_DESC desc{};
+    desc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+    hr = vcall<HRESULT>(device, kDeviceCreateCommandQueue, &desc, &__uuidof(ID3D12CommandQueue), &queue);
+    check(SUCCEEDED(hr) && queue != nullptr, "a queue on the second device");
+    void* fence = nullptr;
+    hr = vcall<HRESULT>(device, kDeviceCreateFence, std::uint64_t(0), std::uint32_t(0), &__uuidof(ID3D12Fence), &fence);
+    check(SUCCEEDED(hr) && fence != nullptr, "a fence on the second device");
+    void* root = nullptr;
+    const unsigned char blob[8] = {'D', 'X', 'B', 'C', 0, 0, 0, 0};
+    hr = vcall<HRESULT>(device, kDeviceCreateRootSignature, UINT(1), static_cast<const void*>(blob), SIZE_T(sizeof blob),
+                        &__uuidof(ID3D12RootSignature), &root);
+    check(SUCCEEDED(hr) && root != nullptr, "and a root signature (the proxy the plane of a present will hold)");
+    FakeQueue* const q = fake->last_queue;
+    if (queue && fence && root && q) {
+        IUnknown* const host_fence = rt::d3d12_xs::real_object_behind_proxy(fence);
+        check(host_fence != nullptr, "the fence proxy has a host fence behind it");
+
+        // Nothing has told the layout yet. A fence at slot 16 is the newer layout's Signal: it is told by that, and the call reaches the host's Signal.
+        std::printf("     entering queue slot 16 (the newer Signal)\n");
+        std::fflush(stdout);
+        hr = vcall<HRESULT>(queue, kSignalNewer, reinterpret_cast<std::uint64_t>(fence), std::uint64_t(41));
+        check(SUCCEEDED(hr) && q->signals == 1 && q->signaled_value == 41 && static_cast<IUnknown*>(q->signaled_fence) == host_fence,
+              "slot 16 with a fence is Signal(fence, 41) of the newer layout, and it reached the fake queue with the host fence");
+        hr = vcall<HRESULT>(queue, kWaitNewer, reinterpret_cast<std::uint64_t>(fence), std::uint64_t(42));
+        check(SUCCEEDED(hr) && q->waits == 1 && q->waited_value == 42 && static_cast<IUnknown*>(q->waited_fence) == host_fence,
+              "slot 17 with a fence is Wait(fence, 42), and it reached the fake queue with the host fence");
+
+        // The layout is known now: 18 to 20 are the PC's 16 to 18 (frequency, calibration, GetDesc).
+        struct Frequency {
+            std::uint64_t value;
+            std::uint64_t canary;
+        } frequency{0, 0x5a5a5a5a5a5a5a5aull};
+        hr = vcall<HRESULT>(queue, kFrequencyNewer, &frequency);
+        check(SUCCEEDED(hr) && frequency.value == 25000000 && frequency.canary == 0x5a5a5a5a5a5a5a5aull,
+              "slot 18 is the timestamp frequency (25 MHz), eight bytes and nothing behind them");
+        std::uint64_t gpu = 0, cpu = 0;
+        hr = vcall<HRESULT>(queue, kCalibrationNewer, &gpu, &cpu);
+        check(SUCCEEDED(hr) && gpu == 111 && cpu == 222, "slot 19 is GetClockCalibration: both timestamps came back");
+        D3D12_COMMAND_QUEUE_DESC qdesc{};
+        qdesc.Priority = -1;
+        vcall<void>(queue, kGetDescNewer, &qdesc);
+        check(qdesc.Type == D3D12_COMMAND_LIST_TYPE_COMPUTE && qdesc.Priority == 100 && qdesc.NodeMask == 1, "slot 20 is GetDesc: the description came back through the pointer");
+
+        // SignalX (slot 25): the console's Signal with one more word; it is forwarded as Signal.
+        hr = vcall<HRESULT>(queue, kSignalXNewer, reinterpret_cast<std::uint64_t>(fence), std::uint64_t(43), std::uint64_t(0));
+        check(SUCCEEDED(hr) && q->signals == 2 && q->signaled_value == 43 && static_cast<IUnknown*>(q->signaled_fence) == host_fence,
+              "slot 25 (SignalX) with a fence reached the fake queue as Signal(fence, 43)");
+
+        // The two methods the newer layout inserts at 14 and 15 are console-only: with no fence in the first argument they answer S_OK and nothing
+        // reaches the host queue. With a fence there they would be the older layout's Signal, which this queue is known not to have.
+        const std::uint64_t not_a_fence[2] = {0, 0};  // readable memory that is no proxy: the proxy looks at the first word of what it is given
+        hr = vcall<HRESULT>(queue, kOlderSignal, reinterpret_cast<std::uint64_t>(&not_a_fence), std::uint64_t(99));
+        check(hr == S_OK && q->signals == 2 && q->waits == 1, "slot 14 with no fence is a console-only method of the newer layout: S_OK, nothing forwarded");
+
+        // PresentX is slot 32 here, and slot 30 is not a present: the same checks as the older layout's, on this layout's slot.
+        run_present(device, fake, queue, root, kNewerPresentX);
+    }
+
+    if (queue) vcall<ULONG>(queue, kRelease);
+    if (fence) vcall<ULONG>(fence, kRelease);
+    if (root) vcall<ULONG>(root, kRelease);
+    const ULONG last = vcall<ULONG>(device, kRelease);
+    check(last == 0, "the last Release of the second device proxy reaches zero");
+    std::printf("---- the newer queue layout done ----\n");
+    std::fflush(stdout);
+}
+
 // The resources the retail title makes: its render targets go through device slot 127 (the argument list of ID3D12Device10::
 // CreateCommittedResource3, with the console's layout word in the description and Xbox bits above the PC resource flags), not through
 // slot 27. The host device must be asked for the PC form of what the title asked for; the title's own memory must stay as it was; and what
@@ -2736,8 +3201,8 @@ void run_title_resources(void* device, FakeDevice* fake) {
 // The title's PresentX(plane_count, planes, params): queue slot 30, entered as guest code, with the presentation a recorder. What
 // the title holds in ppResources is a COM-layer proxy; the presentation must be given the host object, in a copy, and the title's
 // own memory must stay as it was.
-void run_present(void* device, FakeDevice* fake, void* queue, void* root) {
-    std::printf("---- PresentX through the queue proxy ----\n");
+void run_present(void* device, FakeDevice* fake, void* queue, void* root, unsigned present_slot) {
+    std::printf("---- PresentX through the queue proxy (slot %u) ----\n", present_slot);
     std::fflush(stdout);
     PresentSpy spy;
     rt::d3d12_xs::PresentationHandler handler{};
@@ -2760,9 +3225,9 @@ void run_present(void* device, FakeDevice* fake, void* queue, void* root) {
     plane.Flags = 3;
     const float params = 25.0f;  // the first four bytes of the title's parameter block: ImmediateThresholdPercent
 
-    std::printf("     entering queue slot %u (PresentX), one plane\n", kQueuePresentX);
+    std::printf("     entering queue slot %u (PresentX), one plane\n", present_slot);
     std::fflush(stdout);
-    HRESULT hr = vcall<HRESULT>(queue, kQueuePresentX, std::uint64_t(1), &plane, &params);
+    HRESULT hr = vcall<HRESULT>(queue, present_slot, std::uint64_t(1), &plane, &params);
     check(hr == S_OK, "PresentX reached the presentation and its answer came back to the title");
     check(spy.calls == 1 && spy.plane_count == 1, "it was called once, with one plane");
     check(spy.planes != nullptr && spy.planes != &plane, "the presentation got a copy of the planes, not the title's memory");
@@ -2777,20 +3242,20 @@ void run_present(void* device, FakeDevice* fake, void* queue, void* root) {
 
     // No planes: a black frame; there is nothing to copy and no pointer is made up.
     spy = PresentSpy{};
-    hr = vcall<HRESULT>(queue, kQueuePresentX, std::uint64_t(0), std::uint64_t(0), std::uint64_t(0));
+    hr = vcall<HRESULT>(queue, present_slot, std::uint64_t(0), std::uint64_t(0), std::uint64_t(0));
     check(hr == S_OK && spy.calls == 1 && spy.plane_count == 0 && spy.planes == nullptr, "no planes: the presentation is called with none");
 
     // More resources than a plane can have (the presentation refuses any count but 1): refused here, nothing handed over.
     spy = PresentSpy{};
     plane.ResourceCount = 9;
-    hr = vcall<HRESULT>(queue, kQueuePresentX, std::uint64_t(1), &plane, &params);
+    hr = vcall<HRESULT>(queue, present_slot, std::uint64_t(1), &plane, &params);
     check(hr == DXGI_ERROR_UNSUPPORTED && spy.calls == 0, "a plane with 9 resources is refused (DXGI_ERROR_UNSUPPORTED), not passed on");
     plane.ResourceCount = 1;
 
     // More planes than the console has.
     spy = PresentSpy{};
     TitlePlane five[5] = {plane, plane, plane, plane, plane};
-    hr = vcall<HRESULT>(queue, kQueuePresentX, std::uint64_t(5), five, &params);
+    hr = vcall<HRESULT>(queue, present_slot, std::uint64_t(5), five, &params);
     check(hr == E_INVALIDARG && spy.calls == 0, "five planes are refused (E_INVALIDARG), not passed on");
 
     // A resource made through slot 27, as a title makes one (it passed as a finding in CI at 37f72d8, so it is a check now): the answer is a
@@ -2802,12 +3267,19 @@ void run_present(void* device, FakeDevice* fake, void* queue, void* root) {
     if (resource) {
         spy = PresentSpy{};
         held[0] = reinterpret_cast<ID3D12Resource*>(resource);
-        hr = vcall<HRESULT>(queue, kQueuePresentX, std::uint64_t(1), &plane, &params);
+        hr = vcall<HRESULT>(queue, present_slot, std::uint64_t(1), &plane, &params);
         check(hr == S_OK && spy.calls == 1 && fake->last_resource &&
                   spy.first_resource == static_cast<void*>(static_cast<ID3D12Resource*>(fake->last_resource)),
               "presenting that resource gives the presentation the fake resource");
         vcall<ULONG>(resource, kRelease);
     }
+
+    // The other layout's PresentX slot (30 and 32 are each other's) is a console-only method here: it answers S_OK and presents nothing.
+    spy = PresentSpy{};
+    held[0] = reinterpret_cast<ID3D12Resource*>(root);
+    const unsigned other_slot = present_slot == kQueuePresentX ? kQueuePresentX + 2 : kQueuePresentX;
+    hr = vcall<HRESULT>(queue, other_slot, std::uint64_t(1), &plane, &params);
+    check(hr == S_OK && spy.calls == 0, "the other layout's PresentX slot is no PresentX here: it answers S_OK and presents nothing");
 
     check(rt::d3d12_xs::set_presentation_handler(device, nullptr), "the presentation handler is detached again");
     std::printf("---- PresentX done ----\n");
