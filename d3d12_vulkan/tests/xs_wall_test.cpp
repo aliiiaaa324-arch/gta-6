@@ -704,6 +704,33 @@ struct FakeDevice final : ID3D12Device11Stubs {
     SIZE_T seen_cbv_dest = 0, seen_srv_dest = 0;
     UINT seen_cbv_size = 0;
     ID3D12Resource* seen_srv_resource = nullptr;
+    // The other view creators (device slots 19 to 22), the descriptor copies (23, 24) and the residency calls (34, 35): what they were given.
+    unsigned uav_calls = 0, rtv_calls = 0, dsv_calls = 0, sampler_calls = 0;
+    SIZE_T seen_uav_dest = 0, seen_rtv_dest = 0, seen_dsv_dest = 0, seen_sampler_dest = 0;
+    ID3D12Resource* seen_uav_resource = nullptr;
+    ID3D12Resource* seen_uav_counter = nullptr;
+    ID3D12Resource* seen_rtv_resource = nullptr;
+    ID3D12Resource* seen_dsv_resource = nullptr;
+    bool seen_uav_desc_given = false, seen_rtv_desc_given = false, seen_dsv_desc_given = false;
+    DXGI_FORMAT seen_uav_format = DXGI_FORMAT_UNKNOWN, seen_rtv_format = DXGI_FORMAT_UNKNOWN, seen_dsv_format = DXGI_FORMAT_UNKNOWN;
+    UINT64 seen_uav_elements = 0;
+    UINT seen_rtv_mip = ~0u;
+    UINT seen_dsv_flags = 0;
+    D3D12_SAMPLER_DESC seen_sampler{};
+    unsigned copy_calls = 0, copy_simple_calls = 0;
+    UINT seen_copy_dest_ranges = 0, seen_copy_src_ranges = 0;
+    SIZE_T seen_copy_dest[2] = {}, seen_copy_src[2] = {};
+    UINT seen_copy_dest_sizes[2] = {}, seen_copy_src_sizes[2] = {};
+    bool seen_copy_dest_sizes_null = false, seen_copy_src_sizes_null = false;
+    int seen_copy_type = -1;
+    UINT seen_simple_count = 0;
+    SIZE_T seen_simple_dest = 0, seen_simple_src = 0;
+    int seen_simple_type = -1;
+    unsigned make_resident_calls = 0, evict_calls = 0;
+    UINT seen_resident_count = 0, seen_evict_count = 0;
+    ID3D12Pageable* seen_resident[2] = {};
+    ID3D12Pageable* seen_evicted[2] = {};
+    const void* seen_resident_array = nullptr;
     UINT seen_resource_state = ~0u;
     ID3D12CommandAllocator* seen_list_allocator = nullptr;  // what CreateCommandList was given
     ID3D12PipelineState* seen_list_pso = nullptr;
@@ -845,6 +872,84 @@ struct FakeDevice final : ID3D12Device11Stubs {
         ++srv_calls;
         seen_srv_dest = dest.ptr;
         seen_srv_resource = resource;
+    }
+    void STDMETHODCALLTYPE CreateUnorderedAccessView(ID3D12Resource* resource, ID3D12Resource* counter,
+                                                     const D3D12_UNORDERED_ACCESS_VIEW_DESC* desc, D3D12_CPU_DESCRIPTOR_HANDLE dest) override {
+        ++uav_calls;
+        seen_uav_resource = resource;
+        seen_uav_counter = counter;
+        seen_uav_dest = dest.ptr;
+        seen_uav_desc_given = desc != nullptr;
+        if (desc) {
+            seen_uav_format = desc->Format;
+            seen_uav_elements = desc->ViewDimension == D3D12_UAV_DIMENSION_BUFFER ? desc->Buffer.NumElements : 0;
+        }
+    }
+    void STDMETHODCALLTYPE CreateRenderTargetView(ID3D12Resource* resource, const D3D12_RENDER_TARGET_VIEW_DESC* desc,
+                                                  D3D12_CPU_DESCRIPTOR_HANDLE dest) override {
+        ++rtv_calls;
+        seen_rtv_resource = resource;
+        seen_rtv_dest = dest.ptr;
+        seen_rtv_desc_given = desc != nullptr;
+        if (desc) {
+            seen_rtv_format = desc->Format;
+            seen_rtv_mip = desc->ViewDimension == D3D12_RTV_DIMENSION_TEXTURE2D ? desc->Texture2D.MipSlice : ~0u;
+        }
+    }
+    void STDMETHODCALLTYPE CreateDepthStencilView(ID3D12Resource* resource, const D3D12_DEPTH_STENCIL_VIEW_DESC* desc,
+                                                  D3D12_CPU_DESCRIPTOR_HANDLE dest) override {
+        ++dsv_calls;
+        seen_dsv_resource = resource;
+        seen_dsv_dest = dest.ptr;
+        seen_dsv_desc_given = desc != nullptr;
+        if (desc) {
+            seen_dsv_format = desc->Format;
+            seen_dsv_flags = static_cast<UINT>(desc->Flags);
+        }
+    }
+    void STDMETHODCALLTYPE CreateSampler(const D3D12_SAMPLER_DESC* desc, D3D12_CPU_DESCRIPTOR_HANDLE dest) override {
+        ++sampler_calls;
+        seen_sampler_dest = dest.ptr;
+        if (desc) seen_sampler = *desc;
+    }
+    void STDMETHODCALLTYPE CopyDescriptors(UINT dest_ranges, const D3D12_CPU_DESCRIPTOR_HANDLE* dest_starts, const UINT* dest_sizes,
+                                           UINT src_ranges, const D3D12_CPU_DESCRIPTOR_HANDLE* src_starts, const UINT* src_sizes,
+                                           D3D12_DESCRIPTOR_HEAP_TYPE type) override {
+        ++copy_calls;
+        seen_copy_dest_ranges = dest_ranges;
+        seen_copy_src_ranges = src_ranges;
+        seen_copy_dest_sizes_null = dest_sizes == nullptr;
+        seen_copy_src_sizes_null = src_sizes == nullptr;
+        seen_copy_type = static_cast<int>(type);
+        for (UINT i = 0; dest_starts && i < dest_ranges && i < 2; ++i) {
+            seen_copy_dest[i] = dest_starts[i].ptr;
+            seen_copy_dest_sizes[i] = dest_sizes ? dest_sizes[i] : 0;
+        }
+        for (UINT i = 0; src_starts && i < src_ranges && i < 2; ++i) {
+            seen_copy_src[i] = src_starts[i].ptr;
+            seen_copy_src_sizes[i] = src_sizes ? src_sizes[i] : 0;
+        }
+    }
+    void STDMETHODCALLTYPE CopyDescriptorsSimple(UINT count, D3D12_CPU_DESCRIPTOR_HANDLE dest, D3D12_CPU_DESCRIPTOR_HANDLE src,
+                                                 D3D12_DESCRIPTOR_HEAP_TYPE type) override {
+        ++copy_simple_calls;
+        seen_simple_count = count;
+        seen_simple_dest = dest.ptr;
+        seen_simple_src = src.ptr;
+        seen_simple_type = static_cast<int>(type);
+    }
+    HRESULT STDMETHODCALLTYPE MakeResident(UINT count, ID3D12Pageable* const* objects) override {
+        ++make_resident_calls;
+        seen_resident_count = count;
+        seen_resident_array = objects;
+        for (UINT i = 0; objects && i < count && i < 2; ++i) seen_resident[i] = objects[i];
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Evict(UINT count, ID3D12Pageable* const* objects) override {
+        ++evict_calls;
+        seen_evict_count = count;
+        for (UINT i = 0; objects && i < count && i < 2; ++i) seen_evicted[i] = objects[i];
+        return S_OK;
     }
     HRESULT STDMETHODCALLTYPE CreateCommandQueue(const D3D12_COMMAND_QUEUE_DESC*, REFIID riid, void** out) override {
         auto* queue = new FakeQueue;
@@ -1020,6 +1125,7 @@ void run_present(void* device, FakeDevice* fake, void* queue, void* root);
 void run_descriptors(void* device, FakeDevice* fake, void* list);
 void run_list_copies(void* device, FakeDevice* fake, void* list, void* signature);
 void run_list_state(void* device, FakeDevice* fake, void* list);
+void run_device_views(void* device, FakeDevice* fake);
 void run_title_resources(void* device, FakeDevice* fake);
 
 }  // namespace
@@ -1242,6 +1348,7 @@ int main() {
     if (frame.list) run_descriptors(device, fake, frame.list);
     if (frame.list) run_list_copies(device, fake, frame.list, signature);
     if (frame.list) run_list_state(device, fake, frame.list);
+    run_device_views(device, fake);
     run_title_resources(device, fake);
     if (frame.queue) run_present(device, fake, frame.queue, root);
 
@@ -1968,6 +2075,176 @@ void run_list_state(void* device, FakeDevice* fake, void* list) {
     if (rtv_heap) vcall<ULONG>(rtv_heap, kRelease);
     if (uav_heap) vcall<ULONG>(uav_heap, kRelease);
     std::printf("---- the list's state setters, root bindings, upload memory and clears done ----\n");
+    std::fflush(stdout);
+}
+
+// The descriptors a title writes besides constant buffer and shader resource views, entered through the device's own slots: the unordered access
+// view (19), the render target view (20), the depth stencil view (21), the sampler (22), CopyDescriptors (23) with its arrays of handles and
+// sizes, CopyDescriptorsSimple (24), and the residency calls MakeResident and Evict (34, 35), which take an array of the title's proxies.
+// A title makes these thousands of times per frame. The views name resources the title holds as the COM layer's proxies (the unordered access
+// view two of them, the second one optional): the host device has to be given the host objects. Every handle ends up in the host's heap, and
+// what the title wrote (a description, none at all, an array that holds its size or none) has to arrive as it was.
+void run_device_views(void* device, FakeDevice* fake) {
+    constexpr unsigned kDeviceCreateDescriptorHeap = 14, kDeviceGetDescriptorHandleIncrementSize = 15;
+    constexpr unsigned kDeviceCreateUav = 19, kDeviceCreateRtv = 20, kDeviceCreateDsv = 21, kDeviceCreateSampler = 22;
+    constexpr unsigned kDeviceCopyDescriptors = 23, kDeviceCopyDescriptorsSimple = 24, kDeviceMakeResident = 34, kDeviceEvict = 35;
+    constexpr unsigned kHeapGetCpuStart = 9;
+    std::printf("---- views, samplers, descriptor copies and residency through the device's slots 19 to 24, 34 and 35 ----\n");
+    std::fflush(stdout);
+
+    const auto make_heap = [&](D3D12_DESCRIPTOR_HEAP_TYPE type, UINT count) {
+        D3D12_DESCRIPTOR_HEAP_DESC desc{};
+        desc.Type = type;
+        desc.NumDescriptors = count;
+        void* heap = nullptr;
+        std::printf("     entering slot 14 (CreateDescriptorHeap) for heap type %d\n", static_cast<int>(type));
+        std::fflush(stdout);
+        const HRESULT hr = vcall<HRESULT>(device, kDeviceCreateDescriptorHeap, &desc, &__uuidof(ID3D12DescriptorHeap), &heap);
+        return SUCCEEDED(hr) ? heap : nullptr;
+    };
+    void* const rtv_heap = make_heap(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 2);
+    void* const dsv_heap = make_heap(D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1);
+    void* const res_heap = make_heap(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 8);
+    void* const sampler_heap = make_heap(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, 2);
+    void* const a = make_resource(device);
+    ID3D12Resource* const host_a = static_cast<ID3D12Resource*>(fake->last_resource);
+    void* const b = make_resource(device);
+    ID3D12Resource* const host_b = static_cast<ID3D12Resource*>(fake->last_resource);
+    const bool ready = rtv_heap && dsv_heap && res_heap && sampler_heap && a && b && host_a && host_b && host_a != host_b;
+    check(ready, "four heaps (render target, depth stencil, resources, samplers) and two resources are made for the views");
+    if (ready) {
+        const auto cpu_start = [](void* heap) { return vcall<std::uint64_t>(heap, kHeapGetCpuStart); };
+        const auto stride_of = [&](D3D12_DESCRIPTOR_HEAP_TYPE type) {
+            return vcall<UINT>(device, kDeviceGetDescriptorHandleIncrementSize, std::uint64_t(type));
+        };
+        const std::uint64_t rtv_cpu = cpu_start(rtv_heap), dsv_cpu = cpu_start(dsv_heap), res_cpu = cpu_start(res_heap),
+                            sampler_cpu = cpu_start(sampler_heap);
+        const UINT rtv_stride = stride_of(D3D12_DESCRIPTOR_HEAP_TYPE_RTV), res_stride = stride_of(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV),
+                   sampler_stride = stride_of(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
+
+        // ---- the render target view (slot 20): a resource, a description or none, a handle ----
+        std::printf("     entering slots 20 (CreateRenderTargetView) and 21 (CreateDepthStencilView)\n");
+        std::fflush(stdout);
+        D3D12_RENDER_TARGET_VIEW_DESC rtv{};
+        rtv.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        rtv.ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2D;
+        rtv.Texture2D.MipSlice = 2;
+        vcall<void>(device, kDeviceCreateRtv, a, static_cast<const D3D12_RENDER_TARGET_VIEW_DESC*>(&rtv), std::uint64_t(rtv_cpu + rtv_stride));
+        check(fake->rtv_calls == 1 && fake->seen_rtv_resource == host_a, "CreateRenderTargetView (slot 20) got the host resource, not the title's proxy");
+        check(fake->seen_rtv_dest == kFakeCpuStart + rtv_stride, "its destination is descriptor 1 of the fake heap, whatever handle the title was told");
+        check(fake->seen_rtv_desc_given && fake->seen_rtv_format == DXGI_FORMAT_R8G8B8A8_UNORM && fake->seen_rtv_mip == 2,
+              "its description arrived (format and mip slice)");
+        vcall<void>(device, kDeviceCreateRtv, b, static_cast<const D3D12_RENDER_TARGET_VIEW_DESC*>(nullptr), std::uint64_t(rtv_cpu));
+        check(fake->rtv_calls == 2 && fake->seen_rtv_resource == host_b && !fake->seen_rtv_desc_given && fake->seen_rtv_dest == kFakeCpuStart,
+              "with no description (the resource's own format) the host is given none: descriptor 0, the second resource");
+
+        // ---- the depth stencil view (slot 21) ----
+        D3D12_DEPTH_STENCIL_VIEW_DESC dsv{};
+        dsv.Format = DXGI_FORMAT_D32_FLOAT;
+        dsv.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
+        dsv.Flags = D3D12_DSV_FLAG_READ_ONLY_DEPTH;
+        vcall<void>(device, kDeviceCreateDsv, b, static_cast<const D3D12_DEPTH_STENCIL_VIEW_DESC*>(&dsv), std::uint64_t(dsv_cpu));
+        check(fake->dsv_calls == 1 && fake->seen_dsv_resource == host_b, "CreateDepthStencilView (slot 21) got the host resource, not the title's proxy");
+        check(fake->seen_dsv_dest == kFakeCpuStart && fake->seen_dsv_desc_given && fake->seen_dsv_format == DXGI_FORMAT_D32_FLOAT &&
+                  fake->seen_dsv_flags == D3D12_DSV_FLAG_READ_ONLY_DEPTH,
+              "its destination is descriptor 0 of the fake heap and its description arrived (format and read-only flag)");
+
+        // ---- the unordered access view (slot 19): a resource and, optionally, the resource that holds its counter ----
+        std::printf("     entering slot 19 (CreateUnorderedAccessView): with a counter resource, then without\n");
+        std::fflush(stdout);
+        D3D12_UNORDERED_ACCESS_VIEW_DESC uav{};
+        uav.Format = DXGI_FORMAT_UNKNOWN;
+        uav.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+        uav.Buffer.NumElements = 64;
+        uav.Buffer.StructureByteStride = 16;
+        vcall<void>(device, kDeviceCreateUav, a, b, static_cast<const D3D12_UNORDERED_ACCESS_VIEW_DESC*>(&uav), std::uint64_t(res_cpu + 3 * std::uint64_t{res_stride}));
+        check(fake->uav_calls == 1 && fake->seen_uav_resource == host_a && fake->seen_uav_counter == host_b,
+              "CreateUnorderedAccessView (slot 19) got the host resource and the host counter resource, not the title's proxies");
+        check(fake->seen_uav_dest == kFakeCpuStart + 3 * res_stride && fake->seen_uav_desc_given && fake->seen_uav_elements == 64,
+              "its destination is descriptor 3 of the fake heap and its description arrived (64 elements)");
+        vcall<void>(device, kDeviceCreateUav, b, static_cast<void*>(nullptr), static_cast<const D3D12_UNORDERED_ACCESS_VIEW_DESC*>(&uav),
+                    std::uint64_t(res_cpu + std::uint64_t{res_stride}));
+        check(fake->uav_calls == 2 && fake->seen_uav_resource == host_b && fake->seen_uav_counter == nullptr,
+              "without a counter resource the host is given none (a null stays a null)");
+
+        // ---- the sampler (slot 22) ----
+        std::printf("     entering slot 22 (CreateSampler)\n");
+        std::fflush(stdout);
+        D3D12_SAMPLER_DESC sampler{};
+        sampler.Filter = D3D12_FILTER_ANISOTROPIC;
+        sampler.AddressU = D3D12_TEXTURE_ADDRESS_MODE_WRAP;
+        sampler.AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+        sampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_MIRROR;
+        sampler.MipLODBias = 0.5f;
+        sampler.MaxAnisotropy = 16;
+        sampler.ComparisonFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
+        sampler.MinLOD = 0.0f;
+        sampler.MaxLOD = 12.0f;
+        vcall<void>(device, kDeviceCreateSampler, static_cast<const D3D12_SAMPLER_DESC*>(&sampler), std::uint64_t(sampler_cpu + sampler_stride));
+        check(fake->sampler_calls == 1 && fake->seen_sampler_dest == kFakeCpuStart + sampler_stride,
+              "CreateSampler (slot 22) reached the fake, its destination descriptor 1 of the fake heap");
+        check(fake->seen_sampler.Filter == D3D12_FILTER_ANISOTROPIC && fake->seen_sampler.AddressU == D3D12_TEXTURE_ADDRESS_MODE_WRAP &&
+                  fake->seen_sampler.AddressV == D3D12_TEXTURE_ADDRESS_MODE_CLAMP && fake->seen_sampler.AddressW == D3D12_TEXTURE_ADDRESS_MODE_MIRROR &&
+                  fake->seen_sampler.MaxAnisotropy == 16 && fake->seen_sampler.ComparisonFunc == D3D12_COMPARISON_FUNC_LESS_EQUAL,
+              "its filter, three address modes, anisotropy and comparison function arrived");
+        check(fake->seen_sampler.MipLODBias == 0.5f && fake->seen_sampler.MinLOD == 0.0f && fake->seen_sampler.MaxLOD == 12.0f,
+              "its three floats arrived (they sit inside the description the title wrote, not in registers)");
+
+        // ---- CopyDescriptors (slot 23): two destination ranges, one source range, then sizes left out ----
+        std::printf("     entering slots 23 (CopyDescriptors) and 24 (CopyDescriptorsSimple)\n");
+        std::fflush(stdout);
+        const D3D12_CPU_DESCRIPTOR_HANDLE dest_starts[2] = {{static_cast<SIZE_T>(res_cpu)}, {static_cast<SIZE_T>(res_cpu + 4 * std::uint64_t{res_stride})}};
+        const UINT dest_sizes[2] = {2, 1};
+        const D3D12_CPU_DESCRIPTOR_HANDLE src_starts[1] = {{static_cast<SIZE_T>(res_cpu + 6 * std::uint64_t{res_stride})}};
+        const UINT src_sizes[1] = {3};
+        vcall<void>(device, kDeviceCopyDescriptors, UINT(2), static_cast<const D3D12_CPU_DESCRIPTOR_HANDLE*>(dest_starts),
+                    static_cast<const UINT*>(dest_sizes), UINT(1), static_cast<const D3D12_CPU_DESCRIPTOR_HANDLE*>(src_starts),
+                    static_cast<const UINT*>(src_sizes), UINT(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV));
+        check(fake->copy_calls == 1 && fake->seen_copy_dest_ranges == 2 && fake->seen_copy_src_ranges == 1 &&
+                  fake->seen_copy_type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+              "CopyDescriptors (slot 23) reached the fake with two destination ranges, one source range and the heap type (from the stack)");
+        check(fake->seen_copy_dest[0] == kFakeCpuStart && fake->seen_copy_dest[1] == kFakeCpuStart + 4 * res_stride &&
+                  fake->seen_copy_src[0] == kFakeCpuStart + 6 * res_stride,
+              "its range starts are descriptors 0, 4 and 6 of the fake heap");
+        check(!fake->seen_copy_dest_sizes_null && !fake->seen_copy_src_sizes_null && fake->seen_copy_dest_sizes[0] == 2 &&
+                  fake->seen_copy_dest_sizes[1] == 1 && fake->seen_copy_src_sizes[0] == 3,
+              "its range sizes (2, 1 and 3) arrived");
+        vcall<void>(device, kDeviceCopyDescriptors, UINT(1), static_cast<const D3D12_CPU_DESCRIPTOR_HANDLE*>(dest_starts),
+                    static_cast<const UINT*>(nullptr), UINT(1), static_cast<const D3D12_CPU_DESCRIPTOR_HANDLE*>(src_starts),
+                    static_cast<const UINT*>(nullptr), UINT(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV));
+        check(fake->copy_calls == 2 && fake->seen_copy_dest_sizes_null && fake->seen_copy_src_sizes_null,
+              "with the size arrays left out (every range one descriptor) the host is given none (a null stays a null)");
+
+        // ---- CopyDescriptorsSimple (slot 24): the handles are in registers, the heap type is the fourth word, on the stack ----
+        vcall<void>(device, kDeviceCopyDescriptorsSimple, UINT(3), std::uint64_t(res_cpu + 2 * std::uint64_t{res_stride}),
+                    std::uint64_t(res_cpu + 5 * std::uint64_t{res_stride}), UINT(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV));
+        check(fake->copy_simple_calls == 1 && fake->seen_simple_count == 3 && fake->seen_simple_type == D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+              "CopyDescriptorsSimple (slot 24) reached the fake with three descriptors and the heap type");
+        check(fake->seen_simple_dest == kFakeCpuStart + 2 * res_stride && fake->seen_simple_src == kFakeCpuStart + 5 * res_stride,
+              "its destination and source are descriptors 2 and 5 of the fake heap");
+
+        // ---- residency (slots 34 and 35): an array of the title's proxies ----
+        std::printf("     entering slots 34 (MakeResident) and 35 (Evict)\n");
+        std::fflush(stdout);
+        void* objects[2] = {a, b};
+        const HRESULT resident = vcall<HRESULT>(device, kDeviceMakeResident, UINT(2), static_cast<void* const*>(objects));
+        check(SUCCEEDED(resident) && fake->make_resident_calls == 1 && fake->seen_resident_count == 2, "MakeResident (slot 34) reached the fake with two objects");
+        check(fake->seen_resident[0] == static_cast<ID3D12Pageable*>(host_a) && fake->seen_resident[1] == static_cast<ID3D12Pageable*>(host_b),
+              "the objects it was given are the host resources, in order, not the title's proxies");
+        check(fake->seen_resident_array != static_cast<const void*>(objects) && objects[0] == a && objects[1] == b,
+              "the host was given a copy of the array; the title's own still holds its proxies");
+        const HRESULT evicted = vcall<HRESULT>(device, kDeviceEvict, UINT(2), static_cast<void* const*>(objects));
+        check(SUCCEEDED(evicted) && fake->evict_calls == 1 && fake->seen_evict_count == 2 &&
+                  fake->seen_evicted[0] == static_cast<ID3D12Pageable*>(host_a) && fake->seen_evicted[1] == static_cast<ID3D12Pageable*>(host_b),
+              "Evict (slot 35) reached the fake with the same two host resources");
+    }
+    if (a) vcall<ULONG>(a, kRelease);
+    if (b) vcall<ULONG>(b, kRelease);
+    if (rtv_heap) vcall<ULONG>(rtv_heap, kRelease);
+    if (dsv_heap) vcall<ULONG>(dsv_heap, kRelease);
+    if (res_heap) vcall<ULONG>(res_heap, kRelease);
+    if (sampler_heap) vcall<ULONG>(sampler_heap, kRelease);
+    std::printf("---- views, samplers, descriptor copies and residency done ----\n");
     std::fflush(stdout);
 }
 
