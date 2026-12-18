@@ -11,9 +11,9 @@ publisher.
 ## iPhone
 
 An app for the iPhone 17 Pro Max and the iPhone 18 Pro Max (arm64, Metal): [`ios/README.md`](ios/README.md) covers installing,
-signing, JIT and development. It imports the game folder, runs the executable through FEXCore and draws through MoltenVK.
-**The game does not run on it yet**: nothing has run on a phone and no game frame has been drawn. CI builds the unsigned IPAs and
-runs the engine's tests in the iOS Simulator.
+signing, JIT and development. The app imports the game folder and starts an engine meant to run the executable through FEXCore and
+draw through MoltenVK. **The game does not run on it yet**: nothing has run on a phone and no game frame has been drawn. CI builds
+the unsigned IPAs and runs the engine's tests in the iOS Simulator.
 
 ## MacBook (VIa)
 

@@ -1,6 +1,6 @@
 # GTA VI Port (iPhone)
 
-An iPhone app (arm64, Metal) that imports the game files you already own and starts the engine that runs the Xbox Series
+An iPhone app (arm64, Metal) that imports the game files you already own and starts an engine meant to run the Xbox Series
 build of the title: its x86-64 code goes through FEXCore, Direct3D 12 goes to Vulkan through MoltenVK, and the app draws on
 a Metal layer. Target phones: iPhone 17 Pro Max and iPhone 18 Pro Max. The MacBook route is in the [root README](../README.md).
 
@@ -36,7 +36,7 @@ on a phone, and the title itself. The largest missing piece is the folder of tra
   phone cannot. Even with them the world is not drawn on this route yet (`d3d12_vulkan/STATUS.md`).
 * **Controls**: touch layout and game controllers (GameController framework); DualSense mapping, battery, light bar and haptics.
 * **Graphics**: a 30 or 60 fps limit (30 by default; a floor on the frame pacer's period, tested on a manual clock only) and the
-  overlay. The resolution setting is stored and passed on, but the engine does not act on it.
+  overlay. The title picks its own resolution, so the resolution setting is stored and passed on but changes nothing yet.
 * **Device**: facts measured on the phone (memory limit, JIT, GPU layers, signing of this install) and the last engine run. The
   engine's memory budget comes from the measured limit (`host/src/governor/budget.h`); whether the title fits is unknown until it runs.
 
