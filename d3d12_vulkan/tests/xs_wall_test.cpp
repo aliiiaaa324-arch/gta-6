@@ -801,6 +801,56 @@ struct FakeList final : ID3D12GraphicsCommandList8Stubs {
         ++bundle_calls;
         seen_bundle = bundle;
     }
+    // The compute side of the root bindings, ClearState, CopyTiles and EndEvent: what the host list was given.
+    ID3D12RootSignature* compute_root = nullptr;
+    unsigned compute_table_calls = 0, compute_constant_calls = 0, compute_constants_calls = 0;
+    UINT seen_compute_table_index = ~0u;
+    UINT64 seen_compute_table_base = 0;
+    UINT seen_compute_constant_index = ~0u, seen_compute_constant_value = 0, seen_compute_constant_offset = ~0u;
+    UINT seen_compute_constants_index = ~0u, seen_compute_constants_count = 0, seen_compute_constants_offset = ~0u;
+    UINT seen_compute_constants[3] = {};
+    unsigned clear_state_calls = 0, copy_tiles_calls = 0, end_event_calls = 0;
+    ID3D12PipelineState* seen_clear_state_pso = nullptr;
+    ID3D12Resource* seen_tiles_resource = nullptr;
+    ID3D12Resource* seen_tiles_buffer = nullptr;
+    D3D12_TILED_RESOURCE_COORDINATE seen_tiles_start{};
+    D3D12_TILE_REGION_SIZE seen_tiles_size{};
+    UINT64 seen_tiles_offset = 0;
+    UINT seen_tiles_flags = ~0u;
+    void STDMETHODCALLTYPE SetComputeRootSignature(ID3D12RootSignature* root) override { compute_root = root; }
+    void STDMETHODCALLTYPE SetComputeRootDescriptorTable(UINT index, D3D12_GPU_DESCRIPTOR_HANDLE base) override {
+        ++compute_table_calls;
+        seen_compute_table_index = index;
+        seen_compute_table_base = base.ptr;
+    }
+    void STDMETHODCALLTYPE SetComputeRoot32BitConstant(UINT index, UINT value, UINT offset) override {
+        ++compute_constant_calls;
+        seen_compute_constant_index = index;
+        seen_compute_constant_value = value;
+        seen_compute_constant_offset = offset;
+    }
+    void STDMETHODCALLTYPE SetComputeRoot32BitConstants(UINT index, UINT count, const void* data, UINT offset) override {
+        ++compute_constants_calls;
+        seen_compute_constants_index = index;
+        seen_compute_constants_count = count;
+        seen_compute_constants_offset = offset;
+        for (UINT i = 0; data && i < count && i < 3; ++i) seen_compute_constants[i] = static_cast<const UINT*>(data)[i];
+    }
+    void STDMETHODCALLTYPE ClearState(ID3D12PipelineState* pso) override {
+        ++clear_state_calls;
+        seen_clear_state_pso = pso;
+    }
+    void STDMETHODCALLTYPE CopyTiles(ID3D12Resource* tiled, const D3D12_TILED_RESOURCE_COORDINATE* start, const D3D12_TILE_REGION_SIZE* size,
+                                     ID3D12Resource* buffer, UINT64 offset, D3D12_TILE_COPY_FLAGS flags) override {
+        ++copy_tiles_calls;
+        seen_tiles_resource = tiled;
+        seen_tiles_buffer = buffer;
+        if (start) seen_tiles_start = *start;
+        if (size) seen_tiles_size = *size;
+        seen_tiles_offset = offset;
+        seen_tiles_flags = static_cast<UINT>(flags);
+    }
+    void STDMETHODCALLTYPE EndEvent() override { ++end_event_calls; }
 };
 
 struct FakeQueue final : ID3D12CommandQueueStubs {
@@ -1419,6 +1469,7 @@ void run_list_copies(void* device, FakeDevice* fake, void* list, void* signature
 void run_list_state(void* device, FakeDevice* fake, void* list);
 void run_device_views(void* device, FakeDevice* fake);
 void run_list_queries(void* device, FakeDevice* fake, void* list, void* allocator);
+void run_list_compute(void* device, FakeDevice* fake, void* list, void* root, void* pso);
 void run_device_info(void* device, FakeDevice* fake, void* queue, void* fence, void* allocator, void* list);
 void run_newer_queue_layout();
 void run_title_resources(void* device, FakeDevice* fake);
@@ -1645,6 +1696,7 @@ int main() {
     if (frame.list) run_list_state(device, fake, frame.list);
     run_device_views(device, fake);
     if (frame.list) run_list_queries(device, fake, frame.list, frame.allocator);
+    if (frame.list) run_list_compute(device, fake, frame.list, root, compute);
     run_title_resources(device, fake);
     run_device_info(device, fake, frame.queue, fence, frame.allocator, frame.list);
     if (frame.queue) run_present(device, fake, frame.queue, root);
@@ -2693,6 +2745,89 @@ void run_list_queries(void* device, FakeDevice* fake, void* list, void* allocato
     if (occlusion_heap) vcall<ULONG>(occlusion_heap, kRelease);
     if (timestamp_heap) vcall<ULONG>(timestamp_heap, kRelease);
     std::printf("---- queries, predication, discard, the resolve, the bundle and GetCopyableFootprints done ----\n");
+    std::fflush(stdout);
+}
+
+// The compute side of the root bindings and the rest of the list's PC chain that no phase had entered: SetComputeRootSignature (PC slot 29),
+// SetComputeRootDescriptorTable (31), SetComputeRoot32BitConstant (33) and SetComputeRoot32BitConstants (35) in their console slots, ClearState (11),
+// CopyTiles (18: two resources, two structs and three words on the stack) and EndEvent (console slot 60: the console's chain has no SetMarker
+// or BeginEvent). The graphics twins of the first four were entered before; these are the slots the Dispatch of a frame is set up with.
+void run_list_compute(void* device, FakeDevice* fake, void* list, void* root, void* pso) {
+    const unsigned s_compute_root = console_slot_of(29), s_compute_table = console_slot_of(31), s_compute_constant = console_slot_of(33),
+                   s_compute_constants = console_slot_of(35), s_clear_state = console_slot_of(11), s_copy_tiles = console_slot_of(18),
+                   s_end_event = console_slot_of(58);
+    std::printf("---- the compute side of the root bindings, ClearState, CopyTiles and EndEvent ----\n");
+    std::printf("     console slots: SetComputeRootSignature %u, table %u, constant %u and constants %u, ClearState %u, CopyTiles %u, EndEvent %u\n",
+                s_compute_root, s_compute_table, s_compute_constant, s_compute_constants, s_clear_state, s_copy_tiles, s_end_event);
+    std::fflush(stdout);
+    check(s_compute_root == 33 && s_compute_table == 35 && s_compute_constant == 37 && s_compute_constants == 39 && s_clear_state == 11 &&
+              s_copy_tiles == 18 && s_end_event == 60,
+          "the console slots of these PC methods are 33, 35, 37, 39, 11, 18 and 60");
+    FakeList* const real = fake->last_list;
+    if (!real || !list || !root) {
+        check(false, "the objects of the earlier phases are missing");
+        return;
+    }
+
+    std::printf("     entering the list's SetComputeRootSignature, SetComputeRootDescriptorTable and the two root constant setters\n");
+    std::fflush(stdout);
+    vcall<void>(list, s_compute_root, reinterpret_cast<std::uint64_t>(root));
+    check(real->compute_root != nullptr && real->compute_root == static_cast<ID3D12RootSignature*>(fake->last_root),
+          "SetComputeRootSignature (console slot 33) got the host root signature, not the title's proxy");
+    vcall<void>(list, s_compute_table, UINT(2), std::uint64_t(kFakeGpuStart + 2 * kFakeDescriptorSize));
+    check(real->compute_table_calls == 1 && real->seen_compute_table_index == 2,
+          "SetComputeRootDescriptorTable (console slot 35) reached the fake list with root parameter 2");
+    info(real->seen_compute_table_base == kFakeGpuStart + 2 * kFakeDescriptorSize,
+         "the GPU handle the host list got is the one the title passed (the fake heap's start plus two descriptors)");
+    vcall<void>(list, s_compute_constant, UINT(5), UINT(0xCAFEF00Du), UINT(1));
+    check(real->compute_constant_calls == 1 && real->seen_compute_constant_index == 5 && real->seen_compute_constant_value == 0xCAFEF00Du &&
+              real->seen_compute_constant_offset == 1,
+          "SetComputeRoot32BitConstant(5, 0xCAFEF00D, 1) reached the fake list");
+    const UINT words[3] = {0xA1A1A1A1u, 0xB2B2B2B2u, 0xC3C3C3C3u};
+    vcall<void>(list, s_compute_constants, UINT(6), UINT(3), static_cast<const void*>(words), UINT(0));
+    check(real->compute_constants_calls == 1 && real->seen_compute_constants_index == 6 && real->seen_compute_constants_count == 3 &&
+              real->seen_compute_constants_offset == 0,
+          "SetComputeRoot32BitConstants(6, 3, ..., 0) reached the fake list with its index, count and offset");
+    check(real->seen_compute_constants[0] == 0xA1A1A1A1u && real->seen_compute_constants[1] == 0xB2B2B2B2u &&
+              real->seen_compute_constants[2] == 0xC3C3C3C3u,
+          "and the three words behind its pointer");
+
+    std::printf("     entering the list's ClearState, CopyTiles and EndEvent\n");
+    std::fflush(stdout);
+    vcall<void>(list, s_clear_state, reinterpret_cast<std::uint64_t>(pso));
+    check(real->clear_state_calls == 1 && (pso == nullptr || (real->seen_clear_state_pso != nullptr &&
+                                                              real->seen_clear_state_pso != reinterpret_cast<ID3D12PipelineState*>(pso))),
+          "ClearState (slot 11) got the host pipeline state, not the title's proxy");
+    vcall<void>(list, s_clear_state, std::uint64_t(0));
+    check(real->clear_state_calls == 2 && real->seen_clear_state_pso == nullptr, "ClearState(null) stays null");
+
+    void* const a = make_resource(device);
+    FakeResource* const host_a = fake->last_resource;
+    void* const b = make_resource(device);
+    FakeResource* const host_b = fake->last_resource;
+    check(a != nullptr && b != nullptr && host_a != nullptr && host_b != nullptr && host_a != host_b, "two resources for CopyTiles are made through slot 27");
+    if (a && b && host_a && host_b) {
+        const D3D12_TILED_RESOURCE_COORDINATE start{1, 2, 3, 4};
+        D3D12_TILE_REGION_SIZE size{};
+        size.NumTiles = 5;
+        size.UseBox = FALSE;
+        vcall<void>(list, s_copy_tiles, a, static_cast<const D3D12_TILED_RESOURCE_COORDINATE*>(&start),
+                    static_cast<const D3D12_TILE_REGION_SIZE*>(&size), b, UINT64(0x20000),
+                    UINT(D3D12_TILE_COPY_FLAG_LINEAR_BUFFER_TO_SWIZZLED_TILED_RESOURCE));
+        check(real->copy_tiles_calls == 1 && real->seen_tiles_resource == static_cast<ID3D12Resource*>(host_a) &&
+                  real->seen_tiles_buffer == static_cast<ID3D12Resource*>(host_b),
+              "CopyTiles (slot 18) got the two host resources, not the title's proxies");
+        check(real->seen_tiles_start.X == 1 && real->seen_tiles_start.Y == 2 && real->seen_tiles_start.Z == 3 &&
+                  real->seen_tiles_start.Subresource == 4 && real->seen_tiles_size.NumTiles == 5 && !real->seen_tiles_size.UseBox,
+              "its start coordinate and region size came through");
+        check(real->seen_tiles_offset == 0x20000 && real->seen_tiles_flags == UINT(D3D12_TILE_COPY_FLAG_LINEAR_BUFFER_TO_SWIZZLED_TILED_RESOURCE),
+              "its buffer offset and flags (the last two words, on the stack) came through");
+    }
+    if (a) vcall<ULONG>(a, kRelease);
+    if (b) vcall<ULONG>(b, kRelease);
+    vcall<void>(list, s_end_event);
+    check(real->end_event_calls == 1, "EndEvent (console slot 60) reached the fake list");
+    std::printf("---- the compute side of the root bindings, ClearState, CopyTiles and EndEvent done ----\n");
     std::fflush(stdout);
 }
 
