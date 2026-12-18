@@ -11,7 +11,8 @@
 //                           is first reached, pipelines are built the first time they are asked for); a stall of that length is slow
 //                           work, not a hang, and the watchdog would end the run. The kicker only acts on the exact executable it was
 //                           written for (host/src/title_watch.cpp checks the bytes at the trap's address first) and leaves the watchdog
-//                           armed on any other. PORTBETA_TITLE_WATCHDOG=on keeps the title's watchdog armed, for finding a real hang.
+//                           armed on any other. PORTBETA_TITLE_WATCHDOG=on keeps the title's watchdog armed, for finding a real hang
+//                           (an environment variable: no screen of the app sets it; a debugger launch or a test can).
 #pragma once
 
 #include <cstring>

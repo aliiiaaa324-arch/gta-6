@@ -113,7 +113,7 @@ have not run on a signed install, only compiled for iPhoneOS. In the Simulator t
   trap's address for executable 1.0.2.1, and leaves the watchdog armed with a log line on any other build). The Mac scripts leave it
   armed. The iOS entry now passes `off`, because a first run on a phone has slow work that a Mac run has behind it (the title's x86-64
   code is translated by FEXCore as it is first reached, pipelines are built as they are first asked for) and a stall of that length is
-  not a hang. `PORTBETA_TITLE_WATCHDOG=on` in the environment keeps it armed, for finding a real hang. Nothing here was run on a phone:
+  not a hang. `PORTBETA_TITLE_WATCHDOG=on` in the environment keeps it armed, for finding a real hang (no screen of the app sets it). Nothing here was run on a phone:
   whether any thread really stalls for 30 s there is not known, and the kicker does not change what the title does, only whether it ends
   itself. The command line is built by `host/src/ios_launch_args.h` (plain C++); `host/tests/ios_launch_args_test.cpp` (42 checks, CI
   host-tests) checks the overlay mapping, the watchdog word, paths with spaces, and that every option is one `host/src/main.cpp`
@@ -528,7 +528,12 @@ target. What it documents about the title is useful, and one thing in it changed
   and slot 12, the address of a "completed value" word that a thread-pool wait keeps current: the word followed the host fence to its new
   value within the 4 s the test allows, with no call into the proxy) and slot 76 (the console's `CreateCommittedResource`, state 0x6
   becoming RENDER_TARGET). Two more faults found by reading and fixed: the `note_4k_placement` stack scan could read past a thread's
-  stack top (guarded reads now). **A test that failed once, and what it was:** in the 48d31df run `os_test_misc` printed FAIL
+  stack top (guarded reads now). At b111c3a (193 checks, 0 failed; 25 new, all passing at the first run) the commands that move data or
+  order access, entered as guest code through the console slots that keep the PC order: `Dispatch`, `CopyBufferRegion` (two proxies,
+  the last two words on the stack), `CopyResource` (swapped, to show an order mix-up), `CopyTextureRegion` (a subresource and a placed
+  footprint: the host list gets copies of the two structs that name the host objects, the title's own are untouched), the legacy
+  `ResourceBarrier` (transition, UAV and aliasing records in an array copy) and `ExecuteIndirect` (the command signature and both buffers
+  as host objects; a null count buffer stays null). No fault was found in them. **A test that failed once, and what it was:** in the 48d31df run `os_test_misc` printed FAIL
   (`Sleep(0)` plus `SleepEx(0)` took 500 ms or more on the loaded CI Mac; the check was already loosened from 100 ms). The sim-tests
   step never failed the job by itself (its output goes through `tee`), so that run showed green with one failing program. Now the check
   takes the best of five tries and the clock comparison repeats up to three times, and the job has a last step that fails it when any
