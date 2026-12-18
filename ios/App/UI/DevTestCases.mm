@@ -404,6 +404,7 @@ static dev::Result CheckVulkanDriver() {
 }
 @end
 
+#if defined(VIA_HAVE_PRESENT_TIMING)  // set by ios/CMakeLists.txt for device builds: the Simulator SDK has no presentation timestamps
 // Frames of a plain clear, put on the screen in a small preview at a fixed rate with the same calls a game's present uses (a display
 // link at that rate, a drawable, presentDrawable:afterMinimumDuration:), and the time each frame reached the display read back. It
 // measures what this display and Metal's present can hold; it says nothing about how fast the title draws a frame.
@@ -532,6 +533,13 @@ static dev::Result CheckFramePacing(VIaWindowBlock windowBlock, NSInteger fps, d
     const bool steady = dropped == 0 && no_drawable == 0 && std::fabs(mean - target_ms) <= 1.0 && percentile(0.99) <= target_ms * 1.25 && late == 0;
     return steady ? dev::pass(text) : dev::fail(text);
 }
+#else
+// A build for the iOS Simulator: its SDK has no addPresentedHandler:, presentedTime or presentDrawable:afterMinimumDuration:, so no frame
+// time could be read back. The IPA for a phone is built against the phone's SDK and runs this check.
+static dev::Result CheckFramePacing(VIaWindowBlock, NSInteger, double) {
+    return dev::skip("This build is for the iOS Simulator, whose SDK has no presentation timestamps, so the frame pacing was not measured. The IPA for a phone is built against the phone's SDK and runs this check.");
+}
+#endif
 
 // ---- storage ---------------------------------------------------------------------------------------------------------------
 

@@ -45,10 +45,12 @@ if(VIA_IOS_BUILD_APP)
   # MetalFX only for the developer checks (App/UI/DevTestCases.mm): linked weakly, so that a system without it still starts the app and
   # the check says "not supported" instead of the app failing to launch. The Simulator SDK has neither the headers nor the framework
   # (the first CI build of the screenshots job failed on '#import <MetalFX/MetalFX.h>'): a Simulator build leaves the check as a skip.
+  # The same for the frame-pacing check: the Simulator SDK declares neither addPresentedHandler:, presentedTime nor
+  # presentDrawable:afterMinimumDuration:, which it reads the display times back with (the second failure of that job).
   string(TOLOWER "${CMAKE_OSX_SYSROOT}" _via_sysroot_lower)
   if(NOT _via_sysroot_lower MATCHES "simulator")
     target_link_options(PortBeta PRIVATE "LINKER:-weak_framework,MetalFX")
-    target_compile_definitions(PortBeta PRIVATE VIA_HAVE_METALFX=1)
+    target_compile_definitions(PortBeta PRIVATE VIA_HAVE_METALFX=1 VIA_HAVE_PRESENT_TIMING=1)
   endif()
   # Inside the whole-tree build the engine (host/, a static library on iOS) is linked into the app; the standalone
   # `cmake -S ios` build has no gta6rt target and produces the launcher only.
