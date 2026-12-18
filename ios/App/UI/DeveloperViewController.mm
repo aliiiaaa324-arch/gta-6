@@ -248,7 +248,7 @@ static const std::vector<DevProject>& DevProjects() {
     VIaCardView* fps = [[VIaCardView alloc] initWithTitle:@"Frame rate" symbol:@"speedometer"];
     [fps.stack addArrangedSubview:[VIaRows key:@"Target" value:[NSString stringWithFormat:@"%ld fps", (long)VIaSettings.shared.targetFPS]]];
     [fps.stack addArrangedSubview:[VIaRows key:@"Screen" value:[VIaDeviceInfo screenDescription]]];
-    [fps.stack addArrangedSubview:[VIaRows caption:@"The setting is stored (30 by default) and handed to the engine as PORTBETA_TARGET_FPS, but the engine does not read it yet: the title picks its own interval (33,333 microseconds, which is 30 fps, in the one measured run). The pacing check measures whether this phone's display path holds 30 fps; it does not measure the game, which draws no frame yet because the translated shaders are missing."]];
+    [fps.stack addArrangedSubview:[VIaRows caption:@"The setting is stored (30 by default) and handed to the engine as PORTBETA_TARGET_FPS, which the frame pacer reads as an upper limit (tested on a manual clock, never with a title): the title still picks its own interval (33,333 microseconds, which is 30 fps, in the one measured run) and keeps a longer one. The pacing check measures whether this phone's display path holds 30 fps; it does not measure the game, which draws no frame yet because the translated shaders are missing."]];
     [c addArrangedSubview:fps];
 
     // ---- the quality and speed projects

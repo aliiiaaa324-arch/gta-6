@@ -137,6 +137,48 @@ class RunAll(unittest.TestCase):
                 data = json.load(f)
             self.assertEqual([(r["name"], r["status"]) for r in data], [("a_test", "pass"), ("b_test", "fail")])
 
+    def test_show_output_keeps_the_whole_output_of_named_programs_even_when_they_pass(self):
+        with tempfile.TemporaryDirectory() as d:
+            make_app(d, "m", "wall_extra_test")
+            make_app(d, "m", "other_test")
+            out = "".join("info line %d\n" % i for i in range(5)) + "[isa] thread_attach: thread 3 has a stack\n"
+            run, _ = self.fake({"wall_extra_test": (0, out, False), "other_test": (0, out, False)})
+            by = {r["name"]: r for r in rt.run_all(rt.discover(d), run, 5, show=["extra"])}
+            self.assertEqual(by["wall_extra_test"]["status"], "pass")
+            self.assertEqual(by["wall_extra_test"]["output"].splitlines(), ["info line %d" % i for i in range(5)])  # the noise line is gone
+            self.assertNotIn("output", by["other_test"])
+            text = rt.format_text(list(by.values()))
+            self.assertIn("           > info line 4", text)
+            self.assertEqual(text.count("info line 4"), 1)  # only the named program
+            md = rt.format_markdown(list(by.values()))
+            self.assertIn("<summary>wall_extra_test: pass, whole output</summary>", md)
+            self.assertNotIn("other_test: pass", md)
+
+    def test_show_output_is_capped_in_the_middle(self):
+        with tempfile.TemporaryDirectory() as d:
+            make_app(d, "m", "a_extra_test")
+            out = "".join("line %d\n" % i for i in range(1000))
+            run, _ = self.fake({"a_extra_test": (1, out, False)})
+            r = rt.run_all(rt.discover(d), run, 5, show=["extra"])[0]
+            lines = r["output"].splitlines()
+            self.assertEqual(len(lines), 301)
+            self.assertEqual(lines[0], "line 0")
+            self.assertEqual(lines[-1], "line 999")
+            self.assertIn("700 lines left out", "\n".join(lines))
+            self.assertIn("   > line 999", "\n".join("   > " + l for l in lines))
+            # a failing program with the output kept is shown once, as the output, not twice
+            self.assertEqual(rt.format_text([r]).count("line 999"), 1)
+            self.assertNotIn("<summary>a_extra_test: fail</summary>", rt.format_markdown([r]))
+
+    def test_main_passes_show_output_through(self):
+        with tempfile.TemporaryDirectory() as d:
+            make_app(d, "m", "a_extra_test")
+            run, _ = self.fake({"a_extra_test": (0, "found: x\n", False)})
+            js = os.path.join(d, "r.json")
+            self.assertEqual(rt.main([d, "--show-output", "extra", "--json", js], runner=run), 0)
+            with open(js) as f:
+                self.assertEqual(json.load(f)[0]["output"], "found: x")
+
     def test_no_programs(self):
         with tempfile.TemporaryDirectory() as d:
             run, calls = self.fake({})

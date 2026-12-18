@@ -100,9 +100,8 @@ have not run on a signed install, only compiled for iPhoneOS. In the Simulator t
   themselves still have to be produced by `tools/setup.sh` on a Mac from the user's own package (README: about 16 hours, 36 GiB); no
   CI job can do that, and nothing in the app does it.
 - **Overlay setting.** `PORTBETA_HUD` (Graphics tab) is now turned into the host's `--hud` (`fps` is the host's `min`) by
-  `host/src/ios_entry.cpp`; it was set in the environment and read by nothing. `PORTBETA_TARGET_FPS` and `PORTBETA_RENDER_SCALE` are
-  still read by nothing: the title asks for its own frame interval (33,333 microseconds in the measured run) and the engine's window
-  takes the title's own client size. The Graphics tab now says so instead of claiming they are handed to the engine.
+  `host/src/ios_entry.cpp`; it was set in the environment and read by nothing. `PORTBETA_RENDER_SCALE` is still read by nothing: the
+  engine's window takes the title's own client size. `PORTBETA_TARGET_FPS` is read since 2026-12-18 (see "A 30 fps lock" below).
 - **The title's window.** Two bugs in `d3d12_vulkan/platform/ios_window.mm` found by reading the code, both fixed: a visible window made
   on the title's own thread (where `CreateWindowExA` runs) returned null, because the code insisted on the main thread, so the title got
   no window at all; and a window that did get made was added under the root view controller, which sits behind the full-screen game
@@ -330,8 +329,8 @@ other features the layer reads), so that the phones' real answers come back in t
   and the two Python tests; the UI is built by the `libs` and `ipa` jobs and photographed in the Simulator (shots 19 to 22 on the
   `ci-screenshots` branch). **Not verified:** any check on a physical iPhone.
 - **What it does not show:** nothing here starts the game or draws a frame, so there is no game frame rate. The frame-rate setting
-  (30 by default) is still read by nothing in the engine (see "Frame rate" below); the pacing check only says whether the phone's display
-  path holds 30 Hz.
+  (30 by default) is read by the engine's frame pacer as an upper limit (see "A 30 fps lock" below), which this page does not measure; the
+  pacing check only says whether the phone's display path holds 30 Hz.
 - **MetalFX and the other projects.** MetalFX is linked weakly (`-weak_framework MetalFX`) so the app starts without it. The page lists
   the nine projects asked about and what this build does with each, in the words of "Performance ideas from GitHub" above.
 
@@ -356,10 +355,16 @@ other features the layer reads), so that the phones' real answers come back in t
   after 1 to 3 minutes at the memory guards. This port uses the Vulkan path (MoltenVK), which the README says boots and loads but does not
   draw the world. A phone chip has fewer cores, less memory bandwidth and heat limits, so nothing here supports expecting more than that
   figure. The engine's overlay (top left, `PORTBETA_HUD`) shows the frame rate once a title runs; that is where a real number will come from.
-- **A 30 fps lock in the engine: not done.** `PORTBETA_TARGET_FPS` is stored and exported but read by nothing; the title asks for its own
-  interval (33,333 microseconds in the measured run). The plan is a floor on the frame pacer's period (`d3d12_vulkan/src/frame_pacer.h`,
-  set from that variable in `XboxPresentation`) with a deterministic test on its manual clock. It would cap the rate; it cannot make a
-  slow frame faster.
+- **A 30 fps lock in the engine: written and tested on a manual clock; never run with a title or on a phone.** `PORTBETA_TARGET_FPS`
+  (30 by default; the Graphics tab offers 30 and 60) is read by `XboxPresentation` and becomes a floor on the frame pacer's period
+  (`FramePacer::set_min_period_us`, `d3d12_vulkan/src/frame_pacer.h`): whatever interval the title asks for with `SetFrameIntervalX`, the
+  waits are released one per 33,333 microseconds at most for 30, so the title cannot start frames faster than that; a title that asks for
+  a longer interval keeps it, and `LEONIDA_PRESENT_UNCAP` still takes the cap off. A text that is not a whole number from 15 to 240 is
+  logged and ignored. `d3d12_vulkan/tests/frame_pacer_cap_test.cpp` (125 checks, run in CI's host-tests job and in the Simulator job) counts
+  the tokens one second of a clock that only moves when the test says so hands out: 60 with no floor, 30 with the floor whether it is set
+  before or after the title asks, 20 for a title that asks for 20, and so on; a mutation of the code (floor not applied, floor not re-based,
+  a decimal point accepted) fails it. **What it is not:** a way to make a slow frame faster (it only limits), and not a measurement:
+  no game frame has been drawn, so no frame rate has been seen on either phone.
 - **Host policy fix.** The iOS entry used the host's default SEH policy (log and abort); it now passes `--seh dispatch`.
 - **Graphics path.** D3D12 → Vulkan (MoltenVK) → Metal compiles; no frame has been drawn by the engine on iOS.
 - **COM objects on arm64: what the title can call, and where it stops.** The title is translated x86-64 code, so a host object's
@@ -371,13 +376,14 @@ other features the layer reads), so that the phones' real answers come back in t
   (`GetBufferPointer`, `GetBufferSize`, `Release`, steps 10 to 13). Evidence so far: those hand-assembled instructions run
   natively on x86-64 against mock functions (`tools/ios/test_synth_com_native.py`, 8 checks, a mutation of the code is caught),
   and the whole thing is compiled for iPhoneOS; the run through FEXCore and the real proxies happens in the Simulator job.
-  **Not done, and it is the wall:** `D3D12XboxCreateDevice`. Its result is the Xbox-ABI device proxy of `d3d12_xs_device.cpp`
-  (about 8,000 lines): hand-written vtables of `ms_abi`-style functions over word arguments, console slots that differ from the PC
-  ones, struct returns through a hidden pointer, `float` arguments. None of that can be called from translated code as it is; it
-  needs typed slot descriptions and arm64-correct forwarding to the PC objects. Until then the call is refused on arm64
-  (`E_NOTIMPL`, one explicit line in the run log) instead of handing the title a pointer that faults somewhere unrelated.
-  So the furthest a run can go today is, going by the code: image mapped, imports bound, GDK start-up, window, then this refusal.
-  That order is what an Xbox title usually does; it has not been observed, because the real title has never run on arm64 here.
+  **The wall was `D3D12XboxCreateDevice`.** Its result is the Xbox-ABI device proxy of `d3d12_xs_device.cpp` (about 8,000 lines):
+  hand-written vtables of `ms_abi`-style functions over word arguments, console slots that differ from the PC ones, struct returns
+  through a hidden pointer, `float` arguments. None of that can be called from translated code as it is; it needed typed slot
+  descriptions and arm64-correct forwarding to the PC objects. Until 2026-12-18 the call was refused on arm64 (`E_NOTIMPL`, one explicit
+  line in the run log) instead of handing the title a pointer that faults somewhere unrelated; that refusal is lifted now (see "Run
+  since" below). So the furthest a run can go today is, going by the code: image mapped, imports bound, GDK start-up, window, the
+  device, then whatever the title calls next. That order is what an Xbox title usually does; it has not been observed, because the
+  real title has never run on arm64 here.
   **What is in place for it (2026-12-17), all tested without a title:** every table entry of the Xbox-ABI proxies is a guest-callable
   thunk (`word_handler`, commit 25f8224); `frame_adapter.hpp` keeps the frame of the call being served (`word_frame()`); the COM layer
   can run the typed handler of any slot on a frame it did not come through (`forward_frame`), publish an object the host made
@@ -405,10 +411,15 @@ other features the layer reads), so that the phones' real answers come back in t
   object's `GetDevice` giving back the device proxy, the compute PSO (slot 62), the PSO stream (slot 86) and the command signature
   (slot 41) all seeing the host root signature and never writing the title's own memory, the hand-built fence proxy (slot 36) reaching
   the fake fence, and every reference released at the end. That is a run of the proxies by translated code, not of the title, and on a
-  Mac's Simulator, not on a phone. **Not done:** the allocator, command list and queue proxies are not entered by any test yet, and
-  `D3D12XboxCreateDevice` still refuses on arm64 (the refusal is a deliberate line to lift once a title is there to call it).
+  Mac's Simulator, not on a phone. **Then the refusal was lifted:** on arm64 `D3D12XboxCreateDevice` now hands the title the proxy and
+  logs one line saying which slots translated code has entered (only the ones above). **Not done:** the allocator, command list and
+  queue proxies are not entered by any test yet, nor is the call itself (it needs a Vulkan device, which the Simulator job has no GPU
+  for), so the first fault of a real run is expected there, and the run log will show it.
   None of this yields a frame by itself: the translated shaders (below) are still missing.
   **The Mac is not a target of this port.** The x86-64 configuration of the shims (`tools/ios/check_xs_shims.sh` used to build it) is no
   longer compiled or checked in CI; the `#if defined(__x86_64__)` branches are left in the sources, unmaintained.
-- **Signing.** CI builds an unsigned IPA. Sign it yourself (e.g. ESign) with your own certificate; never commit certificates.
+- **Signing.** CI builds unsigned IPAs, always in pairs (the normal build and the DEVELOPER build, see "Developer options"; three
+  variants of each: the UI alone, with MoltenVK, and with the engine, which is the one to use). Sign the one you want yourself (e.g.
+  ESign) with your own certificate; never commit certificates. The two have the same bundle identifier, so a provisioning profile
+  with one explicit App ID fits both and installing one replaces the other.
 - **Logo.** The icon is original lettering, not Rockstar's artwork. To use your own, add `ios/App/Resources/custom-icon.png` (square).

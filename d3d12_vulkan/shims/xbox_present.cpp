@@ -66,6 +66,24 @@ XboxPresentation::XboxPresentation(std::unique_ptr<WindowPresenter> presenter, l
             std::free(value);
         }
     }
+    // PORTBETA_TARGET_FPS ("30": a whole number from 15 to 240) is the frame rate the app asks for (Settings, Graphics; 30 on a phone by
+    // default). It is a floor on the pacer's period: the title keeps asking for its own interval with SetFrameIntervalX, and the waits
+    // are released one per 33,333 us at most, so the frame rate cannot go above it. It limits; it does not make a slow frame faster.
+    // Anything else is logged once and ignored (the title's interval is used as asked), and LEONIDA_PRESENT_UNCAP above still wins.
+    {
+        char* value = nullptr;
+        std::size_t length = 0;
+        if (_dupenv_s(&value, &length, "PORTBETA_TARGET_FPS") == 0 && value) {
+            bool ignored = false;
+            const std::uint32_t period = leonida::apply_target_fps(pacer_, value, &ignored);
+            if (period != 0)
+                std::fprintf(stderr, "[rt] present: PORTBETA_TARGET_FPS=%s: the frame interval is never shorter than %u us\n", value,
+                             static_cast<unsigned>(period));
+            else if (ignored)
+                std::fprintf(stderr, "[rt] present: PORTBETA_TARGET_FPS=%s is not a whole number from 15 to 240: ignored\n", value);
+            std::free(value);
+        }
+    }
     display_white_thread_ = std::thread([this] { display_white_worker(); });
 }
 

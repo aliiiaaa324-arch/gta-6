@@ -15,6 +15,20 @@ target_link_libraries(d3d12vk_xs_wall_test PRIVATE gta6rt_d3d12_vulkan gta6rt_d3
 target_compile_options(d3d12vk_xs_wall_test PRIVATE
   -include "${CMAKE_CURRENT_SOURCE_DIR}/../platform/win32_host.h" -Wno-deprecated-declarations)
 
+# The frame-rate floor of the frame pacer (PORTBETA_TARGET_FPS), on a manual clock: header-only logic, no host objects.
+# The same program with its extras phase: what a title does right after it has a device (an allocator, a list over it, commands
+# recorded, the list submitted to a queue). Those answers are findings, not promises, so only a crash fails it.
+add_executable(d3d12vk_xs_wall_extra_test xs_wall_test.cpp)
+target_link_libraries(d3d12vk_xs_wall_extra_test PRIVATE gta6rt_d3d12_vulkan gta6rt_d3d12_vulkan_headers gta6rt_shims_core
+  gta6rt_isa gta6rt_os)
+target_compile_definitions(d3d12vk_xs_wall_extra_test PRIVATE XS_WALL_EXTRAS=1)
+target_compile_options(d3d12vk_xs_wall_extra_test PRIVATE
+  -include "${CMAKE_CURRENT_SOURCE_DIR}/../platform/win32_host.h" -Wno-deprecated-declarations)
+
+add_executable(d3d12vk_frame_pacer_cap_test frame_pacer_cap_test.cpp)
+target_compile_features(d3d12vk_frame_pacer_cap_test PRIVATE cxx_std_20)
+target_include_directories(d3d12vk_frame_pacer_cap_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../src")
+
 add_executable(d3d12vk_pso_accounting_test pso_accounting_test.cpp)
 target_compile_features(d3d12vk_pso_accounting_test PRIVATE cxx_std_20)
 

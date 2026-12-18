@@ -57,6 +57,10 @@ jobs:
             clang++ -std=c++20 -O1 $v d3d12_vulkan/tests/jthread_compat_test.cpp -o jthread_test
             ./jthread_test
           done
+      - name: Frame pacer frame-rate floor test (30 fps lock, manual clock)
+        run: |
+          clang++ -std=c++20 -O1 -Wall -Wextra -Id3d12_vulkan/src d3d12_vulkan/tests/frame_pacer_cap_test.cpp -o /tmp/frame_pacer_cap_test
+          /tmp/frame_pacer_cap_test
       - name: COM proxy test
         run: |
           clang++ -std=c++17 -Wall -Wextra -Wno-unused-parameter -Iinclude shims_core/tests/com_proxy_test.cpp -o /tmp/com_proxy_test
@@ -367,7 +371,7 @@ jobs:
         run: |
           # present_clear needs a GPU window and a game package; everything else is plain logic and system calls.
           python3 -I -B tools/ios/run_sim_tests.py build/sim --udid "$UDID" --timeout 180 --codesign \
-            --skip present_clear --skip rect_list_vertex --summary "$GITHUB_STEP_SUMMARY" --json sim-tests.json | tee sim-tests.txt
+            --skip present_clear --skip rect_list_vertex --show-output xs_wall_extra --summary "$GITHUB_STEP_SUMMARY" --json sim-tests.json | tee sim-tests.txt
       - name: Run the engine self-test in the simulator and keep its report
         if: steps.configure.conclusion == 'success'
         continue-on-error: true
@@ -875,7 +879,7 @@ jobs:
           shot 12-device-target-phones -via-tab 3 -via-scroll-card "Target phones"
           shot 13-device-signing -via-tab 3 -via-scroll-card "Signing of this install"
           shot 14-device-last-run -via-tab 3 -via-scroll-card "Last engine run"
-          shot 15-device-bottom -via-tab 3 -via-scroll -1
+          shot 15-device-bottom -via-tab 3 -via-scroll 99999
           shot 16-device-jit -via-tab 3 -via-scroll-card "JIT (code memory)"
           # The NORMAL build (what the shots above are) ignores every developer switch: asked for the options and the internal tests on the
           # command line, it still shows the plain Device tab, with no developer card and no developer page.

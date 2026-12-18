@@ -184,18 +184,18 @@ HRESULT WINAPI D3D12XboxCreateDevice(IUnknown* adapter, const void* params, cons
     *out = nullptr;
     if (!riid) return result(method, E_POINTER);
 #if !defined(__x86_64__)
-    // The device is the Xbox-ABI proxy of d3d12_xs_device.cpp: a host object whose vtable is host code (hand-written, one function per
-    // slot, called with the Win64 convention). The title is translated x86-64 code; it jumps through that vtable and faults at the
-    // first call. Giving it a pointer it cannot use only moves the failure to a place where nothing says why, so the call stops here
-    // with a line that does, until the device is reached through guest-callable thunks (task: arm64 COM objects, ios/STATUS.md).
+    // arm64 (FEXCore): the title is translated x86-64 code, so the device it gets must be a proxy whose table entries are guest-callable
+    // thunks (word_handler, d3d12_xs_device.cpp). Until 2026-12-18 this call was refused here because no translated code had ever run
+    // them. d3d12vk_xs_wall_test now does, in the Simulator, over a fake PC device (the slots it covers are listed in ios/STATUS.md), so
+    // the call goes on. What no test enters yet (the allocator, list and queue proxies' own slots, the swap chain) is where the first fault
+    // of a real run will show; the engine's SEH dispatcher reports it in the run log, with this line above it.
     {
-        static std::atomic<bool> refused_logged{false};
-        if (!refused_logged.exchange(true, std::memory_order_relaxed))
+        static std::atomic<bool> noted{false};
+        if (!noted.exchange(true, std::memory_order_relaxed))
             std::fprintf(stderr,
-                         "[rt] d3d12_xs: D3D12XboxCreateDevice is REFUSED on arm64 (E_NOTIMPL): the device's vtable is host code that the "
-                         "translated title cannot call, and the guest-callable proxies for it do not exist yet. This is where the title "
-                         "stops. The engine got this far: image mapped, imports bound, GDK start-up done.\n");
-        return result(method, E_NOTIMPL);
+                         "[rt] d3d12_xs: D3D12XboxCreateDevice on arm64: the device is the guest-callable proxy. Translated code has entered "
+                         "its covered slots only in the Simulator test (device, root signature, pipeline state, command signature, fence); "
+                         "the allocator, list and queue proxies are not covered, so a fault after this line is theirs until shown otherwise.\n");
     }
 #endif
 

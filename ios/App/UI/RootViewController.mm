@@ -86,7 +86,9 @@ static UIViewController* Tab(UIViewController* vc, NSString* title, NSString* sy
             self.selectedIndex = 3;
             [_diagnostics runEngineSelfTest];
         }
-        // -via-scroll POINTS: the page on top, scrolled down by POINTS (a negative number: all the way down).
+        // -via-scroll POINTS: the page on top, scrolled down by POINTS (clamped to the end of the page, so 99999 is all the way down; a negative
+        // number cannot be passed on the command line: the defaults parser takes "-1" for the name of another argument, and the screenshot
+        // called "device-bottom" showed the top of the page until it was given 99999).
         // -via-scroll-card TITLE: scrolled so that the card with that title (VIaCardView.title) is at the top. No guessing of offsets.
         const double scroll = [d doubleForKey:@"via-scroll"];
         NSString* const card = [d stringForKey:@"via-scroll-card"];

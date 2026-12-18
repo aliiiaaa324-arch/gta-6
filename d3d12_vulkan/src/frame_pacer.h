@@ -26,6 +26,11 @@
 //     the time since it (present_timing), and ImmediateThresholdPercent decides whether that lateness is shown at once
 //     (decide_present_sync).
 //
+// Target frame rate (set_min_period_us; PORTBETA_TARGET_FPS in the shim): the period handed out is never shorter than the
+// floor, whatever interval the title asks for, so with 30 fps as the target the waits release one origin per 33,333 us and the
+// presents are shown one per 33,333 us at most. It limits the rate; it does not make a slow frame quicker, and a title that asks
+// for a longer period keeps it.
+//
 // Uncapped (set_uncapped; LEONIDA_PRESENT_UNCAP in the shim): the registration calls keep working and waits keep
 // handing out one token each, but a wait never blocks — no vblank grid, no latency throttle — and a presented
 // frame counts as shown at once. The frame rate is then the title's own; the error surface (nothing registered,
@@ -38,6 +43,7 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <deque>
 #include <functional>
 #include <limits>
@@ -185,6 +191,19 @@ private:
     std::atomic<std::uint64_t> last_{0};
 };
 
+// The text of a frame-rate setting ("30") as the period it asks for in microseconds (33333). 0 for text that is not a whole number
+// from 15 to 240 (no sign, no space, no fraction): such a setting is ignored and the title keeps its own interval.
+inline std::uint32_t period_for_target_fps(const char* text) {
+    if (!text || !*text) return 0;
+    long value = 0;
+    for (const char* c = text; *c; ++c) {
+        if (*c < '0' || *c > '9') return 0;
+        value = value * 10 + (*c - '0');
+        if (value > 240) return 0;
+    }
+    return value < 15 ? 0u : std::uint32_t(1000000 / value);
+}
+
 class FramePacer {
 public:
     explicit FramePacer(FrameClock& clock, std::shared_ptr<FrameTokenSource> tokens = nullptr,
@@ -218,17 +237,19 @@ public:
         if (period_us == 0) return pacer_hr::invalid_arg;
         std::lock_guard guard(mutex_);
         if (suspended_) return pacer_hr::invalid_state;
-        period_us_ = period_us;
         latency_ = std::max(latency, 1u);
-        epoch_us_ = clock_.now_us();
-        interval_set_ = true;
-        for (std::uint32_t k = 0; k < frame_event_count; ++k) {
-            event_offset_us_[k] = std::min(event_offset_us_[k], period_us - 1);
-            last_event_tick_[k] = 0;  // tick 0 is the epoch itself, which has passed
-        }
-        cv_.notify_all();
+        rebase_locked(std::max(period_us, min_period_us_));
         return pacer_hr::ok;
     }
+
+    // The shortest period the pacer hands out (see "Target frame rate" at the top); 0 takes the floor away. An interval that was set
+    // before is re-based at once when it is shorter than the floor.
+    void set_min_period_us(std::uint32_t period_us) {
+        std::lock_guard guard(mutex_);
+        min_period_us_ = period_us;
+        if (interval_set_ && period_us_ < period_us) rebase_locked(period_us);
+    }
+    std::uint32_t min_period_us() const { std::lock_guard guard(mutex_); return min_period_us_; }
 
     // ScheduleFrameEventX(event, offset, ..., flags). Supports origin (0), vblank (1), and flip (2).
     std::int32_t schedule_frame_event(std::uint32_t event, std::uint32_t offset_us, std::uint32_t flags) {
@@ -507,6 +528,19 @@ private:
         }
     }
 
+    // The vblank grid starts again now with `period_us` (at least 1): a scheduled event stays armed with its offset kept below the new
+    // period and its next origin is one period from now; waiters blocked on the old grid pick the new one up.
+    void rebase_locked(std::uint32_t period_us) {
+        period_us_ = period_us;
+        epoch_us_ = clock_.now_us();
+        interval_set_ = true;
+        for (std::uint32_t k = 0; k < frame_event_count; ++k) {
+            event_offset_us_[k] = std::min(event_offset_us_[k], period_us - 1);
+            last_event_tick_[k] = 0;  // tick 0 is the epoch itself, which has passed
+        }
+        cv_.notify_all();
+    }
+
     // Frames whose vblank has come are shown.
     void retire_locked(std::uint64_t now) {
         while (!pending_.empty() && pending_.front().flip_us <= now) {
@@ -614,6 +648,7 @@ private:
     bool event_armed_[frame_event_count] = {false, false, false};
     bool uncapped_ = false;
     std::uint32_t period_us_ = 0;
+    std::uint32_t min_period_us_ = 0;  // the floor of period_us_ (the target frame rate); 0: none
     std::uint32_t latency_ = 1;
     std::uint32_t event_offset_us_[frame_event_count] = {0, 0, 0};
     std::uint64_t epoch_us_ = 0;
@@ -634,5 +669,20 @@ private:
     std::deque<Pending> pending_;
     std::deque<Record> records_;
 };
+
+// PORTBETA_TARGET_FPS: the setting's text ("30"; null when the variable is not set) applied to `pacer` as a floor on its period.
+// Returns the floor's period in microseconds, or 0 when none was applied; `*ignored` (when given) says that text was there but was not
+// a whole number from 15 to 240, which the caller reports. The caller reads the environment, so everything else is testable.
+inline std::uint32_t apply_target_fps(FramePacer& pacer, const char* text, bool* ignored = nullptr) {
+    if (ignored) *ignored = false;
+    if (!text || !*text) return 0;
+    const std::uint32_t period = period_for_target_fps(text);
+    if (period == 0) {
+        if (ignored) *ignored = true;
+        return 0;
+    }
+    pacer.set_min_period_us(period);
+    return period;
+}
 
 }  // namespace leonida

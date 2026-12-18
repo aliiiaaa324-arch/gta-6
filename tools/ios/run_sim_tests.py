@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs the engine's test programs, built for the iOS Simulator, inside a booted simulator and prints what happened.
 
-  run_sim_tests.py BUILD_DIR --udid UDID [--timeout 120] [--skip NAME ...] [--summary FILE] [--json FILE] [--codesign]
+  run_sim_tests.py BUILD_DIR --udid UDID [--timeout 120] [--skip NAME ...] [--show-output NAME ...] [--summary FILE] [--json FILE] [--codesign]
 
 A test program is an executable inside a *.app bundle of BUILD_DIR whose name looks like a test (..._test, ..._selftest,
 ..._check, ..._probe, test_...). Each one is started with `xcrun simctl spawn UDID PATH`, so it runs as a process of the
@@ -12,6 +12,9 @@ simulator runtime (the iOS SDK build of the code, executed), with a time limit. 
   crash     ended by a signal (status above 128 or negative)
   timeout   still running after --timeout seconds (it is killed)
   skipped   named with --skip (needs a GPU window, a game package, ...)
+
+A program whose name contains a --show-output TEXT has its whole output printed (up to 300 lines) even when it passes: for the programs
+that report findings rather than promises (xs_wall_extra_test lists what the allocator, list and queue proxies did).
 
 The exit status of this script is 0 whatever the results are: the table is the product (CI marks the job informational).
 """
@@ -78,7 +81,16 @@ def summarize_output(lines, head=18, last=14):
     return "\n".join(earlier + ["   ..."] + tail)
 
 
-def run_all(tests, runner, timeout, skip=()):
+def capped_output(lines, limit=300):
+    """All the lines (noise removed), or the first and last limit/2 with a marker between when there are more."""
+    lines = [l for l in lines if not _NOISE.search(l)]
+    if len(lines) <= limit:
+        return "\n".join(lines)
+    half = limit // 2
+    return "\n".join(lines[:half] + ["   ... (%d lines left out)" % (len(lines) - 2 * half)] + lines[-half:])
+
+
+def run_all(tests, runner, timeout, skip=(), show=()):
     results = []
     for name, path in tests:
         if any(s in name for s in skip):
@@ -89,8 +101,11 @@ def run_all(tests, runner, timeout, skip=()):
         lines = [l for l in out.splitlines() if l.strip()]
         status = classify(rc, timed_out)
         # A crash shows where the program stopped: keep much more of the end.
-        results.append({"name": name, "status": status, "seconds": round(time.time() - t0, 2), "rc": rc,
-                        "tail": summarize_output(lines, last=40 if status == "crash" else 14)})
+        result = {"name": name, "status": status, "seconds": round(time.time() - t0, 2), "rc": rc,
+                  "tail": summarize_output(lines, last=40 if status == "crash" else 14)}
+        if any(s in name for s in show):
+            result["output"] = capped_output(lines)
+        results.append(result)
     return results
 
 
@@ -105,7 +120,9 @@ def format_text(results):
     out = []
     for r in results:
         out.append("%-8s %-44s %6.1fs" % (r["status"].upper(), r["name"], r["seconds"]))
-        if r["status"] not in ("pass", "skipped") and r["tail"]:
+        if r.get("output"):
+            out.extend("           > " + l for l in r["output"].splitlines())
+        elif r["status"] not in ("pass", "skipped") and r["tail"]:
             out.extend("           | " + l for l in r["tail"].splitlines())
     c = counts(results)
     out.append("")
@@ -120,10 +137,13 @@ def format_markdown(results):
     rows = ["| | program | status | seconds |", "|---|---|---|---|"]
     for r in results:
         rows.append("| %s | %s | %s | %.1f |" % (icon.get(r["status"], "?"), r["name"], r["status"], r["seconds"]))
-    bad = [r for r in results if r["status"] in ("fail", "crash", "timeout") and r["tail"]]
+    bad = [r for r in results if r["status"] in ("fail", "crash", "timeout") and r["tail"] and not r.get("output")]
     body = "\n".join(rows) + "\n"
     for r in bad:
         body += "\n<details><summary>%s: %s</summary>\n\n```\n%s\n```\n</details>\n" % (r["name"], r["status"], r["tail"])
+    for r in results:
+        if r.get("output"):
+            body += "\n<details><summary>%s: %s, whole output</summary>\n\n```\n%s\n```\n</details>\n" % (r["name"], r["status"], r["output"])
     return head + body
 
 
@@ -133,6 +153,8 @@ def main(argv=None, runner=None):
     ap.add_argument("--udid", help="the booted simulator (required unless a runner is injected)")
     ap.add_argument("--timeout", type=float, default=120.0)
     ap.add_argument("--skip", action="append", default=[], metavar="TEXT", help="skip programs whose name contains TEXT")
+    ap.add_argument("--show-output", action="append", default=[], metavar="TEXT",
+                    help="print the whole output of programs whose name contains TEXT, even when they pass")
     ap.add_argument("--summary", metavar="FILE", help="append a markdown summary (for $GITHUB_STEP_SUMMARY)")
     ap.add_argument("--json", metavar="FILE")
     ap.add_argument("--codesign", action="store_true", help="ad-hoc sign each program before it runs")
@@ -142,7 +164,7 @@ def main(argv=None, runner=None):
             ap.error("--udid is required")
         runner = simctl_runner(args.udid, args.codesign)
     tests = discover(args.build_dir)
-    results = run_all(tests, runner, args.timeout, args.skip)
+    results = run_all(tests, runner, args.timeout, args.skip, args.show_output)
     print(format_text(results))
     if args.summary:
         with open(args.summary, "a") as f:

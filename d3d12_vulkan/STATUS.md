@@ -854,9 +854,10 @@ dylib, no Khronos loader; `GTA6RT_VK_DRIVER` = `kosmickrisp`, `moltenvk` or a pa
 function pointers as `GTA6RT_SHIM_CODE_NATIVE`, arm64 (FEXCore, iOS) registers each row's `D3D12_FRAME_OF(...)`
 adapter as `GTA6RT_SHIM_CODE_FRAME`; a row without an adapter is logged and skipped, never registered as a stub).
 On arm64 the registration and the frame adapters are covered by `tests/register_test.cpp` with hand-packed
-`gta6rt_guest_frame`s; nothing has called them from guest code under FEXCore yet. The COM objects behind
-`D3D12XboxCreateDevice` still hand out `ms_abi` vtables, which arm64 cannot call from the guest until their
-slots get frame adapters too (not done).
+`gta6rt_guest_frame`s. The COM objects behind `D3D12XboxCreateDevice` are guest-callable proxies on arm64 (every table entry
+a thunk, `word_handler`; the story is in ios/STATUS.md): `tests/xs_wall_test.cpp` enters the device proxy's slots as guest code
+through FEXCore over a fake `ID3D12Device11` in the iOS Simulator job (passing in CI), and `D3D12XboxCreateDevice` no longer
+refuses on arm64. The allocator, list and queue proxies' own slots are not entered by any test yet.
 
 **Root signatures:** `D3D12SerializeVersionedRootSignature` / `D3D12SerializeRootSignature` write a DXBC container
 with one RTS0 part (`platform/rts0_serializer.cpp`, S1 integration). The two deserializers still return `E_NOTIMPL`.

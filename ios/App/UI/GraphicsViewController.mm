@@ -94,7 +94,7 @@ static UISegmentedControl* Segment(NSArray* items, NSInteger selected) {
     [pow.stack addArrangedSubview:_thermal];
     [c addArrangedSubview:pow];
 
-    [c addArrangedSubview:[VIaRows caption:@"These values are stored on the device and passed to the engine as PORTBETA_TARGET_FPS, PORTBETA_RENDER_SCALE and PORTBETA_HUD when it starts. Today the engine reads only the overlay setting: the title picks its own frame interval and its own resolution, so the frame rate and the resolution here change nothing yet."]];
+    [c addArrangedSubview:[VIaRows caption:@"These values are stored on the device and passed to the engine as PORTBETA_TARGET_FPS, PORTBETA_RENDER_SCALE and PORTBETA_HUD when it starts. The engine reads the overlay setting and the frame rate: the frame rate is an upper limit (30 means the frame pacer never lets the title start more than 30 frames a second; a title that asks for fewer keeps its own rate), and it cannot make a slow frame faster. The title still picks its own resolution, so the resolution here changes nothing yet."]];
 }
 
 - (void)updateScaleLabels {

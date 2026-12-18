@@ -8,7 +8,10 @@
 // function, and the answer comes back in rax. The fake host objects record what reached them, which is the point:
 //   - a COM-layer proxy that arrives in a description, a stream or an argument must reach the host as the host object;
 //   - an object the host made must reach the title as a proxy the title can call;
-//   - GetDevice on a host object must give back the device proxy the title already holds.
+//   - GetDevice on a host object must give back the device proxy the title already holds;
+//   - the frame loop of a title (SetFrameIntervalX, ScheduleFrameEventX, WaitFrameEventX: device slots 78 to 80) must reach the
+//     presentation the proxy is given, here a FramePacer on a clock that only moves when the test says so, so the frames the title is
+//     released for in a second can be counted: 60 for a title that asks for 60, and 30 once the 30 fps floor is on.
 //
 // No GPU and no title: the fakes are the generated stubs of d3d12_stubs.h with a few methods filled in. arm64 only: on x86-64
 // the table entries are host functions and there is no wall to test.
@@ -21,6 +24,7 @@
 
 #include "d3d12_stubs.h"  // generated: the logging stubs of the D3D12 interfaces (the fakes derive from them)
 #include "d3d12_xs_device.h"
+#include "frame_pacer.h"
 #include "register.h"
 
 #include <gta6rt/com_proxy.hpp>
@@ -154,6 +158,102 @@ struct FakeFence final : ID3D12Fence1Stubs {
     }
 };
 
+// The command objects the fake device makes for the extras phase (nothing in the strict part calls them).
+
+struct FakeAllocator final : ID3D12CommandAllocatorStubs {
+    unsigned resets = 0;
+    FAKE_IUNKNOWN()
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override {
+        *out = nullptr;
+        // The tag is what makes the device proxy wrap an allocator (the Vulkan layer's allocator answers it with its implementation,
+        // a pointer that starts with the IUnknown chain).
+        if (is_child_iid(riid) || IsEqualIID(riid, __uuidof(ID3D12Pageable)) || IsEqualIID(riid, __uuidof(ID3D12CommandAllocator)) ||
+            IsEqualIID(riid, rt::d3d12_xs::kLeonidaCommandAllocatorTag)) {
+            *out = static_cast<ID3D12CommandAllocator*>(this);
+            AddRef();
+            return S_OK;
+        }
+        return E_NOINTERFACE;
+    }
+    HRESULT STDMETHODCALLTYPE Reset() override {
+        ++resets;
+        return S_OK;
+    }
+};
+
+struct FakeList final : ID3D12GraphicsCommandList8Stubs {
+    unsigned closes = 0;
+    unsigned resets = 0;
+    ID3D12CommandAllocator* reset_allocator = nullptr;
+    ID3D12PipelineState* reset_pso = nullptr;
+    ID3D12PipelineState* pso = nullptr;
+    ID3D12RootSignature* graphics_root = nullptr;
+    UINT draw_vertices = 0, draw_instances = 0, draw_first = 0, draw_first_instance = 0;
+    FAKE_IUNKNOWN()
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override {
+        *out = nullptr;
+        const bool list_iid =
+            is_child_iid(riid) || IsEqualIID(riid, __uuidof(ID3D12CommandList)) || IsEqualIID(riid, __uuidof(ID3D12GraphicsCommandList)) ||
+            IsEqualIID(riid, __uuidof(ID3D12GraphicsCommandList1)) || IsEqualIID(riid, __uuidof(ID3D12GraphicsCommandList2)) ||
+            IsEqualIID(riid, __uuidof(ID3D12GraphicsCommandList3)) || IsEqualIID(riid, __uuidof(ID3D12GraphicsCommandList4)) ||
+            IsEqualIID(riid, __uuidof(ID3D12GraphicsCommandList5)) || IsEqualIID(riid, __uuidof(ID3D12GraphicsCommandList6)) ||
+            IsEqualIID(riid, __uuidof(ID3D12GraphicsCommandList7)) || IsEqualIID(riid, __uuidof(ID3D12GraphicsCommandList8));
+        if (list_iid) {
+            *out = static_cast<ID3D12GraphicsCommandList8*>(this);
+            AddRef();
+            return S_OK;
+        }
+        return E_NOINTERFACE;
+    }
+    D3D12_COMMAND_LIST_TYPE STDMETHODCALLTYPE GetType() override { return D3D12_COMMAND_LIST_TYPE_DIRECT; }
+    HRESULT STDMETHODCALLTYPE Close() override {
+        ++closes;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Reset(ID3D12CommandAllocator* allocator, ID3D12PipelineState* initial) override {
+        ++resets;
+        reset_allocator = allocator;
+        reset_pso = initial;
+        return S_OK;
+    }
+    void STDMETHODCALLTYPE SetPipelineState(ID3D12PipelineState* state) override { pso = state; }
+    void STDMETHODCALLTYPE SetGraphicsRootSignature(ID3D12RootSignature* root) override { graphics_root = root; }
+    void STDMETHODCALLTYPE DrawInstanced(UINT vertices, UINT instances, UINT first, UINT first_instance) override {
+        draw_vertices = vertices;
+        draw_instances = instances;
+        draw_first = first;
+        draw_first_instance = first_instance;
+    }
+};
+
+struct FakeQueue final : ID3D12CommandQueueStubs {
+    unsigned executes = 0;
+    UINT executed_count = 0;
+    ID3D12CommandList* executed_first = nullptr;
+    ID3D12Fence* signaled_fence = nullptr;
+    UINT64 signaled_value = 0;
+    FAKE_IUNKNOWN()
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override {
+        *out = nullptr;
+        if (is_child_iid(riid) || IsEqualIID(riid, __uuidof(ID3D12Pageable)) || IsEqualIID(riid, __uuidof(ID3D12CommandQueue))) {
+            *out = static_cast<ID3D12CommandQueue*>(this);
+            AddRef();
+            return S_OK;
+        }
+        return E_NOINTERFACE;
+    }
+    void STDMETHODCALLTYPE ExecuteCommandLists(UINT count, ID3D12CommandList* const* lists) override {
+        ++executes;
+        executed_count = count;
+        executed_first = count && lists ? lists[0] : nullptr;
+    }
+    HRESULT STDMETHODCALLTYPE Signal(ID3D12Fence* fence, UINT64 value) override {
+        signaled_fence = fence;
+        signaled_value = value;
+        return S_OK;
+    }
+};
+
 // ---- the device ---------------------------------------------------------------------------------------------------
 
 constexpr std::uintptr_t kUntouched = ~std::uintptr_t{0};
@@ -169,6 +269,11 @@ struct FakeDevice final : ID3D12Device11Stubs {
     UINT64 seen_stream_size = 0;
     UINT seen_node_mask = ~0u;
     SIZE_T seen_blob_size = 0;
+    FakeAllocator* last_allocator = nullptr;  // not owned: the objects of the extras phase
+    FakeList* last_list = nullptr;
+    FakeQueue* last_queue = nullptr;
+    ID3D12CommandAllocator* seen_list_allocator = nullptr;  // what CreateCommandList was given
+    ID3D12PipelineState* seen_list_pso = nullptr;
 
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override {
         *out = nullptr;
@@ -232,6 +337,30 @@ struct FakeDevice final : ID3D12Device11Stubs {
         signature->Release();
         return hr;
     }
+    HRESULT STDMETHODCALLTYPE CreateCommandQueue(const D3D12_COMMAND_QUEUE_DESC*, REFIID riid, void** out) override {
+        auto* queue = new FakeQueue;
+        const HRESULT hr = queue->QueryInterface(riid, out);
+        if (SUCCEEDED(hr)) last_queue = queue;
+        queue->Release();
+        return hr;
+    }
+    HRESULT STDMETHODCALLTYPE CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE, REFIID riid, void** out) override {
+        auto* allocator = new FakeAllocator;
+        const HRESULT hr = allocator->QueryInterface(riid, out);
+        if (SUCCEEDED(hr)) last_allocator = allocator;
+        allocator->Release();
+        return hr;
+    }
+    HRESULT STDMETHODCALLTYPE CreateCommandList(UINT, D3D12_COMMAND_LIST_TYPE, ID3D12CommandAllocator* allocator,
+                                                ID3D12PipelineState* initial, REFIID riid, void** out) override {
+        seen_list_allocator = allocator;
+        seen_list_pso = initial;
+        auto* list = new FakeList;
+        const HRESULT hr = list->QueryInterface(riid, out);
+        if (SUCCEEDED(hr)) last_list = list;
+        list->Release();
+        return hr;
+    }
 };
 
 HRESULT STDMETHODCALLTYPE FakeRoot::GetDevice(REFIID riid, void** out) { return device->QueryInterface(riid, out); }
@@ -260,8 +389,61 @@ constexpr unsigned kFenceSignal = 10;
 // What the COM layer's proxy stands for: the host object behind a pointer the title holds, null for any other pointer.
 void* host_behind(void* guest) { return gta6rt::com::host_pointer(reinterpret_cast<std::uint64_t>(guest)); }
 
+// ---- the frame loop ------------------------------------------------------------------------------------------------
+
+constexpr unsigned kDeviceSetFrameIntervalX = 78;
+constexpr unsigned kDeviceScheduleFrameEventX = 79;
+constexpr unsigned kDeviceWaitFrameEventX = 80;
+
+// What XboxPresentation is on the real path: the device proxy hands the three calls to a presentation handler.
+struct FrameLoop {
+    leonida::ManualFrameClock clock;
+    leonida::FramePacer pacer{clock};
+};
+HRESULT loop_set_interval(void* ctx, IUnknown*, UINT interval_us, UINT latency, UINT flags) {
+    return static_cast<HRESULT>(static_cast<FrameLoop*>(ctx)->pacer.set_frame_interval(interval_us, latency, flags));
+}
+HRESULT loop_schedule(void* ctx, UINT event, UINT offset_us, UINT flags) {
+    return static_cast<HRESULT>(static_cast<FrameLoop*>(ctx)->pacer.schedule_frame_event(event, offset_us, flags));
+}
+HRESULT loop_wait(void* ctx, UINT event, DWORD timeout_ms, UINT flags, std::uint64_t* token) {
+    return static_cast<HRESULT>(static_cast<FrameLoop*>(ctx)->pacer.wait_frame_event(event, timeout_ms, flags, token));
+}
+
+// The title's calls, entered as guest code: SetFrameIntervalX(output, interval, latency, flags), ScheduleFrameEventX(event, offset,
+// pointer, flags), then WaitFrameEventX(event, timeout, pointer, flags, &token) polled every half millisecond of the loop's clock for
+// `window_us`. Returns the frames the title was released for; `first` and `last` are the first and last token it was given.
+unsigned frames_released(void* device, FrameLoop& loop, unsigned interval_us, std::uint64_t window_us, std::uint64_t* first,
+                         std::uint64_t* last) {
+    rt::d3d12_xs::PresentationHandler handler{};
+    handler.context = &loop;
+    handler.set_frame_interval = loop_set_interval;
+    handler.schedule_frame_event = loop_schedule;
+    handler.wait_frame_event = loop_wait;
+    check(rt::d3d12_xs::set_presentation_handler(device, &handler), "a presentation handler is attached to the device proxy");
+    check(vcall<HRESULT>(device, kDeviceSetFrameIntervalX, std::uint64_t(0), std::uint64_t(interval_us), std::uint64_t(1),
+                         std::uint64_t(0)) == S_OK,
+          "SetFrameIntervalX through slot 78 reached the presentation");
+    check(vcall<HRESULT>(device, kDeviceScheduleFrameEventX, std::uint64_t(0), std::uint64_t(0), std::uint64_t(0),
+                         std::uint64_t(0)) == S_OK,
+          "ScheduleFrameEventX through slot 79 reached the presentation");
+    unsigned frames = 0;
+    *first = *last = 0;
+    for (std::uint64_t t = 0; t < window_us; t += 500) {
+        loop.clock.advance_us(500);
+        std::uint64_t token = 0;
+        const HRESULT hr = vcall<HRESULT>(device, kDeviceWaitFrameEventX, std::uint64_t(0), std::uint64_t(0), std::uint64_t(0),
+                                          std::uint64_t(0), &token);
+        if (hr != S_OK) continue;
+        if (++frames == 1) *first = token;
+        *last = token;
+    }
+    check(rt::d3d12_xs::set_presentation_handler(device, nullptr), "the presentation handler is detached again");
+    return frames;
+}
+
 #if defined(XS_WALL_EXTRAS)
-void run_extras(void* device, FakeDevice* fake);
+void run_extras(void* device, FakeDevice* fake, void* root, void* pso, void* fence);
 #endif
 
 }  // namespace
@@ -414,10 +596,30 @@ int main() {
         if (got) vcall<ULONG>(got, kRelease);
     }
 
+    // ---- the frame loop of a title, through the device proxy's slots 78 to 80 (the pacer is on a manual clock) ----
+    {
+        std::uint64_t first = 0, last = 0;
+        {
+            FrameLoop loop;  // as the title asks: 60 frames a second, no floor
+            const unsigned frames = frames_released(device, loop, 16666, 1000000, &first, &last);
+            std::printf("     no floor: %u frames released in one second of the loop's clock\n", frames);
+            check(frames == 60, "the title that asks for 16666 us is released for 60 frames in a second");
+            check(first == 1 && last == frames, "the tokens it was given are 1, 2, 3 ... one per frame");
+        }
+        {
+            FrameLoop loop;  // the app's default: PORTBETA_TARGET_FPS=30
+            check(leonida::apply_target_fps(loop.pacer, "30") == 33333, "PORTBETA_TARGET_FPS=30 sets the floor of 33333 us");
+            const unsigned frames = frames_released(device, loop, 16666, 1000000, &first, &last);
+            std::printf("     floor 30: %u frames released in one second of the loop's clock\n", frames);
+            check(frames == 30, "with the 30 fps floor the same title is released for 30 frames in a second");
+            check(first == 1 && last == frames, "and its tokens are still 1, 2, 3 ... one per frame");
+        }
+    }
+
 #if defined(XS_WALL_EXTRAS)
     std::printf("xs_wall_test (strict part): %d checks, %d failed\n", g_checks, g_failed);
     std::fflush(stdout);
-    run_extras(device, fake);
+    run_extras(device, fake, root, compute, fence);
 #endif
 
     // ---- let go of everything; nothing may stay alive ----
@@ -428,8 +630,14 @@ int main() {
     vcall<ULONG>(root, kRelease);
     // The device proxy owns the reference of this test's fake: its last Release is the fake's.
     const ULONG last = vcall<ULONG>(device, kRelease);
+#if defined(XS_WALL_EXTRAS)
+    // In the extras build the objects of the extras phase are part of the count: what they leave is a finding, not a failure.
+    info(last == 0, "the last Release of the device proxy reaches zero");
+    info(g_alive.load() == 0, "no fake object is left alive");
+#else
     check(last == 0, "the last Release of the device proxy reaches zero");
     check(g_alive.load() == 0, "no fake object is left alive");
+#endif
 
     std::printf("xs_wall_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
@@ -437,8 +645,114 @@ int main() {
 
 #if defined(XS_WALL_EXTRAS)
 namespace {
-void run_extras(void*, FakeDevice*) {
-    std::printf("xs_wall_test: no extras written yet\n");
+
+// The console slot of a PC list slot, found through the same table the proxy uses (first match).
+unsigned console_slot_of(unsigned pc_slot) {
+    for (unsigned c = 0; c < 160; ++c)
+        if (rt::d3d12_xs::console_to_pc_list_slot(c) == pc_slot) return c;
+    return 0;
+}
+
+// What a title does right after it has a device: an allocator, a list made over it, commands recorded and the list submitted to a
+// queue. Each answer is a finding ("info"); nothing here is a promise yet. The first run of these proxies by translated code is where
+// the next faults show, so the phase prints before each step and only a crash fails it.
+void run_extras(void* device, FakeDevice* fake, void* root, void* pso, void* fence) {
+    std::printf("---- extras (findings only): allocator, command list and queue behind the proxies ----\n");
+    std::fflush(stdout);
+    constexpr unsigned kDeviceCreateCommandQueue = 8, kDeviceCreateCommandAllocator = 9, kDeviceCreateCommandList = 12;
+    constexpr unsigned kAllocatorReset = 8;
+    constexpr unsigned kListClose = 9, kListDrawInstanced = 12, kListSetPipelineState = 25, kConsoleReset = 139;
+    constexpr unsigned kQueueExecuteCommandLists = 10, kQueueSignal = 14;
+    const unsigned set_graphics_root = console_slot_of(30);
+    std::printf("     console slot of SetGraphicsRootSignature: %u\n", set_graphics_root);
+
+    // ---- an allocator (slot 9): wrapped only because it answers the Vulkan layer's tag ----
+    void* allocator = nullptr;
+    std::printf("     entering slot 9 (CreateCommandAllocator)\n");
+    std::fflush(stdout);
+    HRESULT hr = vcall<HRESULT>(device, kDeviceCreateCommandAllocator, std::uint64_t(D3D12_COMMAND_LIST_TYPE_DIRECT),
+                                &__uuidof(ID3D12CommandAllocator), &allocator);
+    info(SUCCEEDED(hr) && allocator != nullptr, "CreateCommandAllocator returns an object");
+    info(allocator && rt::d3d12_xs::is_allocator_proxy(allocator), "it is the hand-built allocator proxy (the fake answered the tag)");
+    if (allocator) {
+        std::printf("     entering allocator slot 8 (Reset)\n");
+        std::fflush(stdout);
+        const HRESULT reset = vcall<HRESULT>(allocator, kAllocatorReset);
+        info(SUCCEEDED(reset) && fake->last_allocator && fake->last_allocator->resets == 1, "Reset through the proxy reached the fake allocator");
+    }
+
+    // ---- a command list over it (slot 12): the title's allocator proxy has to reach the host as the host allocator ----
+    void* list = nullptr;
+    if (allocator) {
+        std::printf("     entering slot 12 (CreateCommandList)\n");
+        std::fflush(stdout);
+        hr = vcall<HRESULT>(device, kDeviceCreateCommandList, std::uint64_t(0), std::uint64_t(D3D12_COMMAND_LIST_TYPE_DIRECT),
+                            reinterpret_cast<std::uint64_t>(allocator), std::uint64_t(0), &__uuidof(ID3D12GraphicsCommandList), &list);
+        info(SUCCEEDED(hr) && list != nullptr, "CreateCommandList returns an object");
+        info(fake->seen_list_allocator == static_cast<ID3D12CommandAllocator*>(fake->last_allocator),
+             "the fake saw the host allocator, not the proxy");
+        info(list && rt::d3d12_xs::is_list_proxy(list), "it is the console-shaped list proxy");
+        info(list && rt::d3d12_xs::list_proxy_real_list(list) == static_cast<ID3D12CommandList*>(static_cast<ID3D12GraphicsCommandList8*>(fake->last_list)),
+             "the list proxy wraps the fake list");
+    }
+
+    // ---- commands through the console slots ----
+    if (list) {
+        std::printf("     entering the list's console slots: Close, Reset, SetPipelineState, SetGraphicsRootSignature, DrawInstanced\n");
+        std::fflush(stdout);
+        FakeList* const real = fake->last_list;
+        info(SUCCEEDED(vcall<HRESULT>(list, kListClose)) && real && real->closes == 1, "Close (slot 9) reached the fake list");
+        info(SUCCEEDED(vcall<HRESULT>(list, kConsoleReset, reinterpret_cast<std::uint64_t>(allocator), reinterpret_cast<std::uint64_t>(pso))) &&
+                 real && real->resets == 1,
+             "Reset (slot 139) reached the fake list");
+        info(real && real->reset_allocator == static_cast<ID3D12CommandAllocator*>(fake->last_allocator), "Reset got the host allocator");
+        info(real && pso && real->reset_pso != nullptr && real->reset_pso != reinterpret_cast<ID3D12PipelineState*>(pso),
+             "Reset got a pipeline state that is not the title's proxy");
+        vcall<void>(list, kListSetPipelineState, reinterpret_cast<std::uint64_t>(pso));
+        info(real && real->pso != nullptr && real->pso != reinterpret_cast<ID3D12PipelineState*>(pso),
+             "SetPipelineState (slot 25) got the host pipeline state");
+        if (set_graphics_root) vcall<void>(list, set_graphics_root, reinterpret_cast<std::uint64_t>(root));
+        info(set_graphics_root && real && real->graphics_root == static_cast<ID3D12RootSignature*>(fake->last_root),
+             "SetGraphicsRootSignature got the host root signature");
+        vcall<void>(list, kListDrawInstanced, std::uint64_t(3), std::uint64_t(1), std::uint64_t(0), std::uint64_t(0));
+        info(real && real->draw_vertices == 3 && real->draw_instances == 1, "DrawInstanced(3, 1, 0, 0) reached the fake list");
+    }
+
+    // ---- a queue (slot 8) and the list submitted to it ----
+    void* queue = nullptr;
+    {
+        D3D12_COMMAND_QUEUE_DESC desc{};
+        desc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+        std::printf("     entering slot 8 (CreateCommandQueue)\n");
+        std::fflush(stdout);
+        hr = vcall<HRESULT>(device, kDeviceCreateCommandQueue, &desc, &__uuidof(ID3D12CommandQueue), &queue);
+        info(SUCCEEDED(hr) && queue != nullptr, "CreateCommandQueue returns an object");
+        info(queue && rt::d3d12_xs::is_queue_proxy(queue), "it is the hand-built queue proxy");
+    }
+    if (queue && list) {
+        std::printf("     entering queue slots 10 (ExecuteCommandLists) and 14 (Signal)\n");
+        std::fflush(stdout);
+        void* lists[1] = {list};
+        vcall<void>(queue, kQueueExecuteCommandLists, UINT(1), static_cast<void* const*>(lists));
+        FakeQueue* const q = fake->last_queue;
+        info(q && q->executes == 1 && q->executed_count == 1, "ExecuteCommandLists reached the fake queue");
+        info(q && q->executed_first == static_cast<ID3D12CommandList*>(static_cast<ID3D12GraphicsCommandList8*>(fake->last_list)),
+             "it saw the host list, not the proxy");
+    }
+    if (queue && fence) {
+        const HRESULT sig = vcall<HRESULT>(queue, kQueueSignal, reinterpret_cast<std::uint64_t>(fence), std::uint64_t(9));
+        FakeQueue* const q = fake->last_queue;
+        info(SUCCEEDED(sig) && q && q->signaled_value == 9, "Signal(fence, 9) reached the fake queue");
+        info(q && q->signaled_fence == static_cast<ID3D12Fence*>(static_cast<ID3D12Fence1*>(fake->last_fence)),
+             "it saw the host fence, not the proxy");
+    }
+
+    // ---- let go ----
+    if (queue) vcall<ULONG>(queue, kRelease);
+    if (list) vcall<ULONG>(list, kRelease);
+    if (allocator) vcall<ULONG>(allocator, kRelease);
+    std::printf("---- extras done ----\n");
+    std::fflush(stdout);
 }
 }  // namespace
 #endif
