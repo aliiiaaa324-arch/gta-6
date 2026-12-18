@@ -52,6 +52,7 @@
 #include "../src/frame_log.h"
 #include "../src/local_diagnostics.h"
 #include "d3d12_xs_pso_stream.h"
+#include "d3d12_xs_pso_walk.h"
 #include "../src/shader_library.h"  // leonida::fspx_payload_from_parts for slot 67
 #include "../src/title_page_watch.h"  // leonida::kernel_writes for slot 14
 
@@ -702,6 +703,73 @@ std::uint64_t hr_to_u64(HRESULT hr) {
     return static_cast<std::uint64_t>(static_cast<std::uint32_t>(hr));
 }
 
+#if !defined(__x86_64__)
+// arm64: the COM layer's typed handler of slot `slot` of `table` (the slots of a PC interface in table order), run on the registers
+// the title passed: the frame of the word thunk now serving the call. The handler knows the method's real signature, so it reads
+// each argument from where the title put it, takes the objects the title holds back to host objects (this file's own proxies
+// through the resolver registered with the tables), calls the method with the host's convention and hands the objects the call
+// made to the title as guest-callable proxies. `self` is one of this file's proxies; the resolver turns it into the real object that
+// takes the call as `this`. This is how the x86-64 build's "forward the words to the real vtable entry" is done where the callee is
+// host code with another convention than the title's.
+std::uint64_t forward_typed(const ::gta6rt::com::SlotList& table, unsigned slot, const void* self) {
+    const gta6rt_guest_frame* frame = ::gta6rt::frame::word_frame();
+    if (!frame) {
+        // Called by host code instead of through a thunk: there are no guest registers to read, and guessing at a convention is how
+        // the words were forwarded wrongly before. Nothing in the host does this today.
+        static std::atomic<bool> logged{false};
+        if (!logged.exchange(true, std::memory_order_relaxed))
+            std::fprintf(stderr, "[rt] d3d12_xs: slot %u of a proxy was called outside a guest thunk; it has no typed form there (E_NOTIMPL)\n",
+                         slot);
+        return static_cast<std::uint64_t>(static_cast<std::uint32_t>(E_NOTIMPL));
+    }
+    if (slot >= table.size()) return static_cast<std::uint64_t>(static_cast<std::uint32_t>(E_NOTIMPL));
+    return ::gta6rt::com::forward_frame(table[slot], *frame, self);
+}
+
+// forward_typed with the words of the call given (`words[0]` is the first after `this`, 14 of them): the code of a slot may have
+// replaced some (a translated descriptor handle, a copy of an array of views, an object taken back to the host object behind a
+// proxy), which the registers the title passed do not show. The floats come from the title's frame; the integer words are laid out as
+// the handler reads them (rdx, r8, r9, then the stack past the shadow space). The objects among the words are host objects by now
+// (the code of the slot works on them, as it does on x86-64 where the title holds them), so the call runs in a HostObjects scope.
+std::uint64_t forward_words_typed(const ::gta6rt::com::SlotList& table, unsigned slot, const void* self,
+                                  const std::uint64_t* words) {
+    const gta6rt_guest_frame* frame = ::gta6rt::frame::word_frame();
+    if (!frame) {
+        static std::atomic<bool> logged{false};
+        if (!logged.exchange(true, std::memory_order_relaxed))
+            std::fprintf(stderr, "[rt] d3d12_xs: slot %u of a proxy was called outside a guest thunk; it has no typed form there (E_NOTIMPL)\n",
+                         slot);
+        return static_cast<std::uint64_t>(static_cast<std::uint32_t>(E_NOTIMPL));
+    }
+    if (slot >= table.size()) return static_cast<std::uint64_t>(static_cast<std::uint32_t>(E_NOTIMPL));
+    constexpr unsigned kStackWords = ::gta6rt::frame::kStackArgsOffset / 8 + 11;
+    struct Laid {
+        gta6rt_guest_frame frame;
+        std::uint64_t stack[kStackWords];
+    } laid;
+    laid.frame = *frame;
+    laid.frame.rdx = words[0];
+    laid.frame.r8 = words[1];
+    laid.frame.r9 = words[2];
+    std::memset(laid.stack, 0, sizeof laid.stack);
+    for (unsigned k = 0; k < 11; ++k) laid.stack[::gta6rt::frame::kStackArgsOffset / 8 + k] = words[3 + k];
+    laid.frame.rsp = reinterpret_cast<std::uintptr_t>(laid.stack);
+    ::gta6rt::com::HostObjects host_objects;
+    return ::gta6rt::com::forward_frame(table[slot], laid.frame, self);
+}
+#endif
+
+// The live device proxies, so the COM layer can show the title the proxy it holds when an object it wraps is asked for its device
+// (device_proxy_for_host). A title makes one; the list is as short as that.
+struct DeviceProxyRegistry {
+    std::mutex mutex;
+    std::vector<DeviceProxy*> live;
+};
+DeviceProxyRegistry& device_proxy_registry() {
+    static DeviceProxyRegistry registry;
+    return registry;
+}
+
 unsigned long proxy_add_ref(DeviceProxy* self) {
     note_slot(1);
     return self->refs.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -711,6 +779,11 @@ unsigned long proxy_release(DeviceProxy* self) {
     note_slot(2);
     const unsigned long refs = self->refs.fetch_sub(1, std::memory_order_acq_rel) - 1;
     if (refs == 0) {
+        {  // out of the registry before it is destroyed: a lookup takes a reference only while the count is above zero
+            DeviceProxyRegistry& registry = device_proxy_registry();
+            const std::lock_guard<std::mutex> lock(registry.mutex);
+            registry.live.erase(std::remove(registry.live.begin(), registry.live.end(), self), registry.live.end());
+        }
         destroy_present_state(self->present_state);
         destroy_upload_state(self->upload_state.load(std::memory_order_relaxed));
         ID3D12Device* real = self->real;
@@ -1027,12 +1100,16 @@ std::uint64_t WINAPI heap_slot(HeapProxy* self, std::uint64_t a1, std::uint64_t 
         return static_cast<std::uint64_t>(heap_get_gpu_handle(self).ptr);
     } else {
         note_heap_slot(Slot);
+#if !defined(__x86_64__)
+        return forward_typed(::gta6rt::com::slots_of<ID3D12DescriptorHeap>(), Slot, self);
+#else
         using ForwardFn = std::uint64_t(WINAPI*)(void*, std::uint64_t, std::uint64_t, std::uint64_t,
                                                  std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t,
                                                  std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t,
                                                  std::uint64_t, std::uint64_t, std::uint64_t);
         auto fn = reinterpret_cast<ForwardFn>(self->real_vtable[Slot]);
         return fn(self->real, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14);
+#endif
     }
 }
 
@@ -1630,6 +1707,19 @@ inline std::uint64_t unwrap_object(std::uint64_t object) {
     if (void* host = ::gta6rt::com::host_pointer(object)) return reinterpret_cast<std::uint64_t>(host);
 #endif
     return object;
+}
+
+// A root signature the title put into a description or a stream, as the host wants it. On arm64 the title holds the COM layer's
+// proxy for it (the root signature came from CreateRootSignature through that layer), and the host's pipeline code reads the
+// object behind it; on x86-64 the title holds the host object itself and nothing changes.
+inline ID3D12RootSignature* host_root_signature(ID3D12RootSignature* root) {
+#if !defined(__x86_64__)
+    // By address in the COM layer's registry: nothing is read through the title's pointer.
+    if (root)
+        if (void* host = ::gta6rt::com::host_pointer(reinterpret_cast<std::uint64_t>(root)))
+            return static_cast<ID3D12RootSignature*>(host);
+#endif
+    return root;
 }
 
 // A copy of an array of interface pointers with every proxy replaced by its real object. Nothing here throws, since
@@ -2337,6 +2427,19 @@ HRESULT queue_copy_page_mappings(ChildProxy* self, UINT count, const xmem::PageB
     return hr;
 }
 
+#if !defined(__x86_64__)
+// The slots of the PC interface a child proxy of kind K stands for, in table order (the typed handlers of the COM layer).
+template <ChildKind K>
+const ::gta6rt::com::SlotList& child_table() {
+    if constexpr (K == ChildKind::queue)
+        return ::gta6rt::com::slots_of<ID3D12CommandQueue>();
+    else if constexpr (K == ChildKind::fence)
+        return ::gta6rt::com::slots_of<ID3D12Fence1>();
+    else
+        return ::gta6rt::com::slots_of<ID3D12CommandAllocator>();
+}
+#endif
+
 template <ChildKind K, unsigned Slot>
 std::uint64_t WINAPI child_slot(ChildProxy* self, std::uint64_t a1, std::uint64_t a2, std::uint64_t a3,
                                 std::uint64_t a4, std::uint64_t a5, std::uint64_t a6, std::uint64_t a7,
@@ -2444,6 +2547,12 @@ std::uint64_t WINAPI child_slot(ChildProxy* self, std::uint64_t a1, std::uint64_
             if (newer && Slot >= 18 && Slot <= 20) {
                 // Newer layout: frequency 18, calibration 19, GetDesc 20 are the PC slots 16-18 shifted.
                 d3d12_trace::record(child_trace_name<K>(Slot));
+#if !defined(__x86_64__)
+                {
+                    const std::uint64_t words[14] = {a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14};
+                    return forward_words_typed(child_table<K>(), Slot - 2, self, words);
+                }
+#else
                 using ForwardFn = std::uint64_t(WINAPI*)(void*, std::uint64_t, std::uint64_t, std::uint64_t,
                                                          std::uint64_t, std::uint64_t, std::uint64_t,
                                                          std::uint64_t, std::uint64_t, std::uint64_t,
@@ -2451,6 +2560,7 @@ std::uint64_t WINAPI child_slot(ChildProxy* self, std::uint64_t a1, std::uint64_
                                                          std::uint64_t, std::uint64_t);
                 auto fn = reinterpret_cast<ForwardFn>(self->real_vtable[Slot - 2]);
                 return fn(self->real, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14);
+#endif
             }
             if (Slot == (newer ? 25u : 23u) ||
                 (Slot == 25u && self->queue_layout.load(std::memory_order_relaxed) ==
@@ -2568,6 +2678,18 @@ std::uint64_t WINAPI child_slot(ChildProxy* self, std::uint64_t a1, std::uint64_
             if (unwrapped_lists.data()) a2 = unwrapped_lists.data();
         }
 
+#if !defined(__x86_64__)
+        {
+            // arm64: the COM layer's typed handler of the PC method, on the words as they stand here (a fence or a list proxy among
+            // them has been taken back to the real object above). The x86-64 build below forwards the words to the vtable entry.
+            const std::uint64_t words[14] = {a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14};
+            const std::uint64_t result = forward_words_typed(child_table<K>(), Slot, self, words);
+            if constexpr (K == ChildKind::fence && Slot == kFenceSignal) {
+                if (FenceMirror* m = self->mirror.load(std::memory_order_acquire)) refresh_mirror(m);
+            }
+            return result;
+        }
+#else
         // The PC vtable entry with the real object as `this`; integer/pointer arguments, the hidden struct-return
         // pointer and stack arguments keep their positions, as in the device proxy.
         using ForwardFn = std::uint64_t(WINAPI*)(void*, std::uint64_t, std::uint64_t, std::uint64_t,
@@ -2581,6 +2703,7 @@ std::uint64_t WINAPI child_slot(ChildProxy* self, std::uint64_t a1, std::uint64_
             return result;
         }
         return fn(self->real, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14);
+#endif
     }
 }
 
@@ -3659,6 +3782,17 @@ bool forward_console_slot(ListProxy* self, unsigned slot, std::uint64_t a1, std:
                         (slot == kConsoleListQueryEnd && on.query_end) ||
                         (slot == kConsoleListQueryResolve && on.query_resolve);
     if (!wanted) return false;
+#if !defined(__x86_64__)
+    // These console-only methods have no PC slot, so the list proxy did not unwrap their words: the query heap and the resources
+    // are the COM layer's proxies on arm64, and the checks and calls below want the host objects behind them.
+    if (slot == kConsoleListQueryBegin || slot == kConsoleListQueryEnd || slot == kConsoleListQueryResolve)
+        a1 = unwrap_object(a1);
+    if (slot == kConsoleListQueryResolve) a5 = unwrap_object(a5);
+    if (slot == kConsoleListCopyResourceX) {
+        a1 = unwrap_object(a1);
+        a2 = unwrap_object(a2);
+    }
+#endif
     if (layout == kConsoleLayoutOlder)
         return slot_refused(slot, "the older console layout puts another method here", a1, a2, a3, a4), false;
     if (self->bundle) return slot_refused(slot, "recorded on a bundle", a1, a2, a3, a4), false;
@@ -4227,6 +4361,42 @@ void note_bundle_value_op(ConsoleValueOp op) {
                      op == ConsoleValueOp::write32 || op == ConsoleValueOp::write64 ? "write" : "wait");
 }
 
+// The PC method `pc` of the real list, called with these words (the title's, some replaced by the code of the slot: a translated
+// descriptor handle, a copy of a view array, a proxy taken back to the real object). x86-64 hands them to the real vtable entry, as
+// the title would have called it; arm64 has the COM layer's typed handler of the method read them (forward_words_typed), which also
+// takes the floats of the title's frame, the packing of the stack arguments and the hidden result pointer the way the real method
+// wants them.
+inline std::uint64_t list_forward(ListProxy* self, unsigned pc, std::uint64_t w1, std::uint64_t w2, std::uint64_t w3,
+                                  std::uint64_t w4, std::uint64_t w5, std::uint64_t w6, std::uint64_t w7, std::uint64_t w8,
+                                  std::uint64_t w9, std::uint64_t w10, std::uint64_t w11, std::uint64_t w12,
+                                  std::uint64_t w13, std::uint64_t w14) {
+#if defined(__x86_64__)
+    using ForwardFn = std::uint64_t(WINAPI*)(void*, std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t,
+                                             std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t,
+                                             std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t);
+    return reinterpret_cast<ForwardFn>((*reinterpret_cast<void***>(self->real))[pc])(self->real, w1, w2, w3, w4, w5, w6, w7, w8, w9,
+                                                                                    w10, w11, w12, w13, w14);
+#else
+    const std::uint64_t words[14] = {w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14};
+    return forward_words_typed(::gta6rt::com::slots_of<ID3D12GraphicsCommandList8>(), pc, self, words);
+#endif
+}
+
+#if !defined(__x86_64__)
+// arm64: the objects among the words of a list slot that maps to a PC method. The title holds the COM layer's proxies for resources,
+// pipeline states, root signatures, query heaps and command signatures; the code of the slot (state tracking, replays on a spare real
+// list, the checks by what a host object is) works on host objects, as on x86-64 where the title holds them, so they are taken back
+// first. The proxies of this file (allocator, descriptor heap, bundle) are left to the slot's own code.
+inline void list_unwrap_words(unsigned pc, std::uint64_t& a1, std::uint64_t& a2, std::uint64_t& a3, std::uint64_t& a4,
+                              std::uint64_t& a5, std::uint64_t& a6, std::uint64_t& a7, std::uint64_t& a8) {
+    const ::gta6rt::com::SlotList& table = ::gta6rt::com::slots_of<ID3D12GraphicsCommandList8>();
+    if (pc >= table.size() || !table[pc].spec.in_objects) return;
+    std::uint64_t words[8] = {a1, a2, a3, a4, a5, a6, a7, a8};
+    ::gta6rt::com::unwrap_words(table[pc].spec, words, 8);
+    a1 = words[0], a2 = words[1], a3 = words[2], a4 = words[3], a5 = words[4], a6 = words[5], a7 = words[6], a8 = words[7];
+}
+#endif
+
 template <unsigned Slot>
 std::uint64_t WINAPI list_slot(ListProxy* self, std::uint64_t a1, std::uint64_t a2, std::uint64_t a3,
                                std::uint64_t a4, std::uint64_t a5, std::uint64_t a6, std::uint64_t a7,
@@ -4314,12 +4484,9 @@ std::uint64_t WINAPI list_slot(ListProxy* self, std::uint64_t a1, std::uint64_t 
                                  Slot, pc, self->pc_slot_count);
                 return hr_to_u64(E_NOTIMPL);
             }
-            using ForwardFn = std::uint64_t(WINAPI*)(void*, std::uint64_t, std::uint64_t, std::uint64_t,
-                                                     std::uint64_t, std::uint64_t, std::uint64_t,
-                                                     std::uint64_t, std::uint64_t, std::uint64_t,
-                                                     std::uint64_t, std::uint64_t, std::uint64_t,
-                                                     std::uint64_t, std::uint64_t);
-            auto** const real_vtable = *reinterpret_cast<void***>(self->real);
+#if !defined(__x86_64__)
+            list_unwrap_words(pc, a1, a2, a3, a4, a5, a6, a7, a8);  // the COM layer's proxies among the words, back to host objects
+#endif
             // LOCAL: console SetComputeRootDescriptorTable (35) and SetGraphicsRootDescriptorTable (36)
             if constexpr (Slot == 35 || Slot == 36) local_mirror_table(self->device, a2);
             if constexpr (pc == 10) {
@@ -4329,8 +4496,7 @@ std::uint64_t WINAPI list_slot(ListProxy* self, std::uint64_t a1, std::uint64_t 
                 a2 = unwrap_object(a2);
                 restart_recording(self);
                 self->pin_cursor_at_limit();  // a reset list starts its records again: keep the title on the API path
-                const std::uint64_t result = reinterpret_cast<ForwardFn>((*reinterpret_cast<void***>(self->real))[pc])(
-                    self->real, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14);
+                const std::uint64_t result = list_forward(self, pc, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14);
                 if (SUCCEEDED(static_cast<HRESULT>(result))) {
                     self->allocator = reinterpret_cast<ID3D12CommandAllocator*>(a1);
                     self->real_closed = false;
@@ -4344,8 +4510,7 @@ std::uint64_t WINAPI list_slot(ListProxy* self, std::uint64_t a1, std::uint64_t 
             }
             if constexpr (Slot == 9) {  // Close
                 self->deferred.clear();  // a query still open: the real list refuses itself anyway
-                const std::uint64_t result = reinterpret_cast<ForwardFn>(real_vtable[pc])(
-                    self->real, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14);
+                const std::uint64_t result = list_forward(self, pc, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14);
                 if (SUCCEEDED(static_cast<HRESULT>(result))) self->real_closed = true;
                 return result;
             }
@@ -4353,8 +4518,7 @@ std::uint64_t WINAPI list_slot(ListProxy* self, std::uint64_t a1, std::uint64_t 
             if constexpr (Slot == kConsoleBeginQuery) {
                 if (static_cast<UINT>(a2) != D3D12_QUERY_TYPE_TIMESTAMP) ++self->open_queries;
             } else if constexpr (Slot == kConsoleEndQuery) {
-                const std::uint64_t result = reinterpret_cast<ForwardFn>(real_vtable[pc])(
-                    self->real, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14);
+                const std::uint64_t result = list_forward(self, pc, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14);
                 if (static_cast<UINT>(a2) != D3D12_QUERY_TYPE_TIMESTAMP && self->open_queries &&
                     --self->open_queries == 0)
                     apply_deferred_waits(self);
@@ -4388,8 +4552,7 @@ std::uint64_t WINAPI list_slot(ListProxy* self, std::uint64_t a1, std::uint64_t 
                     view.BufferLocation = upload_translate(self->device, view.BufferLocation);
                     self->slot_index_view = view;
                     if (self->track_state) self->state.index_buffer(&view);
-                    return reinterpret_cast<ForwardFn>(real_vtable[pc])(
-                        self->real, reinterpret_cast<std::uint64_t>(&view), a2, a3, a4, a5, a6, a7, a8, a9,
+                    return list_forward(self, pc, reinterpret_cast<std::uint64_t>(&view), a2, a3, a4, a5, a6, a7, a8, a9,
                         a10, a11, a12, a13, a14);
                 }
             } else if constexpr (Slot == 48) {
@@ -4404,8 +4567,7 @@ std::uint64_t WINAPI list_slot(ListProxy* self, std::uint64_t a1, std::uint64_t 
                     if (self->track_state)
                         self->state.vertex_buffers(static_cast<UINT>(a1), static_cast<UINT>(a2),
                                                    self->vb_scratch.data());
-                    return reinterpret_cast<ForwardFn>(real_vtable[pc])(
-                        self->real, a1, a2, reinterpret_cast<std::uint64_t>(self->vb_scratch.data()), a4, a5,
+                    return list_forward(self, pc, a1, a2, reinterpret_cast<std::uint64_t>(self->vb_scratch.data()), a4, a5,
                         a6, a7, a8, a9, a10, a11, a12, a13, a14);
                 }
             } else if constexpr (Slot == 49) {
@@ -4420,8 +4582,7 @@ std::uint64_t WINAPI list_slot(ListProxy* self, std::uint64_t a1, std::uint64_t 
                     }
                     if (self->track_state)
                         self->state.so_targets(static_cast<UINT>(a1), static_cast<UINT>(a2), self->so_scratch.data());
-                    return reinterpret_cast<ForwardFn>(real_vtable[pc])(
-                        self->real, a1, a2, reinterpret_cast<std::uint64_t>(self->so_scratch.data()), a4, a5,
+                    return list_forward(self, pc, a1, a2, reinterpret_cast<std::uint64_t>(self->so_scratch.data()), a4, a5,
                         a6, a7, a8, a9, a10, a11, a12, a13, a14);
                 }
             } else if constexpr (Slot == kConsoleSetDescriptorHeaps) {
@@ -4430,7 +4591,7 @@ std::uint64_t WINAPI list_slot(ListProxy* self, std::uint64_t a1, std::uint64_t 
                 const std::uint64_t real_heaps = heaps.data() ? heaps.data() : a2;
                 if (self->track_state)
                     self->state.heaps(static_cast<UINT>(a1), reinterpret_cast<const std::uint64_t*>(real_heaps));
-                return reinterpret_cast<ForwardFn>(real_vtable[pc])(self->real, a1, real_heaps, a3, a4, a5, a6,
+                return list_forward(self, pc, a1, real_heaps, a3, a4, a5, a6,
                                                                   a7, a8, a9, a10, a11, a12, a13, a14);
             } else if constexpr (Slot == kConsoleOMSetRenderTargets) {
                 // OMSetRenderTargets(NumRenderTargetDescriptors, pRenderTargetDescriptors,
@@ -4458,8 +4619,7 @@ std::uint64_t WINAPI list_slot(ListProxy* self, std::uint64_t a1, std::uint64_t 
                     out_dsv = &dsv;
                 }
                 if (self->track_state) self->state.render_targets(count, out_rtvs, single_range, out_dsv);
-                return reinterpret_cast<ForwardFn>(real_vtable[pc])(
-                    self->real, a1, reinterpret_cast<std::uint64_t>(out_rtvs), a3,
+                return list_forward(self, pc, a1, reinterpret_cast<std::uint64_t>(out_rtvs), a3,
                     reinterpret_cast<std::uint64_t>(out_dsv), a5, a6, a7, a8, a9, a10, a11, a12, a13, a14);
             } else if constexpr (Slot == kConsoleClearRenderTargetView) {
                 // ClearRenderTargetView(RenderTargetView, ColorRGBA, NumRects, pRects): translate the RTV handle.
@@ -4486,7 +4646,7 @@ std::uint64_t WINAPI list_slot(ListProxy* self, std::uint64_t a1, std::uint64_t 
                 if (!resource_vtables_learned()) learn_resource_vtable(reinterpret_cast<const void*>(a3));
             }
 #endif
-            return reinterpret_cast<ForwardFn>(real_vtable[pc])(self->real, a1, a2, a3, a4, a5, a6, a7, a8, a9,
+            return list_forward(self, pc, a1, a2, a3, a4, a5, a6, a7, a8, a9,
                                                               a10, a11, a12, a13, a14);
         }
     }
@@ -5619,6 +5779,13 @@ HRESULT proxy_create_compute_pipeline_state(DeviceProxy* self, const D3D12_COMPU
     if (!out) return E_POINTER;
     *out = nullptr;
     if (!riid) return E_POINTER;
+#if !defined(__x86_64__)
+    if (desc) {  // the title's description names the COM layer's proxy of the root signature; the host wants the object
+        D3D12_COMPUTE_PIPELINE_STATE_DESC host_desc = *desc;
+        host_desc.pRootSignature = host_root_signature(desc->pRootSignature);
+        return self->real->CreateComputePipelineState(&host_desc, *riid, out);
+    }
+#endif
     return self->real->CreateComputePipelineState(desc, *riid, out);
 }
 
@@ -5755,7 +5922,7 @@ HRESULT proxy_create_compute_pipeline_from_native_code(DeviceProxy* self, const 
     const auto* xbox_desc = static_cast<const XboxNativeComputePipelineStateDesc*>(desc);
 
     D3D12_COMPUTE_PIPELINE_STATE_DESC pc_desc{};
-    pc_desc.pRootSignature = xbox_desc->root_signature;
+    pc_desc.pRootSignature = host_root_signature(xbox_desc->root_signature);
     pc_desc.CS.pShaderBytecode = xbox_desc->kind6;
     pc_desc.CS.BytecodeLength = static_cast<SIZE_T>(xbox_desc->kind6_size);
     // With kind 0 (the DLL always passes it: its reader refuses a payload without one), the four pairs go on as one
@@ -6232,7 +6399,7 @@ HRESULT proxy_create_graphics_pipeline_from_native_code(DeviceProxy* self, const
     // 3. Resolve each present RDNA2 program (+0x28/+0x30 and +0x48/+0x50) by sha256(program bytes) and assign its
     //    stage from the index entry ("vs", "ps", "ms", "gs"), never from its position in the description.
     D3D12_GRAPHICS_PIPELINE_STATE_DESC pc_desc{};
-    pc_desc.pRootSignature = xbox_desc->root_signature;
+    pc_desc.pRootSignature = host_root_signature(xbox_desc->root_signature);
     pc_desc.InputLayout.pInputElementDescs = input_descs.empty() ? nullptr : input_descs.data();
     pc_desc.InputLayout.NumElements = static_cast<UINT>(input_descs.size());
 
@@ -6869,6 +7036,30 @@ void keep_derived_record(IUnknown* pso, std::unique_ptr<PsoStreamRecord> record)
 HRESULT create_pso_from_stream(DeviceProxy* self, const D3D12_PIPELINE_STATE_STREAM_DESC* desc, const IID* riid,
                                void** out, std::unique_ptr<PsoStreamRecord> derived = {}) {
     if (!riid) return E_POINTER;
+#if !defined(__x86_64__)
+    // On arm64 the stream names the COM layer's proxy of the root signature, and the host's pipeline code reads the object
+    // behind it. The host (and the record kept on the PSO afterwards) gets a copy of the stream with that pointer replaced; a
+    // derived record already holds host pointers, since it was cut from a stream that went through here.
+    std::vector<unsigned char> host_stream;
+    D3D12_PIPELINE_STATE_STREAM_DESC host_desc{};
+    if (desc && !derived) {
+        switch (pso_walk::patch_root_signatures(*desc, &host_root_signature, host_stream)) {
+            case pso_walk::RootPatch::patched:
+                host_desc.SizeInBytes = host_stream.size();
+                host_desc.pPipelineStateSubobjectStream = host_stream.data();
+                desc = &host_desc;
+                break;
+            case pso_walk::RootPatch::unwalked: {
+                static std::atomic<bool> logged{false};
+                if (!logged.exchange(true, std::memory_order_relaxed))
+                    std::fprintf(stderr, "[rt] d3d12_xs: a pipeline state stream this layer cannot walk (a subobject type it does "
+                                         "not model) goes to the host as it is, so a root signature in it is not mapped\n");
+                break;
+            }
+            case pso_walk::RootPatch::unchanged: break;
+        }
+    }
+#endif
     if (self->prepare_stream && desc && out && IsEqualIID(*riid, __uuidof(ID3D12PipelineState)))
         return self->prepare_stream(self->real, *desc, *riid, out, std::move(derived));
     using Fn = HRESULT(WINAPI*)(ID3D12Device*, const D3D12_PIPELINE_STATE_STREAM_DESC*, const IID*, void**);
@@ -7037,35 +7228,22 @@ std::uint64_t proxy_get_resource_allocation_info2(DeviceProxy* self, std::uint64
 }
 
 #if !defined(__x86_64__)
-// arm64: a PC device method that no Xbox code of this file changes. The x86-64 build forwards the words to the PC device's vtable
-// entry, which relies on the callee following the same convention as the caller (Win64: the hidden result pointer second, the
-// stack words after the register ones); a host callee on arm64 does not, and an object pointer in the words would be one of the COM
-// layer's proxies, not a host object. The COM layer's typed handler of the PC method serves the call instead, on the registers the
-// title passed (the frame of the word thunk now running): it knows the method's real signature, takes the objects the title holds
-// back to host objects (this file's own proxies through the resolver registered with the tables) and hands out the objects the call
-// made as guest-callable proxies. `self` is the device proxy, which the resolver turns into the PC device.
+// arm64: a PC device method that no Xbox code of this file changes, served by the COM layer's typed handler of the method on the
+// registers the title passed (forward_typed): the x86-64 build forwards the words to the PC device's vtable entry, which relies on
+// the callee following the same convention as the caller (Win64: the hidden result pointer second, the stack words after the
+// register ones), and a host callee on arm64 does not. `self` is the device proxy, which the resolver turns into the PC device.
 std::uint64_t forward_pc_slot_typed(DeviceProxy* self, unsigned slot) {
-    const gta6rt_guest_frame* frame = ::gta6rt::frame::word_frame();
-    if (!frame) {
-        // Called by host code instead of through a thunk: there are no guest registers to read, and guessing at a convention is
-        // how the words got forwarded wrongly before. Nothing in the host does this today.
-        static std::atomic<bool> logged{false};
-        if (!logged.exchange(true, std::memory_order_relaxed))
-            std::fprintf(stderr, "[rt] d3d12_xs: device slot %u was called outside a guest thunk; it has no typed form there (E_NOTIMPL)\n",
-                         slot);
-        return hr_to_u64(E_NOTIMPL);
-    }
     const ::gta6rt::com::SlotList& table = ::gta6rt::com::slots_of<ID3D12Device11>();
     if (slot >= table.size()) return hr_to_u64(refuse_beyond_device(slot, static_cast<unsigned>(table.size())));
-    return ::gta6rt::com::forward_frame(table[slot], *frame, self);
+    return forward_typed(table, slot, self);
 }
 #endif
 
 template <unsigned Slot>
-std::uint64_t WINAPI proxy_slot(DeviceProxy* self, std::uint64_t a1, std::uint64_t a2, std::uint64_t a3,
-                                std::uint64_t a4, std::uint64_t a5, std::uint64_t a6, std::uint64_t a7,
-                                std::uint64_t a8, std::uint64_t a9, std::uint64_t a10, std::uint64_t a11,
-                                std::uint64_t a12, std::uint64_t a13, std::uint64_t a14) {
+std::uint64_t WINAPI proxy_slot_impl(DeviceProxy* self, std::uint64_t a1, std::uint64_t a2, std::uint64_t a3,
+                                     std::uint64_t a4, std::uint64_t a5, std::uint64_t a6, std::uint64_t a7,
+                                     std::uint64_t a8, std::uint64_t a9, std::uint64_t a10, std::uint64_t a11,
+                                     std::uint64_t a12, std::uint64_t a13, std::uint64_t a14) {
     if constexpr (Slot == 0) {
         return hr_to_u64(proxy_query_interface(self, reinterpret_cast<const IID*>(a1),
                                                reinterpret_cast<void**>(a2)));
@@ -7116,12 +7294,16 @@ std::uint64_t WINAPI proxy_slot(DeviceProxy* self, std::uint64_t a1, std::uint64
         // A host caller: the PC slot 74 (ID3D12Device9::ShaderCacheControl), forwarded like any other PC method, as
         // slot 61 does. With no classifier installed every caller is a host one.
         if (Slot >= self->slot_count) return hr_to_u64(refuse_beyond_device(Slot, self->slot_count));
+#if !defined(__x86_64__)
+        return forward_pc_slot_typed(self, Slot);  // the typed handler of the PC method (see forward_pc_slot_typed)
+#else
         using ForwardFn = std::uint64_t(WINAPI*)(void*, std::uint64_t, std::uint64_t, std::uint64_t,
                                                  std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t,
                                                  std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t,
                                                  std::uint64_t, std::uint64_t, std::uint64_t);
         auto fn = reinterpret_cast<ForwardFn>(self->real_vtable[Slot]);
         return fn(self->real, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14);
+#endif
     } else if constexpr (Slot == 75) {
         return hr_to_u64(proxy_create_command_queue1(self, a1, a2, reinterpret_cast<const IID*>(a3),
                                                      reinterpret_cast<void**>(a4)));
@@ -7211,12 +7393,16 @@ std::uint64_t WINAPI proxy_slot(DeviceProxy* self, std::uint64_t a1, std::uint64
         }
         note_slot(57);
         if (57 >= self->slot_count) return hr_to_u64(refuse_beyond_device(57, self->slot_count));
+#if !defined(__x86_64__)
+        return forward_pc_slot_typed(self, 57);  // the typed handler of the PC method (see forward_pc_slot_typed)
+#else
         using ForwardFn = std::uint64_t(WINAPI*)(void*, std::uint64_t, std::uint64_t, std::uint64_t,
                                                  std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t,
                                                  std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t,
                                                  std::uint64_t, std::uint64_t, std::uint64_t);
         auto fn = reinterpret_cast<ForwardFn>(self->real_vtable[57]);
         return fn(self->real, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14);
+#endif
     } else if constexpr (Slot == 62) {
         leonida::run_counters::PsoCall call("Xbox slot 62 CreateComputePipelineState",
                                             leonida::run_counters::PsoKind::compute);
@@ -7240,12 +7426,16 @@ std::uint64_t WINAPI proxy_slot(DeviceProxy* self, std::uint64_t a1, std::uint64
         // A host caller: the PC slot 61 (ID3D12Device5::CreateMetaCommand), forwarded like any other PC method.
         note_slot(Slot);
         if (Slot >= self->slot_count) return hr_to_u64(refuse_beyond_device(Slot, self->slot_count));
+#if !defined(__x86_64__)
+        return forward_pc_slot_typed(self, Slot);  // the typed handler of the PC method (see forward_pc_slot_typed)
+#else
         using ForwardFn = std::uint64_t(WINAPI*)(void*, std::uint64_t, std::uint64_t, std::uint64_t,
                                                  std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t,
                                                  std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t,
                                                  std::uint64_t, std::uint64_t, std::uint64_t);
         auto fn = reinterpret_cast<ForwardFn>(self->real_vtable[Slot]);
         return fn(self->real, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14);
+#endif
     } else if constexpr (Slot == 67) {
         leonida::run_counters::PsoCall call("Xbox slot 67 DeserializeComputePipelineStateX",
                                             leonida::run_counters::PsoKind::compute);
@@ -7352,6 +7542,92 @@ std::uint64_t WINAPI proxy_slot(DeviceProxy* self, std::uint64_t a1, std::uint64
             }
         }
     }
+}
+
+#if !defined(__x86_64__)
+// ---- arm64: the objects among the words of a slot this file handles itself ------------------------------------------------
+//
+// The title is translated code, so every interface pointer it holds is a proxy with guest-callable thunks: the ones of this file
+// (queue, fence, allocator, list, descriptor heap, the device) are hand-built and the code of the slots knows them; everything
+// else the device makes (resources, pipeline states, root signatures, command signatures, heaps, state objects) is one of the COM
+// layer's proxies (include/gta6rt/com_proxy.hpp). The code of a slot works on host objects, as it does on x86-64 where the title holds
+// them directly, so the proxies of the COM layer among its words are turned into the host objects before it runs and the object it
+// made is turned into a proxy after. Where the objects are is the same information the typed handlers read from a method's signature
+// (SlotSpec); the Xbox slots differ from the PC ones, so it is written out here, from the slot comments of this file. The words are
+// numbered as in the code: a1 is the first after `this`.
+using ::gta6rt::com::SlotSpec;
+
+constexpr std::uint32_t xs_arg(unsigned a_number) { return 1u << (a_number - 1); }
+
+constexpr SlotSpec xs_spec(std::uint32_t objects, unsigned out_a_number) {
+    SlotSpec spec;
+    spec.in_objects = objects;
+    if (out_a_number) {
+        spec.out_arg = static_cast<std::uint8_t>(out_a_number - 1);  // the REFIID is the word before
+        spec.out_by_riid = true;
+    }
+    return spec;
+}
+
+SlotSpec xs_slot_spec(unsigned slot) {
+    const XboxDeviceSlotRoutes& routes = xbox_device_slot_routes();
+    if (slot == routes.queue_x) return xs_spec(0, 3);                          // CreateCommandQueueX(desc, riid, out)
+    if (slot == routes.list_x) return xs_spec(xs_arg(2) | xs_arg(3), 5);       // CreateCommandListX(desc, allocator, state, riid, out)
+    switch (slot) {
+        case 8: return xs_spec(0, 3);                          // CreateCommandQueue(desc, riid, out)
+        case 9: return xs_spec(0, 3);                          // CreateCommandAllocator(type, riid, out)
+        case 12: return xs_spec(xs_arg(3) | xs_arg(4), 6);     // CreateCommandList(node, type, allocator, state, riid, out)
+        case 14: return xs_spec(0, 3);                         // CreateDescriptorHeap(desc, riid, out)
+        case 18: return xs_spec(xs_arg(1), 0);                 // CreateShaderResourceView(resource, desc, handle)
+        case 19: return xs_spec(xs_arg(1) | xs_arg(2), 0);     // CreateUnorderedAccessView(resource, counter, desc, handle)
+        case 20: return xs_spec(xs_arg(1), 0);                 // CreateRenderTargetView(resource, desc, handle)
+        case 21: return xs_spec(xs_arg(1), 0);                 // CreateDepthStencilView(resource, desc, handle)
+        case 27: return xs_spec(0, 7);                         // CreateCommittedResource(heap, flags, desc, state, clear, riid, out)
+        case 32: return xs_spec(0, 3);                         // OpenSharedHandle(handle, riid, out)
+        case 36: return xs_spec(0, 4);                         // CreateFence(value, flags, riid, out)
+        case 41: return xs_spec(xs_arg(2), 4);                 // CreateCommandSignature(desc, root signature, riid, out)
+        case 53: return xs_spec(0, 8);                         // CreateCommittedResource1(..., session, riid, out)
+        case 55: return xs_spec(xs_arg(1), 5);                 // CreateDerivedPipelineState(state, count, blob, riid, out)
+        case 57: return xs_spec(0, 3);                         // DeserializeGraphicsPipelineStateX(desc, riid, out)
+        case 62: return xs_spec(0, 5);                         // CreateComputePipelineState(desc, w2, w3, riid, out)
+        case 67: return xs_spec(0, 3);                         // DeserializeComputePipelineStateX(desc, riid, out)
+        case 75: return xs_spec(0, 4);                         // CreateCommandQueue1(desc, creator, riid, out)
+        case 76: return xs_spec(0, 7);                         // CreateCommittedResource (Xbox)(heap, flags, desc, state, clear, riid, out)
+        case 86: return xs_spec(0, 3);                         // CreatePipelineState(stream, riid, out)
+        case 101: return xs_spec(0, 3);                        // CreateStateObject(desc, riid, out)
+        case 127: return xs_spec(0, 10);                       // CreateCommittedResource3X(..., riid, out)
+        case 133: return xs_spec(0, 6);                        // CreatePlacedResourceX(va, desc, state, clear, riid, out)
+        default: return SlotSpec{};                            // no objects among the words, or the typed handler of a PC method
+    }
+}
+
+template <unsigned Slot>
+std::uint64_t proxy_slot_boundary(DeviceProxy* self, std::uint64_t a1, std::uint64_t a2, std::uint64_t a3, std::uint64_t a4,
+                                  std::uint64_t a5, std::uint64_t a6, std::uint64_t a7, std::uint64_t a8, std::uint64_t a9,
+                                  std::uint64_t a10, std::uint64_t a11, std::uint64_t a12, std::uint64_t a13,
+                                  std::uint64_t a14) {
+    static const SlotSpec spec = xs_slot_spec(Slot);
+    if (!spec.in_objects && spec.out_arg == SlotSpec::kNone)
+        return proxy_slot_impl<Slot>(self, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14);
+    std::uint64_t w[14] = {a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14};
+    if (spec.in_objects) ::gta6rt::com::unwrap_words(spec, w, 14);
+    const std::uint64_t result = proxy_slot_impl<Slot>(self, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7], w[8], w[9], w[10],
+                                                       w[11], w[12], w[13]);
+    if (spec.out_arg == SlotSpec::kNone) return result;
+    return hr_to_u64(::gta6rt::com::publish_out(spec, w, 14, static_cast<std::int32_t>(result)));
+}
+#endif
+
+// What a device vtable entry runs: the slot's code. On arm64 it goes through the object boundary above first.
+template <unsigned Slot>
+std::uint64_t WINAPI proxy_slot(DeviceProxy* self, std::uint64_t a1, std::uint64_t a2, std::uint64_t a3, std::uint64_t a4,
+                                std::uint64_t a5, std::uint64_t a6, std::uint64_t a7, std::uint64_t a8, std::uint64_t a9,
+                                std::uint64_t a10, std::uint64_t a11, std::uint64_t a12, std::uint64_t a13, std::uint64_t a14) {
+#if defined(__x86_64__)
+    return proxy_slot_impl<Slot>(self, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14);
+#else
+    return proxy_slot_boundary<Slot>(self, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14);
+#endif
 }
 
 template <std::size_t... I>
@@ -7541,8 +7817,8 @@ void** get_vtable() {
     static void** vtable = [] {
         static void* storage[kMaxSlots];
         fill_vtable(storage, std::make_index_sequence<kMaxSlots>{});
-        storage[25] = reinterpret_cast<void*>(&proxy_get_resource_allocation_info);
-        storage[56] = reinterpret_cast<void*>(&proxy_get_resource_allocation_info1);
+        storage[25] = XS_TYPED_ENTRY(proxy_get_resource_allocation_info, "device", 25);
+        storage[56] = XS_TYPED_ENTRY(proxy_get_resource_allocation_info1, "device", 56);
         return storage;
     }();
     return vtable;
@@ -7606,6 +7882,22 @@ IUnknown* resolve_hand_built_proxy(std::uint64_t guest) {
     return proxy_real_object(reinterpret_cast<const void*>(static_cast<std::uintptr_t>(guest)));
 }
 
+// The Xbox-ABI device proxy of the host device `host` when `iid` names a device interface, as a reference the caller owns (the
+// pointer the title is to hold), else null. See d3d12_xs_device.h.
+void* device_proxy_for_host(void* host, const IID& iid) {
+    if (!host || !is_device_iid(iid)) return nullptr;
+    DeviceProxyRegistry& registry = device_proxy_registry();
+    const std::lock_guard<std::mutex> lock(registry.mutex);
+    for (DeviceProxy* proxy : registry.live) {
+        if (static_cast<void*>(proxy->real) != host) continue;
+        unsigned long refs = proxy->refs.load(std::memory_order_relaxed);
+        while (refs != 0 && !proxy->refs.compare_exchange_weak(refs, refs + 1, std::memory_order_acq_rel)) {
+        }
+        return refs != 0 ? static_cast<void*>(proxy) : nullptr;  // zero: it is being destroyed, and is no longer anyone's device
+    }
+    return nullptr;
+}
+
 D3D_FEATURE_LEVEL max_feature_level(ID3D12Device* device) {
     if (!device) return D3D_FEATURE_LEVEL(0);
     static const D3D_FEATURE_LEVEL kLevels[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_12_0,
@@ -7657,6 +7949,11 @@ HRESULT create_device_proxy(ID3D12Device* real, REFIID riid, void** out, bool co
         // No reference escaped, and the caller still owns its reference to `real`.
         delete proxy;
         return hr;
+    }
+    {
+        DeviceProxyRegistry& registry = device_proxy_registry();
+        const std::lock_guard<std::mutex> lock(registry.mutex);
+        registry.live.push_back(proxy);
     }
     // The source consults the process-wide heap registry; it holds no pointer to this device.
     leonida::title_va_aliases().set_descriptor_source(nullptr, pull_title_descriptors);

@@ -82,6 +82,11 @@ jobs:
           D=third_party/DirectX-Headers/include
           clang++ -std=c++17 -w -include $D/wsl/winadapter.h -I/tmp/dx -I$D/wsl/stubs -I$D -I$D/directx -Iinclude shims_core/tests/com_d3d12_test.cpp -o /tmp/com_d3d12_test
           /tmp/com_d3d12_test
+      - name: PSO stream walker test (the layout of a pipeline state stream, and the root signature pointers the arm64 build maps to host objects)
+        run: |
+          D=third_party/DirectX-Headers/include
+          clang++ -std=c++20 -w -include $D/wsl/winadapter.h -I/tmp/dx -I$D/wsl/stubs -I$D -I$D/directx -Iportable/shims shims_core/tests/pso_walk_test.cpp -o /tmp/pso_walk_test
+          /tmp/pso_walk_test
       - name: GuestVtable test
         run: |
           clang++ -std=c++20 -w -D__stdcall= -Iinclude -Ishims_gdk/shared -Ishims_gdk/support shims_gdk/tests/guest_vtable_test.cpp -o /tmp/guest_vtable_test

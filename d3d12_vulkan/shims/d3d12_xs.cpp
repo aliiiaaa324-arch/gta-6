@@ -317,6 +317,14 @@ void register_guest_com_interfaces() {
     // The queue, fence, heap, allocator, list and the device itself are hand-built Xbox-ABI proxies (d3d12_xs_device.cpp), not in
     // the COM layer's registry: the layer asks this to tell what a pointer it does not know stands for.
     gta6rt::com::Registry::get().set_foreign_resolver(&rt::d3d12_xs::resolve_hand_built_proxy);
+    // An object the layer wraps answers GetDevice with the host device; the title holds the Xbox-ABI device proxy and must get that.
+    gta6rt::com::Registry::get().set_object_mapper(
+        [](void* host, const gta6rt::com::Guid& riid) -> void* {
+            IID iid;
+            static_assert(sizeof(iid) == sizeof(riid), "the layer's Guid is a GUID");
+            std::memcpy(&iid, &riid, sizeof(iid));
+            return rt::d3d12_xs::device_proxy_for_host(host, iid);
+        });
 #endif
 }
 

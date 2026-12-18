@@ -213,6 +213,26 @@ public:
         return r ? r(guest) : nullptr;
     }
 
+    // An object the host hands out that another layer shows the guest through its own proxy, not through this layer's: d3d12_vulkan's
+    // device (an object's GetDevice returns the host device, but the title holds the Xbox-ABI device proxy and calls that table's
+    // layout). The mapper gets the host pointer of the interface `riid` names and answers the pointer the guest is to receive, an
+    // owned reference of the other layer's own, or null to leave the object to this layer. publish_object asks it first.
+    using ObjectMapper = void* (*)(void* host, const Guid& riid);
+    void set_object_mapper(ObjectMapper m) { mapper_.store(m, std::memory_order_release); }
+    void* map_object(void* host, const Guid& riid) const {
+        const ObjectMapper m = mapper_.load(std::memory_order_acquire);
+        return m ? m(host, riid) : nullptr;
+    }
+
+    // Code of another layer that has already taken the proxies among a call's words back to the host objects (the Xbox-ABI proxies of
+    // d3d12_vulkan work on host objects, as they do where the title holds them directly) and then hands the call to a typed handler
+    // here opens a HostObjects scope: within it a pointer unwrap() cannot place (not a proxy of this layer, not a hand-built one) is
+    // a host object already, not a complaint. Per thread, nestable; outside any scope such a pointer is foreign as before.
+    static bool& host_objects_open() {
+        static thread_local bool open = false;
+        return open;
+    }
+
 private:
     using Key = std::array<uint8_t, sizeof(Guid)>;
     static Key key(const Guid& g) {
@@ -227,6 +247,7 @@ private:
     std::unordered_map<const void*, Proxy*> live_;
     std::atomic<uint64_t> foreign_{0};
     std::atomic<ForeignResolver> resolver_{nullptr};
+    std::atomic<ObjectMapper> mapper_{nullptr};
 };
 
 inline const void* slot_address(const SlotInfo& s) {
@@ -237,6 +258,18 @@ inline const void* slot_address(const SlotInfo& s) {
     return reinterpret_cast<const void*>(s.frame);
 #endif
 }
+
+// See Registry::host_objects_open.
+class HostObjects {
+public:
+    HostObjects() : previous_(Registry::host_objects_open()) { Registry::host_objects_open() = true; }
+    ~HostObjects() { Registry::host_objects_open() = previous_; }
+    HostObjects(const HostObjects&) = delete;
+    HostObjects& operator=(const HostObjects&) = delete;
+
+private:
+    bool previous_;
+};
 
 template <class I>
 const InterfaceDesc* desc_of();
@@ -273,6 +306,7 @@ T* unwrap(uint64_t guest) {
                 return dynamic_cast<T*>(hand_built);  // null when the object behind it is not of that interface
             }
         }
+        if (Registry::host_objects_open()) return reinterpret_cast<T*>(static_cast<uintptr_t>(guest));  // a host object already
         reg.note_foreign(reinterpret_cast<const void*>(static_cast<uintptr_t>(guest)));
         return nullptr;
     }
@@ -294,11 +328,17 @@ inline void* host_pointer(uint64_t guest) {
 }
 
 // An object the host made and the guest is about to receive through the out-parameter `*out`: a host pointer (an owned
-// reference) of the interface `riid` names, which becomes that interface's proxy. An interface this layer has no table for
+// reference) of the interface `riid` names, which becomes that interface's proxy (or the other layer's, when the object mapper
+// names one). An interface this layer has no table for
 // is released and `*out` is cleared, so the guest never gets a host pointer it cannot call; the answer is then E_NOINTERFACE
 // (0 otherwise, and for a null `*out`).
 inline int32_t publish_object(void** out, const Guid& riid) {
     if (!out || !*out) return 0;
+    if (void* mapped = Registry::get().map_object(*out, riid)) {  // the object has a proxy of another layer: the host reference is not kept
+        static_cast<::IUnknown*>(*out)->Release();
+        *out = mapped;
+        return 0;
+    }
     const InterfaceDesc* desc = Registry::get().find(riid);
     if (!desc) {
         std::fprintf(stderr, "[rt] com: no proxy table for the interface a call returned (iid %08x-%04x...)\n", riid.d1,

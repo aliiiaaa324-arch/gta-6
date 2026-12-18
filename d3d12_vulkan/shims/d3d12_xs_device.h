@@ -276,6 +276,11 @@ IUnknown* real_object_behind_proxy(const void* object);
 // handed over, read under the fault guard) is one of this file's hand-built proxies, else null. The COM layer's resolver
 // for the proxies it did not make (gta6rt::com::Registry::set_foreign_resolver); only arm64 registers it.
 IUnknown* resolve_hand_built_proxy(std::uint64_t guest);
+// The Xbox-ABI device proxy standing for the host device `host`, as an owned reference, when `iid` names a device interface; null for
+// anything else. On arm64 an object the COM layer wraps (a resource, a pipeline state) answers GetDevice with the host device, which
+// would reach the title as the COM layer's PC-shaped proxy; the title holds this proxy and calls its layout instead. The COM layer asks
+// this through gta6rt::com::Registry::set_object_mapper before it wraps an object it is about to publish.
+void* device_proxy_for_host(void* host, const IID& iid);
 // Device slot 133 (the console's CreatePlacedResourceX) makes a buffer on the title's pages at `va`. The proxy does
 // not create it itself: the device behind it does, through this handler, which the Vulkan layer registers
 // (rt::d3d12::create_buffer_at_host_address). With none registered, a PC device behind the proxy, or a handler

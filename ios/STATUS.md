@@ -373,21 +373,22 @@ other features the layer reads), so that the phones' real answers come back in t
   among its arguments (`SlotSpec`: `unwrap_words` before code that works on host objects, `publish_out` after it), and ask another layer
   what a pointer it does not know stands for (`Registry::set_foreign_resolver`). Checks: `com_proxy_test` 154, `com_d3d12_test` 70 (the
   specs of the real device, queue, list and resource methods).
-  **What is left, in the order it has to be done:** (1) register a resolver for the hand-built proxies (device, heap, queue, fence,
-  allocator, list: their first word is one of this file's vtables; read it with `rthost::guarded_copy`, the pointer comes from the title),
-  so the typed handlers can take an Xbox proxy as `this` or as an argument; (2) device slots no Xbox code changes go through
-  `forward_frame` with the device proxy as `this` (the PC device is expected to be an `ID3D12Device11`, which the Vulkan device is);
-  (3) the slots Xbox code does handle get their object words unwrapped before and their out-parameter published after
-  (`proxy_slot` as a wrapper; the (riid, out) word pairs are in the comment of each slot: 8 (2,3), 9 (2,3), 12 (5,6), 14 (2,3), 27 (6,7),
-  32 (2,3), 36 (3,4), 41 (3,4), 53 (7,8), 55 (4,5), 57 (2,3), 62 (4,5), 67 (2,3), 75 (3,4), 76 (6,7), 86 (2,3), 101 (2,3), 127 (9,10),
-  133 (5,6); the words that are objects: 12 (a3, a4), 18 (a1), 19 (a1, a2), 20 (a1), 21 (a1), 41 (a2), 55 (a1), `UnwrappedArray` and
-  `unwrap_object` for 31, 34, 35, 45, 46, 50); (4) the places that read an object pointer out of memory the title wrote, or compare an
-  object's vtable, which a COM proxy defeats: `pc_desc.pRootSignature = xbox_desc->root_signature` (two sites, native graphics and compute
-  descriptions), the root-signature subobject of the PSO stream (`portable/shims/d3d12_xs_pso_stream.cpp`, it AddRefs the pointer),
-  `known_resource` / `learn_resource_vtable` / `object_vtable` (they recognise a resource by the vtable the host object had), and the
-  same for every list slot (the list proxy forwards words to the real list the same way); (5) `GetDevice` on a real object returns a
-  COM proxy of the real device, not the Xbox device proxy (a mapper from host object to hand-built proxy is needed in `publish_object`);
-  (6) a Simulator test: the real device proxy over a fake `ID3D12Device11`, its table entries called as guest code through FEXCore.
+  **Written since (2026-12-18), compiled for iPhoneOS and unit-tested where a host can run it, never executed with a guest:**
+  (1) a resolver for the hand-built proxies (`resolve_hand_built_proxy`, registered with the COM layer); (2) the device slots no Xbox
+  code changes go through `forward_pc_slot_typed` into the typed tables of the PC `ID3D12Device11` (which the Vulkan device is);
+  (3) the slots Xbox code does handle unwrap their object words before and publish their out-parameter after (`proxy_slot_boundary`,
+  specs in `xs_slot_spec`), and the heap, queue, fence, allocator and list proxies forward typed (`forward_typed`,
+  `forward_words_typed`, inside a `HostObjects` scope, which says "a pointer you cannot place is a host object already");
+  (4) the places that read an object pointer out of the title's memory: the root signature in the native graphics and compute
+  descriptions and in slot 62's description, in PSO streams (the stream is copied with the pointer replaced before the host reads it,
+  `portable/shims/d3d12_xs_pso_walk.h`, 46 checks in `shims_core/tests/pso_walk_test.cpp`), the console-only list forwards, and slots 25
+  and 56 (they were raw host functions in the table; now guest-callable thunks). State objects (slot 101) are not mapped: the Vulkan device
+  has no `CreateStateObject`, so the slot is refused before the description is read; (5) `GetDevice` on an object the COM layer wraps
+  gives the title the Xbox device proxy it holds (`Registry::set_object_mapper`, `device_proxy_for_host`). Checks: `com_proxy_test` 186
+  (host objects scope and object mapper included), `com_d3d12_test` 70.
+  **What is left:** (6) a Simulator test: the real device proxy over a fake `ID3D12Device11`, its table entries called as guest code
+  through FEXCore. Without it, every line above is read-checked and compiled, not run; the first run of the proxies by translated code is
+  where the next faults will show. Then `D3D12XboxCreateDevice` may stop refusing on arm64 (it still does).
   None of this yields a frame by itself: the translated shaders (below) are still missing.
   **The Mac is not a target of this port.** The x86-64 configuration of the shims (`tools/ios/check_xs_shims.sh` used to build it) is no
   longer compiled or checked in CI; the `#if defined(__x86_64__)` branches are left in the sources, unmaintained.

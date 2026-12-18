@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <thread>
 
 // Host-only: the thunk of a frame handler is the handler itself (no guest runs), which also forces the arm64 code path of
 // slot_address on x86_64 hosts.
@@ -410,6 +411,57 @@ void test_publish_object() {
     CHECK(g_live_objects == 0);                                 // and the host's reference was given back
 }
 
+// The object mapper: an object another layer shows through its own proxy comes out of publish_object as that proxy, and the host
+// reference it replaces is given back; objects it does not name, and every object once the mapper is cleared, are wrapped as usual.
+BazImpl* g_mapped_host = nullptr;
+BazImpl* g_other_layers_object = nullptr;
+int g_mapper_calls = 0;
+void* map_one_object(void* host, const Guid& riid) {
+    ++g_mapper_calls;
+    if (host == static_cast<void*>(static_cast<IBaz*>(g_mapped_host)) && riid == InterfaceTraits<IBaz>::iid) {
+        ++g_other_layers_object->refs;  // an owned reference of the other layer's object
+        return static_cast<IBaz*>(g_other_layers_object);
+    }
+    return nullptr;
+}
+
+void test_object_mapper() {
+    register_interface<IBaz>();
+    g_mapped_host = new BazImpl;
+    g_other_layers_object = new BazImpl;
+    Registry::get().set_object_mapper(&map_one_object);
+
+    void* out = static_cast<IBaz*>(g_mapped_host);
+    CHECK(publish_object(&out, InterfaceTraits<IBaz>::iid) == 0);
+    CHECK(out == static_cast<void*>(static_cast<IBaz*>(g_other_layers_object)));  // the other layer's pointer, not a proxy
+    CHECK(Registry::get().lookup(out) == nullptr);
+    CHECK(g_other_layers_object->refs == 2);                                       // its own count, one more for the guest
+    // The host reference was given back: the host object (its only reference) is gone, and only the other layer's one is live.
+    CHECK(g_live_objects == 1);
+    g_mapped_host = nullptr;  // freed by that release
+    CHECK(g_other_layers_object->Release() == 1);
+
+    BazImpl* plain = new BazImpl;                  // not the mapped one: wrapped as usual
+    void* wrapped = static_cast<IBaz*>(plain);
+    const int calls_before = g_mapper_calls;
+    CHECK(publish_object(&wrapped, InterfaceTraits<IBaz>::iid) == 0);
+    CHECK(g_mapper_calls == calls_before + 1);
+    CHECK(Registry::get().lookup(wrapped) != nullptr);
+    CHECK(call_slot(wrapped, kRelease).rax == 0);
+
+    Registry::get().set_object_mapper(nullptr);    // cleared: the mapper is not asked again
+    BazImpl* again = new BazImpl;
+    void* second = static_cast<IBaz*>(again);
+    const int calls_after = g_mapper_calls;
+    CHECK(publish_object(&second, InterfaceTraits<IBaz>::iid) == 0);
+    CHECK(g_mapper_calls == calls_after && Registry::get().lookup(second) != nullptr);
+    CHECK(call_slot(second, kRelease).rax == 0);
+
+    CHECK(g_other_layers_object->Release() == 0);  // the layer's own last reference
+    g_other_layers_object = nullptr;
+    CHECK(g_live_objects == 0);
+}
+
 // forward_frame: a call that arrived with `this` of another object is run through the typed handler of a proxy, registers intact.
 void test_forward_frame() {
     Combo* c = new Combo;
@@ -630,9 +682,53 @@ void test_override_words() {
     CHECK(g_live_objects == 0);
 }
 
+// HostObjects: code that has already taken a call's proxies back to host objects hands the call to a typed handler; the host
+// pointers among the words are not foreign inside the scope, and are again outside it.
+void test_host_objects_scope() {
+    Combo* c = new Combo;
+    const void* foo = wrap<IFoo2>(static_cast<IFoo2*>(c), true);
+    BazImpl* b = new BazImpl;
+    IBaz* host_baz = b;  // a host object: no proxy of it exists
+
+    const uint64_t foreign_before = Registry::get().foreign_count();
+    CHECK(call_slot(foo, kFooTake, 20, u(host_baz)).rax == 11);
+    CHECK(c->seen_a == 20 && c->seen_baz == nullptr);                    // outside a scope it is foreign
+    CHECK(Registry::get().foreign_count() == foreign_before + 1);
+    {
+        HostObjects scope;
+        CHECK(call_slot(foo, kFooTake, 21, u(host_baz)).rax == 11);
+        CHECK(c->seen_a == 21 && c->seen_baz == host_baz);               // inside, it goes through as it is
+        {
+            HostObjects nested;
+            CHECK(call_slot(foo, kFooTake, 22, u(host_baz)).rax == 11);
+            CHECK(c->seen_baz == host_baz);
+        }
+        CHECK(call_slot(foo, kFooTake, 23, u(host_baz)).rax == 11);      // leaving the inner scope keeps the outer one
+        CHECK(c->seen_a == 23 && c->seen_baz == host_baz);
+        CHECK(call_slot(foo, kFooTake, 24, 0).rax == 11);                // null stays null
+        CHECK(c->seen_a == 24 && c->seen_baz == nullptr);
+    }
+    CHECK(Registry::get().foreign_count() == foreign_before + 1);        // none of that was a complaint
+    CHECK(call_slot(foo, kFooTake, 25, u(host_baz)).rax == 11);
+    CHECK(c->seen_baz == nullptr && Registry::get().foreign_count() == foreign_before + 2);  // and the scope is closed again
+
+    // the scope is per thread
+    std::thread other([&] {
+        CHECK(!Registry::host_objects_open());
+    });
+    {
+        HostObjects scope;
+        other.join();
+    }
+    b->Release();
+    CHECK(call_slot(foo, kRelease).rax == 0);
+    CHECK(g_live_objects == 0);
+}
+
 }  // namespace
 
 int main() {
+    test_host_objects_scope();
     test_wrap_and_methods();
     test_out_params();
     test_unregistered_out();
@@ -643,6 +739,7 @@ int main() {
     test_owned_twice();
     test_host_pointer();
     test_publish_object();
+    test_object_mapper();
     test_forward_frame();
     test_foreign_resolver();
     test_slot_spec();
