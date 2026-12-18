@@ -7,6 +7,14 @@ add_executable(d3d12vk_register_test register_test.cpp)
 target_link_libraries(d3d12vk_register_test PRIVATE gta6rt_d3d12_vulkan gta6rt_d3d12_vulkan_headers gta6rt_shims_core
   gta6rt_isa gta6rt_os)
 
+# The arm64 wall run for real: the device proxy over a fake host device, its table entries entered as guest code through the ISA
+# (see the comment at the top of the file). arm64 only; on x86-64 the program says so and passes.
+add_executable(d3d12vk_xs_wall_test xs_wall_test.cpp)
+target_link_libraries(d3d12vk_xs_wall_test PRIVATE gta6rt_d3d12_vulkan gta6rt_d3d12_vulkan_headers gta6rt_shims_core
+  gta6rt_isa gta6rt_os)
+target_compile_options(d3d12vk_xs_wall_test PRIVATE
+  -include "${CMAKE_CURRENT_SOURCE_DIR}/../platform/win32_host.h" -Wno-deprecated-declarations)
+
 add_executable(d3d12vk_pso_accounting_test pso_accounting_test.cpp)
 target_compile_features(d3d12vk_pso_accounting_test PRIVATE cxx_std_20)
 

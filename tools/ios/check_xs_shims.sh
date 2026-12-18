@@ -1,5 +1,5 @@
 #!/bin/bash
-# Syntax-checks the two D3D12 Xbox-ABI shims (d3d12_xs.cpp, d3d12_xs_device.cpp) for the iPhone: iPhoneOS SDK, arm64, FEXCore
+# Syntax-checks the two D3D12 Xbox-ABI shims (d3d12_xs.cpp, d3d12_xs_device.cpp) and the wall test for the iPhone: iPhoneOS SDK, arm64, FEXCore
 # backend, where a vtable entry is a thunk the translated title can call (include/gta6rt/frame_adapter.hpp). The Mac is not a
 # target of this port any more, so nothing here builds for it.
 # usage: tools/ios/check_xs_shims.sh      (macOS with Xcode and python3; prints "OK|FAIL <config> <file>", exit 1 on any FAIL)
@@ -46,7 +46,9 @@ check() {  # <config> <file> <compiler> <flags...>
     fi
 }
 
-for f in d3d12_vulkan/shims/d3d12_xs.cpp d3d12_vulkan/shims/d3d12_xs_device.cpp; do
+# The two shims, and the test that runs the wall below them (d3d12_vulkan/tests/xs_wall_test.cpp: a Simulator program, here only
+# checked to compile against the phone's SDK).
+for f in d3d12_vulkan/shims/d3d12_xs.cpp d3d12_vulkan/shims/d3d12_xs_device.cpp d3d12_vulkan/tests/xs_wall_test.cpp; do
     check ios-arm64 "$f" "$ios_clang" -isysroot "$ios_sdk" -target arm64-apple-ios18.0 \
         -DGTA6RT_HOST_ARCH_arm64=1 -DGTA6RT_ISA_BACKEND_FEXCORE=1
 done
