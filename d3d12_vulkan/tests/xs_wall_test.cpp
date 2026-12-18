@@ -47,6 +47,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <thread>
 
 #if defined(__x86_64__)
@@ -91,6 +92,22 @@ struct Alive {
         return left;                                                                                                \
     }
 
+// What a title gives an object with ID3D12Object::SetName (slot 6; a UTF-16 string): what the host object was handed.
+struct NameSpy {
+    unsigned calls = 0;
+    std::u16string name;
+    void note(LPCWSTR text) {
+        ++calls;
+        name = text ? std::u16string(text) : std::u16string();
+    }
+};
+#define FAKE_SETNAME()                                         \
+    NameSpy names;                                             \
+    HRESULT STDMETHODCALLTYPE SetName(LPCWSTR text) override { \
+        names.note(text);                                      \
+        return S_OK;                                           \
+    }
+
 bool is_child_iid(REFIID riid) {
     return IsEqualIID(riid, __uuidof(IUnknown)) || IsEqualIID(riid, __uuidof(ID3D12Object)) ||
            IsEqualIID(riid, __uuidof(ID3D12DeviceChild));
@@ -104,6 +121,7 @@ struct FakeRoot final : ID3D12RootSignatureStubs {
     FakeDevice* device;
     explicit FakeRoot(FakeDevice* d) : device(d) {}
     FAKE_IUNKNOWN()
+    FAKE_SETNAME()
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override {
         *out = nullptr;
         if (is_child_iid(riid) || IsEqualIID(riid, __uuidof(ID3D12RootSignature))) {
@@ -155,6 +173,7 @@ struct FakeFence final : ID3D12Fence1Stubs {
     std::atomic<HANDLE> seen_event{nullptr};
     explicit FakeFence(UINT64 initial) : value(initial) {}
     FAKE_IUNKNOWN()
+    FAKE_SETNAME()
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override {
         *out = nullptr;
         if (is_child_iid(riid) || IsEqualIID(riid, __uuidof(ID3D12Pageable)) || IsEqualIID(riid, __uuidof(ID3D12Fence)) ||
@@ -185,6 +204,7 @@ constexpr UINT64 kFakeResourceVa = 0x7000000010ull;
 struct FakeResource final : ID3D12ResourceStubs {
     D3D12_RESOURCE_DESC desc{};
     FAKE_IUNKNOWN()
+    FAKE_SETNAME()
     D3D12_RESOURCE_DESC* STDMETHODCALLTYPE GetDesc(D3D12_RESOURCE_DESC* result) override {
         *result = desc;
         return result;
@@ -280,6 +300,7 @@ struct FakeHeap final : ID3D12DescriptorHeapStubs {
     D3D12_DESCRIPTOR_HEAP_DESC desc;
     explicit FakeHeap(const D3D12_DESCRIPTOR_HEAP_DESC& d) : desc(d) {}
     FAKE_IUNKNOWN()
+    FAKE_SETNAME()
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override {
         *out = nullptr;
         if (is_child_iid(riid) || IsEqualIID(riid, __uuidof(ID3D12Pageable)) || IsEqualIID(riid, __uuidof(ID3D12DescriptorHeap))) {
@@ -325,6 +346,7 @@ struct FakeQueryHeap final : ID3D12QueryHeapStubs {
 struct FakeAllocator final : ID3D12CommandAllocatorStubs {
     unsigned resets = 0;
     FAKE_IUNKNOWN()
+    FAKE_SETNAME()
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override {
         *out = nullptr;
         // The tag is what makes the device proxy wrap an allocator (the Vulkan layer's allocator answers it with its implementation,
@@ -362,6 +384,7 @@ struct FakeList final : ID3D12GraphicsCommandList8Stubs {
     D3D12_BARRIER_LAYOUT barrier_layout_after = D3D12_BARRIER_LAYOUT_UNDEFINED;
     UINT64 barrier_buffer_size = 0;
     FAKE_IUNKNOWN()
+    FAKE_SETNAME()
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override {
         *out = nullptr;
         const bool list_iid =
@@ -867,6 +890,7 @@ struct FakeQueue final : ID3D12CommandQueueStubs {
     UINT seen_marker_metadata = 0, seen_marker_size = 0, seen_event_metadata = 0;
     const void* seen_marker_data = nullptr;
     FAKE_IUNKNOWN()
+    FAKE_SETNAME()
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override {
         *out = nullptr;
         if (is_child_iid(riid) || IsEqualIID(riid, __uuidof(ID3D12Pageable)) || IsEqualIID(riid, __uuidof(ID3D12CommandQueue))) {
@@ -931,6 +955,7 @@ ID3D12RootSignature* untouched() { return reinterpret_cast<ID3D12RootSignature*>
 
 struct FakeDevice final : ID3D12Device11Stubs {
     FAKE_IUNKNOWN()
+    FAKE_SETNAME()
     FakeRoot* last_root = nullptr;    // not owned: the last root signature made
     FakeFence* last_fence = nullptr;  // not owned
     ID3D12RootSignature* seen_compute_root = untouched();
@@ -1470,6 +1495,7 @@ void run_list_state(void* device, FakeDevice* fake, void* list);
 void run_device_views(void* device, FakeDevice* fake);
 void run_list_queries(void* device, FakeDevice* fake, void* list, void* allocator);
 void run_list_compute(void* device, FakeDevice* fake, void* list, void* root, void* pso);
+void run_names(void* device, FakeDevice* fake, void* queue, void* fence, void* allocator, void* list, void* root);
 void run_device_info(void* device, FakeDevice* fake, void* queue, void* fence, void* allocator, void* list);
 void run_newer_queue_layout();
 void run_title_resources(void* device, FakeDevice* fake);
@@ -1699,6 +1725,7 @@ int main() {
     if (frame.list) run_list_compute(device, fake, frame.list, root, compute);
     run_title_resources(device, fake);
     run_device_info(device, fake, frame.queue, fence, frame.allocator, frame.list);
+    run_names(device, fake, frame.queue, fence, frame.allocator, frame.list, root);
     if (frame.queue) run_present(device, fake, frame.queue, root);
     run_newer_queue_layout();
 
@@ -2745,6 +2772,47 @@ void run_list_queries(void* device, FakeDevice* fake, void* list, void* allocato
     if (occlusion_heap) vcall<ULONG>(occlusion_heap, kRelease);
     if (timestamp_heap) vcall<ULONG>(timestamp_heap, kRelease);
     std::printf("---- queries, predication, discard, the resolve, the bundle and GetCopyableFootprints done ----\n");
+    std::fflush(stdout);
+}
+
+// ID3D12Object::SetName (slot 6) on every kind of object a title names (a title gives a debug name to nearly everything it makes): a UTF-16
+// string with a code point outside the first plane (two code units), passed through the COM layer's proxies (a resource, a root signature), the
+// hand-built ones (the device, a queue, a fence, an allocator, a descriptor heap) and the list's. The host object must be handed the string whole.
+void run_names(void* device, FakeDevice* fake, void* queue, void* fence, void* allocator, void* list, void* root) {
+    constexpr unsigned kSetName = 6, kDeviceCreateDescriptorHeap = 14;
+    std::printf("---- SetName on the objects a title names ----\n");
+    std::fflush(stdout);
+    const char16_t text[] = u"Frame 0 / GBuffer \u00e9\u4e16 \U0001F600";
+    const std::u16string expected(text);
+    const auto named = [&](void* object, const NameSpy& spy, const char* what) {
+        const HRESULT hr = vcall<HRESULT>(object, kSetName, static_cast<const char16_t*>(text));
+        check(SUCCEEDED(hr) && spy.calls == 1 && spy.name == expected, what);
+    };
+    std::printf("     entering SetName on the device, queue, fence, allocator, list, root signature, descriptor heap and a resource\n");
+    std::fflush(stdout);
+    named(device, fake->names, "SetName (slot 6) on the device proxy reached the host device with the whole string (UTF-16, a surrogate pair in it)");
+    if (queue && fake->last_queue) named(queue, fake->last_queue->names, "SetName on the queue proxy reached the host queue with the whole string");
+    if (fence && fake->last_fence) named(fence, fake->last_fence->names, "SetName on the fence proxy reached the host fence with the whole string");
+    if (allocator && fake->last_allocator)
+        named(allocator, fake->last_allocator->names, "SetName on the allocator proxy reached the host allocator with the whole string");
+    if (list && fake->last_list) named(list, fake->last_list->names, "SetName on the list proxy reached the host list with the whole string");
+    if (root && fake->last_root) named(root, fake->last_root->names, "SetName on a COM-layer proxy (a root signature) reached the host object with the whole string");
+
+    D3D12_DESCRIPTOR_HEAP_DESC desc{};
+    desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+    desc.NumDescriptors = 2;
+    void* heap = nullptr;
+    const HRESULT hhr = vcall<HRESULT>(device, kDeviceCreateDescriptorHeap, &desc, &__uuidof(ID3D12DescriptorHeap), &heap);
+    check(SUCCEEDED(hhr) && heap != nullptr && fake->last_heap != nullptr, "a descriptor heap to be named is made through slot 14");
+    if (heap && fake->last_heap) named(heap, fake->last_heap->names, "SetName on the descriptor heap proxy reached the host heap with the whole string");
+    if (heap) vcall<ULONG>(heap, kRelease);
+
+    void* resource = make_resource(device);
+    check(resource != nullptr && fake->last_resource != nullptr, "a resource to be named is made through slot 27");
+    if (resource && fake->last_resource)
+        named(resource, fake->last_resource->names, "SetName on a COM-layer proxy (a resource) reached the host resource with the whole string");
+    if (resource) vcall<ULONG>(resource, kRelease);
+    std::printf("---- SetName done ----\n");
     std::fflush(stdout);
 }
 
