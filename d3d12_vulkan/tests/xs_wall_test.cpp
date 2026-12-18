@@ -39,6 +39,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <thread>
 
@@ -183,6 +184,18 @@ struct FakeResource final : ID3D12ResourceStubs {
         return result;
     }
     D3D12_GPU_VIRTUAL_ADDRESS STDMETHODCALLTYPE GetGPUVirtualAddress() override { return kFakeResourceVa; }
+    // Map hands out memory of its own (as large as the description says, zeroed pages that are only touched when written): the upload arena of the
+    // device proxy maps one buffer per chunk and gives the title pointers into it.
+    std::uint8_t* backing = nullptr;
+    unsigned maps = 0;
+    HRESULT STDMETHODCALLTYPE Map(UINT, const D3D12_RANGE*, void** data) override {
+        ++maps;
+        if (!backing) backing = static_cast<std::uint8_t*>(std::calloc(static_cast<std::size_t>(desc.Width), 1));
+        if (data) *data = backing;
+        return backing ? S_OK : E_OUTOFMEMORY;
+    }
+    void STDMETHODCALLTYPE Unmap(UINT, const D3D12_RANGE*) override {}
+    ~FakeResource() { std::free(backing); }
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override {
         *out = nullptr;
         if (is_child_iid(riid) || IsEqualIID(riid, __uuidof(ID3D12Pageable)) || IsEqualIID(riid, __uuidof(ID3D12Resource))) {
@@ -479,6 +492,162 @@ struct FakeList final : ID3D12GraphicsCommandList8Stubs {
         indirect_args_offset = args_offset;
         indirect_count = count;
         indirect_count_offset = count_offset;
+    }
+    // The state a list is given between its draws, the root bindings and the clears (PC slots 13, 20 to 24, 34, 36 to 45, 48 to 50): what the
+    // host list was given. The structs and arrays a call carries are only valid during it, so the values are read here; the pointers are kept to
+    // tell a copy from the title's own.
+    unsigned draw_indexed_calls = 0;
+    UINT seen_di_count = 0, seen_di_instances = 0, seen_di_first_index = 0, seen_di_first_instance = 0;
+    INT seen_di_base_vertex = 0;
+    unsigned topology_calls = 0;
+    int seen_topology = -1;
+    unsigned viewport_calls = 0;
+    UINT seen_viewport_count = 0;
+    D3D12_VIEWPORT seen_viewports[2] = {};
+    unsigned scissor_calls = 0;
+    UINT seen_scissor_count = 0;
+    D3D12_RECT seen_scissors[2] = {};
+    unsigned blend_calls = 0;
+    bool seen_blend_null = false;
+    FLOAT seen_blend[4] = {};
+    unsigned stencil_ref_calls = 0;
+    UINT seen_stencil_ref = ~0u;
+    unsigned root_constant_calls = 0;
+    UINT seen_root_constant_index = ~0u, seen_root_constant_value = 0, seen_root_constant_offset = ~0u;
+    unsigned root_constants_calls = 0;
+    UINT seen_root_constants_index = ~0u, seen_root_constants_count = 0, seen_root_constants_offset = ~0u;
+    UINT seen_root_constants[4] = {};
+    struct RootVa {  // the six root descriptor setters, PC 37 to 42: constant buffer, shader resource and unordered access view, compute first
+        unsigned calls = 0;
+        UINT index = ~0u;
+        UINT64 va = 0;
+    } root_va[6];
+    unsigned index_buffer_calls = 0;
+    const D3D12_INDEX_BUFFER_VIEW* seen_index_view_ptr = nullptr;
+    bool seen_index_view_null = false;
+    D3D12_INDEX_BUFFER_VIEW seen_index_view{};
+    unsigned vertex_buffer_calls = 0;
+    UINT seen_vb_start = ~0u, seen_vb_count = 0;
+    const D3D12_VERTEX_BUFFER_VIEW* seen_vb_ptr = nullptr;
+    D3D12_VERTEX_BUFFER_VIEW seen_vb[2] = {};
+    unsigned stream_target_calls = 0;
+    UINT seen_so_start = ~0u, seen_so_count = 0;
+    const D3D12_STREAM_OUTPUT_BUFFER_VIEW* seen_so_ptr = nullptr;
+    D3D12_STREAM_OUTPUT_BUFFER_VIEW seen_so{};
+    unsigned clear_rtv_calls = 0;
+    SIZE_T seen_clear_rtv = 0;
+    FLOAT seen_clear_rtv_color[4] = {};
+    UINT seen_clear_rtv_rect_count = 0;
+    LONG seen_clear_rtv_rect_bottom = 0;
+    unsigned clear_uav_calls = 0;
+    bool seen_clear_uav_float = false;
+    UINT64 seen_clear_uav_gpu = 0;
+    SIZE_T seen_clear_uav_cpu = 0;
+    ID3D12Resource* seen_clear_uav_resource = nullptr;
+    UINT seen_clear_uav_values[4] = {};
+    UINT seen_clear_uav_rect_count = 0;
+    void STDMETHODCALLTYPE DrawIndexedInstanced(UINT count, UINT instances, UINT first_index, INT base_vertex, UINT first_instance) override {
+        ++draw_indexed_calls;
+        seen_di_count = count;
+        seen_di_instances = instances;
+        seen_di_first_index = first_index;
+        seen_di_base_vertex = base_vertex;
+        seen_di_first_instance = first_instance;
+    }
+    void STDMETHODCALLTYPE IASetPrimitiveTopology(D3D12_PRIMITIVE_TOPOLOGY topology) override {
+        ++topology_calls;
+        seen_topology = static_cast<int>(topology);
+    }
+    void STDMETHODCALLTYPE RSSetViewports(UINT count, const D3D12_VIEWPORT* viewports) override {
+        ++viewport_calls;
+        seen_viewport_count = count;
+        for (UINT i = 0; viewports && i < count && i < 2; ++i) seen_viewports[i] = viewports[i];
+    }
+    void STDMETHODCALLTYPE RSSetScissorRects(UINT count, const D3D12_RECT* rects) override {
+        ++scissor_calls;
+        seen_scissor_count = count;
+        for (UINT i = 0; rects && i < count && i < 2; ++i) seen_scissors[i] = rects[i];
+    }
+    void STDMETHODCALLTYPE OMSetBlendFactor(const FLOAT factor[4]) override {
+        ++blend_calls;
+        seen_blend_null = factor == nullptr;
+        for (int i = 0; factor && i < 4; ++i) seen_blend[i] = factor[i];
+    }
+    void STDMETHODCALLTYPE OMSetStencilRef(UINT ref) override {
+        ++stencil_ref_calls;
+        seen_stencil_ref = ref;
+    }
+    void STDMETHODCALLTYPE SetGraphicsRoot32BitConstant(UINT index, UINT value, UINT offset) override {
+        ++root_constant_calls;
+        seen_root_constant_index = index;
+        seen_root_constant_value = value;
+        seen_root_constant_offset = offset;
+    }
+    void STDMETHODCALLTYPE SetGraphicsRoot32BitConstants(UINT index, UINT count, const void* data, UINT offset) override {
+        ++root_constants_calls;
+        seen_root_constants_index = index;
+        seen_root_constants_count = count;
+        seen_root_constants_offset = offset;
+        for (UINT i = 0; data && i < count && i < 4; ++i) seen_root_constants[i] = static_cast<const UINT*>(data)[i];
+    }
+    void note_root_va(unsigned which, UINT index, UINT64 va) {
+        ++root_va[which].calls;
+        root_va[which].index = index;
+        root_va[which].va = va;
+    }
+    void STDMETHODCALLTYPE SetComputeRootConstantBufferView(UINT index, D3D12_GPU_VIRTUAL_ADDRESS va) override { note_root_va(0, index, va); }
+    void STDMETHODCALLTYPE SetGraphicsRootConstantBufferView(UINT index, D3D12_GPU_VIRTUAL_ADDRESS va) override { note_root_va(1, index, va); }
+    void STDMETHODCALLTYPE SetComputeRootShaderResourceView(UINT index, D3D12_GPU_VIRTUAL_ADDRESS va) override { note_root_va(2, index, va); }
+    void STDMETHODCALLTYPE SetGraphicsRootShaderResourceView(UINT index, D3D12_GPU_VIRTUAL_ADDRESS va) override { note_root_va(3, index, va); }
+    void STDMETHODCALLTYPE SetComputeRootUnorderedAccessView(UINT index, D3D12_GPU_VIRTUAL_ADDRESS va) override { note_root_va(4, index, va); }
+    void STDMETHODCALLTYPE SetGraphicsRootUnorderedAccessView(UINT index, D3D12_GPU_VIRTUAL_ADDRESS va) override { note_root_va(5, index, va); }
+    void STDMETHODCALLTYPE IASetIndexBuffer(const D3D12_INDEX_BUFFER_VIEW* view) override {
+        ++index_buffer_calls;
+        seen_index_view_ptr = view;
+        seen_index_view_null = view == nullptr;
+        if (view) seen_index_view = *view;
+    }
+    void STDMETHODCALLTYPE IASetVertexBuffers(UINT start, UINT count, const D3D12_VERTEX_BUFFER_VIEW* views) override {
+        ++vertex_buffer_calls;
+        seen_vb_start = start;
+        seen_vb_count = count;
+        seen_vb_ptr = views;
+        for (UINT i = 0; views && i < count && i < 2; ++i) seen_vb[i] = views[i];
+    }
+    void STDMETHODCALLTYPE SOSetTargets(UINT start, UINT count, const D3D12_STREAM_OUTPUT_BUFFER_VIEW* views) override {
+        ++stream_target_calls;
+        seen_so_start = start;
+        seen_so_count = count;
+        seen_so_ptr = views;
+        if (views && count) seen_so = views[0];
+    }
+    void STDMETHODCALLTYPE ClearRenderTargetView(D3D12_CPU_DESCRIPTOR_HANDLE rtv, const FLOAT color[4], UINT rect_count,
+                                                 const D3D12_RECT* rects) override {
+        ++clear_rtv_calls;
+        seen_clear_rtv = rtv.ptr;
+        for (int i = 0; color && i < 4; ++i) seen_clear_rtv_color[i] = color[i];
+        seen_clear_rtv_rect_count = rect_count;
+        seen_clear_rtv_rect_bottom = rects && rect_count ? rects[0].bottom : 0;
+    }
+    void note_clear_uav(bool is_float, D3D12_GPU_DESCRIPTOR_HANDLE gpu, D3D12_CPU_DESCRIPTOR_HANDLE cpu, ID3D12Resource* resource,
+                        const void* values, UINT rect_count) {
+        ++clear_uav_calls;
+        seen_clear_uav_float = is_float;
+        seen_clear_uav_gpu = gpu.ptr;
+        seen_clear_uav_cpu = cpu.ptr;
+        seen_clear_uav_resource = resource;
+        if (values) std::memcpy(seen_clear_uav_values, values, sizeof(seen_clear_uav_values));
+        seen_clear_uav_rect_count = rect_count;
+    }
+    void STDMETHODCALLTYPE ClearUnorderedAccessViewUint(D3D12_GPU_DESCRIPTOR_HANDLE gpu, D3D12_CPU_DESCRIPTOR_HANDLE cpu,
+                                                        ID3D12Resource* resource, const UINT values[4], UINT rect_count,
+                                                        const D3D12_RECT*) override {
+        note_clear_uav(false, gpu, cpu, resource, values, rect_count);
+    }
+    void STDMETHODCALLTYPE ClearUnorderedAccessViewFloat(D3D12_GPU_DESCRIPTOR_HANDLE gpu, D3D12_CPU_DESCRIPTOR_HANDLE cpu,
+                                                         ID3D12Resource* resource, const FLOAT values[4], UINT rect_count,
+                                                         const D3D12_RECT*) override {
+        note_clear_uav(true, gpu, cpu, resource, values, rect_count);
     }
 };
 
@@ -850,6 +1019,7 @@ CommandObjects run_command_objects(void* device, FakeDevice* fake, void* root, v
 void run_present(void* device, FakeDevice* fake, void* queue, void* root);
 void run_descriptors(void* device, FakeDevice* fake, void* list);
 void run_list_copies(void* device, FakeDevice* fake, void* list, void* signature);
+void run_list_state(void* device, FakeDevice* fake, void* list);
 void run_title_resources(void* device, FakeDevice* fake);
 
 }  // namespace
@@ -1071,6 +1241,7 @@ int main() {
     CommandObjects frame = run_command_objects(device, fake, root, compute, fence);
     if (frame.list) run_descriptors(device, fake, frame.list);
     if (frame.list) run_list_copies(device, fake, frame.list, signature);
+    if (frame.list) run_list_state(device, fake, frame.list);
     run_title_resources(device, fake);
     if (frame.queue) run_present(device, fake, frame.queue, root);
 
@@ -1558,6 +1729,245 @@ void run_list_copies(void* device, FakeDevice* fake, void* list, void* signature
     if (a) vcall<ULONG>(a, kRelease);
     if (b) vcall<ULONG>(b, kRelease);
     std::printf("---- data movement and ordering done ----\n");
+    std::fflush(stdout);
+}
+
+// The state a list is given between its draws, the memory a title writes its constants into and the clears, entered through the console slots:
+// DrawIndexedInstanced (PC 13), the primitive topology (20), the viewports (21), the scissor rectangles (22), the blend factor (23), the stencil
+// reference (24), the root constants (34 and 36), the six root descriptor setters (37 to 42), the index and vertex buffers (43 and 44), the
+// stream-output targets (45), the clears of a render target (48) and of an unordered access view (49 and 50), and AllocateUploadMemory (console
+// slot 148, which has no PC method). Every one of them is what a title calls many times per frame, and none had been entered below the title.
+//
+// The upload arena is the path of every constant buffer a title fills: the title asks the list for memory, writes into the pointer it gets, and
+// hands that pointer to a root descriptor setter or puts it in a view as if it were a GPU address. The proxy answers with pointers into a host
+// buffer it maps, and has to turn each such pointer into that buffer's device address (plus the offset) before the host list sees it, in the root
+// setters and in the views alike. An address that is no arena pointer (a real resource's) has to pass unchanged, and the views the title builds
+// are copied for that, never written.
+void run_list_state(void* device, FakeDevice* fake, void* list) {
+    constexpr unsigned kConsoleAllocateUpload = 148;
+    constexpr unsigned kDeviceCreateDescriptorHeap = 14, kDeviceGetDescriptorHandleIncrementSize = 15;
+    constexpr unsigned kHeapGetCpuStart = 9, kHeapGetGpuStart = 10;
+    const unsigned s_draw_indexed = console_slot_of(13), s_topology = console_slot_of(20), s_viewports = console_slot_of(21),
+                   s_scissors = console_slot_of(22), s_blend = console_slot_of(23), s_stencil = console_slot_of(24),
+                   s_constant = console_slot_of(34), s_constants = console_slot_of(36), s_index = console_slot_of(43),
+                   s_vertex = console_slot_of(44), s_stream = console_slot_of(45), s_clear_rtv = console_slot_of(48),
+                   s_clear_uav_uint = console_slot_of(49), s_clear_uav_float = console_slot_of(50);
+    unsigned s_root_va[6];
+    for (unsigned i = 0; i < 6; ++i) s_root_va[i] = console_slot_of(37 + i);
+    std::printf("---- the list's state setters, root bindings, upload memory and clears ----\n");
+    std::printf("     console slots: DrawIndexedInstanced %u, topology %u, viewports %u, scissors %u, blend factor %u, stencil ref %u, "
+                "root constant %u and constants %u, root views %u..%u, index buffer %u, vertex buffers %u, stream targets %u, "
+                "clear render target %u, clear UAV %u and %u\n",
+                s_draw_indexed, s_topology, s_viewports, s_scissors, s_blend, s_stencil, s_constant, s_constants, s_root_va[0],
+                s_root_va[5], s_index, s_vertex, s_stream, s_clear_rtv, s_clear_uav_uint, s_clear_uav_float);
+    std::fflush(stdout);
+    check(s_draw_indexed && s_topology && s_viewports && s_scissors && s_blend && s_stencil && s_constant && s_constants && s_index &&
+              s_vertex && s_stream && s_clear_rtv && s_clear_uav_uint && s_clear_uav_float,
+          "the console list has a slot for each of these PC methods");
+    check(s_root_va[0] == 41 && s_root_va[1] == 42 && s_root_va[2] == 43 && s_root_va[3] == 44 && s_root_va[4] == 45 && s_root_va[5] == 46,
+          "the six root descriptor setters are the console's slots 41 to 46 (the ones the proxy translates upload addresses in)");
+
+    FakeList* const real = fake->last_list;
+    if (!real || !list) {
+        check(false, "the list of the earlier phase is missing");
+        return;
+    }
+
+    // ---- the plain state: the words arrive as the title wrote them ----
+    std::printf("     entering the list's DrawIndexedInstanced, IASetPrimitiveTopology and OMSetStencilRef\n");
+    std::fflush(stdout);
+    vcall<void>(list, s_draw_indexed, UINT(36), UINT(3), UINT(6), INT(-4), UINT(2));
+    check(real->draw_indexed_calls == 1 && real->seen_di_count == 36 && real->seen_di_instances == 3 && real->seen_di_first_index == 6,
+          "DrawIndexedInstanced(36, 3, 6, ...) reached the fake list with its first three words");
+    check(real->seen_di_base_vertex == -4 && real->seen_di_first_instance == 2,
+          "its base vertex arrived as -4 (a signed word) and its first instance as 2 (from the stack)");
+    vcall<void>(list, s_topology, std::uint64_t(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP));
+    check(real->topology_calls == 1 && real->seen_topology == D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP,
+          "IASetPrimitiveTopology(TRIANGLESTRIP) reached the fake list");
+    vcall<void>(list, s_stencil, UINT(0x7F));
+    check(real->stencil_ref_calls == 1 && real->seen_stencil_ref == 0x7F, "OMSetStencilRef(0x7F) reached the fake list");
+
+    std::printf("     entering the list's RSSetViewports, RSSetScissorRects and OMSetBlendFactor\n");
+    std::fflush(stdout);
+    D3D12_VIEWPORT viewports[2] = {{0.0f, 0.0f, 1920.0f, 1080.0f, 0.0f, 1.0f}, {10.0f, 20.0f, 640.0f, 360.0f, 0.25f, 0.75f}};
+    vcall<void>(list, s_viewports, UINT(2), static_cast<const D3D12_VIEWPORT*>(viewports));
+    check(real->viewport_calls == 1 && real->seen_viewport_count == 2, "RSSetViewports reached the fake list with two viewports");
+    check(real->seen_viewports[0].TopLeftX == 0.0f && real->seen_viewports[0].Width == 1920.0f && real->seen_viewports[0].Height == 1080.0f &&
+              real->seen_viewports[0].MinDepth == 0.0f && real->seen_viewports[0].MaxDepth == 1.0f,
+          "the first viewport arrived with its six floats");
+    check(real->seen_viewports[1].TopLeftX == 10.0f && real->seen_viewports[1].TopLeftY == 20.0f && real->seen_viewports[1].Width == 640.0f &&
+              real->seen_viewports[1].Height == 360.0f && real->seen_viewports[1].MinDepth == 0.25f && real->seen_viewports[1].MaxDepth == 0.75f,
+          "the second viewport arrived with its six floats");
+    D3D12_RECT scissors[2] = {{0, 0, 1920, 1080}, {5, 6, 7, 8}};
+    vcall<void>(list, s_scissors, UINT(2), static_cast<const D3D12_RECT*>(scissors));
+    check(real->scissor_calls == 1 && real->seen_scissor_count == 2 && real->seen_scissors[0].right == 1920 &&
+              real->seen_scissors[0].bottom == 1080 && real->seen_scissors[1].left == 5 && real->seen_scissors[1].top == 6 &&
+              real->seen_scissors[1].right == 7 && real->seen_scissors[1].bottom == 8,
+          "RSSetScissorRects reached the fake list with two rectangles");
+    const FLOAT blend[4] = {0.125f, 0.25f, 0.5f, 1.0f};
+    vcall<void>(list, s_blend, static_cast<const FLOAT*>(blend));
+    check(real->blend_calls == 1 && !real->seen_blend_null && real->seen_blend[0] == 0.125f && real->seen_blend[1] == 0.25f &&
+              real->seen_blend[2] == 0.5f && real->seen_blend[3] == 1.0f,
+          "OMSetBlendFactor reached the fake list with its four floats");
+    vcall<void>(list, s_blend, static_cast<const FLOAT*>(nullptr));
+    check(real->blend_calls == 2 && real->seen_blend_null, "a null blend factor (the pipeline's own) stays null");
+
+    std::printf("     entering the list's SetGraphicsRoot32BitConstant and SetGraphicsRoot32BitConstants\n");
+    std::fflush(stdout);
+    vcall<void>(list, s_constant, UINT(3), UINT(0xDEADBEEF), UINT(2));
+    check(real->root_constant_calls == 1 && real->seen_root_constant_index == 3 && real->seen_root_constant_value == 0xDEADBEEFu &&
+              real->seen_root_constant_offset == 2,
+          "SetGraphicsRoot32BitConstant(3, 0xDEADBEEF, 2) reached the fake list");
+    const UINT words[4] = {0x11111111u, 0x22222222u, 0x33333333u, 0x44444444u};
+    vcall<void>(list, s_constants, UINT(4), UINT(3), static_cast<const void*>(words), UINT(1));
+    check(real->root_constants_calls == 1 && real->seen_root_constants_index == 4 && real->seen_root_constants_count == 3 &&
+              real->seen_root_constants_offset == 1,
+          "SetGraphicsRoot32BitConstants(4, 3, ..., 1) reached the fake list with its index, count and offset");
+    check(real->seen_root_constants[0] == 0x11111111u && real->seen_root_constants[1] == 0x22222222u &&
+              real->seen_root_constants[2] == 0x33333333u,
+          "the three words behind the pointer arrived");
+
+    // ---- the upload arena: AllocateUploadMemory, then the addresses it handed out in the root setters and in the views ----
+    std::printf("     entering the list's AllocateUploadMemory (console slot %u): two allocations\n", kConsoleAllocateUpload);
+    std::fflush(stdout);
+    const unsigned committed_before = fake->committed_calls;
+    const std::uint64_t first = vcall<std::uint64_t>(list, kConsoleAllocateUpload, std::uint64_t(100), std::uint64_t(16));
+    FakeResource* const chunk = fake->last_resource;
+    check(first != 0, "AllocateUploadMemory(100, 16) answers a pointer");
+    check(fake->committed_calls == committed_before + 1 && fake->seen_committed_heap_type == D3D12_HEAP_TYPE_UPLOAD && chunk &&
+              chunk->desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER,
+          "the proxy made one buffer in an UPLOAD heap through the host device for it");
+    check(chunk && chunk->maps == 1 && chunk->backing && first == reinterpret_cast<std::uint64_t>(chunk->backing),
+          "the pointer is the start of the memory the host buffer maps");
+    const std::uint64_t second = vcall<std::uint64_t>(list, kConsoleAllocateUpload, std::uint64_t(256), std::uint64_t(256));
+    check(second == first + 256 && fake->committed_calls == committed_before + 1,
+          "a second allocation, aligned to 256, follows in the same chunk (the chunk's offset 256) and makes no new buffer");
+    if (!chunk || !chunk->backing || !first || second != first + 256) {
+        check(false, "the arena's first chunk is not as expected: the rest of this phase needs it");
+        return;
+    }
+    std::memset(reinterpret_cast<void*>(first), 0xAB, 100);
+    check(chunk->backing[0] == 0xAB && chunk->backing[99] == 0xAB, "what the title writes through the pointer lands in the memory the host buffer maps");
+    const std::uint64_t base = reinterpret_cast<std::uint64_t>(chunk->backing);
+    const auto device_va = [base](std::uint64_t pointer) { return kFakeResourceVa + (pointer - base); };
+    const std::uint64_t plain_va = kFakeResourceVa + 0x2000;  // a resource's address the title holds: no arena pointer
+
+    std::printf("     entering the six root descriptor setters (console slots 41 to 46) with an arena pointer, then a plain address\n");
+    std::fflush(stdout);
+    for (unsigned i = 0; i < 6; ++i) vcall<void>(list, s_root_va[i], UINT(i + 1), second);
+    bool all_arena = true;
+    for (unsigned i = 0; i < 6; ++i)
+        all_arena = all_arena && real->root_va[i].calls == 1 && real->root_va[i].index == i + 1 && real->root_va[i].va == device_va(second);
+    check(all_arena, "each of the six root descriptor setters handed the host list the buffer's device address of the arena pointer (+256)");
+    for (unsigned i = 0; i < 6; ++i) vcall<void>(list, s_root_va[i], UINT(i + 10), plain_va);
+    bool all_plain = true;
+    for (unsigned i = 0; i < 6; ++i)
+        all_plain = all_plain && real->root_va[i].calls == 2 && real->root_va[i].index == i + 10 && real->root_va[i].va == plain_va;
+    check(all_plain, "and each passed an address that is no arena pointer on unchanged");
+
+    std::printf("     entering the list's IASetIndexBuffer, IASetVertexBuffers and SOSetTargets\n");
+    std::fflush(stdout);
+    D3D12_INDEX_BUFFER_VIEW index_view{};
+    index_view.BufferLocation = first + 0x10;
+    index_view.SizeInBytes = 96;
+    index_view.Format = DXGI_FORMAT_R16_UINT;
+    vcall<void>(list, s_index, static_cast<const D3D12_INDEX_BUFFER_VIEW*>(&index_view));
+    check(real->index_buffer_calls == 1 && !real->seen_index_view_null, "IASetIndexBuffer reached the fake list with a view");
+    check(real->seen_index_view.BufferLocation == device_va(first + 0x10) && real->seen_index_view.SizeInBytes == 96 &&
+              real->seen_index_view.Format == DXGI_FORMAT_R16_UINT,
+          "the view's arena address became the buffer's device address; its size and format came through");
+    check(real->seen_index_view_ptr != &index_view && index_view.BufferLocation == first + 0x10,
+          "the host list was given a copy of the view; the title's own still holds the address it wrote");
+    vcall<void>(list, s_index, static_cast<const D3D12_INDEX_BUFFER_VIEW*>(nullptr));
+    check(real->index_buffer_calls == 2 && real->seen_index_view_null, "a null view (no index buffer) stays null");
+
+    D3D12_VERTEX_BUFFER_VIEW vertex_views[2] = {};
+    vertex_views[0].BufferLocation = second;
+    vertex_views[0].SizeInBytes = 4096;
+    vertex_views[0].StrideInBytes = 32;
+    vertex_views[1].BufferLocation = plain_va;
+    vertex_views[1].SizeInBytes = 1024;
+    vertex_views[1].StrideInBytes = 12;
+    vcall<void>(list, s_vertex, UINT(1), UINT(2), static_cast<const D3D12_VERTEX_BUFFER_VIEW*>(vertex_views));
+    check(real->vertex_buffer_calls == 1 && real->seen_vb_start == 1 && real->seen_vb_count == 2,
+          "IASetVertexBuffers(1, 2, ...) reached the fake list");
+    check(real->seen_vb[0].BufferLocation == device_va(second) && real->seen_vb[1].BufferLocation == plain_va,
+          "the arena address in the first view became the buffer's device address; the plain one passed unchanged");
+    check(real->seen_vb[0].SizeInBytes == 4096 && real->seen_vb[0].StrideInBytes == 32 && real->seen_vb[1].SizeInBytes == 1024 &&
+              real->seen_vb[1].StrideInBytes == 12,
+          "the sizes and strides of both views came through");
+    check(real->seen_vb_ptr != vertex_views && vertex_views[0].BufferLocation == second && vertex_views[1].BufferLocation == plain_va,
+          "the host list was given a copy of the array; the title's own still holds what it wrote");
+
+    D3D12_STREAM_OUTPUT_BUFFER_VIEW stream{};
+    stream.BufferLocation = first + 0x20;
+    stream.SizeInBytes = 512;
+    stream.BufferFilledSizeLocation = first + 0x40;
+    vcall<void>(list, s_stream, UINT(0), UINT(1), static_cast<const D3D12_STREAM_OUTPUT_BUFFER_VIEW*>(&stream));
+    check(real->stream_target_calls == 1 && real->seen_so_start == 0 && real->seen_so_count == 1 &&
+              real->seen_so.BufferLocation == device_va(first + 0x20) && real->seen_so.SizeInBytes == 512 &&
+              real->seen_so.BufferFilledSizeLocation == device_va(first + 0x40),
+          "SOSetTargets reached the fake list with both addresses of its view translated");
+    check(real->seen_so_ptr != &stream && stream.BufferLocation == first + 0x20 && stream.BufferFilledSizeLocation == first + 0x40,
+          "the host list was given a copy of the view; the title's own is as it was");
+
+    // ---- the clears: the descriptor handles are translated (here a heap of the fake's), the resource is the host's ----
+    std::printf("     entering the list's ClearRenderTargetView and ClearUnorderedAccessViewUint/Float\n");
+    std::fflush(stdout);
+    D3D12_DESCRIPTOR_HEAP_DESC rtv_desc{};
+    rtv_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+    rtv_desc.NumDescriptors = 2;
+    void* rtv_heap = nullptr;
+    HRESULT hr = vcall<HRESULT>(device, kDeviceCreateDescriptorHeap, &rtv_desc, &__uuidof(ID3D12DescriptorHeap), &rtv_heap);
+    check(SUCCEEDED(hr) && rtv_heap != nullptr, "a render target heap is made through slot 14");
+    D3D12_DESCRIPTOR_HEAP_DESC uav_desc{};
+    uav_desc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+    uav_desc.NumDescriptors = 2;
+    uav_desc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+    void* uav_heap = nullptr;
+    hr = vcall<HRESULT>(device, kDeviceCreateDescriptorHeap, &uav_desc, &__uuidof(ID3D12DescriptorHeap), &uav_heap);
+    check(SUCCEEDED(hr) && uav_heap != nullptr, "a shader-visible heap for the unordered access views is made through slot 14");
+    void* const target = make_resource(device);
+    ID3D12Resource* const host_target = static_cast<ID3D12Resource*>(fake->last_resource);
+    check(target != nullptr && host_target != nullptr, "a resource to clear is made through slot 27");
+    if (rtv_heap && uav_heap && target && host_target) {
+        const std::uint64_t rtv_cpu = vcall<std::uint64_t>(rtv_heap, kHeapGetCpuStart);
+        const UINT rtv_stride = vcall<UINT>(device, kDeviceGetDescriptorHandleIncrementSize, std::uint64_t(rtv_desc.Type));
+        const FLOAT color[4] = {0.0f, 0.5f, 1.0f, 0.25f};
+        D3D12_RECT clear_rect{1, 2, 3, 4};
+        vcall<void>(list, s_clear_rtv, std::uint64_t(rtv_cpu + rtv_stride), static_cast<const FLOAT*>(color), UINT(1),
+                    static_cast<const D3D12_RECT*>(&clear_rect));
+        check(real->clear_rtv_calls == 1, "ClearRenderTargetView reached the fake list");
+        check(real->seen_clear_rtv == kFakeCpuStart + rtv_stride, "its view is descriptor 1 of the fake heap, whatever handle the title was told");
+        check(real->seen_clear_rtv_color[0] == 0.0f && real->seen_clear_rtv_color[1] == 0.5f && real->seen_clear_rtv_color[2] == 1.0f &&
+                  real->seen_clear_rtv_color[3] == 0.25f,
+              "its four colour floats arrived");
+        check(real->seen_clear_rtv_rect_count == 1 && real->seen_clear_rtv_rect_bottom == 4, "its rectangle arrived (count and pointer)");
+
+        const std::uint64_t uav_cpu = vcall<std::uint64_t>(uav_heap, kHeapGetCpuStart);
+        const std::uint64_t uav_gpu = vcall<std::uint64_t>(uav_heap, kHeapGetGpuStart);
+        const UINT uav_stride = vcall<UINT>(device, kDeviceGetDescriptorHandleIncrementSize, std::uint64_t(uav_desc.Type));
+        const UINT uint_values[4] = {1, 2, 3, 4};
+        vcall<void>(list, s_clear_uav_uint, std::uint64_t(uav_gpu + uav_stride), std::uint64_t(uav_cpu + uav_stride), target,
+                    static_cast<const UINT*>(uint_values), UINT(0), static_cast<const D3D12_RECT*>(nullptr));
+        check(real->clear_uav_calls == 1 && !real->seen_clear_uav_float, "ClearUnorderedAccessViewUint reached the fake list");
+        check(real->seen_clear_uav_resource == host_target, "its resource is the host object, not the title's proxy");
+        check(real->seen_clear_uav_cpu == kFakeCpuStart + uav_stride, "its CPU handle is descriptor 1 of the fake heap, whatever handle the title was told");
+        check(real->seen_clear_uav_gpu == uav_gpu + uav_stride, "its GPU handle stayed the one the title passed");
+        check(real->seen_clear_uav_values[0] == 1 && real->seen_clear_uav_values[1] == 2 && real->seen_clear_uav_values[2] == 3 &&
+                  real->seen_clear_uav_values[3] == 4 && real->seen_clear_uav_rect_count == 0,
+              "its four values arrived, and no rectangles");
+        const FLOAT float_values[4] = {0.5f, 1.5f, 2.5f, 3.5f};
+        vcall<void>(list, s_clear_uav_float, std::uint64_t(uav_gpu), std::uint64_t(uav_cpu), target, static_cast<const FLOAT*>(float_values),
+                    UINT(0), static_cast<const D3D12_RECT*>(nullptr));
+        check(real->clear_uav_calls == 2 && real->seen_clear_uav_float && real->seen_clear_uav_resource == host_target &&
+                  real->seen_clear_uav_cpu == kFakeCpuStart && std::memcmp(real->seen_clear_uav_values, float_values, sizeof(float_values)) == 0,
+              "ClearUnorderedAccessViewFloat reached the fake list with the host resource, descriptor 0 and its four floats");
+    }
+    if (target) vcall<ULONG>(target, kRelease);
+    if (rtv_heap) vcall<ULONG>(rtv_heap, kRelease);
+    if (uav_heap) vcall<ULONG>(uav_heap, kRelease);
+    std::printf("---- the list's state setters, root bindings, upload memory and clears done ----\n");
     std::fflush(stdout);
 }
 
