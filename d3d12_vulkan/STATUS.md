@@ -861,14 +861,22 @@ through FEXCore over fake host objects in the iOS Simulator job (passing in CI: 
 `D3D12XboxCreateDevice` no longer refuses on arm64. `PresentX` hands the presentation a copy of the planes with the resources the title
 holds (COM-layer proxies on arm64) taken back to the host objects (`UnwrappedPlanes`), and the enhanced `Barrier` (console list slot 146)
 reaches the host list with its resources taken back too (it was a stub in the COM tables until `D3D12_BARRIER_GROUP` got its translator).
-Since 2026-12-18 the same program (193 checks at b111c3a, 0 failed, in the CI Mac's Simulator) also enters the descriptor heaps (slot 14,
+Since 2026-12-18 the same program (383 checks at 5165ffc, 0 failed, in the CI Mac's Simulator) also enters the descriptor heaps (slot 14,
 start handles in RAX, `GetDesc`, the view creators 17 to 24, `SetDescriptorHeaps`, the root descriptor table, `OMSetRenderTargets`,
 `ClearDepthStencilView`), resource creation as a title does it (slots 27, 76, 127 and 133, with the Xbox layout, flags and state words
 translated for the host), the fence the title polls (`GetCompletedValue`, `SetEventOnCompletion`, slot 12's word kept current by a
 thread-pool wait) and the console's struct-return form (result buffer in RCX, object in RDX; `GetDesc`, `GetAdapterLuid` in RAX) on
 every COM-layer proxy, and, as list slots, `Dispatch`, `CopyBufferRegion`, `CopyResource`, `CopyTextureRegion`, the legacy
-`ResourceBarrier` and `ExecuteIndirect` with the resources, structs and arrays they carry. The other list slots (the state setters,
-the clears, queries) are not entered by any test yet.
+`ResourceBarrier` and `ExecuteIndirect` with the resources, structs and arrays they carry. Later the same day it grew to also enter the list's
+state setters and clears, the six root descriptor setters with the upload arena's addresses translated, the index, vertex and stream-out views, the
+views and samplers a title writes, descriptor copies, residency, queries, predication, discard, resolve and bundles, `GetCopyableFootprints`,
+CheckFeatureSupport, the struct returns of slots 25 and 26 in both orders, the queue's `Wait`, markers, frequency and a two-list submission,
+the resource's own methods, `SetName` on eight kinds of object, the compute side of the root bindings, `ClearState` and `CopyTiles`, and the
+newer queue layout (Signal 16, Wait 17, frequency 18, SignalX 25, PresentX 32) on a device proxy of its own (238 checks at c0d6093, 261 at 9464a14,
+282 at 8edd45a, none failing, each at the first run; the last block, 383 at 5165ffc, had one expectation of mine wrong at 978fc71, which the proxy's own answer
+corrected (see ios/STATUS.md); no fault was found in the proxies by any of these). Not entered: `D3D12XboxCreateDevice` itself,
+`CreateHeap`, the PC `CreatePlacedResource`, `CreateReservedResource`, `CreateSharedHandle`, `GetResourceTiling`, the list's ray-tracing,
+mesh-shader, render-pass and sample-position slots, and the console-only list slots that are off unless asked for.
 
 **Root signatures:** `D3D12SerializeVersionedRootSignature` / `D3D12SerializeRootSignature` write a DXBC container
 with one RTS0 part (`platform/rts0_serializer.cpp`, S1 integration). The two deserializers still return `E_NOTIMPL`.
