@@ -777,7 +777,7 @@ free range below 4 GiB for the title's 185 MB 32-bit heap and refuses it otherwi
    `LEONIDA_PIPELINE_CACHE_DIR=<port>/run/pipeline_cache/<driver>`, and `LEONIDA_XMEM_32BIT=anywhere` until the host
    has a free range below 4 GiB (or shims_core places the 32-bit heap itself).
 4. Optional: port leonida's `LEONIDA_TITLE_WATCHDOG=0` kicker (`runtime/src/main.cpp:36-67`) into host/; not needed in
-   any run here. (Done since: `host/src/title_watch.cpp`, `--title-watchdog off`; the iOS entry passes it, `ios/STATUS.md`.)
+   any run here. (Done since: `host/src/title_watch.cpp`, `--title-watchdog off`; the iOS entry passes it.)
 5. Input: the title waits on its first screen for A; the window shim delivers no input.
 
 ### Not done / known gaps
@@ -854,29 +854,13 @@ dylib, no Khronos loader; `GTA6RT_VK_DRIVER` = `kosmickrisp`, `moltenvk` or a pa
 function pointers as `GTA6RT_SHIM_CODE_NATIVE`, arm64 (FEXCore, iOS) registers each row's `D3D12_FRAME_OF(...)`
 adapter as `GTA6RT_SHIM_CODE_FRAME`; a row without an adapter is logged and skipped, never registered as a stub).
 On arm64 the registration and the frame adapters are covered by `tests/register_test.cpp` with hand-packed
-`gta6rt_guest_frame`s. The COM objects behind `D3D12XboxCreateDevice` are guest-callable proxies on arm64 (every table entry
-a thunk, `word_handler`; the story is in ios/STATUS.md): `tests/xs_wall_test.cpp` enters the device proxy's slots as guest code
-through FEXCore over fake host objects in the iOS Simulator job (passing in CI: the device's slots, the frame loop of slots 78 to
-80 at 60 and at 30 frames a second, the allocator, a command list's console slots and a queue's ExecuteCommandLists and Signal), and
-`D3D12XboxCreateDevice` no longer refuses on arm64. `PresentX` hands the presentation a copy of the planes with the resources the title
-holds (COM-layer proxies on arm64) taken back to the host objects (`UnwrappedPlanes`), and the enhanced `Barrier` (console list slot 146)
-reaches the host list with its resources taken back too (it was a stub in the COM tables until `D3D12_BARRIER_GROUP` got its translator).
-Since 2026-12-18 the same program (383 checks at 5165ffc, 0 failed, in the CI Mac's Simulator) also enters the descriptor heaps (slot 14,
-start handles in RAX, `GetDesc`, the view creators 17 to 24, `SetDescriptorHeaps`, the root descriptor table, `OMSetRenderTargets`,
-`ClearDepthStencilView`), resource creation as a title does it (slots 27, 76, 127 and 133, with the Xbox layout, flags and state words
-translated for the host), the fence the title polls (`GetCompletedValue`, `SetEventOnCompletion`, slot 12's word kept current by a
-thread-pool wait) and the console's struct-return form (result buffer in RCX, object in RDX; `GetDesc`, `GetAdapterLuid` in RAX) on
-every COM-layer proxy, and, as list slots, `Dispatch`, `CopyBufferRegion`, `CopyResource`, `CopyTextureRegion`, the legacy
-`ResourceBarrier` and `ExecuteIndirect` with the resources, structs and arrays they carry. Later the same day it grew to also enter the list's
-state setters and clears, the six root descriptor setters with the upload arena's addresses translated, the index, vertex and stream-out views, the
-views and samplers a title writes, descriptor copies, residency, queries, predication, discard, resolve and bundles, `GetCopyableFootprints`,
-CheckFeatureSupport, the struct returns of slots 25 and 26 in both orders, the queue's `Wait`, markers, frequency and a two-list submission,
-the resource's own methods, `SetName` on eight kinds of object, the compute side of the root bindings, `ClearState` and `CopyTiles`, and the
-newer queue layout (Signal 16, Wait 17, frequency 18, SignalX 25, PresentX 32) on a device proxy of its own (238 checks at c0d6093, 261 at 9464a14,
-282 at 8edd45a, none failing, each at the first run; the last block, 383 at 5165ffc, had one expectation of mine wrong at 978fc71, which the proxy's own answer
-corrected (see ios/STATUS.md); no fault was found in the proxies by any of these). Not entered: `D3D12XboxCreateDevice` itself,
-`CreateHeap`, the PC `CreatePlacedResource`, `CreateReservedResource`, `CreateSharedHandle`, `GetResourceTiling`, the list's ray-tracing,
-mesh-shader, render-pass and sample-position slots, and the console-only list slots that are off unless asked for.
+`gta6rt_guest_frame`s. The COM objects behind `D3D12XboxCreateDevice` are guest-callable proxies on arm64 (every table entry a thunk, `word_handler`).
+`tests/xs_wall_test.cpp` calls their slots as guest code through FEXCore over fake host objects (it runs in the iOS Simulator job; its
+header comment says how, and each phase prints what it enters). `PresentX` hands the presentation a copy of the planes with the
+resources the title holds taken back to the host objects (`UnwrappedPlanes`), and the enhanced `Barrier` (console list slot 146) reaches
+the host list with its resources taken back too. Not entered by any test: `D3D12XboxCreateDevice` itself (it needs a Vulkan device),
+`CreateHeap`, the PC `CreatePlacedResource`, `CreateReservedResource`, `CreateSharedHandle`, `GetResourceTiling`, the list's
+ray-tracing, mesh-shader, render-pass and sample-position slots, and the console-only list slots that are off unless asked for.
 
 **Root signatures:** `D3D12SerializeVersionedRootSignature` / `D3D12SerializeRootSignature` write a DXBC container
 with one RTS0 part (`platform/rts0_serializer.cpp`, S1 integration). The two deserializers still return `E_NOTIMPL`.

@@ -1,14 +1,26 @@
-# VIa
+# GTA VI Port
 
-A native macOS host for the Xbox Series build of a certain open-world game: no Wine, no CrossOver, no virtual machine.
-The game's own x86-64 executable runs unchanged under Rosetta 2; VIa supplies everything it expects from the console
-around it and draws through Metal.
+Runs the Xbox Series build of a certain open-world game on Apple hardware, from game files you own: no Wine, no CrossOver, no
+virtual machine. The game's own x86-64 executable runs unchanged, the project supplies everything it expects from the console
+around it, and the picture is drawn through Metal.
 
 **This repository contains no game files, code or assets, and none are provided anywhere.** You need your own copy of
-the game's Xbox Series package and executable. VIa is not affiliated with or endorsed by the game's developer or
+the game's Xbox Series package and executable. The project is not affiliated with or endorsed by the game's developer or
 publisher.
 
-## Status
+## iPhone
+
+An app for the iPhone 17 Pro Max and the iPhone 18 Pro Max (arm64, Metal): [`ios/README.md`](ios/README.md) covers installing,
+signing, JIT and development. It imports the game folder, runs the executable through FEXCore and draws through MoltenVK.
+**The game does not run on it yet**: nothing has run on a phone and no game frame has been drawn. CI builds the unsigned IPAs and
+runs the engine's tests in the iOS Simulator.
+
+## MacBook (VIa)
+
+A native macOS host for the same build. The game's own x86-64 executable runs unchanged under Rosetta 2; VIa supplies everything it
+expects from the console around it and draws through Metal.
+
+### Status
 
 Experimental. On the one Mac it has been run on, the native Metal path reaches gameplay, but it is far from playable.
 
@@ -30,7 +42,7 @@ Memory: 12-13.5 GiB footprint in the world, about 6.7 GiB of it wired (GPU memor
 Tested hardware: **one** M4 Pro MacBook Pro with 24 GB, macOS 27.0.1. Nothing else has run it. Machines with less
 memory are not expected to work yet.
 
-## How it works
+### How it works
 
 ```
   game executable (x86-64 Windows PE, unchanged)
@@ -52,7 +64,7 @@ translated to SPIR-V, then compiled to Metal libraries (about 29,000 shaders), w
 
 Networking is offline by design: sockets are loopback-only and nothing leaves the machine.
 
-## Requirements
+### Requirements
 
 - An Apple silicon Mac with 24 GB of memory or more. macOS 26.4 or later is what the binary declares; only 27.0.1 has
   been tested.
@@ -63,7 +75,7 @@ Networking is offline by design: sockets are loopback-only and nothing leaves th
 - About 40 GiB of free disk for setup (it writes about 36 GiB; the preflight refuses below 40).
 - Your own copy of the game's Xbox Series package (version 1.0.2.1) and its executable.
 
-## Build
+### Build
 
 Two binaries, both x86_64:
 
@@ -80,7 +92,7 @@ Each takes one to two minutes on an M4 Pro. `tools/setup.sh` builds the Metal bi
 into the binary and recorded in `build/setup/config.sh`: after moving the checkout, rebuild and run setup again. Module layout, tests and
 conventions are in [DEVELOPING.md](DEVELOPING.md).
 
-## Setup
+### Setup
 
 ```sh
 tools/setup.sh --dry-run --package /path/to/package --exe /path/to/game.exe   # what it will do, how long, how much disk
@@ -116,7 +128,7 @@ the overlays that exist: it runs, slower and with more memory, and the world sta
 pipelines compile (`tools/play.sh` says how many overlays are missing). After such a run,
 `tools/setup.sh --from tier --tier-from run/play/metal-archive` builds the pipeline caches from what that run recorded.
 
-## Run
+### Run
 
 ```sh
 tools/play.sh             # native Metal path

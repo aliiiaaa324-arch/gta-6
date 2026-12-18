@@ -1,53 +1,63 @@
-# GTA VI Port (iOS)
+# GTA VI Port (iPhone)
 
-An iPhone app (arm64, Metal) that imports the game files you already own and starts the engine that runs the
-Xbox Series build of the title: the title's x86-64 code goes through FEXCore, Direct3D 12 goes to Vulkan through
-MoltenVK, and the app draws the result on a Metal layer. The two target phones are the iPhone 17 Pro Max and the
-iPhone 18 Pro Max.
+An iPhone app (arm64, Metal) that imports the game files you already own and starts the engine that runs the Xbox Series
+build of the title: its x86-64 code goes through FEXCore, Direct3D 12 goes to Vulkan through MoltenVK, and the app draws on
+a Metal layer. Target phones: iPhone 17 Pro Max and iPhone 18 Pro Max. The MacBook route is in the [root README](../README.md).
 
-**State: the game does not run yet.** Nothing here has been run on a phone, no game frame has been drawn, and
-there is no frame-rate figure. What exists, what is checked (by CI on a Mac runner and in the iOS Simulator, never
-on a device) and what is missing is written down, item by item, in [`STATUS.md`](STATUS.md). The single largest
-missing piece is the cache of translated shaders, which `tools/setup.sh` makes (about 16 hours and 36 GiB) and which
-cannot be made on a phone.
+**The game does not run yet.** Nothing has run on a phone, no game frame has been drawn, and there is no frame-rate figure.
+CI covers what a Mac runner and the iOS Simulator can: the app and the engine build for iOS arm64, FEXCore runs x86-64 test
+code, the engine's test programs pass, and `d3d12_vulkan/tests/xs_wall_test.cpp` calls the console's D3D12 objects as guest
+code over fake host objects. Not covered: `D3D12XboxCreateDevice` on a real Vulkan device (no test enters it), the first JIT setup
+on a phone, and the title itself. The largest missing piece is the folder of translated shaders, which a computer has to make (below).
 
-## What the app does
+## Install
 
-* **Library**: imports a game folder, or a ZIP or RAR archive of one, from the Files picker, and remembers it. It
-  does not download, decrypt or unlock anything; a password-protected archive is refused.
-* **Controls**: touch layout and game controllers through the GameController framework, with DualSense support
-  (mapping, battery, light bar, haptics).
-* **Graphics**: a 30 or 60 fps limit (30 by default) and the overlay setting, which the engine reads when it starts.
-  The resolution setting is stored and passed on, but the engine does not act on it yet.
-* **Device**: facts measured on the phone (memory limit, JIT, GPU layers, signing of this install) and the last
-  engine run.
+1. CI (`.github/workflows/ios-build.yml`) puts the unsigned IPAs in a private draft release, `unsigned-ipa-<commit>`, visible to
+   people with write access. Use `GTA-VI-Port-engine-unsigned.ipa`. `GTA-VI-Port-engine-DEVELOPER-unsigned.ipa` is the same app with
+   internal tests behind a secret code (only its salted hash is in the repository, `App/UI/DevCode.inc`); both share one bundle
+   identifier, so installing one replaces the other.
+2. Sign it with your own development certificate and provisioning profile, for example with ESign. The repository holds no
+   certificate. Keep the entitlements of `App/Entitlements.plist` (`get-task-allow`, `increased-memory-limit`,
+   `extended-virtual-addressing`) and set the bundle identifier to the App ID of your profile. StikDebug enables JIT only for
+   apps with `get-task-allow`, which development profiles grant and distribution or enterprise profiles do not.
+3. JIT: both target phones have TXM, where an attached debugger alone is not enough. The engine prepares one code arena
+   through StikDebug's `universal.js` script, writes code through one mapping and runs it through another
+   (`isa/fexcore/jit_arena.h`, `jit_split_ios.cpp`). StikDebug must be installed and paired, its loopback VPN on and Developer
+   Mode enabled; the Device tab shows the next step and starts the request. Designed from StikDebug's public source and run in
+   the Simulator with a stand-in; never on a phone.
 
-## Two versions
+## Use
 
-CI builds two unsigned IPAs from one binary, in three variants each (the UI alone, with MoltenVK, and with the engine
-linked in, MoltenVK included; the engine one is the one to use):
+* **Library**: imports a game folder, or a ZIP or RAR archive of one, from the Files picker and remembers it. A folder is used
+  in place and only read; an archive is unpacked into the app's own storage. Nothing is downloaded, decrypted or unlocked, and a
+  password-protected archive is refused.
+* **Shader folder**: the Vulkan route reads `apple/spirv` and `apple/dxbc` from the game folder (the Library says when it finds
+  them). A computer makes them once with `tools/ios/build_shader_corpus.py` or the Mac launcher (`tools/mac/README.md`); a
+  phone cannot. Even with them the world is not drawn on this route yet (`d3d12_vulkan/STATUS.md`).
+* **Controls**: touch layout and game controllers (GameController framework); DualSense mapping, battery, light bar and haptics.
+* **Graphics**: a 30 or 60 fps limit (30 by default; a floor on the frame pacer's period, tested on a manual clock only) and the
+  overlay. The resolution setting is stored and passed on, but the engine does not act on it.
+* **Device**: facts measured on the phone (memory limit, JIT, GPU layers, signing of this install) and the last engine run. The
+  engine's memory budget comes from the measured limit (`host/src/governor/budget.h`); whether the title fits is unknown until it runs.
 
-| File name | Version | App name |
-|---|---|---|
-| `GTA-VI-Port-engine-unsigned.ipa` | normal: no developer options at all | GTA VI Port |
-| `GTA-VI-Port-engine-DEVELOPER-unsigned.ipa` | developer: internal tests behind a secret code | GTA VI Port Dev |
+## Development
 
-They differ in one `Info.plist` key (`VIADeveloperBuild`) and the display name. Both have the same bundle
-identifier, so a provisioning profile with one explicit App ID fits both and installing one replaces the other.
-The code is not in the repository (only a salted hash of it is, in `App/UI/DevCode.inc`).
+No local Xcode is needed. CI builds and tests on macOS runners (pushes to `claude/**` and `main`; `[skip ci]` in the head commit
+skips it). The jobs:
 
-## Signing and running
+* `libs`, `engine`, `sweep`: the app, the engine tree and a syntax sweep against the real iPhoneOS SDK.
+* `host-tests`: tests that need no GPU (adapters, vtables, game-folder scan, archive import, shader-folder tool, Mac launcher check).
+* `guest-native`: the engine self-test's x86-64 code on real x86-64 hardware, to check its expected values.
+* `sim-tests`: the engine's test programs inside the iOS Simulator (FEXCore runs x86-64 code there). A failing program fails the job.
+* `moltenvk`: MoltenVK for iOS from the pinned official source, and a Vulkan capability probe.
+* `ipa`, `ipa-vulkan`, `ipa-engine`, `publish-draft`: the IPAs and their draft release. `screenshots`: real Simulator screenshots on
+  the `ci-screenshots` branch.
 
-The IPAs are not signed and the repository holds no certificate. Sign the one you want with your own certificate and
-provisioning profile (for example with ESign on the phone, which can also change the bundle identifier to the one of
-your profile). The engine needs JIT: on a phone with a debugger-based JIT, attach one once (for example StikDebug);
-the Device tab shows what the phone allows.
+On any machine with Python: `for t in tools/ios/test_*.py; do python3 -I -B "$t"; done`. A macOS runner that is not picked up within
+about 15 minutes cancels its job; re-run the failed jobs.
 
-## Where things are
+Layout: `App/` (UIKit, Objective-C++: engine bridge, JIT setup, game-folder scan, archive import, run log), `App/UI/` (screens,
+developer options in `DeveloperMode.mm` and their tests in `DevTestCases.mm`), `third_party/` (bcdec, SPIRV-Cross), `compat_gta5/`
+(memory-budget code from the GTA V port, MIT), `../tools/ios/` (CI scripts).
 
-* `App/`: the app (UIKit, Objective-C++), its engine bridge, JIT setup, game-folder scan, archive import, run log.
-* `App/UI/`: the screens, including the developer options (`DeveloperMode.mm`) and their tests (`DevTestCases.mm`).
-* `third_party/` (bcdec, SPIRV-Cross) and `compat_gta5/` (memory-budget code from the GTA V port, MIT).
-* `../tools/ios/`: scripts CI uses (compile sweep with the real iPhoneOS SDK, Simulator test runner, IPA packing).
-* `../.github/workflows/ios-build.yml`: the pipeline. It runs on pushes to `claude/**` branches and to `main`; the
-  IPAs end up in a private draft release.
+Tests use synthetic data only; game files and certificates are never committed.

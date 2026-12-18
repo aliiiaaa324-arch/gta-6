@@ -25,13 +25,9 @@
   a device or OS version that needs another scheme replaces `FEXCore::Allocator::mmap`, which `VirtualAlloc` goes
   through); `Allocator.cpp` no longer includes `<sys/user.h>` (not in the iOS SDK, nothing from it is used).
   The iOS *Simulator* (`TARGET_OS_SIMULATOR`) keeps the macOS scheme, because its processes run on the macOS kernel, which
-  refuses plain RWX (measured by the Device tab's memory probe in the Simulator: plain RWX EACCES, MAP_JIT allowed):
-  `ExecMapFlags` is `MAP_JIT` and `JITWriteGuard` toggles through `pthread_jit_write_protect_np`, looked up with `dlsym`
-  because the iOS SDK declares it unavailable. Compiled only; first run is CI's Simulator job.
-  Measured with the real CMake compile commands for `arm64-apple-ios18.0` (syntax only, iPhoneOS 16.5 SDK headers with
-  libc++ 18): 155/159 translation units before, 159/159 after (`Core.cpp`, `Dispatcher.cpp`, `JIT.cpp`: the unavailable
-  call; `Allocator.cpp`: the missing header). Not run on a device: whether the kernel of a given iPhone and iOS version
-  grants the RWX mapping has not been tested.
+  refuses plain RWX: `ExecMapFlags` is `MAP_JIT` and `JITWriteGuard` toggles through `pthread_jit_write_protect_np`, looked up
+  with `dlsym` because the iOS SDK declares it unavailable. Not run on a device: whether the kernel of a given iPhone and iOS
+  version grants the RWX mapping has not been tested.
 - `patches/0004-split-jit.diff`: new here, for an iOS phone with TXM, where no mapping is both writable and executable. 9 files
   (`FEXCore/Utils/SplitJIT.h` is new, the rest are small edits). Code memory can be a *split arena*: two mappings of the same pages, the
   run view (read+execute, where the code lives and runs) and the write view (read+write, at a fixed distance, `SplitJIT.WriteDelta`).
@@ -43,9 +39,8 @@
   buffer sizes come from `SplitJIT.CodeBufferBytes` (`SharedCodeBufferManager.cpp`) so that several fit in the arena, which cannot grow.
   With `SplitJIT.Size == 0` (the default) `WritableCodeAddress` is the identity and nothing changes: macOS, the Simulator's ordinary mode
   and a phone without TXM run the old paths. The disk code cache (`CodeCache.cpp`) is not supported in split mode.
-  Checked: compiled for `arm64-apple-ios18.0`; `isa/fexcore/tests/emitter_split_test.cpp` emits through the real emitter into a real double
-  mapping on Linux and compares the bytes with an ordinary buffer (a store through the run view faults; reverting the Bind stores
-  crashes the test); applying the patch to the tree without it reproduces `src/` byte for byte. Not run on a phone.
+  `isa/fexcore/tests/emitter_split_test.cpp` emits through the real emitter into a real double mapping on Linux and compares the bytes
+  with an ordinary buffer. Not run on a phone.
 - `compat/`: the spike's Darwin shim (`fex_darwin_compat.{h,cpp}`, `malloc.h`, `syscall.h`, `linux/`, `sys/`),
   force-included into every FEX translation unit and into `isa/fexcore`'s C++ sources (FEX headers use `SYS_futex`
   and `MADV_*` inline). Changed from the spike (review round 3): futex emulates Linux on `os_sync_wait_on_address`;
@@ -57,10 +52,9 @@
   variable empty when cross-compiling for iOS and FEX's own configure stops with "Unsupported processor type .".
   It also passes `-DCMAKE_CXX_SCAN_FOR_MODULES=OFF` (FEX has no C++ modules; CMake 3.28+ would run a clang-scan-deps pass
   per source and fail wherever the scanner and the compiler do not see the same flags).
-- `verify_vendor.sh`: rebuilds `src/` from a FEX clone (`git archive` of the pin and
-  of the four submodules, then the patches) and compares; it printed `verify_vendor: PASS` on 2026-11-26 (with patches 0001 and 0002; it needs the FEX clone of the X6 spike,
-  which is not in this repository, so it was not re-run for 0003 and 0004: those patches were checked by applying them to the tree
-  without them and comparing the result with `src/`, identical).
+- `verify_vendor.sh`: rebuilds `src/` from a FEX clone (`git archive` of the pin and of the four submodules, then the patches) and
+  compares. It applies every patch in `patches/` and needs the FEX clone of the X6 spike, which is not in this repository; it was last run
+  before patches 0003 and 0004 existed.
 
 FEX's `AGENTS.md` says AI must not be used to generate code for contributions to FEX. All four patches are AI-written, so
 they stay a private fork and are rebased by us on every pin bump; an upstream Darwin port would have to be written by
