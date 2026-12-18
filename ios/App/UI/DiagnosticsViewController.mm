@@ -120,7 +120,7 @@ static VIaStatus StatusFor(via::app::ExecuteAttempt::Outcome o) {
     [self resetContentWithTitle:@"Device" subtitle:@"What this phone can do for the engine" logo:NO];
     UIStackView* c = self.content;
     _live = [NSMutableDictionary new];
-    if ([VIaDeveloperMode enabled]) [self addDeveloperCardTo:c];
+    if ([VIaDeveloperMode isDeveloperBuild]) [self addDeveloperCardTo:c];  // the normal build has no such card
 
     // ---- readiness
     VIaCardView* ready = [[VIaCardView alloc] initWithTitle:@"Readiness" symbol:@"checklist"];
@@ -253,18 +253,33 @@ static VIaStatus StatusFor(via::app::ExecuteAttempt::Outcome o) {
     [self refreshLive];
 }
 
-// ---- developer options (DeveloperMode.h): the way into the internal tests, shown only while they are on
+// ---- developer options (DeveloperMode.h): this card exists in the developer build only. While the options are off it is the way in (a
+// button that asks for the code); while they are on it is the way to the internal tests.
 
 - (void)addDeveloperCardTo:(UIStackView*)c {
     VIaCardView* card = [[VIaCardView alloc] initWithTitle:@"Developer options" symbol:@"hammer"];
-    [card.stack addArrangedSubview:[VIaRows status:VIaStatusOK
-                                               text:@"On"
-                                             detail:@"Internal tests that run on this phone, with a report to copy. Seven taps on the title of the Library page turn this off again (no code is needed to turn it off)."]];
-    VIaGradientButton* open = [VIaGradientButton buttonWithTitle:@"Open the internal tests" symbol:@"checkmark.shield" style:VIaButtonStylePrimary];
-    open.accessibilityIdentifier = @"open-developer-tests";
-    [open addTarget:self action:@selector(openDeveloperTapped:) forControlEvents:UIControlEventTouchUpInside];
-    [card.stack addArrangedSubview:open];
+    if ([VIaDeveloperMode enabled]) {
+        [card.stack addArrangedSubview:[VIaRows status:VIaStatusOK
+                                                   text:@"On"
+                                                 detail:@"Internal tests that run on this phone, with a report to copy. Seven taps on the title of the Library page turn this off again (no code is needed to turn it off)."]];
+        VIaGradientButton* open = [VIaGradientButton buttonWithTitle:@"Open the internal tests" symbol:@"checkmark.shield" style:VIaButtonStylePrimary];
+        open.accessibilityIdentifier = @"open-developer-tests";
+        [open addTarget:self action:@selector(openDeveloperTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [card.stack addArrangedSubview:open];
+    } else {
+        [card.stack addArrangedSubview:[VIaRows status:VIaStatusInfo
+                                                   text:@"Developer build"
+                                                 detail:@"This is the developer version of the app. The internal tests (checks that run on this phone, not logic tests) turn on with the developer code. Seven taps on the title of the Library page ask for it too."]];
+        VIaGradientButton* enter = [VIaGradientButton buttonWithTitle:@"Enter the developer code" symbol:@"key.fill" style:VIaButtonStylePrimary];
+        enter.accessibilityIdentifier = @"enter-developer-code";
+        [enter addTarget:self action:@selector(enterDeveloperCodeTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [card.stack addArrangedSubview:enter];
+    }
     [c addArrangedSubview:card];
+}
+
+- (void)enterDeveloperCodeTapped:(UIView*)sender {
+    [VIaDeveloperMode requestUnlockInWindow:self.view.window];
 }
 
 - (void)developerModeChanged {
@@ -276,6 +291,7 @@ static VIaStatus StatusFor(via::app::ExecuteAttempt::Outcome o) {
 }
 
 - (void)openDeveloperTestsRunning:(BOOL)runAll done:(void (^)(void))done {
+    if (![VIaDeveloperMode enabled]) return;  // the options are off (always, in the normal build): no page, whoever asks
     if (!_developer) {
         __weak VIaDiagnosticsViewController* weakSelf = self;
         _developer = [[VIaDeveloperViewController alloc] initWithGameFacts:^NSDictionary<NSString*, id>* {

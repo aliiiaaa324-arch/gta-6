@@ -60,7 +60,8 @@ static UIViewController* Tab(UIViewController* vc, NSString* title, NSString* sy
     // -via-demo-pad 1 (a labelled SIMULATED DualSense on the Controls tab: the Simulator cannot attach a controller),
     // -via-selftest 1 (the Device tab, and the engine self-test started on it, when the engine is part of the build),
     // -via-jit-standin 1 (the Device tab, with the code memory prepared as a phone with TXM has it, minus the debugger: two mappings),
-    // -via-developer 1 (developer options on for this launch only: the Device tab then has its Developer card),
+    // -via-developer 1 (developer options on for this launch only: the Device tab then has its Developer card; only the DEVELOPER build
+    // (Info.plist VIADeveloperBuild) reacts to this and to the two hooks below: the normal build ignores all three),
     // -via-devtests 1 (the internal tests opened over the tabs and run in full; the scroll hooks then apply to that page once the run
     // has ended), -via-devtests 2 (the same page opened without a run: it shows the results the last run stored),
     // -via-ask-developer-code 1 (the question for the developer code, as seven taps on the Library title bring it up; CI has no code).

@@ -68,7 +68,19 @@ static BOOL gAsking = NO;  // the question is on screen, or a code is being chec
 
 @implementation VIaDeveloperMode
 
++ (BOOL)isDeveloperBuild {
+    static BOOL developer;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        // A property list <true/> loads as an NSNumber; a string such as "YES" is not the key's meaning and counts as the normal build.
+        id value = [NSBundle.mainBundle objectForInfoDictionaryKey:@"VIADeveloperBuild"];
+        developer = [value isKindOfClass:NSNumber.class] && [(NSNumber*)value boolValue];
+    });
+    return developer;
+}
+
 + (BOOL)enabled {
+    if (![self isDeveloperBuild]) return NO;  // the normal build has no developer options, whatever the settings or launch arguments say
 #if TARGET_OS_SIMULATOR
     // The screenshot run turns the options on for one launch with -via-developer 1: a launch argument lives in the argument domain
     // of the defaults, so nothing is written and the next launch is a player's again.
@@ -78,7 +90,7 @@ static BOOL gAsking = NO;  // the question is on screen, or a code is being chec
 }
 
 + (void)setEnabled:(BOOL)on {
-    if (on == [self enabled]) return;
+    if (![self isDeveloperBuild] || on == [self enabled]) return;
     [NSUserDefaults.standardUserDefaults setBool:on forKey:kDeveloperKey];
     dispatch_async(dispatch_get_main_queue(), ^{
         [NSNotificationCenter.defaultCenter postNotificationName:VIaDeveloperModeDidChange object:nil];
@@ -86,6 +98,7 @@ static BOOL gAsking = NO;  // the question is on screen, or a code is being chec
 }
 
 + (void)attachUnlockTo:(UIView*)view {
+    if (![self isDeveloperBuild]) return;  // the normal build does not even listen for the taps
     static VIaDeveloperTapTarget* target;  // one counter for every page: the taps are counted wherever they land
     static dispatch_once_t once;
     dispatch_once(&once, ^{ target = [VIaDeveloperTapTarget new]; });
@@ -94,7 +107,7 @@ static BOOL gAsking = NO;  // the question is on screen, or a code is being chec
 }
 
 + (void)requestUnlockInWindow:(UIWindow*)window {
-    if (!window || gAsking) return;
+    if (![self isDeveloperBuild] || !window || gAsking) return;
     NSUserDefaults* defaults = NSUserDefaults.standardUserDefaults;
     NSDate* until = [defaults objectForKey:kLockedUntilKey];
     const NSTimeInterval left = until ? [until timeIntervalSinceNow] : 0;

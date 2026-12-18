@@ -17,6 +17,9 @@
             <array><string>AppIcon60x60</string></array>
         </dict>
     </dict>
+    <!-- The two builds of the app are one binary: this key tells them apart (ios/App/UI/DeveloperMode.h). false here, the normal build;
+         tools/ios/make_variants.py writes true into the copy that becomes the developer IPA. -->
+    <key>VIADeveloperBuild</key><false/>
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
     <key>CFBundleVersion</key><string>1</string>
     <key>LSRequiresIPhoneOS</key><true/>

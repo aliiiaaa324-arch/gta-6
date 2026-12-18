@@ -4,6 +4,7 @@
 
 #import "ArchiveImport.h"
 #import "Components.h"
+#import "DeveloperMode.h"
 #import "DeviceInfo.h"
 #import "EngineBridge.h"
 #import "JitBridge.h"
@@ -55,7 +56,9 @@ static const int kExtractedScanDepth = 4;
     const BOOL linked = [VIaEngineBridge state] == VIaEngineStateLinked;
     const BOOL jit = [VIaEngineBridge jitAvailable];
     const uint64_t free = [VIaDeviceInfo freeDiskBytes];
-    NSArray* chips = @[
+    NSMutableArray* chips = [NSMutableArray new];
+    if ([VIaDeveloperMode isDeveloperBuild]) [chips addObject:[VIaChipView chip:@"Developer build" symbol:@"hammer" status:VIaStatusInfo]];
+    [chips addObjectsFromArray:@[
         [VIaChipView chip:linked ? @"Engine linked" : @"Engine not linked" symbol:@"cpu"
                    status:linked ? VIaStatusOK : VIaStatusWarn],
         [VIaChipView chip:jit ? @"JIT on" : @"JIT off" symbol:@"bolt.fill" status:jit ? VIaStatusOK : VIaStatusWarn],
@@ -63,7 +66,7 @@ static const int kExtractedScanDepth = 4;
                    symbol:@"memorychip" status:VIaStatusInfo],
         [VIaChipView chip:[NSString stringWithFormat:@"%@ free", [VIaTheme formatBytes:free]] symbol:@"internaldrive"
                    status:free >= via::app::kRequiredFreeBytes ? VIaStatusOK : VIaStatusWarn],
-    ];
+    ]];
     UIStackView* row = [[UIStackView alloc] initWithArrangedSubviews:chips];
     row.spacing = 8;
     row.translatesAutoresizingMaskIntoConstraints = NO;

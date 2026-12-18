@@ -147,6 +147,10 @@ static dev::Result CheckAddressSpace() {
         AddLine(text, r.title + ": " + r.detail);
         if (r.key != "code_signing" && r.status == via::app::ProbeStatus::Refused) refused = true;
     }
+    // The Simulator is a process of the Mac, with the Mac's address space: what it grants says nothing about a phone, so a refusal here is
+    // not a failure of anything this port needs (the phone gives the answer that counts).
+    if ([VIaDeviceInfo isSimulator])
+        return dev::skip("The Simulator is a process of the Mac: its address space says nothing about a phone's. What it answered, for the record:\n" + text);
     return refused ? dev::fail(text) : dev::pass(text);
 }
 

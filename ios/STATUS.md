@@ -295,21 +295,33 @@ other features the layer reads), so that the phones' real answers come back in t
 
 ## Developer options: hidden internal tests that run on the phone (written and tested as far as a Linux box and a CI Mac allow; never run on a phone)
 
-- **What a player sees: nothing.** Seven taps in a row on the title of the Library page ask for the developer code; only the right code
-  turns the options on (the same seven taps turn them off, no code). While on, the Device tab shows a "Developer options" card with
-  "Open the internal tests", which opens a page over the tabs (a sixth tab would have gone under "More" on an iPhone).
+- **Two builds, one binary.** The app is built once; the IPA is packed twice by `tools/ios/make_variants.py`, which sets one Info.plist
+  key, `VIADeveloperBuild` (false in the source tree), and nothing else. The **normal** IPA (`GTA-VI-Port-...-unsigned.ipa`) has no
+  developer options at all: the switch cannot be turned on, the seven taps are not even listened for, there is no card on the Device
+  tab, the internal tests refuse to open, and the Simulator launch arguments below are ignored. The **developer** IPA
+  (`GTA-VI-Port-...-DEVELOPER-unsigned.ipa`, home-screen name "GTA VI Port Dev") is the same app with the key set: a "Developer build"
+  chip on the Library page, and on the Device tab a card that asks for the developer code. Both have the same bundle identifier, because
+  a provisioning profile fixes one App ID: installing one replaces the other (the app's data stays). The packer re-reads both IPAs
+  and checks the key, the names, the bundle id and that every other file is byte for byte the same (`tools/ios/test_make_variants.py`,
+  18 tests; CI's `ipa`, `ipa-vulkan` and `ipa-engine` jobs run it on the real bundle). Screenshot 23 shows the normal build ignoring
+  the developer switches; 24 and 25 show the developer build's chip and locked card.
+- **What a player sees in the developer build: a locked card.** Seven taps in a row on the title of the Library page (or the card's
+  button "Enter the developer code") ask for the developer code; only the right code turns the options on (the same seven taps turn
+  them off, no code). While on, the Device tab shows a "Developer options" card with "Open the internal tests", which opens a page over
+  the tabs (a sixth tab would have gone under "More" on an iPhone).
 - **The code is not in the repository.** `ios/App/UI/DevCode.inc` holds a salted PBKDF2-HMAC-SHA-256 hash (500,000 rounds, 16-byte
   salt) of a random 10-character code; `tools/ios/make_developer_code.py` writes it and prints the code once, for the person who runs it.
   Five wrong tries in a row make the app wait 30 seconds, then double that each time (`ios/App/DevCode.cpp`, `wait_after_failures`).
   This keeps players out; it is not protection against someone who has the IPA and a lot of computing time (about 0.3 s per guess on one
-  CPU core, 50 bits of code). `-via-developer 1` switches the options on for one launch in Simulator builds only.
+  CPU core, 50 bits of code). `-via-developer 1` switches the options on for one launch in Simulator builds of the developer build only.
 - **The 17 checks ask the phone** (`ios/App/UI/DevTestCases.mm`, runner `ios/App/DevTests.cpp`): the phone and its memory fit, this
   install's entitlements, the address space the engine's layout needs, code memory (JIT), x86-64 through FEXCore, the Metal device, a
   Metal compute kernel compiled and run with every result compared, MetalFX (spatial upscaler run and timed, temporal and frame
   interpolation asked), the Vulkan driver and the layer's requirements, display pacing at 30 Hz (a small preview in the window, the
   time each frame reached the display read back), free space, a 64 MiB write and read back with `F_FULLFSYNC`, a ZIP and a RAR5
   unpacked by the system's libarchive and compared byte for byte, game controllers, the game folder and the translated shaders in the
-  Library. A check that cannot run says "skip" and why; the Simulator on a Mac without a GPU skips the GPU ones.
+  Library. A check that cannot run says "skip" and why; the Simulator on a Mac without a GPU skips the GPU ones, and the address-space check
+  skips in the Simulator too (the Simulator is a process of the Mac: its answer says nothing about a phone, so it is kept in the text only).
 - **A check that ends the app is remembered.** Each check is marked in a file before it runs; if iOS ends the app in the middle, the
   next launch lists that check as "Ended the app" and does not run it again by itself, so one bad check cannot lock the others out.
   The report (copy or share) has the figures of every check and no game data.
@@ -386,9 +398,15 @@ other features the layer reads), so that the phones' real answers come back in t
   has no `CreateStateObject`, so the slot is refused before the description is read; (5) `GetDevice` on an object the COM layer wraps
   gives the title the Xbox device proxy it holds (`Registry::set_object_mapper`, `device_proxy_for_host`). Checks: `com_proxy_test` 186
   (host objects scope and object mapper included), `com_d3d12_test` 70.
-  **What is left:** (6) a Simulator test: the real device proxy over a fake `ID3D12Device11`, its table entries called as guest code
-  through FEXCore. Without it, every line above is read-checked and compiled, not run; the first run of the proxies by translated code is
-  where the next faults will show. Then `D3D12XboxCreateDevice` may stop refusing on arm64 (it still does).
+  **Run since (2026-12-18), step 6:** `d3d12_vulkan/tests/xs_wall_test.cpp` (target `d3d12vk_xs_wall_test`) builds the real device proxy
+  over a fake `ID3D12Device11` and enters its table entries as guest code through FEXCore, in the iOS Simulator job. It passed on the CI
+  Mac (commit 33d1e5e; the sim-tests table said 39 programs, 37 pass, 2 skipped): the first entry through a raw guest call (AddRef,
+  Release), QueryInterface, `GetNodeCount`, `CreateRootSignature` answered with a COM-layer proxy whose host object is the fake's, a child
+  object's `GetDevice` giving back the device proxy, the compute PSO (slot 62), the PSO stream (slot 86) and the command signature
+  (slot 41) all seeing the host root signature and never writing the title's own memory, the hand-built fence proxy (slot 36) reaching
+  the fake fence, and every reference released at the end. That is a run of the proxies by translated code, not of the title, and on a
+  Mac's Simulator, not on a phone. **Not done:** the allocator, command list and queue proxies are not entered by any test yet, and
+  `D3D12XboxCreateDevice` still refuses on arm64 (the refusal is a deliberate line to lift once a title is there to call it).
   None of this yields a frame by itself: the translated shaders (below) are still missing.
   **The Mac is not a target of this port.** The x86-64 configuration of the shims (`tools/ios/check_xs_shims.sh` used to build it) is no
   longer compiled or checked in CI; the `#if defined(__x86_64__)` branches are left in the sources, unmaintained.

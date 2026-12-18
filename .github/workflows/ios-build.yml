@@ -103,6 +103,8 @@ jobs:
         run: python3 -I -B tools/ios/test_make_synthetic_title.py
       - name: App name and icon checker tests (including the real sources of the app)
         run: python3 -I -B tools/ios/test_check_bundle.py
+      - name: Normal and developer IPA packer tests (one binary, one Info.plist key, everything else identical)
+        run: python3 -I -B tools/ios/test_make_variants.py
       - name: UI string lint tests (no percent-s in NSString formats, which garbled the arrows on screen)
         run: python3 -I -B tools/ios/test_lint_ui_strings.py
       - name: Icon script tests (a custom icon picture becomes the two opaque iPhone sizes)
@@ -649,14 +651,16 @@ jobs:
         run: |
           cmake --build build/ios-app --config Release --target PortBeta -- \
             -sdk iphoneos CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
-      - name: Package unsigned IPA
+      - name: Package the two unsigned IPAs (normal and developer)
         run: |
           APP=$(find build/ios-app -name PortBeta.app -type d | head -1)
           echo "app: $APP"
           file "$APP/PortBeta"
-          mkdir -p ipa/Payload && cp -R "$APP" ipa/Payload/
-          (cd ipa && zip -qry ../GTA-VI-Port-unsigned.ipa Payload)
-          ls -l GTA-VI-Port-unsigned.ipa
+          # One binary, two IPAs: they differ in the Info.plist key VIADeveloperBuild and the app name only (tools/ios/make_variants.py
+          # packs them and reads them back to check exactly that).
+          python3 -I -B tools/ios/make_variants.py "$APP" --normal-ipa GTA-VI-Port-unsigned.ipa \
+            --developer-ipa GTA-VI-Port-DEVELOPER-unsigned.ipa --summary "$GITHUB_STEP_SUMMARY"
+          ls -l GTA-VI-Port-unsigned.ipa GTA-VI-Port-DEVELOPER-unsigned.ipa
           ditto -c -k --keepParent "$APP" PortBeta-app.zip
       - name: Verify the launcher binary (iOS platform, no macOS-only libraries, nothing unresolved)
         run: |
@@ -670,7 +674,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: GTA-VI-Port-unsigned-ipa
-          path: GTA-VI-Port-unsigned.ipa
+          path: |
+            GTA-VI-Port-unsigned.ipa
+            GTA-VI-Port-DEVELOPER-unsigned.ipa
       - uses: actions/upload-artifact@v4
         with:
           name: PortBeta-app-bundle
@@ -682,6 +688,7 @@ jobs:
     needs: [ipa, moltenvk]
     if: ${{ !cancelled() && needs.ipa.result == 'success' && needs.moltenvk.result == 'success' }}
     steps:
+      - uses: actions/checkout@v4   # for tools/ios/make_variants.py
       - uses: actions/download-artifact@v4
         with:
           name: PortBeta-app-bundle
@@ -698,13 +705,15 @@ jobs:
           cp moltenvk/libMoltenVK.dylib "$APP/libMoltenVK.dylib"
           mkdir -p "$APP/Licenses" && cp moltenvk/LICENSE "$APP/Licenses/MoltenVK-LICENSE.txt"
           file "$APP/libMoltenVK.dylib"
-          mkdir -p ipa/Payload && cp -R "$APP" ipa/Payload/
-          (cd ipa && zip -qry ../GTA-VI-Port-with-MoltenVK-unsigned.ipa Payload)
-          ls -l GTA-VI-Port-with-MoltenVK-unsigned.ipa
+          python3 -I -B tools/ios/make_variants.py "$APP" --normal-ipa GTA-VI-Port-with-MoltenVK-unsigned.ipa \
+            --developer-ipa GTA-VI-Port-with-MoltenVK-DEVELOPER-unsigned.ipa --summary "$GITHUB_STEP_SUMMARY"
+          ls -l GTA-VI-Port-with-MoltenVK-unsigned.ipa GTA-VI-Port-with-MoltenVK-DEVELOPER-unsigned.ipa
       - uses: actions/upload-artifact@v4
         with:
           name: GTA-VI-Port-with-MoltenVK-unsigned-ipa
-          path: GTA-VI-Port-with-MoltenVK-unsigned.ipa
+          path: |
+            GTA-VI-Port-with-MoltenVK-unsigned.ipa
+            GTA-VI-Port-with-MoltenVK-DEVELOPER-unsigned.ipa
 
   ipa-engine:
     name: GTA VI Port unsigned IPA with the engine linked in (experimental) and MoltenVK inside
@@ -713,6 +722,7 @@ jobs:
     if: ${{ !cancelled() && needs.moltenvk.result == 'success' }}
     continue-on-error: true   # only exists when the engine linked; never blocks the launcher IPAs
     steps:
+      - uses: actions/checkout@v4   # for tools/ios/make_variants.py
       - uses: actions/download-artifact@v4
         with:
           name: PortBeta-engine-app-bundle
@@ -729,13 +739,15 @@ jobs:
           cp moltenvk/libMoltenVK.dylib "$APP/libMoltenVK.dylib"
           mkdir -p "$APP/Licenses" && cp moltenvk/LICENSE "$APP/Licenses/MoltenVK-LICENSE.txt"
           file "$APP/PortBeta" "$APP/libMoltenVK.dylib"
-          mkdir -p ipa/Payload && cp -R "$APP" ipa/Payload/
-          (cd ipa && zip -qry ../GTA-VI-Port-engine-unsigned.ipa Payload)
-          ls -l GTA-VI-Port-engine-unsigned.ipa
+          python3 -I -B tools/ios/make_variants.py "$APP" --normal-ipa GTA-VI-Port-engine-unsigned.ipa \
+            --developer-ipa GTA-VI-Port-engine-DEVELOPER-unsigned.ipa --summary "$GITHUB_STEP_SUMMARY"
+          ls -l GTA-VI-Port-engine-unsigned.ipa GTA-VI-Port-engine-DEVELOPER-unsigned.ipa
       - uses: actions/upload-artifact@v4
         with:
           name: GTA-VI-Port-engine-unsigned-ipa
-          path: GTA-VI-Port-engine-unsigned.ipa
+          path: |
+            GTA-VI-Port-engine-unsigned.ipa
+            GTA-VI-Port-engine-DEVELOPER-unsigned.ipa
 
   publish-draft:
     name: Unsigned IPAs to a DRAFT release (only people with write access can see a draft), to sign them with your own certificate
@@ -766,7 +778,7 @@ jobs:
             gh api -X DELETE "$api/releases/$id"
           done
           gh release create "unsigned-ipa-$short" --draft --target "$GITHUB_SHA" --title "$title" \
-            --notes "Built by CI run $GITHUB_RUN_ID from commit $GITHUB_SHA. Not signed and with no game data: sign it with your own certificate." \
+            --notes "Built by CI run $GITHUB_RUN_ID from commit $GITHUB_SHA. Not signed and with no game data: sign it with your own certificate. Two versions of each IPA: the plain name is the NORMAL version (no developer options), the one with DEVELOPER in its name is the DEVELOPER version (the same binary; internal tests behind the secret developer code, called GTA VI Port Dev). The pair with engine in its name has the engine linked in." \
             ipas/*.ipa
           # Older drafts of this kind beyond the newest three go away.
           for id in $(gh api "$api/releases?per_page=100" --jq '[.[] | select(.draft and (.name | startswith("Unsigned IPAs of ")))] | sort_by(.created_at) | reverse | .[3:] | .[].id'); do
@@ -805,6 +817,16 @@ jobs:
           codesign --force --sign - "$APP"
           file "$APP/PortBeta"
           python3 -I -B tools/ios/check_bundle.py "$APP" --summary "$GITHUB_STEP_SUMMARY"
+          # The two builds of the app are one binary and one Info.plist key (ios/App/UI/DeveloperMode.h). The build above is the normal one;
+          # the developer one is a copy with the key set, signed ad hoc the same way (tools/ios/make_variants.py does this for the IPAs).
+          [ "$(plutil -extract VIADeveloperBuild raw -o - "$APP/Info.plist")" = "false" ]
+          rm -rf build/ios-sim-dev && mkdir -p build/ios-sim-dev
+          cp -R "$APP" build/ios-sim-dev/PortBeta.app
+          DEVAPP="$PWD/build/ios-sim-dev/PortBeta.app"
+          plutil -replace VIADeveloperBuild -bool true "$DEVAPP/Info.plist"
+          [ "$(plutil -extract VIADeveloperBuild raw -o - "$DEVAPP/Info.plist")" = "true" ]
+          codesign --force --sign - "$DEVAPP"
+          echo "DEVAPP=$DEVAPP" >> "$GITHUB_ENV"
 
       - name: Boot an iPhone simulator and install the app
         run: |
@@ -855,15 +877,27 @@ jobs:
           shot 14-device-last-run -via-tab 3 -via-scroll-card "Last engine run"
           shot 15-device-bottom -via-tab 3 -via-scroll -1
           shot 16-device-jit -via-tab 3 -via-scroll-card "JIT (code memory)"
-          # The developer page (hidden from players: the options are switched on for one launch by -via-developer 1). 19 runs the whole
-          # suite and waits for it (the frame-pacing check alone takes 4 seconds when the Simulator has a GPU); 20 and 21 open the page
-          # without a run and show the results the first run stored.
+          # The NORMAL build (what the shots above are) ignores every developer switch: asked for the options and the internal tests on the
+          # command line, it still shows the plain Device tab, with no developer card and no developer page.
+          shot 23-normal-build-ignores-developer -via-developer 1 -via-devtests 2
+          # The DEVELOPER build: the same bundle with VIADeveloperBuild true. A chip on the Library page, and on the Device tab a card
+          # whose button asks for the developer code.
+          xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
+          xcrun simctl install "$UDID" "$DEVAPP"
+          shot 24-developer-build-library
+          shot 25-developer-build-device-card -via-tab 3
+          # The developer page (only the developer build has it; the options are switched on for one launch by -via-developer 1). 19 runs
+          # the whole suite and waits for it (the frame-pacing check alone takes 4 seconds when the Simulator has a GPU); 20 and 21 open the
+          # page without a run and show the results the first run stored.
           SHOT_WAIT=40 shot 19-developer-tests -via-developer 1 -via-devtests 1
           shot 20-developer-frame-rate -via-developer 1 -via-devtests 2 -via-scroll-card "Frame rate"
           shot 21-developer-projects -via-developer 1 -via-devtests 2 -via-scroll-card "Quality and speed projects"
           # What seven taps on the Library title bring up when the options are off: the question for the developer code (CI has no code,
           # so the shot ends at the question).
           shot 22-developer-code-prompt -via-ask-developer-code 1
+          # Back to the normal build for the archive import shots.
+          xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
+          xcrun simctl install "$UDID" "$APP"
           # A ZIP imported through the real Library flow (-via-import-archive skips only the confirmation question): the progress
           # sheet, the unpacking into the app's own Documents/Games and the game card with its "Stored in the app" row. Then the
           # app is started again without arguments: the unpacked game is remembered by its path inside Documents.
@@ -883,7 +917,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           rm -rf /tmp/pub && mkdir /tmp/pub && cp shots/*.png /tmp/pub/
-          printf 'Screenshots of the GTA VI Port app running in the iOS Simulator (iPhone Pro Max), taken by CI for commit %s.\nThe game folder shown in 02 is a placeholder (1 MiB of zeros), not game data.\nShots 09-11 show a SIMULATED DualSense (the Simulator cannot attach a controller): a fixed pose, to show how the live test is drawn. Shot 03 shows the built-in virtual Gamepad of the Simulator (the Simulator has one even with nothing attached), not a physical controller.\nShots 12-15 are the lower cards of the Device tab (Target phones, Signing of this install, Last engine run) and the bottom of that page. A Simulator build has no engine and no phone, so those cards say what they cannot measure here.\nShots 19 to 21 are the developer page (internal tests: hidden from players, switched on for one launch). Shot 22 is the question for the developer code that seven taps on the Library title bring up; the code is not in the repository or in CI. They ran in the Simulator on a CI Mac, not on a phone: a check that needs a phone says skip, a Simulator without a GPU skips the GPU checks, and the results are those of this machine.\nShots 17 and 18: the same placeholder files in a ZIP, imported through the real Library flow (unpacked into the app Documents/Games), then the app started again: the unpacked game is remembered. Still not game data.\n' "$GITHUB_SHA" > /tmp/pub/README.txt
+          printf 'Screenshots of the GTA VI Port app running in the iOS Simulator (iPhone Pro Max), taken by CI for commit %s.\nThe game folder shown in 02 is a placeholder (1 MiB of zeros), not game data.\nShots 09-11 show a SIMULATED DualSense (the Simulator cannot attach a controller): a fixed pose, to show how the live test is drawn. Shot 03 shows the built-in virtual Gamepad of the Simulator (the Simulator has one even with nothing attached), not a physical controller.\nShots 12-15 are the lower cards of the Device tab (Target phones, Signing of this install, Last engine run) and the bottom of that page. A Simulator build has no engine and no phone, so those cards say what they cannot measure here.\nThe app has two builds, one binary with one Info.plist key (VIADeveloperBuild): the NORMAL build (every shot except 19 to 22, 24 and 25) has no developer options at all, and shot 23 shows it ignoring the developer switches; the DEVELOPER build has a chip on the Library page (24), a card on the Device tab that asks for the code (25), and the developer page (19 to 21: internal tests, switched on for one launch). Shot 22 is the question for the developer code that seven taps on the Library title bring up; the code is not in the repository or in CI. They ran in the Simulator on a CI Mac, not on a phone: a check that needs a phone says skip, a Simulator without a GPU skips the GPU checks, and the results are those of this machine.\nShots 17 and 18: the same placeholder files in a ZIP, imported through the real Library flow (unpacked into the app Documents/Games), then the app started again: the unpacked game is remembered. Still not game data.\n' "$GITHUB_SHA" > /tmp/pub/README.txt
           git checkout --orphan ci-screenshots-new
           git rm -rf . -q
           cp /tmp/pub/* .
