@@ -35,10 +35,12 @@
 #include <gta6rt/shims.h>
 
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <thread>
 
 #if defined(__x86_64__)
 
@@ -139,8 +141,11 @@ struct FakeSignature final : ID3D12CommandSignatureStubs {
 };
 
 struct FakeFence final : ID3D12Fence1Stubs {
-    UINT64 value;
+    std::atomic<UINT64> value;  // the proxy's mirror thread reads it while the test moves it
     UINT64 signaled = 0;
+    std::atomic<unsigned> event_calls{0};  // SetEventOnCompletion: the title's call and the mirror's own arming
+    std::atomic<UINT64> seen_event_value{0};
+    std::atomic<HANDLE> seen_event{nullptr};
     explicit FakeFence(UINT64 initial) : value(initial) {}
     FAKE_IUNKNOWN()
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override {
@@ -153,7 +158,13 @@ struct FakeFence final : ID3D12Fence1Stubs {
         }
         return E_NOINTERFACE;
     }
-    UINT64 STDMETHODCALLTYPE GetCompletedValue() override { return value; }
+    UINT64 STDMETHODCALLTYPE GetCompletedValue() override { return value.load(); }
+    HRESULT STDMETHODCALLTYPE SetEventOnCompletion(UINT64 v, HANDLE event) override {
+        seen_event_value = v;
+        seen_event = event;
+        ++event_calls;
+        return S_OK;  // the event is never set: nothing here completes on its own
+    }
     HRESULT STDMETHODCALLTYPE Signal(UINT64 v) override {
         signaled = v;
         value = v;
@@ -600,7 +611,9 @@ constexpr unsigned kDeviceCreateCommandSignature = 41;
 constexpr unsigned kDeviceCreateComputePipelineState = 62;  // the Xbox slot: (desc, w2, w3, riid, out)
 constexpr unsigned kDeviceCreatePipelineState = 86;         // the Xbox slot: (stream, riid, out)
 constexpr unsigned kChildGetDevice = 7;                     // ID3D12DeviceChild::GetDevice, after IUnknown (3) and ID3D12Object (4)
+constexpr unsigned kFenceGetCompletedValue = 8, kFenceSetEventOnCompletion = 9;  // ID3D12Fence, after IUnknown, ID3D12Object and GetDevice
 constexpr unsigned kFenceSignal = 10;
+constexpr unsigned kFenceCompletedValueAddress = 12;  // the console's: past ID3D12Fence1, the address of the completed value
 constexpr unsigned kDeviceCreateCommittedResource = 27;     // PC order; the console's initial state is mapped on the way
 constexpr unsigned kQueuePresentX = 30;                     // the older runtime layout's slot (the default; 32 in the newer one)
 
@@ -888,6 +901,36 @@ int main() {
         const HRESULT ghr = vcall<HRESULT>(fence, kChildGetDevice, &__uuidof(ID3D12Device), &got);
         check(SUCCEEDED(ghr) && got == device, "the fence proxy's GetDevice answers the title's device proxy");
         if (got) vcall<ULONG>(got, kRelease);
+
+        // The fence as the title waits on it: GetCompletedValue answers in RAX, SetEventOnCompletion reaches the host fence with the title's
+        // value and event, and the console's slot 12 answers the address of a word the title polls (it never calls the proxy again to see
+        // the GPU finish: the proxy keeps the word current by waiting on the host fence).
+        const std::uint64_t completed_now = vcall<std::uint64_t>(fence, kFenceGetCompletedValue);
+        check(completed_now == 77, "GetCompletedValue (slot 8) answers the host fence's value in RAX (77 after the Signal)");
+        void* const title_event = reinterpret_cast<void*>(0xE11E);
+        const HRESULT ehr = vcall<HRESULT>(fence, kFenceSetEventOnCompletion, std::uint64_t(123), title_event);
+        check(SUCCEEDED(ehr) && fake->last_fence->event_calls == 1 && fake->last_fence->seen_event_value == 123 &&
+                  fake->last_fence->seen_event == title_event,
+              "SetEventOnCompletion (slot 9) reached the host fence with the title's value and event");
+        std::printf("     entering fence slot 12 (the address of the completed value)\n");
+        std::fflush(stdout);
+        const std::uint64_t address = vcall<std::uint64_t>(fence, kFenceCompletedValueAddress, std::uint64_t(0), std::uint64_t(0), std::uint64_t(0));
+        check(address != 0 && (address & 7) == 0, "slot 12 answers an aligned address");
+        if (address != 0 && (address & 7) == 0) {
+            const volatile std::uint64_t* const word = reinterpret_cast<const volatile std::uint64_t*>(address);
+            check(*word == 77, "the word at that address holds the host fence's value");
+            fake->last_fence->value = 91;  // the GPU finishes more work: nobody calls the proxy
+            bool moved = false;
+            for (int i = 0; i < 400 && !moved; ++i) {
+                moved = *word == 91;
+                if (!moved) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            }
+            check(moved, "the word moves to the fence's new value (91) on its own, with no call into the proxy (waited up to 4 s)");
+            check(vcall<std::uint64_t>(fence, kFenceCompletedValueAddress, std::uint64_t(0), std::uint64_t(0), std::uint64_t(0)) == address,
+                  "a second call answers the same address");
+            const std::uint64_t armed = fake->last_fence->event_calls;
+            std::printf("     the proxy armed the host fence %u time(s) besides the title's call\n", unsigned(armed) > 0 ? unsigned(armed) - 1 : 0u);
+        }
     }
 
     // ---- the frame loop of a title, through the device proxy's slots 78 to 80 (the pacer is on a manual clock) ----
@@ -1421,6 +1464,35 @@ void run_title_resources(void* device, FakeDevice* fake) {
                         std::uint64_t(0xFFFFFFFFull), &clear, &__uuidof(ID3D12Resource), &placed_none);
     check(FAILED(hr) && placed_none == nullptr && fake->committed_calls == committed_before + 3,
           "a placement without a description fails, clears the out pointer and never reaches the host");
+
+    // Slot 76, the console's other committed-resource call: (heap, flags, desc, state, clear, riid, out). Its description carries the console's
+    // layout word, and the console's initial state 0x6 for a texture is no PC state: the host is asked for the state of the texture's use.
+    constexpr unsigned kDeviceCreateCommittedResourceX = 76;
+    constexpr std::uint64_t kConsoleTextureInitialState = 0x6;
+    D3D12_RESOURCE_DESC target = placed;
+    target.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+    target.Layout = static_cast<D3D12_TEXTURE_LAYOUT>(kXboxTiledLayout);
+    void* target_resource = nullptr;
+    const unsigned committed_before_76 = fake->committed_calls;
+    std::printf("     entering slot 76 (the console's CreateCommittedResource, seven arguments after the device)\n");
+    std::fflush(stdout);
+    hr = vcall<HRESULT>(device, kDeviceCreateCommittedResourceX, &heap, std::uint64_t(0), &target, kConsoleTextureInitialState, &clear,
+                        &__uuidof(ID3D12Resource), &target_resource);
+    check(SUCCEEDED(hr) && target_resource != nullptr, "slot 76 returns an object");
+    check(fake->committed_calls == committed_before_76 + 1, "it reached the host device's CreateCommittedResource");
+    check(fake->seen_resource_state == static_cast<UINT>(D3D12_RESOURCE_STATE_RENDER_TARGET), "the console's state 0x6 became RENDER_TARGET for a render-target texture");
+    if (fake->last_resource) {
+        check(fake->last_resource->desc.Layout == D3D12_TEXTURE_LAYOUT_UNKNOWN && fake->last_resource->desc.Width == 1920 &&
+                  fake->last_resource->desc.Flags == D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+              "the console's layout word became UNKNOWN; the shape and the PC flag arrived");
+    }
+    check(fake->seen_committed_clear_given, "the clear value arrived");
+    check(static_cast<std::uint32_t>(target.Layout) == kXboxTiledLayout, "the title's own description was not written");
+    if (target_resource && fake->last_resource)
+        check(host_behind(target_resource) == static_cast<void*>(static_cast<ID3D12Resource*>(fake->last_resource)),
+              "what the title holds is the COM layer's proxy of the host resource");
+    if (target_resource) vcall<ULONG>(target_resource, kRelease);
+
     std::printf("---- the title's resources done ----\n");
     std::fflush(stdout);
 }
