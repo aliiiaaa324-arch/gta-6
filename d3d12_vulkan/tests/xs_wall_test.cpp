@@ -762,6 +762,28 @@ unsigned console_slot_of(unsigned pc_slot) {
     return 0;
 }
 
+// A resource the way a title makes one: device slot 27 (CreateCommittedResource; the title's call has seven arguments after the device
+// and the console's initial state is mapped on the way). The answer is a COM-layer proxy like any other object, whose host object is the
+// fake's `last_resource`. The caller releases it. Null when the call failed.
+void* make_resource(void* device) {
+    D3D12_HEAP_PROPERTIES heap{};
+    heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+    D3D12_RESOURCE_DESC desc{};
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    desc.Width = 1920;
+    desc.Height = 1080;
+    desc.DepthOrArraySize = 1;
+    desc.MipLevels = 1;
+    desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    std::printf("     entering slot 27 (CreateCommittedResource)\n");
+    std::fflush(stdout);
+    void* resource = nullptr;
+    const HRESULT hr = vcall<HRESULT>(device, kDeviceCreateCommittedResource, &heap, std::uint64_t(0), &desc,
+                                      std::uint64_t(D3D12_RESOURCE_STATE_COMMON), std::uint64_t(0), &__uuidof(ID3D12Resource), &resource);
+    return SUCCEEDED(hr) ? resource : nullptr;
+}
+
 // What a title does right after it has a device: an allocator, a list made over it, commands recorded and the list submitted to a
 // queue. Each step prints before it runs, so that a crash shows which slot was entered last (in the CI log of this program).
 CommandObjects run_command_objects(void* device, FakeDevice* fake, void* root, void* pso, void* fence) {
@@ -827,44 +849,49 @@ CommandObjects run_command_objects(void* device, FakeDevice* fake, void* root, v
         vcall<void>(list, kListDrawInstanced, std::uint64_t(3), std::uint64_t(1), std::uint64_t(0), std::uint64_t(0));
         check(real && real->draw_vertices == 3 && real->draw_instances == 1, "DrawInstanced(3, 1, 0, 0) reached the fake list");
 
-        // The enhanced barrier (console slot 146, PC slot 80): groups whose arrays name the title's resources. A COM-layer proxy
-        // (the root signature's) stands in for a resource here; what matters is that the host list is given the host object behind
-        // it and copies of the arrays, and that the title's own arrays are left alone.
-        std::printf("     entering the list's slot 146 (Barrier): a texture, a buffer and a global group\n");
-        std::fflush(stdout);
-        D3D12_TEXTURE_BARRIER texture{};
-        texture.pResource = reinterpret_cast<ID3D12Resource*>(root);
-        texture.LayoutBefore = D3D12_BARRIER_LAYOUT_COPY_DEST;
-        texture.LayoutAfter = D3D12_BARRIER_LAYOUT_SHADER_RESOURCE;
-        D3D12_BUFFER_BARRIER buffer{};
-        buffer.pResource = reinterpret_cast<ID3D12Resource*>(root);
-        buffer.Size = 256;
-        D3D12_GLOBAL_BARRIER global{};
-        D3D12_BARRIER_GROUP groups[3] = {};
-        groups[0].Type = D3D12_BARRIER_TYPE_TEXTURE;
-        groups[0].NumBarriers = 1;
-        groups[0].pTextureBarriers = &texture;
-        groups[1].Type = D3D12_BARRIER_TYPE_BUFFER;
-        groups[1].NumBarriers = 1;
-        groups[1].pBufferBarriers = &buffer;
-        groups[2].Type = D3D12_BARRIER_TYPE_GLOBAL;
-        groups[2].NumBarriers = 1;
-        groups[2].pGlobalBarriers = &global;
-        vcall<void>(list, kConsoleBarrier, UINT(3), static_cast<const D3D12_BARRIER_GROUP*>(groups));
-        check(real && real->barrier_calls == 1 && real->barrier_group_count == 3, "Barrier (slot 146) reached the fake list with three groups");
-        check(real && real->barrier_groups != nullptr && real->barrier_groups != groups, "the host list got a copy of the groups, not the title's array");
-        check(real && real->barrier_types[0] == D3D12_BARRIER_TYPE_TEXTURE && real->barrier_types[1] == D3D12_BARRIER_TYPE_BUFFER &&
-                  real->barrier_types[2] == D3D12_BARRIER_TYPE_GLOBAL,
-              "the three groups arrived in order, with their types");
-        check(real && fake->last_root && real->barrier_texture_resource == reinterpret_cast<ID3D12Resource*>(static_cast<ID3D12RootSignature*>(fake->last_root)),
-              "the texture barrier's resource is the host object, not the title's proxy");
-        check(real && fake->last_root && real->barrier_buffer_resource == reinterpret_cast<ID3D12Resource*>(static_cast<ID3D12RootSignature*>(fake->last_root)),
-              "the buffer barrier's resource is the host object, not the title's proxy");
-        check(real && real->barrier_layout_after == D3D12_BARRIER_LAYOUT_SHADER_RESOURCE && real->barrier_buffer_size == 256,
-              "the other fields of the barriers came through");
-        check(texture.pResource == reinterpret_cast<ID3D12Resource*>(root) && buffer.pResource == reinterpret_cast<ID3D12Resource*>(root) &&
-                  groups[0].pTextureBarriers == &texture && groups[1].pBufferBarriers == &buffer,
-              "the title's own arrays still name its proxies");
+        // The enhanced barrier (console slot 146, PC slot 80): groups whose arrays name a resource the title holds, which on arm64 is the COM
+        // layer's proxy (made here through slot 27, as a title makes one). The host list must be given the host object behind it and copies
+        // of the arrays; the title's own arrays are left alone.
+        void* resource = make_resource(device);
+        check(resource != nullptr && fake->last_resource != nullptr, "a resource for the barriers is made through slot 27");
+        if (resource && fake->last_resource) {
+            ID3D12Resource* const host_resource = static_cast<ID3D12Resource*>(fake->last_resource);
+            ID3D12Resource* const held = reinterpret_cast<ID3D12Resource*>(resource);
+            std::printf("     entering the list's slot 146 (Barrier): a texture, a buffer and a global group\n");
+            std::fflush(stdout);
+            D3D12_TEXTURE_BARRIER texture{};
+            texture.pResource = held;
+            texture.LayoutBefore = D3D12_BARRIER_LAYOUT_COPY_DEST;
+            texture.LayoutAfter = D3D12_BARRIER_LAYOUT_SHADER_RESOURCE;
+            D3D12_BUFFER_BARRIER buffer{};
+            buffer.pResource = held;
+            buffer.Size = 256;
+            D3D12_GLOBAL_BARRIER global{};
+            D3D12_BARRIER_GROUP groups[3] = {};
+            groups[0].Type = D3D12_BARRIER_TYPE_TEXTURE;
+            groups[0].NumBarriers = 1;
+            groups[0].pTextureBarriers = &texture;
+            groups[1].Type = D3D12_BARRIER_TYPE_BUFFER;
+            groups[1].NumBarriers = 1;
+            groups[1].pBufferBarriers = &buffer;
+            groups[2].Type = D3D12_BARRIER_TYPE_GLOBAL;
+            groups[2].NumBarriers = 1;
+            groups[2].pGlobalBarriers = &global;
+            vcall<void>(list, kConsoleBarrier, UINT(3), static_cast<const D3D12_BARRIER_GROUP*>(groups));
+            check(real && real->barrier_calls == 1 && real->barrier_group_count == 3, "Barrier (slot 146) reached the fake list with three groups");
+            check(real && real->barrier_groups != nullptr && real->barrier_groups != groups, "the host list got a copy of the groups, not the title's array");
+            check(real && real->barrier_types[0] == D3D12_BARRIER_TYPE_TEXTURE && real->barrier_types[1] == D3D12_BARRIER_TYPE_BUFFER &&
+                      real->barrier_types[2] == D3D12_BARRIER_TYPE_GLOBAL,
+                  "the three groups arrived in order, with their types");
+            check(real && real->barrier_texture_resource == host_resource, "the texture barrier's resource is the host object, not the title's proxy");
+            check(real && real->barrier_buffer_resource == host_resource, "the buffer barrier's resource is the host object, not the title's proxy");
+            check(real && real->barrier_layout_after == D3D12_BARRIER_LAYOUT_SHADER_RESOURCE && real->barrier_buffer_size == 256,
+                  "the other fields of the barriers came through");
+            check(texture.pResource == held && buffer.pResource == held && groups[0].pTextureBarriers == &texture &&
+                      groups[1].pBufferBarriers == &buffer,
+                  "the title's own arrays still name its proxy");
+            vcall<ULONG>(resource, kRelease);
+        }
     }
 
     // ---- a queue (slot 8) and the list submitted to it ----
@@ -960,35 +987,19 @@ void run_present(void* device, FakeDevice* fake, void* queue, void* root) {
     hr = vcall<HRESULT>(queue, kQueuePresentX, std::uint64_t(5), five, &params);
     check(hr == E_INVALIDARG && spy.calls == 0, "five planes are refused (E_INVALIDARG), not passed on");
 
-    // A resource the host made through slot 27: findings only. The title's call has seven arguments after the device, the console's
-    // initial state is mapped on the way, and the answer is a COM-layer proxy like any other object.
-    void* resource = nullptr;
-    {
-        D3D12_HEAP_PROPERTIES heap{};
-        heap.Type = D3D12_HEAP_TYPE_DEFAULT;
-        D3D12_RESOURCE_DESC desc{};
-        desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-        desc.Width = 1920;
-        desc.Height = 1080;
-        desc.DepthOrArraySize = 1;
-        desc.MipLevels = 1;
-        desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-        desc.SampleDesc.Count = 1;
-        std::printf("     entering slot 27 (CreateCommittedResource)\n");
-        std::fflush(stdout);
-        hr = vcall<HRESULT>(device, kDeviceCreateCommittedResource, &heap, std::uint64_t(0), &desc,
-                            std::uint64_t(D3D12_RESOURCE_STATE_COMMON), std::uint64_t(0), &__uuidof(ID3D12Resource), &resource);
-        info(SUCCEEDED(hr) && resource != nullptr, "CreateCommittedResource (slot 27) returns an object");
-        info(resource && fake->last_resource && host_behind(resource) == static_cast<void*>(static_cast<ID3D12Resource*>(fake->last_resource)),
-             "it is the COM layer's proxy of the fake resource");
-    }
+    // A resource made through slot 27, as a title makes one (it passed as a finding in CI at 37f72d8, so it is a check now): the answer is a
+    // COM-layer proxy, and presenting it gives the presentation the fake resource.
+    void* resource = make_resource(device);
+    check(resource != nullptr && fake->last_resource != nullptr, "CreateCommittedResource (slot 27) returns an object");
+    check(resource && fake->last_resource && host_behind(resource) == static_cast<void*>(static_cast<ID3D12Resource*>(fake->last_resource)),
+          "it is the COM layer's proxy of the fake resource");
     if (resource) {
         spy = PresentSpy{};
         held[0] = reinterpret_cast<ID3D12Resource*>(resource);
         hr = vcall<HRESULT>(queue, kQueuePresentX, std::uint64_t(1), &plane, &params);
-        info(hr == S_OK && spy.calls == 1 && fake->last_resource &&
-                 spy.first_resource == static_cast<void*>(static_cast<ID3D12Resource*>(fake->last_resource)),
-             "presenting that resource gives the presentation the fake resource");
+        check(hr == S_OK && spy.calls == 1 && fake->last_resource &&
+                  spy.first_resource == static_cast<void*>(static_cast<ID3D12Resource*>(fake->last_resource)),
+              "presenting that resource gives the presentation the fake resource");
         vcall<ULONG>(resource, kRelease);
     }
 

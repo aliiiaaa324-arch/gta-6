@@ -429,7 +429,8 @@ other features the layer reads), so that the phones' real answers come back in t
   copies the planes with each resource taken back to the host object (`UnwrappedPlanes`, `d3d12_xs_device.cpp`; the title's own memory
   is not written; more than 4 planes or 4 resources per plane are refused), for the attached presentation and the device's own alike.
   `xs_wall_test` enters slot 30 as guest code and checks what the presentation receives (a copy, the host object, the other fields as
-  set, no planes passing as none, the refusals); a real resource made through slot 27 is tried too, as a finding.
+  set, no planes passing as none, the refusals), and presents a real resource made through slot 27 (a COM-layer proxy of the fake resource;
+  that was a finding at commit 37f72d8, all as hoped, and is a check now).
   **A second gap found by reading, and closed:** the enhanced `Barrier` (console list slot 146, PC slot 80 of `ID3D12GraphicsCommandList7`;
   the package confirms that the title uses it) was a stub in the generated COM tables: no translator existed for `D3D12_BARRIER_GROUP`,
   so on arm64 the method answered E_NOTIMPL, logged once, and every enhanced barrier the title recorded was dropped. `com_d3d12_structs.hpp`
