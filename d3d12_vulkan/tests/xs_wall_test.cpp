@@ -243,6 +243,22 @@ struct FakeHeap final : ID3D12DescriptorHeapStubs {
     }
 };
 
+// A query heap, what the title's list slots BeginQuery, EndQuery and ResolveQueryData name.
+struct FakeQueryHeap final : ID3D12QueryHeapStubs {
+    D3D12_QUERY_HEAP_DESC desc;
+    explicit FakeQueryHeap(const D3D12_QUERY_HEAP_DESC& d) : desc(d) {}
+    FAKE_IUNKNOWN()
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override {
+        *out = nullptr;
+        if (is_child_iid(riid) || IsEqualIID(riid, __uuidof(ID3D12Pageable)) || IsEqualIID(riid, __uuidof(ID3D12QueryHeap))) {
+            *out = static_cast<ID3D12QueryHeap*>(this);
+            AddRef();
+            return S_OK;
+        }
+        return E_NOINTERFACE;
+    }
+};
+
 // The command objects of a frame: an allocator, a list, a queue.
 
 struct FakeAllocator final : ID3D12CommandAllocatorStubs {
@@ -649,6 +665,81 @@ struct FakeList final : ID3D12GraphicsCommandList8Stubs {
                                                          const D3D12_RECT*) override {
         note_clear_uav(true, gpu, cpu, resource, values, rect_count);
     }
+    // Queries, predication, discard, the multisample resolve and the bundle (PC slots 19, 27, 51 to 55).
+    unsigned begin_query_calls = 0, end_query_calls = 0, resolve_query_calls = 0;
+    ID3D12QueryHeap* seen_begin_heap = nullptr;
+    int seen_begin_type = -1;
+    UINT seen_begin_index = ~0u;
+    ID3D12QueryHeap* seen_end_heap = nullptr;
+    int seen_end_type = -1;
+    UINT seen_end_index = ~0u;
+    ID3D12QueryHeap* seen_resolve_heap = nullptr;
+    int seen_resolve_type = -1;
+    UINT seen_resolve_start = ~0u, seen_resolve_count = 0;
+    ID3D12Resource* seen_resolve_dest = nullptr;
+    UINT64 seen_resolve_offset = 0;
+    unsigned predication_calls = 0;
+    ID3D12Resource* seen_predication_buffer = nullptr;
+    UINT64 seen_predication_offset = 0;
+    int seen_predication_op = -1;
+    unsigned discard_calls = 0;
+    ID3D12Resource* seen_discard_resource = nullptr;
+    bool seen_discard_region_given = false;
+    UINT seen_discard_rects = 0;
+    unsigned resolve_sub_calls = 0;
+    ID3D12Resource* seen_resolve_sub_dst = nullptr;
+    ID3D12Resource* seen_resolve_sub_src = nullptr;
+    UINT seen_resolve_sub_dst_index = ~0u, seen_resolve_sub_src_index = ~0u;
+    int seen_resolve_sub_format = -1;
+    unsigned bundle_calls = 0;
+    ID3D12GraphicsCommandList* seen_bundle = nullptr;
+    void STDMETHODCALLTYPE BeginQuery(ID3D12QueryHeap* heap, D3D12_QUERY_TYPE type, UINT index) override {
+        ++begin_query_calls;
+        seen_begin_heap = heap;
+        seen_begin_type = static_cast<int>(type);
+        seen_begin_index = index;
+    }
+    void STDMETHODCALLTYPE EndQuery(ID3D12QueryHeap* heap, D3D12_QUERY_TYPE type, UINT index) override {
+        ++end_query_calls;
+        seen_end_heap = heap;
+        seen_end_type = static_cast<int>(type);
+        seen_end_index = index;
+    }
+    void STDMETHODCALLTYPE ResolveQueryData(ID3D12QueryHeap* heap, D3D12_QUERY_TYPE type, UINT start, UINT count, ID3D12Resource* dest,
+                                            UINT64 offset) override {
+        ++resolve_query_calls;
+        seen_resolve_heap = heap;
+        seen_resolve_type = static_cast<int>(type);
+        seen_resolve_start = start;
+        seen_resolve_count = count;
+        seen_resolve_dest = dest;
+        seen_resolve_offset = offset;
+    }
+    void STDMETHODCALLTYPE SetPredication(ID3D12Resource* buffer, UINT64 offset, D3D12_PREDICATION_OP op) override {
+        ++predication_calls;
+        seen_predication_buffer = buffer;
+        seen_predication_offset = offset;
+        seen_predication_op = static_cast<int>(op);
+    }
+    void STDMETHODCALLTYPE DiscardResource(ID3D12Resource* resource, const D3D12_DISCARD_REGION* region) override {
+        ++discard_calls;
+        seen_discard_resource = resource;
+        seen_discard_region_given = region != nullptr;
+        seen_discard_rects = region ? region->NumRects : 0;
+    }
+    void STDMETHODCALLTYPE ResolveSubresource(ID3D12Resource* dst, UINT dst_index, ID3D12Resource* src, UINT src_index,
+                                              DXGI_FORMAT format) override {
+        ++resolve_sub_calls;
+        seen_resolve_sub_dst = dst;
+        seen_resolve_sub_src = src;
+        seen_resolve_sub_dst_index = dst_index;
+        seen_resolve_sub_src_index = src_index;
+        seen_resolve_sub_format = static_cast<int>(format);
+    }
+    void STDMETHODCALLTYPE ExecuteBundle(ID3D12GraphicsCommandList* bundle) override {
+        ++bundle_calls;
+        seen_bundle = bundle;
+    }
 };
 
 struct FakeQueue final : ID3D12CommandQueueStubs {
@@ -938,6 +1029,51 @@ struct FakeDevice final : ID3D12Device11Stubs {
         seen_simple_src = src.ptr;
         seen_simple_type = static_cast<int>(type);
     }
+    // CreateQueryHeap (slot 39) and GetCopyableFootprints (slot 38, eight arguments: the last four travel on the stack).
+    FakeQueryHeap* last_query_heap = nullptr;  // not owned
+    unsigned query_heap_calls = 0;
+    int seen_query_heap_type = -1;
+    UINT seen_query_heap_count = 0;
+    HRESULT STDMETHODCALLTYPE CreateQueryHeap(const D3D12_QUERY_HEAP_DESC* desc, REFIID riid, void** out) override {
+        ++query_heap_calls;
+        if (!desc) return E_INVALIDARG;
+        seen_query_heap_type = static_cast<int>(desc->Type);
+        seen_query_heap_count = desc->Count;
+        if (!out) return S_FALSE;
+        auto* heap = new FakeQueryHeap(*desc);
+        const HRESULT hr = heap->QueryInterface(riid, out);
+        if (SUCCEEDED(hr)) last_query_heap = heap;
+        heap->Release();
+        return hr;
+    }
+    unsigned footprint_calls = 0;
+    UINT seen_fp_first = ~0u, seen_fp_count = 0;
+    UINT64 seen_fp_base = 0, seen_fp_width = 0;
+    UINT seen_fp_mips = 0;
+    void STDMETHODCALLTYPE GetCopyableFootprints(const D3D12_RESOURCE_DESC* desc, UINT first, UINT count, UINT64 base,
+                                                 D3D12_PLACED_SUBRESOURCE_FOOTPRINT* layouts, UINT* rows, UINT64* row_sizes,
+                                                 UINT64* total) override {
+        ++footprint_calls;
+        seen_fp_first = first;
+        seen_fp_count = count;
+        seen_fp_base = base;
+        seen_fp_width = desc ? desc->Width : 0;
+        seen_fp_mips = desc ? desc->MipLevels : 0;
+        for (UINT i = 0; desc && i < count && i < 2; ++i) {
+            const UINT width = static_cast<UINT>(desc->Width >> (first + i)), height = desc->Height >> (first + i);
+            if (layouts) {
+                layouts[i].Offset = base + i * 0x1000;
+                layouts[i].Footprint.Format = desc->Format;
+                layouts[i].Footprint.Width = width;
+                layouts[i].Footprint.Height = height;
+                layouts[i].Footprint.Depth = 1;
+                layouts[i].Footprint.RowPitch = 256;
+            }
+            if (rows) rows[i] = height;
+            if (row_sizes) row_sizes[i] = UINT64{width} * 4;
+        }
+        if (total) *total = base + 0x3000;
+    }
     HRESULT STDMETHODCALLTYPE MakeResident(UINT count, ID3D12Pageable* const* objects) override {
         ++make_resident_calls;
         seen_resident_count = count;
@@ -1126,6 +1262,7 @@ void run_descriptors(void* device, FakeDevice* fake, void* list);
 void run_list_copies(void* device, FakeDevice* fake, void* list, void* signature);
 void run_list_state(void* device, FakeDevice* fake, void* list);
 void run_device_views(void* device, FakeDevice* fake);
+void run_list_queries(void* device, FakeDevice* fake, void* list, void* allocator);
 void run_title_resources(void* device, FakeDevice* fake);
 
 }  // namespace
@@ -1349,6 +1486,7 @@ int main() {
     if (frame.list) run_list_copies(device, fake, frame.list, signature);
     if (frame.list) run_list_state(device, fake, frame.list);
     run_device_views(device, fake);
+    if (frame.list) run_list_queries(device, fake, frame.list, frame.allocator);
     run_title_resources(device, fake);
     if (frame.queue) run_present(device, fake, frame.queue, root);
 
@@ -2245,6 +2383,156 @@ void run_device_views(void* device, FakeDevice* fake) {
     if (res_heap) vcall<ULONG>(res_heap, kRelease);
     if (sampler_heap) vcall<ULONG>(sampler_heap, kRelease);
     std::printf("---- views, samplers, descriptor copies and residency done ----\n");
+    std::fflush(stdout);
+}
+
+// The queries a title records for its GPU timing and its occlusion tests, the predicated draws, the multisample resolve, the discard and the
+// bundle, entered through the console slots of the PC methods: BeginQuery (PC 52), EndQuery (53), ResolveQueryData (54), SetPredication (55),
+// DiscardResource (51), ResolveSubresource (19) and ExecuteBundle (27), after CreateQueryHeap (device slot 39); and GetCopyableFootprints (device
+// slot 38), a call of eight arguments whose last four travel on the stack and whose answers come back through the title's own arrays. The query
+// heap, the buffers and the bundle are objects the title holds as proxies: the host list has to be given the host objects.
+void run_list_queries(void* device, FakeDevice* fake, void* list, void* allocator) {
+    constexpr unsigned kDeviceCreateCommandList = 12, kDeviceGetCopyableFootprints = 38, kDeviceCreateQueryHeap = 39;
+    const unsigned s_begin = console_slot_of(52), s_end = console_slot_of(53), s_resolve = console_slot_of(54),
+                   s_predication = console_slot_of(55), s_discard = console_slot_of(51), s_resolve_sub = console_slot_of(19),
+                   s_bundle = console_slot_of(27);
+    std::printf("---- queries, predication, discard, the resolve, the bundle and GetCopyableFootprints ----\n");
+    std::printf("     console slots: BeginQuery %u, EndQuery %u, ResolveQueryData %u, SetPredication %u, DiscardResource %u, "
+                "ResolveSubresource %u, ExecuteBundle %u\n",
+                s_begin, s_end, s_resolve, s_predication, s_discard, s_resolve_sub, s_bundle);
+    std::fflush(stdout);
+    check(s_begin && s_end && s_resolve && s_predication && s_discard && s_resolve_sub && s_bundle,
+          "the console list has a slot for each of these PC methods");
+    FakeList* const real = fake->last_list;
+    if (!real || !list) {
+        check(false, "the list of the earlier phase is missing");
+        return;
+    }
+
+    // ---- GetCopyableFootprints: the title's arrays are written by the host, the stack words reach it ----
+    std::printf("     entering slot 38 (GetCopyableFootprints, eight arguments after the device)\n");
+    std::fflush(stdout);
+    D3D12_RESOURCE_DESC texture{};
+    texture.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    texture.Width = 256;
+    texture.Height = 128;
+    texture.DepthOrArraySize = 1;
+    texture.MipLevels = 3;
+    texture.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    texture.SampleDesc.Count = 1;
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT layouts[2] = {};
+    UINT rows[2] = {};
+    UINT64 row_sizes[2] = {};
+    UINT64 total = 0;
+    vcall<void>(device, kDeviceGetCopyableFootprints, static_cast<const D3D12_RESOURCE_DESC*>(&texture), UINT(1), UINT(2), std::uint64_t(0x40),
+                &layouts[0], &rows[0], &row_sizes[0], &total);
+    check(fake->footprint_calls == 1 && fake->seen_fp_first == 1 && fake->seen_fp_count == 2 && fake->seen_fp_base == 0x40 &&
+              fake->seen_fp_width == 256 && fake->seen_fp_mips == 3,
+          "GetCopyableFootprints (slot 38) reached the fake with the title's description, first subresource 1, two subresources and base 0x40");
+    check(layouts[0].Offset == 0x40 && layouts[0].Footprint.Width == 128 && layouts[0].Footprint.Height == 64 && layouts[0].Footprint.RowPitch == 256 &&
+              layouts[0].Footprint.Format == DXGI_FORMAT_R8G8B8A8_UNORM && layouts[1].Offset == 0x1040 && layouts[1].Footprint.Width == 64 &&
+              layouts[1].Footprint.Height == 32,
+          "the layouts the host wrote came back through the title's own array (the fifth argument, from the stack)");
+    check(rows[0] == 64 && rows[1] == 32 && row_sizes[0] == 512 && row_sizes[1] == 256 && total == 0x3040,
+          "the row counts, the row sizes and the total came back through the sixth, seventh and eighth arguments");
+
+    // ---- the query heaps and the buffer that takes the resolved data ----
+    std::printf("     entering slot 39 (CreateQueryHeap): an occlusion heap and a timestamp heap\n");
+    std::fflush(stdout);
+    D3D12_QUERY_HEAP_DESC heap_desc{};
+    heap_desc.Type = D3D12_QUERY_HEAP_TYPE_OCCLUSION;
+    heap_desc.Count = 16;
+    void* occlusion_heap = nullptr;
+    HRESULT hr = vcall<HRESULT>(device, kDeviceCreateQueryHeap, &heap_desc, &__uuidof(ID3D12QueryHeap), &occlusion_heap);
+    check(SUCCEEDED(hr) && occlusion_heap != nullptr, "CreateQueryHeap (slot 39) returns an object");
+    check(fake->query_heap_calls == 1 && fake->seen_query_heap_type == D3D12_QUERY_HEAP_TYPE_OCCLUSION && fake->seen_query_heap_count == 16,
+          "the fake saw the title's description");
+    ID3D12QueryHeap* const host_occlusion = fake->last_query_heap ? static_cast<ID3D12QueryHeap*>(fake->last_query_heap) : nullptr;
+    heap_desc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+    heap_desc.Count = 8;
+    void* timestamp_heap = nullptr;
+    hr = vcall<HRESULT>(device, kDeviceCreateQueryHeap, &heap_desc, &__uuidof(ID3D12QueryHeap), &timestamp_heap);
+    ID3D12QueryHeap* const host_timestamp = fake->last_query_heap ? static_cast<ID3D12QueryHeap*>(fake->last_query_heap) : nullptr;
+    check(SUCCEEDED(hr) && timestamp_heap != nullptr && host_timestamp && host_timestamp != host_occlusion, "a second heap, for timestamps, is made too");
+    void* const a = make_resource(device);
+    ID3D12Resource* const host_a = static_cast<ID3D12Resource*>(fake->last_resource);
+    void* const b = make_resource(device);
+    ID3D12Resource* const host_b = static_cast<ID3D12Resource*>(fake->last_resource);
+    const bool ready = occlusion_heap && timestamp_heap && host_occlusion && host_timestamp && a && b && host_a && host_b && host_a != host_b;
+    check(ready, "two query heaps and two resources are ready for the commands below");
+    if (ready) {
+        check(host_behind(occlusion_heap) == static_cast<void*>(host_occlusion) && host_behind(timestamp_heap) == static_cast<void*>(host_timestamp),
+              "what the title holds for the heaps are the COM layer's proxies of the host heaps");
+
+        std::printf("     entering the list's BeginQuery, EndQuery and ResolveQueryData\n");
+        std::fflush(stdout);
+        vcall<void>(list, s_begin, occlusion_heap, UINT(D3D12_QUERY_TYPE_OCCLUSION), UINT(3));
+        check(real->begin_query_calls == 1 && real->seen_begin_heap == host_occlusion && real->seen_begin_type == D3D12_QUERY_TYPE_OCCLUSION &&
+                  real->seen_begin_index == 3,
+              "BeginQuery reached the fake list with the host heap, the type and the index");
+        vcall<void>(list, s_end, occlusion_heap, UINT(D3D12_QUERY_TYPE_OCCLUSION), UINT(3));
+        check(real->end_query_calls == 1 && real->seen_end_heap == host_occlusion && real->seen_end_type == D3D12_QUERY_TYPE_OCCLUSION &&
+                  real->seen_end_index == 3,
+              "EndQuery reached the fake list with the same");
+        vcall<void>(list, s_end, timestamp_heap, UINT(D3D12_QUERY_TYPE_TIMESTAMP), UINT(5));
+        check(real->end_query_calls == 2 && real->seen_end_heap == host_timestamp && real->seen_end_type == D3D12_QUERY_TYPE_TIMESTAMP &&
+                  real->seen_end_index == 5,
+              "a timestamp is written by EndQuery alone, with the timestamp heap");
+        vcall<void>(list, s_resolve, timestamp_heap, UINT(D3D12_QUERY_TYPE_TIMESTAMP), UINT(2), UINT(4), a, std::uint64_t(0x40));
+        check(real->resolve_query_calls == 1 && real->seen_resolve_heap == host_timestamp && real->seen_resolve_type == D3D12_QUERY_TYPE_TIMESTAMP,
+              "ResolveQueryData reached the fake list with the host heap and the type");
+        check(real->seen_resolve_start == 2 && real->seen_resolve_count == 4 && real->seen_resolve_dest == host_a && real->seen_resolve_offset == 0x40,
+              "its first query, count, destination buffer (the host's) and offset arrived (the last three from the stack)");
+
+        std::printf("     entering the list's SetPredication, DiscardResource and ResolveSubresource\n");
+        std::fflush(stdout);
+        vcall<void>(list, s_predication, a, std::uint64_t(0x20), UINT(D3D12_PREDICATION_OP_EQUAL_ZERO));
+        check(real->predication_calls == 1 && real->seen_predication_buffer == host_a && real->seen_predication_offset == 0x20 &&
+                  real->seen_predication_op == D3D12_PREDICATION_OP_EQUAL_ZERO,
+              "SetPredication reached the fake list with the host buffer, the offset and the operation");
+        vcall<void>(list, s_predication, static_cast<void*>(nullptr), std::uint64_t(0), UINT(D3D12_PREDICATION_OP_EQUAL_ZERO));
+        check(real->predication_calls == 2 && real->seen_predication_buffer == nullptr, "a null buffer (predication off) stays null");
+        D3D12_RECT discard_rect{0, 0, 64, 64};
+        D3D12_DISCARD_REGION region{};
+        region.NumRects = 1;
+        region.pRects = &discard_rect;
+        region.FirstSubresource = 0;
+        region.NumSubresources = 1;
+        vcall<void>(list, s_discard, a, static_cast<const D3D12_DISCARD_REGION*>(&region));
+        check(real->discard_calls == 1 && real->seen_discard_resource == host_a && real->seen_discard_region_given && real->seen_discard_rects == 1,
+              "DiscardResource reached the fake list with the host resource and the region");
+        vcall<void>(list, s_discard, b, static_cast<const D3D12_DISCARD_REGION*>(nullptr));
+        check(real->discard_calls == 2 && real->seen_discard_resource == host_b && !real->seen_discard_region_given,
+              "with no region (the whole resource) the host is given none");
+        vcall<void>(list, s_resolve_sub, a, UINT(0), b, UINT(1), UINT(DXGI_FORMAT_R8G8B8A8_UNORM));
+        check(real->resolve_sub_calls == 1 && real->seen_resolve_sub_dst == host_a && real->seen_resolve_sub_src == host_b &&
+                  real->seen_resolve_sub_dst_index == 0 && real->seen_resolve_sub_src_index == 1 &&
+                  real->seen_resolve_sub_format == DXGI_FORMAT_R8G8B8A8_UNORM,
+              "ResolveSubresource reached the fake list with the two host resources, their subresources and the format (from the stack)");
+
+        // ---- a bundle: a second list the first one executes ----
+        std::printf("     entering slot 12 (CreateCommandList, a bundle) and the list's ExecuteBundle\n");
+        std::fflush(stdout);
+        FakeList* const main_real = fake->last_list;
+        void* bundle = nullptr;
+        hr = vcall<HRESULT>(device, kDeviceCreateCommandList, std::uint64_t(0), std::uint64_t(D3D12_COMMAND_LIST_TYPE_BUNDLE),
+                            reinterpret_cast<std::uint64_t>(allocator), std::uint64_t(0), &__uuidof(ID3D12GraphicsCommandList), &bundle);
+        FakeList* const bundle_real = fake->last_list;
+        fake->last_list = main_real;  // the later phases go on with the list of the frame
+        check(SUCCEEDED(hr) && bundle != nullptr && bundle_real && bundle_real != main_real && rt::d3d12_xs::is_list_proxy(bundle),
+              "CreateCommandList(BUNDLE) returns a list proxy over a second fake list");
+        if (bundle && bundle_real) {
+            vcall<void>(list, s_bundle, bundle);
+            check(real->bundle_calls == 1 && real->seen_bundle == static_cast<ID3D12GraphicsCommandList*>(bundle_real),
+                  "ExecuteBundle reached the fake list with the bundle's host list, not the title's proxy");
+        }
+        if (bundle) vcall<ULONG>(bundle, kRelease);
+    }
+    if (a) vcall<ULONG>(a, kRelease);
+    if (b) vcall<ULONG>(b, kRelease);
+    if (occlusion_heap) vcall<ULONG>(occlusion_heap, kRelease);
+    if (timestamp_heap) vcall<ULONG>(timestamp_heap, kRelease);
+    std::printf("---- queries, predication, discard, the resolve, the bundle and GetCopyableFootprints done ----\n");
     std::fflush(stdout);
 }
 
