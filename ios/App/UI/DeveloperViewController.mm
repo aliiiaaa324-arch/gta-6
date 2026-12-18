@@ -68,7 +68,7 @@ static const std::vector<DevProject>& DevProjects() {
         {VIaStatusOK, @"FEXCore",
          @"The CPU translator, part of this app. The \"x86-64 code through FEXCore\" check runs it on this phone."},
         {VIaStatusInfo, @"SPIRV-Tools",
-         @"Used on the computer that translates the shaders (tools/setup.sh), not on the phone."},
+         @"Used on the computer that translates the shaders (tools/ios/build_shader_corpus.py), not on the phone."},
         {VIaStatusInfo, @"Apple Game Porting Toolkit",
          @"A Mac tool (Wine and D3DMetal). Nothing of it can go into an iPhone app; the port uses FEXCore and Vulkan on Metal."},
         {VIaStatusInfo, @"meshoptimizer",

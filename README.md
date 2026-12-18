@@ -91,6 +91,9 @@ tools/setup.sh --package /path/to/package --exe /path/to/game.exe
 (any name). Both are only read. `tools/setup.sh --only preflight --package DIR --exe FILE` checks them and the tools
 without building anything. Without both, `--dry-run` stops at the corpus stage.
 
+`tools/mac/GTA-VI-Port-Mac.command` wraps this for a double-click: a check of the Mac, setup and play, and, for the iPhone port, a job
+that builds only the translated shaders the phone needs (`tools/ios/build_shader_corpus.py`, see `tools/mac/README.md`).
+
 It runs, in order: a check of the tools above, the binaries, shader extraction and translation (about 3 h, 22 GiB),
 the Metal shader store (about 5 h, 5.4 GiB), the overlays (about 3.5 h, 2.5 GiB), the world pipeline cache and the
 smaller pipeline caches of the code-size and mesh overlays (2.5-4 h, 4.7 GiB; specific to your Mac and macOS build), a

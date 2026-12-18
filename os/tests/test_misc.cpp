@@ -63,9 +63,24 @@ static void test_time() {
                            std::chrono::steady_clock::now().time_since_epoch()).count() / 1e6;
             return s;
         };
-        const auto a = sample();
+        // A shared CI machine can stall a whole process for longer than any bound a clock test can set fairly (a Simulator run
+        // took over 500 ms for a plain yield). One attempt = sample, sleep 100 ms, sample. The clocks must agree in at least one of
+        // up to three attempts; the checks below run on the one that agreed, or on the last one if none did.
+        auto a = sample();
         Sleep(100);
-        const auto b = sample();
+        auto b = sample();
+        auto agree = [](decltype(a)& x, decltype(b)& y) {
+            const double dd[] = {y.qpc - x.qpc, y.tick - x.tick, y.unbiased - x.unbiased, y.mono - x.mono, y.uptime - x.uptime,
+                                 y.steady - x.steady};
+            for (double v : dd) if (!(v >= 95 && v < 600)) return false;
+            for (double v : {x.qpc, x.tick, x.unbiased, x.mono}) if (!(std::fabs(v - x.uptime) < 50)) return false;
+            return true;
+        };
+        for (int attempt = 1; attempt < 3 && !agree(a, b); attempt++) {
+            a = sample();
+            Sleep(100);
+            b = sample();
+        }
         const double d[] = {b.qpc - a.qpc, b.tick - a.tick, b.unbiased - a.unbiased, b.mono - a.mono, b.uptime - a.uptime,
                             b.steady - a.steady};
         for (double x : d) CHECK(x >= 95 && x < 600);
@@ -73,12 +88,18 @@ static void test_time() {
         for (double x : {a.qpc, a.tick, a.unbiased, a.mono}) CHECK(std::fabs(x - base) < 50);
     }
 
-    m0 = gta6rt_time_monotonic_ns();
-    Sleep(0);
-    SleepEx(0, FALSE);
-    // A yield, not a sleep: it must not wait for a timer. 100 ms was too tight for a loaded CI machine (one run took longer while
-    // the machine was busy), 500 ms still tells a yield from a wait of any timer quantum.
-    CHECK(t_ms_since(m0) < 500);
+    // A yield, not a sleep: it must not wait for a timer. A single try can be stalled by a loaded CI machine (100 ms was too tight
+    // once, and then even 500 ms was exceeded in one Simulator run), so the best of five tries is checked: a yield that waited on a
+    // timer would be slow every time.
+    double yield_best = 1e9;
+    for (int i = 0; i < 5; i++) {
+        m0 = gta6rt_time_monotonic_ns();
+        Sleep(0);
+        SleepEx(0, FALSE);
+        const double ms = t_ms_since(m0);
+        if (ms < yield_best) yield_best = ms;
+    }
+    CHECK(yield_best < 100);
     m0 = gta6rt_time_monotonic_ns();
     Sleep(20);
     CHECK(t_ms_since(m0) >= 19.5);

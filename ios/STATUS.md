@@ -99,8 +99,11 @@ have not run on a signed install, only compiled for iPhoneOS. In the Simulator t
   (`ios/App/GameFolder.cpp`, shallowest first, then the one with `native_hashes.txt`, then the one called `spirv`; at most 3000
   folders looked at), shows "Translated shaders found / not found", and the bridge exports the folder as `LEONIDA_SHADERS` before the
   engine starts and writes it into the run log header. `ios/App/tests/game_folder_test.cpp` (29 checks) covers the search. The shaders
-  themselves still have to be produced by `tools/setup.sh` on a Mac from the user's own package (README: about 16 hours, 36 GiB); no
-  CI job can do that, and nothing in the app does it.
+  themselves still have to be produced once, by a computer, from the user's own package: `tools/ios/build_shader_corpus.py` (below;
+  Python 3.12+, llvm-mc 21+ with the AMDGPU target and the SPIR-V tools; the repository's translator is plain Python and documents
+  Windows, Linux and macOS, but this wrapper has been run only on synthetic folders) or, on a Mac, `tools/mac/GTA-VI-Port-Mac.command`,
+  which calls it. README: the base translation is about 3 h and 22 GiB on the authors' M4 Pro. No CI job can do it, and nothing in the
+  app does it.
 - **Overlay setting.** `PORTBETA_HUD` (Graphics tab) is now turned into the host's `--hud` (`fps` is the host's `min`) by
   `host/src/ios_entry.cpp`; it was set in the environment and read by nothing. `PORTBETA_RENDER_SCALE` is still read by nothing: the
   engine's window takes the title's own client size. `PORTBETA_TARGET_FPS` is read since 2026-12-18 (see "A 30 fps lock" below).
@@ -336,13 +339,41 @@ other features the layer reads), so that the phones' real answers come back in t
 - **MetalFX and the other projects.** MetalFX is linked weakly (`-weak_framework MetalFX`) so the app starts without it. The page lists
   the nine projects asked about and what this build does with each, in the words of "Performance ideas from GitHub" above.
 
+## The Mac: the launcher and the shader-folder tool (2026-12-18; written and tested on Linux with synthetic folders; the host-tests job runs them on a macOS runner)
+
+The owner asked for a version for their MacBook. What exists, and what each part is worth:
+
+- **`tools/ios/build_shader_corpus.py`** makes `apple/spirv` and `apple/dxbc`, the folder the iPhone app's Library looks for (it exports
+  it as `LEONIDA_SHADERS`; `native_hashes.txt` names `../dxbc/*.dxbc`). Steps: `make_game.py --stages check,shaders` (the repository's
+  own translator, plain Python), the list of vertex shaders of the base corpus (main part and the exe, fspx, bvh, library sub-parts),
+  `build_corpus.py --names` for those only, with the Apple flags (`--apple-float-controls --vs-lane-from-ballot`), `assemble_corpus.py`
+  (vertex shaders from the re-translation, every other module the base module with the float-controls preamble stripped, which
+  `shaders_vk/STATUS.md` reports byte-identical to a re-translation for the 18,488 modules it compared), then a check of every index, the
+  SPIR-V magic of every module and `spirv-val` on a sample. The game folder is mirrored with links and never written; `--work` reuses
+  the `build/corpus/work` that `tools/setup.sh` makes on a Mac; `--clean` removes the work folders afterwards (the hard links keep
+  `apple/` whole). Needs Python 3.12+ (make_game's own minimum), llvm-mc 21+ with the AMDGPU target, `spirv-as`, `spirv-val`, 30 GiB free.
+  Tests: `tools/ios/test_build_shader_corpus.py`, 17 (the host-tests job runs them on a macOS runner): the list, the link tree, the command lines,
+  refusals, and names -> assemble -> verify on a tiny synthetic corpus with the real `assemble_corpus.py` and
+  `strip_float_controls.py`. **Not run:** the translation on the real package (no game data here), and Windows.
+- **`tools/mac/GTA-VI-Port-Mac.command`** (bash 3.2, dialogs in Arabic and English): `check` (what the Mac has and lacks, calling the
+  tool's `--check` and the repository's `tools/setup.sh --only preflight`), `iphone` (the tool above, with the Mac kept awake), `mac`
+  (the repository's `tools/setup.sh`, then `tools/play.sh`), `play`. Syntax and the check mode are run by the host-tests job on a macOS runner; the long modes
+  have not run on a Mac. `tools/mac/README.md` says what each costs.
+- **What the Mac route is worth, from the README and nobody else:** the only route that has reached gameplay, on one M4 Pro MacBook Pro with
+  24 GB under macOS 27.0.1; about 2 frames/s in the world, runs end after 1-3 minutes, visual faults, "far from playable"; setup about
+  16 hours and 36 GiB. The Vulkan route (the one the iPhone uses) boots to the UI and does not draw the world, even on that Mac.
+  No frame-rate number for either iPhone exists.
+
 ## Not done / not possible from here
 
 - **JIT on a device.** See the section above: the design for TXM phones exists and is tested as far as possible without a phone. A phone
   without TXM needs only a debugger attached once (`CS_DEBUGGED`); that path is the old one, also unverified on a device.
 - **Game files.** The app imports a game folder, or unpacks a ZIP or RAR, that the user already has (Files picker). It does not download,
   decrypt, unlock or convert anything; there is no Torrent feature and none is planned.
-- **Shader cache.** `tools/setup.sh` (about 16 hours, 36 GiB) must be run on a Mac; it cannot run on the phone.
+- **Shader folder.** A computer has to translate the game's shaders once (`tools/ios/build_shader_corpus.py`, section "The Mac" below);
+  it cannot run on the phone. Earlier text here said it "must be run on a Mac with tools/setup.sh": that is the Metal route's
+  pipeline (about 16 hours, 36 GiB). The Vulkan route this app uses needs only the translation part, which is Python tooling that
+  documents Windows and Linux as well; none of it has been run on the real package by this project.
 - **Memory, on the two target phones.** The target is the iPhone 17 Pro Max and the iPhone 18 Pro Max, nothing else (other iPhones are
   not blocked, and not tuned for). Both are reported to have 12 GB of RAM (third-party listings: EveryMac and GSMArena for the 17 Pro Max,
   iFixit for the 18 Pro Max); Apple does not publish it and nothing in the code relies on it. The per-app limit iOS grants with the
@@ -405,7 +436,7 @@ other features the layer reads), so that the phones' real answers come back in t
   and 56 (they were raw host functions in the table; now guest-callable thunks). State objects (slot 101) are not mapped: the Vulkan device
   has no `CreateStateObject`, so the slot is refused before the description is read; (5) `GetDevice` on an object the COM layer wraps
   gives the title the Xbox device proxy it holds (`Registry::set_object_mapper`, `device_proxy_for_host`). Checks: `com_proxy_test` 186
-  (host objects scope and object mapper included), `com_d3d12_test` 104 (the enhanced barriers included, see below).
+  (host objects scope and object mapper included), `com_d3d12_test` 113 (the enhanced barriers and the struct-return forms included, see below).
   **Run since (2026-12-18):** `d3d12_vulkan/tests/xs_wall_test.cpp` (target `d3d12vk_xs_wall_test`) builds the real device proxy
   over fake host objects (the generated stubs of the D3D12 interfaces with a few methods filled in) and enters its table entries as
   guest code through FEXCore, in the iOS Simulator job. At commit 33d1e5e it passed on the CI Mac: the first entry through a raw guest
@@ -442,12 +473,33 @@ other features the layer reads), so that the phones' real answers come back in t
   the tables, because the host layer has no counterpart: `CreateStateObject` and `AddToStateObject` (the Vulkan device has no state
   objects), `ID3D12GraphicsCommandList4::BeginRenderPass`, `StoreStateObjectDesc`; `SetEventOnMultipleFenceCompletion` is handled by the
   device proxy itself.
-  **Not done:** descriptor heaps, resource creation as a title does it, copies and the other list slots are not entered by any test yet,
-  nor is `D3D12XboxCreateDevice` itself (it needs a Vulkan device, which the Simulator job has no GPU for), so the first fault of a real
-  run is expected there, and the run log will show it.
+  **More guest-level checks since (2026-12-18), all on the CI Mac's iOS Simulator through FEXCore:** at 114fec4 (115 checks, 0 failed)
+  the descriptor heaps: `CreateDescriptorHeap` (slot 14, a hand-built proxy), the start handles answered in RAX, `GetDesc`, the view
+  creators (slots 17-24) with translated handles, `SetDescriptorHeaps`, the root descriptor table and `OMSetRenderTargets` on the host
+  list, `ClearDepthStencilView` with its float in XMM3. At 90b565d (155 checks, 0 failed) **the title's own struct-return form**:
+  the retail title calls a method that returns a struct in the console's "C form" (result buffer in RCX, object in RDX; measured for
+  device slot 26), the COM layer assumed the PC form, so `GetDesc` and the like would have read the buffer as the object. Found by
+  reading, now every generated RetVal method (`IsRetValForm` in `com_proxy.hpp`), the hand-built heap `GetDesc` and `GetAdapterLuid`
+  (an 8-byte struct: in RAX for the title, through a pointer for host callers) accept both orders (`com_d3d12_test` 113: 9 new checks;
+  the old header fails exactly the two C-form ones). Also entered: device slots 127 (`CreateCommittedResource3X`) and 133
+  (`CreatePlacedResourceX`, a committed stand-in) with the Xbox layout word, flags and state 0xFFFFFFFF translated for the host. At
+  48d31df (168 checks, 0 failed) the fence the title polls (`GetCompletedValue` in RAX, `SetEventOnCompletion` reaching the host fence,
+  and slot 12, the address of a "completed value" word that a thread-pool wait keeps current: the word followed the host fence to its new
+  value within the 4 s the test allows, with no call into the proxy) and slot 76 (the console's `CreateCommittedResource`, state 0x6
+  becoming RENDER_TARGET). Two more faults found by reading and fixed: the `note_4k_placement` stack scan could read past a thread's
+  stack top (guarded reads now). **A test that failed once, and what it was:** in the 48d31df run `os_test_misc` printed FAIL
+  (`Sleep(0)` plus `SleepEx(0)` took 500 ms or more on the loaded CI Mac; the check was already loosened from 100 ms). The sim-tests
+  step never failed the job by itself (its output goes through `tee`), so that run showed green with one failing program. Now the check
+  takes the best of five tries and the clock comparison repeats up to three times, and the job has a last step that fails it when any
+  program failed, crashed or timed out (the steps in between still run).
+  **Not done:** copies, dispatch and the other list slots are not entered by any test yet, nor is `D3D12XboxCreateDevice` itself (it
+  needs a Vulkan device, which the Simulator job has no GPU for), so the first fault of a real run is expected there, and the run log
+  will show it.
   None of this yields a frame by itself: the translated shaders (below) are still missing.
-  **The Mac is not a target of this port.** The x86-64 configuration of the shims (`tools/ios/check_xs_shims.sh` used to build it) is no
-  longer compiled or checked in CI; the `#if defined(__x86_64__)` branches are left in the sources, unmaintained.
+  **The Mac as a target (changed 2026-12-18).** The iPhone engine is built only for arm64 iOS; the x86-64 configuration of its Vulkan
+  shims (`tools/ios/check_xs_shims.sh` used to build it) is no longer compiled or checked in CI, and its `#if defined(__x86_64__)`
+  branches are unmaintained. The repository's own Mac route (the VIa host under Rosetta 2, Metal) is unchanged and is what the README
+  documents; this port adds a launcher for it and a tool that lets a Mac, or any computer, make the iPhone's shader folder: next section.
 - **Signing.** CI builds unsigned IPAs, always in pairs (the normal build and the DEVELOPER build, see "Developer options"; three
   variants of each: the UI alone, with MoltenVK, and with the engine, which is the one to use). Sign the one you want yourself (e.g.
   ESign) with your own certificate; never commit certificates. The two have the same bundle identifier, so a provisioning profile

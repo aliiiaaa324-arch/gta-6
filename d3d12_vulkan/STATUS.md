@@ -860,8 +860,13 @@ through FEXCore over fake host objects in the iOS Simulator job (passing in CI: 
 80 at 60 and at 30 frames a second, the allocator, a command list's console slots and a queue's ExecuteCommandLists and Signal), and
 `D3D12XboxCreateDevice` no longer refuses on arm64. `PresentX` hands the presentation a copy of the planes with the resources the title
 holds (COM-layer proxies on arm64) taken back to the host objects (`UnwrappedPlanes`), and the enhanced `Barrier` (console list slot 146)
-reaches the host list with its resources taken back too (it was a stub in the COM tables until `D3D12_BARRIER_GROUP` got its translator);
-descriptor heaps, resource creation and the other list slots are not entered by any test yet.
+reaches the host list with its resources taken back too (it was a stub in the COM tables until `D3D12_BARRIER_GROUP` got its translator).
+Since 2026-12-18 the same program (168 checks at 48d31df, 0 failed, in the CI Mac's Simulator) also enters the descriptor heaps (slot 14,
+start handles in RAX, `GetDesc`, the view creators 17 to 24, `SetDescriptorHeaps`, the root descriptor table, `OMSetRenderTargets`,
+`ClearDepthStencilView`), resource creation as a title does it (slots 27, 76, 127 and 133, with the Xbox layout, flags and state words
+translated for the host), the fence the title polls (`GetCompletedValue`, `SetEventOnCompletion`, slot 12's word kept current by a
+thread-pool wait) and the console's struct-return form (result buffer in RCX, object in RDX; `GetDesc`, `GetAdapterLuid` in RAX) on
+every COM-layer proxy. Copies, dispatch and the other list slots are not entered by any test yet.
 
 **Root signatures:** `D3D12SerializeVersionedRootSignature` / `D3D12SerializeRootSignature` write a DXBC container
 with one RTS0 part (`platform/rts0_serializer.cpp`, S1 integration). The two deserializers still return `E_NOTIMPL`.

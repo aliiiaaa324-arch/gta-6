@@ -21,7 +21,7 @@ struct Scan {
     std::vector<std::string> executables;   // *.exe files found in package_dir or beside it
     uint64_t shaders_rpf_bytes = 0;
     std::vector<std::string> problems;      // human-readable reasons the folder is not ready
-    // The translated shaders (what tools/setup.sh writes to build/shaders_vk/apple/spirv on a Mac: the folder that holds the
+    // The translated shaders (what tools/ios/build_shader_corpus.py writes to OUT/apple/spirv, or tools/setup.sh to build/shaders_vk/apple/spirv on a Mac: the folder that holds the
     // translator's index.json), found anywhere up to four levels under the picked folder. Empty when there is none. Not part of
     // ready(): without it the engine starts, but no pipeline that needs a shader can be built, so no frame appears.
     std::string shader_dir;

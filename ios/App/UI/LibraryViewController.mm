@@ -175,10 +175,10 @@ static const int kExtractedScanDepth = 4;
                     [card.stack addArrangedSubview:[VIaRows status:s.shader_native_hashes ? VIaStatusOK : VIaStatusWarn
                                                               text:@"Translated shaders found"
                                                             detail:s.shader_native_hashes ? shown
-                                                                                          : [shown stringByAppendingString:@"  ·  native_hashes.txt is missing beside index.json (tools/setup.sh writes it), so the native pipeline states are off"]]];
+                                                                                          : [shown stringByAppendingString:@"  ·  native_hashes.txt is missing beside index.json (the shader tool writes it), so the native pipeline states are off"]]];
                 } else {
                     [card.stack addArrangedSubview:[VIaRows status:VIaStatusWarn text:@"Translated shaders not found"
-                                                            detail:@"Run tools/setup.sh on a Mac with your package, then copy the folder it writes (build/shaders_vk/apple/spirv, the one with index.json) into this game folder. Play starts the engine anyway, but no pipeline that needs a shader can be built without them."]];
+                                                            detail:@"Make them once on a computer from your package: tools/mac/GTA-VI-Port-Mac.command on a Mac, or tools/ios/build_shader_corpus.py anywhere. Copy the apple folder it writes (spirv and dxbc side by side) into this game folder. Play starts the engine anyway, but no pipeline that needs a shader can be built without them."]];
                 }
             }
             for (const auto& p : s.problems)
@@ -239,8 +239,8 @@ static const int kExtractedScanDepth = 4;
 
     // ---- setup
     VIaCardView* setup = [[VIaCardView alloc] initWithTitle:@"First run" symbol:@"hammer.fill"];
-    [setup.stack addArrangedSubview:[VIaRows status:VIaStatusInfo text:@"Shader data is prepared on a Mac"
-                                             detail:@"tools/setup.sh translates the title's shaders once (about 36 GiB written, many hours). The phone never builds them; the result is copied next to the game."]];
+    [setup.stack addArrangedSubview:[VIaRows status:VIaStatusInfo text:@"Shader data is prepared on a computer"
+                                             detail:@"tools/ios/build_shader_corpus.py (on a Mac: tools/mac/GTA-VI-Port-Mac.command) translates the title's shaders once from your own package: hours, about 22 GiB of work files. The phone never builds them; copy the apple folder it writes next to the game."]];
     [setup.stack addArrangedSubview:[VIaRows status:VIaStatusInfo text:@"No Torrent, no downloads, no unlocking"
                                              detail:@"GTA VI Port opens a folder, or unpacks a ZIP or RAR, that you already have. It never downloads game files, has no Torrent feature, and cannot open password-protected archives."]];
     [c addArrangedSubview:setup];

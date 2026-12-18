@@ -759,7 +759,7 @@ static dev::Result CheckGameShaders(VIaGameFactsBlock facts) {
     if (![f[@"present"] boolValue]) return dev::skip("No game is in the Library.");
     NSString* shaders = f[@"shaders"];
     if (!shaders.length)
-        return dev::fail("The translated shaders are not in the game folder. They come from tools/setup.sh, which runs on a computer (about 16 hours and 36 GiB written) and cannot run on the "
+        return dev::fail("The translated shaders are not in the game folder. They come from tools/ios/build_shader_corpus.py, which runs on a computer (hours; about 22 GiB of work files) and cannot run on the "
                          "phone. Without them the engine starts but no frame is drawn.");
     return dev::pass(F(@"folder: %@\nindex.json %@  ·  native pipeline hashes %@", shaders, ns_of(Bytes([f[@"shaderIndexBytes"] unsignedLongLongValue])),
                        [f[@"shaderHashes"] boolValue] ? @"present" : @"missing"));

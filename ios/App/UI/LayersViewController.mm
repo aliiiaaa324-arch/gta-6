@@ -47,7 +47,7 @@ static UIView* Layer(NSInteger n, VIaStatus st, NSString* name, NSString* detail
                           linked ? @"The D3D12 and DXGI objects of the title are backed by Vulkan." : notLinked)];
     [rows addObject:Layer(5, vkOK ? VIaStatusOK : VIaStatusWarn, @"Graphics: Vulkan to Metal (MoltenVK)", vk)];
     [rows addObject:Layer(6, VIaStatusInfo, @"Shaders: DXIL to SPIR-V to Metal",
-                          @"Translated ahead of time on a Mac with tools/setup.sh (hours of work); the phone only imports the result.")];
+                          @"Translated ahead of time on a computer with tools/ios/build_shader_corpus.py (hours of work); the phone only imports the result.")];
     [rows addObject:Layer(7, linked ? VIaStatusOK : VIaStatusWarn, @"Audio: XAudio2 to Core Audio",
                           linked ? @"Plays through a Remote I/O unit." : @"The audio library is built; it is played only once the engine is linked.")];
     [rows addObject:Layer(8, linked ? VIaStatusOK : VIaStatusWarn, @"Input: touch pad and game controllers to XInput",

@@ -176,6 +176,27 @@ jobs:
         run: |
           clang++ -std=c++20 -Wall -Wextra -Werror ios/App/tests/signing_info_test.cpp ios/App/SigningInfo.cpp -o /tmp/signing_info_test
           /tmp/signing_info_test
+      - name: Shader-folder tool tests (the iPhone's translated shaders, on synthetic folders with the repository's real assemble_corpus.py)
+        run: python3 -I -B tools/ios/test_build_shader_corpus.py
+      - name: Shader-folder dry run on fake folders with spaces in their names (nothing may be created)
+        run: |
+          F="$RUNNER_TEMP/fake game"
+          mkdir -p "$F/package dir" && : > "$F/package dir/shaders.rpf" && printf MZ > "$F/My Game.exe"
+          set +e
+          python3 -I -B tools/ios/build_shader_corpus.py --package "$F/package dir" --exe "$F/My Game.exe" --out "$F/out dir" --dry-run | tee shader-dry.txt
+          set -e
+          grep -q "Dry run: nothing was run." shader-dry.txt
+          test ! -e "$F/out dir"
+          { echo "### Shader-folder tool, dry run on this macOS runner (it lacks the translator tools; that is what it reports)"; echo '```'; cat shader-dry.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Mac launcher syntax under the bash 3.2 that macOS ships
+        run: |
+          /bin/bash --version | head -1
+          /bin/bash -n tools/mac/GTA-VI-Port-Mac.command
+      - name: Mac launcher check mode on this runner (informational, shows what a Mac with nothing installed is told)
+        continue-on-error: true
+        run: |
+          GTA_MAC_NO_GUI=1 CI=1 /bin/bash tools/mac/GTA-VI-Port-Mac.command check 2>&1 | cut -c1-230 | tee mac-check.txt
+          { echo "### Mac launcher, check mode on a macOS CI runner"; echo '```'; cat mac-check.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Memory probe on this runner, generated code included (informational, shows what macOS arm64 allows)
         continue-on-error: true
         run: |
@@ -516,6 +537,20 @@ jobs:
             build/sim/third_party/fex-build/gta6rt-configure.log
             build/sim/third_party/fex-build/gta6rt-build.log
           if-no-files-found: ignore
+      - name: Fail this job when a test program failed (the run step never fails by itself, so that the steps after it still run)
+        if: always() && steps.configure.conclusion == 'success'
+        run: |
+          python3 -I -B - <<'PYEOF'
+          import json, os, sys
+          if not os.path.isfile("sim-tests.json"):
+              print("no sim-tests.json: the test step did not get to write it")
+              sys.exit(1)
+          bad = [r for r in json.load(open("sim-tests.json")) if r["status"] in ("fail", "crash", "timeout")]
+          for r in bad:
+              print("::error title=Simulator test program %s::%s" % (r["status"], r["name"]))
+          print("%d test program(s) failed, crashed or timed out" % len(bad))
+          sys.exit(1 if bad else 0)
+          PYEOF
 
   moltenvk:
     name: MoltenVK for iOS (official source, pinned tag) + Vulkan capability probe in the iOS Simulator
