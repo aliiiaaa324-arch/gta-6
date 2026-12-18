@@ -777,7 +777,7 @@ free range below 4 GiB for the title's 185 MB 32-bit heap and refuses it otherwi
    `LEONIDA_PIPELINE_CACHE_DIR=<port>/run/pipeline_cache/<driver>`, and `LEONIDA_XMEM_32BIT=anywhere` until the host
    has a free range below 4 GiB (or shims_core places the 32-bit heap itself).
 4. Optional: port leonida's `LEONIDA_TITLE_WATCHDOG=0` kicker (`runtime/src/main.cpp:36-67`) into host/; not needed in
-   any run here.
+   any run here. (Done since: `host/src/title_watch.cpp`, `--title-watchdog off`; the iOS entry passes it, `ios/STATUS.md`.)
 5. Input: the title waits on its first screen for A; the window shim delivers no input.
 
 ### Not done / known gaps

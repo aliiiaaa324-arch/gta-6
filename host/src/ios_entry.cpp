@@ -4,8 +4,9 @@
 //
 // What it does, and nothing more:
 //   - runs the host on a thread with the title's 8 MiB stack (GCD queue threads have 512 KiB, the main thread 1 MiB);
-//   - passes the arguments an iOS run needs: --no-reexec (no exec of the app), --seh dispatch (guest exceptions run the title's
-//     handlers; the host default only logs and aborts), --package, --exe, --run-dir, and --hud from PORTBETA_HUD;
+//   - passes the arguments an iOS run needs (ios_launch_args.h explains each one: --no-reexec, --seh dispatch, --package, --exe,
+//     --run-dir, --hud from PORTBETA_HUD, and --title-watchdog off so that a slow first run is not ended by the title's own 30 s
+//     hang watchdog);
 //   - waits for the host to return and hands its exit code back.
 // The app's game screen owns a CAMetalLayer. It is handed to d3d12_vulkan/platform/ios_window.mm before the host starts, and the
 // first visible window the title creates (through the Win32 window shim, on the title's own thread) renders into that layer, which
@@ -20,6 +21,7 @@
 #include <system_error>
 #include <vector>
 
+#include "ios_launch_args.h"
 #include "ios_state_paths.h"
 
 // main.cpp is compiled with -Dmain=gta6rt_host_main (host/CMakeLists.txt). The compiler only exempts the function named
@@ -73,16 +75,9 @@ extern "C" int gta6rt_host_ios_main(const char* package_dir, const char* exe_pat
     gta6rt_ios_set_render_layer(metal_layer);
     place_pipeline_cache();
     Job job;
-    job.args = {"gta6rt", "--no-reexec", "--seh", "dispatch", "--package", package_dir, "--exe", exe_path, "--run-dir", run_dir()};
     // The app's overlay setting (Graphics tab): off, fps (the host's "min") or full. The other PORTBETA_* values are not read here:
-    // the title picks its own frame interval and resolution.
-    if (const char* hud = std::getenv("PORTBETA_HUD")) {
-        const std::string mode = std::string(hud) == "fps" ? "min" : hud;
-        if (mode == "off" || mode == "min" || mode == "full") {
-            job.args.push_back("--hud");
-            job.args.push_back(mode);
-        }
-    }
+    // the title picks its own frame interval and resolution. PORTBETA_TITLE_WATCHDOG=on leaves the title's own hang watchdog armed.
+    job.args = gta6rt_ios::launch_args(package_dir, exe_path, run_dir(), std::getenv("PORTBETA_HUD"), std::getenv("PORTBETA_TITLE_WATCHDOG"));
 
     pthread_attr_t attr;
     pthread_attr_init(&attr);

@@ -107,6 +107,17 @@ have not run on a signed install, only compiled for iPhoneOS. In the Simulator t
 - **Overlay setting.** `PORTBETA_HUD` (Graphics tab) is now turned into the host's `--hud` (`fps` is the host's `min`) by
   `host/src/ios_entry.cpp`; it was set in the environment and read by nothing. `PORTBETA_RENDER_SCALE` is still read by nothing: the
   engine's window takes the title's own client size. `PORTBETA_TARGET_FPS` is read since 2026-12-18 (see "A 30 fps lock" below).
+- **The title's own hang watchdog (2026-12-18).** The title ends itself with a "freeze for 30 seconds" crash when a thread stops
+  kicking its watchdog for 30 s. The host can keep that watchdog kicked (`--title-watchdog off`, the same thing as leonida's
+  `LEONIDA_TITLE_WATCHDOG=0`: `host/src/title_watch.cpp` writes the kick byte every 500 ms, only after it has checked the bytes at the
+  trap's address for executable 1.0.2.1, and leaves the watchdog armed with a log line on any other build). The Mac scripts leave it
+  armed. The iOS entry now passes `off`, because a first run on a phone has slow work that a Mac run has behind it (the title's x86-64
+  code is translated by FEXCore as it is first reached, pipelines are built as they are first asked for) and a stall of that length is
+  not a hang. `PORTBETA_TITLE_WATCHDOG=on` in the environment keeps it armed, for finding a real hang. Nothing here was run on a phone:
+  whether any thread really stalls for 30 s there is not known, and the kicker does not change what the title does, only whether it ends
+  itself. The command line is built by `host/src/ios_launch_args.h` (plain C++); `host/tests/ios_launch_args_test.cpp` (42 checks, CI
+  host-tests) checks the overlay mapping, the watchdog word, paths with spaces, and that every option is one `host/src/main.cpp`
+  parses.
 - **The title's window.** Two bugs in `d3d12_vulkan/platform/ios_window.mm` found by reading the code, both fixed: a visible window made
   on the title's own thread (where `CreateWindowExA` runs) returned null, because the code insisted on the main thread, so the title got
   no window at all; and a window that did get made was added under the root view controller, which sits behind the full-screen game

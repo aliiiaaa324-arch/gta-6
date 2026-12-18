@@ -369,6 +369,117 @@ struct FakeList final : ID3D12GraphicsCommandList8Stubs {
             }
         }
     }
+    // The commands that move data or order access (PC slots 14 to 17, 26 and 59): what the host list was given. The structs and arrays
+    // a call carries are only valid during it, so the values are read here.
+    unsigned dispatch_calls = 0;
+    UINT dispatch_x = 0, dispatch_y = 0, dispatch_z = 0;
+    unsigned copy_buffer_calls = 0;
+    ID3D12Resource* copy_buffer_dst = nullptr;
+    ID3D12Resource* copy_buffer_src = nullptr;
+    UINT64 copy_buffer_dst_offset = 0, copy_buffer_src_offset = 0, copy_buffer_bytes = 0;
+    unsigned copy_resource_calls = 0;
+    ID3D12Resource* copy_resource_dst = nullptr;
+    ID3D12Resource* copy_resource_src = nullptr;
+    unsigned copy_texture_calls = 0;
+    const D3D12_TEXTURE_COPY_LOCATION* copy_texture_dst_ptr = nullptr;  // the pointer itself: the title's own struct must not be it
+    const D3D12_TEXTURE_COPY_LOCATION* copy_texture_src_ptr = nullptr;
+    ID3D12Resource* copy_texture_dst = nullptr;
+    ID3D12Resource* copy_texture_src = nullptr;
+    int copy_texture_dst_type = -1, copy_texture_src_type = -1;
+    UINT copy_texture_dst_subresource = ~0u;
+    UINT64 copy_texture_src_offset = 0;
+    UINT copy_texture_src_row_pitch = 0;
+    UINT copy_texture_x = 0, copy_texture_y = 0, copy_texture_z = 0;
+    LONG copy_texture_box_right = -1;
+    unsigned legacy_barrier_calls = 0;
+    UINT legacy_barrier_count = 0;
+    const D3D12_RESOURCE_BARRIER* legacy_barrier_array = nullptr;
+    struct LegacyBarrier {
+        int type = -1;
+        ID3D12Resource* resource = nullptr;        // a transition's or a UAV barrier's, an aliasing barrier's "before"
+        ID3D12Resource* after_resource = nullptr;  // an aliasing barrier's "after"
+        UINT subresource = 0;
+        UINT before = 0, after = 0;
+    } legacy_barriers[4];
+    unsigned indirect_calls = 0;
+    ID3D12CommandSignature* indirect_signature = nullptr;
+    UINT indirect_max = 0;
+    ID3D12Resource* indirect_args = nullptr;
+    ID3D12Resource* indirect_count = nullptr;
+    UINT64 indirect_args_offset = 0, indirect_count_offset = 0;
+    void STDMETHODCALLTYPE Dispatch(UINT x, UINT y, UINT z) override {
+        ++dispatch_calls;
+        dispatch_x = x;
+        dispatch_y = y;
+        dispatch_z = z;
+    }
+    void STDMETHODCALLTYPE CopyBufferRegion(ID3D12Resource* dst, UINT64 dst_offset, ID3D12Resource* src, UINT64 src_offset,
+                                            UINT64 bytes) override {
+        ++copy_buffer_calls;
+        copy_buffer_dst = dst;
+        copy_buffer_dst_offset = dst_offset;
+        copy_buffer_src = src;
+        copy_buffer_src_offset = src_offset;
+        copy_buffer_bytes = bytes;
+    }
+    void STDMETHODCALLTYPE CopyResource(ID3D12Resource* dst, ID3D12Resource* src) override {
+        ++copy_resource_calls;
+        copy_resource_dst = dst;
+        copy_resource_src = src;
+    }
+    void STDMETHODCALLTYPE CopyTextureRegion(const D3D12_TEXTURE_COPY_LOCATION* dst, UINT x, UINT y, UINT z,
+                                             const D3D12_TEXTURE_COPY_LOCATION* src, const D3D12_BOX* box) override {
+        ++copy_texture_calls;
+        copy_texture_dst_ptr = dst;
+        copy_texture_src_ptr = src;
+        if (dst) {
+            copy_texture_dst = dst->pResource;
+            copy_texture_dst_type = dst->Type;
+            if (dst->Type == D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX) copy_texture_dst_subresource = dst->SubresourceIndex;
+        }
+        if (src) {
+            copy_texture_src = src->pResource;
+            copy_texture_src_type = src->Type;
+            if (src->Type == D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT) {
+                copy_texture_src_offset = src->PlacedFootprint.Offset;
+                copy_texture_src_row_pitch = src->PlacedFootprint.Footprint.RowPitch;
+            }
+        }
+        copy_texture_x = x;
+        copy_texture_y = y;
+        copy_texture_z = z;
+        copy_texture_box_right = box ? static_cast<LONG>(box->right) : -1;
+    }
+    void STDMETHODCALLTYPE ResourceBarrier(UINT count, const D3D12_RESOURCE_BARRIER* barriers) override {
+        ++legacy_barrier_calls;
+        legacy_barrier_count = count;
+        legacy_barrier_array = barriers;
+        for (UINT i = 0; barriers && i < count && i < 4; ++i) {
+            LegacyBarrier& out = legacy_barriers[i];
+            out.type = barriers[i].Type;
+            if (barriers[i].Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION) {
+                out.resource = barriers[i].Transition.pResource;
+                out.subresource = barriers[i].Transition.Subresource;
+                out.before = barriers[i].Transition.StateBefore;
+                out.after = barriers[i].Transition.StateAfter;
+            } else if (barriers[i].Type == D3D12_RESOURCE_BARRIER_TYPE_ALIASING) {
+                out.resource = barriers[i].Aliasing.pResourceBefore;
+                out.after_resource = barriers[i].Aliasing.pResourceAfter;
+            } else if (barriers[i].Type == D3D12_RESOURCE_BARRIER_TYPE_UAV) {
+                out.resource = barriers[i].UAV.pResource;
+            }
+        }
+    }
+    void STDMETHODCALLTYPE ExecuteIndirect(ID3D12CommandSignature* signature, UINT max, ID3D12Resource* args, UINT64 args_offset,
+                                           ID3D12Resource* count, UINT64 count_offset) override {
+        ++indirect_calls;
+        indirect_signature = signature;
+        indirect_max = max;
+        indirect_args = args;
+        indirect_args_offset = args_offset;
+        indirect_count = count;
+        indirect_count_offset = count_offset;
+    }
 };
 
 struct FakeQueue final : ID3D12CommandQueueStubs {
@@ -418,6 +529,7 @@ struct FakeDevice final : ID3D12Device11Stubs {
     FakeList* last_list = nullptr;
     FakeQueue* last_queue = nullptr;
     FakeResource* last_resource = nullptr;
+    FakeSignature* last_signature = nullptr;         // not owned: the last command signature made
     FakeHeap* last_heap = nullptr;                   // not owned
     unsigned cbv_calls = 0, srv_calls = 0;           // the view creators: what they were given
     SIZE_T seen_cbv_dest = 0, seen_srv_dest = 0;
@@ -486,6 +598,7 @@ struct FakeDevice final : ID3D12Device11Stubs {
         seen_signature_root = root;
         auto* signature = new FakeSignature;
         const HRESULT hr = signature->QueryInterface(riid, out);
+        if (SUCCEEDED(hr)) last_signature = signature;
         signature->Release();
         return hr;
     }
@@ -736,6 +849,7 @@ struct CommandObjects {
 CommandObjects run_command_objects(void* device, FakeDevice* fake, void* root, void* pso, void* fence);
 void run_present(void* device, FakeDevice* fake, void* queue, void* root);
 void run_descriptors(void* device, FakeDevice* fake, void* list);
+void run_list_copies(void* device, FakeDevice* fake, void* list, void* signature);
 void run_title_resources(void* device, FakeDevice* fake);
 
 }  // namespace
@@ -956,6 +1070,7 @@ int main() {
     // ---- the command objects of a frame, then PresentX on the queue ----
     CommandObjects frame = run_command_objects(device, fake, root, compute, fence);
     if (frame.list) run_descriptors(device, fake, frame.list);
+    if (frame.list) run_list_copies(device, fake, frame.list, signature);
     run_title_resources(device, fake);
     if (frame.queue) run_present(device, fake, frame.queue, root);
 
@@ -1297,6 +1412,152 @@ void run_descriptors(void* device, FakeDevice* fake, void* list) {
 
     vcall<ULONG>(heap, kRelease);
     std::printf("---- descriptor heaps done ----\n");
+    std::fflush(stdout);
+}
+
+// The commands that move data or order access, entered through the console slots that keep the PC order and the console's ExecuteIndirect:
+// Dispatch (PC 14), CopyBufferRegion (15), CopyResource (17), CopyTextureRegion (16), the legacy ResourceBarrier (26) and ExecuteIndirect
+// (59). They name resources (ExecuteIndirect also a command signature) that the title holds as the COM layer's proxies: the host list has
+// to be given the host objects, the struct and the array a call carries have to reach it as copies (the title's own stay as they are),
+// and every other word has to arrive as the title wrote it, the stack words among them. None of these slots had been entered below the
+// title before; the unit tests of the COM layer call their typed handlers with fabricated frames.
+void run_list_copies(void* device, FakeDevice* fake, void* list, void* signature) {
+    const unsigned s_dispatch = console_slot_of(14), s_copy_buffer = console_slot_of(15), s_copy_texture = console_slot_of(16),
+                   s_copy_resource = console_slot_of(17), s_barrier = console_slot_of(26), s_indirect = console_slot_of(59);
+    std::printf("---- data movement and ordering: Dispatch, the copies, the legacy ResourceBarrier, ExecuteIndirect ----\n");
+    std::printf("     console slots of Dispatch, CopyBufferRegion, CopyTextureRegion, CopyResource, ResourceBarrier, ExecuteIndirect: "
+                "%u %u %u %u %u %u\n",
+                s_dispatch, s_copy_buffer, s_copy_texture, s_copy_resource, s_barrier, s_indirect);
+    std::fflush(stdout);
+    check(s_dispatch && s_copy_buffer && s_copy_texture && s_copy_resource && s_barrier && s_indirect,
+          "the console list has a slot for each of the six PC methods");
+
+    FakeList* const real = fake->last_list;
+    void* const a = make_resource(device);
+    ID3D12Resource* const host_a = static_cast<ID3D12Resource*>(fake->last_resource);
+    void* const b = make_resource(device);
+    ID3D12Resource* const host_b = static_cast<ID3D12Resource*>(fake->last_resource);
+    const bool ready = real && a && b && host_a && host_b && host_a != host_b;
+    check(ready, "two resources are made through slot 27 for the commands below");
+    if (ready) {
+        check(reinterpret_cast<ID3D12Resource*>(a) != host_a && reinterpret_cast<ID3D12Resource*>(b) != host_b,
+              "what the title holds for them are proxies, not the fake's objects");
+        ID3D12Resource* const held_a = reinterpret_cast<ID3D12Resource*>(a);
+        ID3D12Resource* const held_b = reinterpret_cast<ID3D12Resource*>(b);
+
+        // Dispatch: three words, nothing to translate.
+        std::printf("     entering the list's Dispatch\n");
+        std::fflush(stdout);
+        vcall<void>(list, s_dispatch, std::uint64_t(7), std::uint64_t(3), std::uint64_t(1));
+        check(real->dispatch_calls == 1 && real->dispatch_x == 7 && real->dispatch_y == 3 && real->dispatch_z == 1,
+              "Dispatch(7, 3, 1) reached the fake list");
+
+        // CopyBufferRegion: two proxies, and three more words of which the last two travel on the stack.
+        std::printf("     entering the list's CopyBufferRegion\n");
+        std::fflush(stdout);
+        vcall<void>(list, s_copy_buffer, reinterpret_cast<std::uint64_t>(a), std::uint64_t(0x100), reinterpret_cast<std::uint64_t>(b),
+                    std::uint64_t(0x2000), std::uint64_t(0x4000));
+        check(real->copy_buffer_calls == 1, "CopyBufferRegion reached the fake list");
+        check(real->copy_buffer_dst == host_a && real->copy_buffer_src == host_b,
+              "its destination and source are the host objects, in the order the title gave them");
+        check(real->copy_buffer_dst_offset == 0x100 && real->copy_buffer_src_offset == 0x2000 && real->copy_buffer_bytes == 0x4000,
+              "its two offsets and its size arrived (the last two from the stack)");
+
+        // CopyResource: the same two, swapped, so that a mix-up of the order shows.
+        std::printf("     entering the list's CopyResource\n");
+        std::fflush(stdout);
+        vcall<void>(list, s_copy_resource, reinterpret_cast<std::uint64_t>(b), reinterpret_cast<std::uint64_t>(a));
+        check(real->copy_resource_calls == 1 && real->copy_resource_dst == host_b && real->copy_resource_src == host_a,
+              "CopyResource(b, a) reached the fake list with the host objects in that order");
+
+        // CopyTextureRegion: the resources are inside two structs the title owns; the host list must be given copies that name the host objects.
+        std::printf("     entering the list's CopyTextureRegion: a subresource and a placed footprint, with a box\n");
+        std::fflush(stdout);
+        D3D12_TEXTURE_COPY_LOCATION dst_loc{};
+        dst_loc.pResource = held_a;
+        dst_loc.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        dst_loc.SubresourceIndex = 3;
+        D3D12_TEXTURE_COPY_LOCATION src_loc{};
+        src_loc.pResource = held_b;
+        src_loc.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        src_loc.PlacedFootprint.Offset = 0x1000;
+        src_loc.PlacedFootprint.Footprint.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        src_loc.PlacedFootprint.Footprint.Width = 64;
+        src_loc.PlacedFootprint.Footprint.Height = 32;
+        src_loc.PlacedFootprint.Footprint.Depth = 1;
+        src_loc.PlacedFootprint.Footprint.RowPitch = 256;
+        const D3D12_BOX box{0, 0, 0, 64, 32, 1};
+        vcall<void>(list, s_copy_texture, static_cast<const D3D12_TEXTURE_COPY_LOCATION*>(&dst_loc), std::uint64_t(16), std::uint64_t(32),
+                    std::uint64_t(0), static_cast<const D3D12_TEXTURE_COPY_LOCATION*>(&src_loc), &box);
+        check(real->copy_texture_calls == 1, "CopyTextureRegion reached the fake list");
+        check(real->copy_texture_dst == host_a && real->copy_texture_src == host_b,
+              "the resources inside the two locations are the host objects, not the title's proxies");
+        check(real->copy_texture_dst_ptr != &dst_loc && real->copy_texture_src_ptr != &src_loc,
+              "the host list was given copies of the locations, not the title's structs");
+        check(dst_loc.pResource == held_a && src_loc.pResource == held_b, "the title's own structs still name its proxies");
+        check(real->copy_texture_dst_type == D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX && real->copy_texture_dst_subresource == 3 &&
+                  real->copy_texture_src_type == D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT && real->copy_texture_src_offset == 0x1000 &&
+                  real->copy_texture_src_row_pitch == 256,
+              "the locations' other fields came through (subresource 3, footprint offset 0x1000 and pitch 256)");
+        check(real->copy_texture_x == 16 && real->copy_texture_y == 32 && real->copy_texture_z == 0 && real->copy_texture_box_right == 64,
+              "the destination corner and the source box came through");
+
+        // The legacy ResourceBarrier: an array of 32-byte records, each naming its resource inside.
+        std::printf("     entering the list's ResourceBarrier: a transition, a UAV barrier and an aliasing barrier\n");
+        std::fflush(stdout);
+        D3D12_RESOURCE_BARRIER barriers[3] = {};
+        barriers[0].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        barriers[0].Transition.pResource = held_a;
+        barriers[0].Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+        barriers[0].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+        barriers[0].Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        barriers[1].Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+        barriers[1].UAV.pResource = held_b;
+        barriers[2].Type = D3D12_RESOURCE_BARRIER_TYPE_ALIASING;
+        barriers[2].Aliasing.pResourceBefore = held_a;
+        barriers[2].Aliasing.pResourceAfter = held_b;
+        vcall<void>(list, s_barrier, UINT(3), static_cast<const D3D12_RESOURCE_BARRIER*>(barriers));
+        check(real->legacy_barrier_calls == 1 && real->legacy_barrier_count == 3, "ResourceBarrier reached the fake list with three barriers");
+        check(real->legacy_barrier_array != nullptr && real->legacy_barrier_array != barriers,
+              "the host list was given a copy of the array, not the title's");
+        check(real->legacy_barriers[0].type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION &&
+                  real->legacy_barriers[1].type == D3D12_RESOURCE_BARRIER_TYPE_UAV &&
+                  real->legacy_barriers[2].type == D3D12_RESOURCE_BARRIER_TYPE_ALIASING,
+              "the three barriers arrived in order, with their types");
+        check(real->legacy_barriers[0].resource == host_a && real->legacy_barriers[1].resource == host_b &&
+                  real->legacy_barriers[2].resource == host_a && real->legacy_barriers[2].after_resource == host_b,
+              "the resources of the transition, the UAV and the aliasing barrier are the host objects");
+        check(real->legacy_barriers[0].subresource == D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES &&
+                  real->legacy_barriers[0].before == D3D12_RESOURCE_STATE_COPY_DEST &&
+                  real->legacy_barriers[0].after == D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+              "the transition's subresource and states came through");
+        check(barriers[0].Transition.pResource == held_a && barriers[1].UAV.pResource == held_b &&
+                  barriers[2].Aliasing.pResourceBefore == held_a && barriers[2].Aliasing.pResourceAfter == held_b,
+              "the title's own array still names its proxies");
+
+        // ExecuteIndirect: a command signature and up to two buffers, the last four words on the stack; then once more without the count buffer.
+        if (signature && s_indirect && fake->last_signature) {
+            std::printf("     entering the list's ExecuteIndirect: with a count buffer, then without\n");
+            std::fflush(stdout);
+            ID3D12CommandSignature* const host_signature = static_cast<ID3D12CommandSignature*>(fake->last_signature);
+            vcall<void>(list, s_indirect, reinterpret_cast<std::uint64_t>(signature), UINT(5), reinterpret_cast<std::uint64_t>(a),
+                        std::uint64_t(0x40), reinterpret_cast<std::uint64_t>(b), std::uint64_t(0x80));
+            check(real->indirect_calls == 1, "ExecuteIndirect reached the fake list");
+            check(real->indirect_signature == host_signature, "its command signature is the host object, not the title's proxy");
+            check(real->indirect_args == host_a && real->indirect_count == host_b, "its argument and count buffers are the host objects");
+            check(real->indirect_max == 5 && real->indirect_args_offset == 0x40 && real->indirect_count_offset == 0x80,
+                  "its maximum count and the two offsets arrived (the offsets from the stack)");
+            vcall<void>(list, s_indirect, reinterpret_cast<std::uint64_t>(signature), UINT(9), reinterpret_cast<std::uint64_t>(b),
+                        std::uint64_t(0x10), std::uint64_t(0), std::uint64_t(0));
+            check(real->indirect_calls == 2 && real->indirect_args == host_b && real->indirect_count == nullptr && real->indirect_max == 9,
+                  "with no count buffer the host list is given none (a null stays a null)");
+        } else {
+            check(false, "ExecuteIndirect: the command signature of the earlier phase is missing");
+        }
+    }
+    if (a) vcall<ULONG>(a, kRelease);
+    if (b) vcall<ULONG>(b, kRelease);
+    std::printf("---- data movement and ordering done ----\n");
     std::fflush(stdout);
 }
 

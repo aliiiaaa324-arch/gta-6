@@ -136,6 +136,10 @@ jobs:
         run: |
           clang++ -std=c++17 -Wall -Wextra -Werror host/tests/ios_state_paths_test.cpp -o /tmp/ios_state_paths_test
           /tmp/ios_state_paths_test
+      - name: iOS launch arguments test (the overlay mapping, the title's hang watchdog kept kicked, every option one main.cpp parses)
+        run: |
+          clang++ -std=c++17 -Wall -Wextra -Werror host/tests/ios_launch_args_test.cpp -o /tmp/ios_launch_args_test
+          /tmp/ios_launch_args_test host/src/main.cpp
       - name: GPU probe test (the Device tab's Vulkan checks on hand-made driver answers, and the loader's error path)
         run: |
           clang++ -std=c++17 -Wall -Wextra -Ithird_party/Vulkan-Headers/include ios/App/tests/gpu_probe_test.cpp ios/App/GpuProbe.cpp -o /tmp/gpu_probe_test

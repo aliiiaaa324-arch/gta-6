@@ -134,6 +134,20 @@ need_repo() {
         die "this file must stay inside the repository checkout (tools/mac/); $port has no tools/setup.sh"
 }
 
+# mac_os_ok: 0 when this Mac runs macOS 26.4 or later, which the repository's Mac binary declares (README, CMakeLists.txt);
+# 2 when the version cannot be read (not a Mac); 1 when it is older.
+mac_os_ok() {
+    local ver major rest minor
+    ver="$(sw_vers -productVersion 2>/dev/null)" || return 2
+    major="${ver%%.*}"
+    rest="${ver#*.}"; [ "$rest" = "$ver" ] && rest=0
+    minor="${rest%%.*}"
+    case "$major$minor" in ''|*[!0-9]*) return 2 ;; esac
+    [ "$major" -gt 26 ] && return 0
+    [ "$major" -eq 26 ] && [ "$minor" -ge 4 ] && return 0
+    return 1
+}
+
 facts() {
     local mem free chip ver
     ver="$(sw_vers -productVersion 2>/dev/null || echo unknown)"
@@ -143,6 +157,9 @@ facts() {
     say "  macOS $ver on $chip, $mem GB memory, $free GiB free in the home folder"
     [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = 1 ] || say "  NOTE: this is not an Apple silicon Mac: the repository's own route (mac) needs one"
     [ "$mem" -ge 24 ] || say "  NOTE: under 24 GB of memory: the README says machines with less are not expected to work yet (tools/play.sh refuses without --force)"
+    mac_os_ok
+    [ $? -eq 1 ] && say "  NOTE: macOS $ver is older than 26.4, which the Mac binary declares (README): job 2 (mac) cannot start on it. Job 1 (iphone) does not depend on the macOS version."
+    return 0
 }
 
 do_check() {
@@ -226,6 +243,12 @@ do_mac() {
     need_repo
     rule "Set up and play on this Mac (the repository's own route)"
     facts
+    mac_os_ok
+    if [ $? -eq 1 ] && [ "${GTA_MAC_FORCE:-}" != 1 ]; then
+        note_dialog "هذا الماك أقدم من macOS 26.4 المطلوب للنسخة (حسب README). يمكنك تجهيز شيدرات الآيفون فقط.
+This Mac runs macOS older than 26.4, which the Mac binary needs (README). The iPhone shader job still works. (GTA_MAC_FORCE=1 overrides.)"
+        die "macOS is older than 26.4; stopping (GTA_MAC_FORCE=1 to try anyway)"
+    fi
     ask_paths
     say "game folder : $package"
     say "executable  : $exe"
