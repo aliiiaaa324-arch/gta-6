@@ -3,7 +3,7 @@
  * An iPhone with TXM (A15 and newer on iOS 26: both target phones, the iPhone 17 Pro Max and the iPhone 18 Pro Max) grants a debugged
  * process no mapping that is both writable and executable. The code FEXCore produces has to run through one mapping and be written
  * through a second mapping of the same pages, and the pages that run code have to be prepared through the debug connection while
- * the debugger is attached, before the debugger goes away (ios/STATUS.md, "JIT on a phone with TXM"; the engine side is
+ * the debugger is attached, before the debugger goes away (the engine side is
  * isa/fexcore/jit_arena.h and jit_split_ios.cpp). The engine does that once, up front, for one arena, and from then on every
  * executable allocation of FEXCore comes out of that arena.
  *

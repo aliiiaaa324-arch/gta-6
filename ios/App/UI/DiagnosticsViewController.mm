@@ -431,7 +431,7 @@ static via::app::RunLogState LastRunState(size_t lines) {
     [c addArrangedSubview:card];
 }
 
-// ---- the JIT's code memory (JitBridge.h; ios/STATUS.md, "JIT on a phone with TXM")
+// ---- the JIT's code memory (JitBridge.h)
 
 // How long the debugger has been at work on the pages: 0 up to 20 s, 1 from 20 s, 2 from 90 s. StikDebug's universal.js writes one byte per
 // 16 KiB page in pipelined batches of 128 (StikDebug's JSDebugSupport.swift), so 256 MiB is 128 round trips and should take seconds;

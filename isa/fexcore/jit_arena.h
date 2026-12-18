@@ -3,7 +3,7 @@
 // Why it exists: on an iPhone with TXM (A15 and newer, iOS 26) the kernel no longer grants a debugged process a mapping that is
 // both writable and executable. Memory that runs code has to be "prepared" through the debug connection while the debugger is
 // attached, once, up front, and the code has to be written through a second, writable mapping of the same pages while it runs
-// through the executable one (the protocol is described in ios/STATUS.md, "JIT on a phone with TXM"). So the engine reserves ONE
+// through the executable one (the protocol is in jit_brk_ios.S and jit_split_ios.cpp). So the engine reserves ONE
 // arena in the beginning, prepares all of it, detaches, and from then on gives every executable allocation of FEXCore a piece of
 // that arena. Nothing can be prepared later: an arena that is too small is a hard limit, not something that grows.
 //

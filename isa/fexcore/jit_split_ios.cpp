@@ -3,7 +3,7 @@
 //
 // Two ways to make the same two mappings:
 //   SPLIT          an iPhone with TXM. The pages that run code are prepared through the debug connection (StikDebug's universal.js
-//                  script) in the order of the public description of that protocol (ios/STATUS.md, "JIT on a phone with TXM"):
+//                  script, jit_brk_ios.S), in this order:
 //                  map the pages, make a second mapping of them, have the debugger prepare the run view, only then make the first
 //                  mapping writable, detach. Not run on a phone yet.
 //   SPLIT_STANDIN  the iOS Simulator's stand-in: the same mappings, the debugger steps left out (the Mac kernel under the Simulator does

@@ -51,7 +51,7 @@ static NSString* UtcNow() {
     return [f stringFromDate:[NSDate date]];
 }
 
-// What the projects the user asked about are, and what this build does with each (the longer reasons are in ios/STATUS.md).
+// What the projects the user asked about are, and what this build does with each.
 struct DevProject {
     VIaStatus status;
     NSString* name;
@@ -254,7 +254,7 @@ static const std::vector<DevProject>& DevProjects() {
     // ---- the quality and speed projects
     VIaCardView* proj = [[VIaCardView alloc] initWithTitle:@"Quality and speed projects" symbol:@"sparkles"];
     for (const DevProject& p : DevProjects()) [proj.stack addArrangedSubview:[VIaRows status:p.status text:p.name detail:p.detail]];
-    [proj.stack addArrangedSubview:[VIaRows caption:@"Green: used here. Orange: planned, waiting for drawn frames. Grey: not used, with the reason. Details are in ios/STATUS.md."]];
+    [proj.stack addArrangedSubview:[VIaRows caption:@"Green: used here. Orange: planned, waiting for drawn frames. Grey: not used, with the reason."]];
     [c addArrangedSubview:proj];
 
     // ---- the switch

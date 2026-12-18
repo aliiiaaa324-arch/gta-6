@@ -1,6 +1,6 @@
 #pragma once
 
-// The app's side of the engine's code memory (ios/STATUS.md, "JIT on a phone with TXM"). It reads the facts (the phone, the system's
+// The app's side of the engine's code memory (include/gta6rt/ios_jit.h). It reads the facts (the phone, the system's
 // code-signing flag, what the engine says about its arena), lets JitSetup.h decide, asks the engine to prepare the arena, and opens
 // StikDebug, the tool that attaches the debugger. Objective-C++ because the decisions are C++ values.
 //

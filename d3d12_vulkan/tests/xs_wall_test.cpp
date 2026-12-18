@@ -3461,8 +3461,8 @@ void run_present(void* device, FakeDevice* fake, void* queue, void* root, unsign
     hr = vcall<HRESULT>(queue, present_slot, std::uint64_t(5), five, &params);
     check(hr == E_INVALIDARG && spy.calls == 0, "five planes are refused (E_INVALIDARG), not passed on");
 
-    // A resource made through slot 27, as a title makes one (it passed as a finding in CI at 37f72d8, so it is a check now): the answer is a
-    // COM-layer proxy, and presenting it gives the presentation the fake resource.
+    // A resource made through slot 27, as a title makes one: the answer is a COM-layer proxy, and presenting it gives the presentation
+    // the fake resource.
     void* resource = make_resource(device);
     check(resource != nullptr && fake->last_resource != nullptr, "CreateCommittedResource (slot 27) returns an object");
     check(resource && fake->last_resource && host_behind(resource) == static_cast<void*>(static_cast<ID3D12Resource*>(fake->last_resource)),
@@ -3480,7 +3480,6 @@ void run_present(void* device, FakeDevice* fake, void* queue, void* root, unsign
     // The other layout's PresentX slot (30 and 32 are each other's) is no PresentX here. A queue whose presentation a handler manages (this one: the
     // handler was attached through set_presentation_handler) does not acknowledge a slot in the presentation range that no route leads to: it
     // answers E_NOTIMPL, so that nothing is presented and no window of the device's own is opened or a suspend is acknowledged by a guess.
-    // (At 978fc71 this check expected S_OK and failed twice, once per layout; the proxy is right and the expectation was wrong.)
     spy = PresentSpy{};
     held[0] = reinterpret_cast<ID3D12Resource*>(root);
     const unsigned other_slot = present_slot == kQueuePresentX ? kQueuePresentX + 2 : kQueuePresentX;

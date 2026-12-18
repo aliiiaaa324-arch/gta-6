@@ -3,13 +3,12 @@
 // What the app has to do before the engine may start, as plain decisions: is this a phone with TXM, what does the engine say about
 // its code memory, which step is next, and the link that asks StikDebug to attach.
 //
-// Why it is a decision at all (the engine side is isa/fexcore/jit_arena.h, include/gta6rt/ios_jit.h; ios/STATUS.md has the long
-// version): a phone without TXM runs translated code from one mapping that is written where it runs, and for that a debugger
-// attached once is enough (the code-signing flag CS_DEBUGGED). A phone with TXM, which both target phones (iPhone 17 Pro Max and
-// iPhone 18 Pro Max) are, grants no such mapping. The code has to run through one mapping and be written through a second one, and
-// the pages that run it have to be prepared through the debug connection by StikDebug's universal.js script before the engine
-// starts. Starting the engine without that ends the app at the first translated block, so nothing starts until this module says
-// the code memory is ready.
+// Why it is a decision at all (the engine side is isa/fexcore/jit_arena.h, include/gta6rt/ios_jit.h): a phone without TXM runs
+// translated code from one mapping that is written where it runs, and for that a debugger attached once is enough (the code-signing
+// flag CS_DEBUGGED). A phone with TXM, which both target phones (iPhone 17 Pro Max and iPhone 18 Pro Max) are, grants no such mapping.
+// The code has to run through one mapping and be written through a second one, and the pages that run it have to be prepared through
+// the debug connection by StikDebug's universal.js script before the engine starts. Starting the engine without that ends the app at
+// the first translated block, so nothing starts until this module says the code memory is ready.
 //
 // Plain C++, no Foundation: tests/jit_setup_test.cpp runs on Linux and macOS as well.
 

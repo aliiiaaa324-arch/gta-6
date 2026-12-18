@@ -1,7 +1,7 @@
 // Which ways of giving a process a writable alias of its own executable memory does this system allow?
 //
 // The JIT of an iPhone with TXM (iOS 26 on A15 and newer) has to write its code through one mapping and run it through another
-// mapping of the same pages, never both through one (see ios/STATUS.md, "JIT on a phone with TXM"). This program asks the system
+// mapping of the same pages, never both through one (isa/fexcore/jit_split_ios.cpp). This program asks the system
 // which such layouts it accepts, one variant per process, so that a variant the kernel refuses or kills does not hide the others.
 // It runs in CI inside the iOS Simulator (a Mac kernel) as information: it decides whether the Simulator can stand in for a phone
 // when the split JIT is tested. It does not prove anything about a phone.

@@ -899,7 +899,7 @@ gta6rt_status patch_marker() {
 }
 
 // How the engine's code memory is arranged and, at the end of a run, how much of it the run used. On a phone with TXM the code lives in
-// the split arena the app prepared (include/gta6rt/ios_jit.h, ios/STATUS.md "JIT on a phone with TXM"); everywhere else it is one
+// the split arena the app prepared (include/gta6rt/ios_jit.h); everywhere else it is one
 // ordinary mapping and the line says so. Always one line, so a run log shows which scheme a run used.
 void log_jit_memory(const char* when) {
 #if TARGET_OS_IPHONE

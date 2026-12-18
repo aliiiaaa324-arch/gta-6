@@ -48,7 +48,7 @@ void* run(void* p) {
     return nullptr;
 }
 
-// What the title writes (saves, overlay, registry, drives) goes to Library/Application Support, which iOS keeps; it used to be under
+// What the title writes (saves, overlay, registry, drives) goes to Library/Application Support, which iOS keeps, not to
 // Library/Caches, which iOS may empty when the phone runs low on storage. See ios_state_paths.h.
 std::string run_dir() { return gta6rt_ios::state_dir(std::getenv("HOME")); }  // HOME: the app container
 
