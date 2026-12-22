@@ -35,7 +35,8 @@ struct Scan {
 // the Library asks for more levels there. At most 3000 folders are looked at.
 Scan scan_game_folder(const std::string& dir, int package_depth = 1);
 
-// Free space setup needs for its caches and translated shaders (README.md: about 36 GiB written, refuses below 40).
-constexpr uint64_t kRequiredFreeBytes = 40ull << 30;
+// Below this the app says that storage is low. A run writes its caches, the title's saves and the log into the app's own storage; the game
+// folder is only read, and the translated shaders are made on a computer (that is where the 40 GiB of README.md's setup are needed).
+constexpr uint64_t kLowFreeBytes = 5ull << 30;
 
 }  // namespace via::app

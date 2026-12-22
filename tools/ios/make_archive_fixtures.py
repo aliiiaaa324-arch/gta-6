@@ -138,6 +138,13 @@ def main():
     write_zip(z("unicode.zip"), [("Game/shaders.rpf", SHADERS), ("Game/\u0645\u0644\u0641.txt", README), ("Game/\u65e5\u672c\u8a9e/\u30d5\u30a1\u30a4\u30eb.txt", README)])
     write_zip(z("many.zip"), [("Game/shaders.rpf", SHADERS)] + [("Game/f%03d.txt" % i, README) for i in range(600)])
 
+    # files over and under the size from which an interrupted unpack keeps what it finished (kKeepFromBytes, 8 MiB)
+    write_zip(z("resume.zip"), [
+        ("Game/shaders.rpf", blob(1024, 11) * (9 << 10)), ("Game/game.exe", EXE), ("Game/Data/a.bin", blob(1024, 12) * (8 << 10)),
+        ("Game/Data/small.bin", blob(1024, 13) * 100), ("Game/Data/b.bin", blob(1024, 14) * (12 << 10))])
+    write_zip(z("resume_dup.zip"), [
+        ("Game/shaders.rpf", SHADERS), ("Game/a.bin", blob(1024, 12) * (8 << 10)), ("Game/a.bin", blob(1024, 15) * (8 << 10))])
+
     # an entry that carries the "encrypted" flag (the data is not real ciphertext; the unpacker must refuse on the flag alone).
     # zipfile resets flag_bits while it writes, so the bit is set in the bytes afterwards: first local header and first
     # central-directory record (general purpose bit 0 = "the file is encrypted").

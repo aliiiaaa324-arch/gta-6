@@ -59,7 +59,7 @@
     [card.stack addArrangedSubview:_subtitle];
     [card.stack addArrangedSubview:_bar];
     [card.stack addArrangedSubview:_detail];
-    [card.stack addArrangedSubview:[VIaRows caption:@"Keep GTA VI Port open until this finishes. The archive itself is not changed."]];
+    [card.stack addArrangedSubview:[VIaRows caption:@"Keep GTA VI Port open until this finishes. If it is interrupted, import the same archive again: it continues where it stopped. The archive itself is not changed."]];
     [card.stack addArrangedSubview:_cancel];
 
     [NSLayoutConstraint activateConstraints:@[
@@ -98,6 +98,8 @@ namespace {
 
 NSString* Str(const std::string& s) { return [NSString stringWithUTF8String:s.c_str()] ?: @""; }
 
+int g_running = 0;  // imports on screen; main thread only
+
 uint64_t FreeBytes(NSString* path) {
     NSURL* u = [NSURL fileURLWithPath:path];
     NSNumber* important = nil;
@@ -116,6 +118,7 @@ uint64_t FreeBytes(NSString* path) {
     NSMutableArray<NSURL*>* _scoped;
     std::vector<std::string> _volumes;
     NSString* _existingRel;
+    NSString* _resumeRel;  // the folder an earlier unpack of this same archive did not finish, or nil
     BOOL _autoConfirm;
     BOOL _merge;
     BOOL _replace;
@@ -151,6 +154,10 @@ uint64_t FreeBytes(NSString* path) {
     for (NSString* part in [rel pathComponents])
         if ([part isEqualToString:@".."]) return @"";
     return [[self documentsPath] stringByAppendingPathComponent:rel];
+}
+
++ (BOOL)isRunning {
+    return g_running > 0;
 }
 
 + (BOOL)deleteGameAtRelative:(NSString*)rel {
@@ -207,6 +214,7 @@ uint64_t FreeBytes(NSString* path) {
     imp->_completion = [completion copy];
     imp->_keepAlive = imp;  // alive until finish
     imp->_bg = UIBackgroundTaskInvalid;
+    ++g_running;
     [imp begin];
 }
 
@@ -275,7 +283,9 @@ uint64_t FreeBytes(NSString* path) {
         VIaArchiveImporter* me = weak;
         if (!me) return;
         *me->_cancel = true;
-        [me->_sheet showTitle:@"Cancelling" subtitle:@"" detail:@"Stopping and removing what was unpacked so far" fraction:-1];
+        const BOOL kept = me->_merge || me->_resumeRel;  // a folder that was there before stays
+        [me->_sheet showTitle:@"Cancelling" subtitle:@""
+                       detail:kept ? @"Stopping. What is unpacked already stays." : @"Stopping and removing what was unpacked so far" fraction:-1];
     };
     [_presenter presentViewController:_sheet animated:YES completion:^{
         self->_sheetUp = YES;
@@ -300,6 +310,16 @@ uint64_t FreeBytes(NSString* path) {
     _options = via::app::ArchiveOptions();
     _options.free_bytes = FreeBytes([VIaArchiveImporter documentsPath]);
     _options.require_shaders_rpf = !_merge;
+    const std::string resume = via::app::unfinished_unpack_of([VIaArchiveImporter gamesRootPath].fileSystemRepresentation, _volumes);
+    if (!resume.empty()) {
+        NSString* rel = [@"Games" stringByAppendingPathComponent:Str(resume).lastPathComponent];
+        // Adding to the current game goes into that game's folder, wherever the archive was being unpacked before.
+        if (!_merge || [rel isEqualToString:_existingRel]) {
+            _options.resume_dir = resume;
+            _resumeRel = rel;
+            [VIaLog add:@"an earlier unpack of this archive did not finish: continuing in %@", rel];
+        }
+    }
     [self presentSheet];
     [_sheet showTitle:@"Checking the archive" subtitle:[self archiveName] detail:@"Reading the file list" fraction:-1];
 
@@ -348,6 +368,7 @@ uint64_t FreeBytes(NSString* path) {
     NSMutableString* text = [NSMutableString string];
     [text appendFormat:@"%@ (%@)\n", [self archiveName], Str(via::app::archive_kind_name(scan->kind))];
     [text appendFormat:@"%llu files, %@ once unpacked.", scan->files, [VIaTheme formatBytes:scan->unpacked_bytes]];
+    if (scan->kept_files) [text appendFormat:@" %@ of it is there from last time, so only the rest is unpacked.", [VIaTheme formatBytes:scan->kept_bytes]];
     if (_options.free_bytes) [text appendFormat:@" About %@ is free on this phone.", [VIaTheme formatBytes:_options.free_bytes]];
     [text appendString:@"\n"];
     for (const auto& n : scan->notes) [text appendFormat:@"%@.\n", Str(n)];
@@ -357,10 +378,10 @@ uint64_t FreeBytes(NSString* path) {
         [self startUnpack];
         return;
     }
-    UIAlertController* a = [UIAlertController alertControllerWithTitle:_merge ? @"Add this archive to the game?" : @"Unpack this archive?"
+    UIAlertController* a = [UIAlertController alertControllerWithTitle:_resumeRel ? @"Continue unpacking?" : _merge ? @"Add this archive to the game?" : @"Unpack this archive?"
                                                                message:text
                                                         preferredStyle:UIAlertControllerStyleAlert];
-    [a addAction:[UIAlertAction actionWithTitle:_merge ? @"Add" : @"Unpack" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) { [self startUnpack]; }]];
+    [a addAction:[UIAlertAction actionWithTitle:_resumeRel ? @"Continue" : _merge ? @"Add" : @"Unpack" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) { [self startUnpack]; }]];
     [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction*) { [self finishWithRel:nil]; }]];
     [[self alertHost] presentViewController:a animated:YES completion:nil];
 }
@@ -369,6 +390,8 @@ uint64_t FreeBytes(NSString* path) {
     NSString* rel = nil;
     if (_merge) {
         rel = _existingRel;
+    } else if (_resumeRel) {
+        rel = _resumeRel;
     } else {
         NSString* base = Str(via::app::suggest_folder_name(_volumes));
         rel = [@"Games" stringByAppendingPathComponent:[VIaArchiveImporter uniqueFolderNamed:base]];
@@ -413,7 +436,7 @@ uint64_t FreeBytes(NSString* path) {
 - (void)unpackFinished:(via::app::ExtractResult)res rel:(NSString*)rel {
     if (_finished) return;
     if (res.cancelled) {
-        [VIaLog add:@"archive import cancelled; partial files removed"];
+        [VIaLog add:@"archive import cancelled%@", _merge || _resumeRel ? @"; what was unpacked stays" : @"; partial files removed"];
         [self finishWithRel:nil];
         return;
     }
@@ -422,7 +445,7 @@ uint64_t FreeBytes(NSString* path) {
         [self failTitle:@"The archive could not be unpacked" message:Str(res.error)];
         return;
     }
-    [VIaLog add:@"unpacked %llu files, %@, into %@", res.files_written, [VIaTheme formatBytes:res.bytes_written], rel];
+    [VIaLog add:@"unpacked %llu files, %@, into %@ (%llu files were there from last time)", res.files_written, [VIaTheme formatBytes:res.bytes_written], rel, res.files_kept];
     if (_replace && _existingRel.length && ![_existingRel isEqualToString:rel]) {
         // The new game is complete: the old one can go. Tens of GB take a while to remove, so not on the main thread; the user
         // is already looking at the new game (and the old folder is gone from the Library's point of view either way).
@@ -453,6 +476,7 @@ uint64_t FreeBytes(NSString* path) {
 - (void)finishWithRel:(NSString*)rel after:(void (^)(void))after {
     if (_finished) return;
     _finished = YES;
+    --g_running;
     for (NSURL* u in _scoped) [u stopAccessingSecurityScopedResource];
     _scoped = nil;
     UIApplication.sharedApplication.idleTimerDisabled = NO;

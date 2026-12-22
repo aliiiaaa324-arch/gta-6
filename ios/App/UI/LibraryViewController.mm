@@ -65,7 +65,7 @@ static const int kExtractedScanDepth = 4;
         [VIaChipView chip:[NSString stringWithFormat:@"%.0f GB RAM", [VIaDeviceInfo physicalMemory] / 1e9]
                    symbol:@"memorychip" status:VIaStatusInfo],
         [VIaChipView chip:[NSString stringWithFormat:@"%@ free", [VIaTheme formatBytes:free]] symbol:@"internaldrive"
-                   status:free >= via::app::kRequiredFreeBytes ? VIaStatusOK : VIaStatusWarn],
+                   status:free >= via::app::kLowFreeBytes ? VIaStatusOK : VIaStatusWarn],
     ]];
     UIStackView* row = [[UIStackView alloc] initWithArrangedSubviews:chips];
     row.spacing = 8;
@@ -186,19 +186,27 @@ static const int kExtractedScanDepth = 4;
             if (_extractedRel) {
                 if (_incomplete)
                     [card.stack addArrangedSubview:[VIaRows status:VIaStatusBad text:@"Unpacking did not finish"
-                                                            detail:@"The app was closed, or the phone ran out of space, while an archive was being unpacked into this game. Import the archive again (Add to current game), or remove the game and start over."]];
+                                                            detail:@"The app was closed, or the phone ran out of space, while an archive was being unpacked into this game. Import the archive again (Add to current game) and it continues where it stopped, or remove the game and start over."]];
                 [card.stack addArrangedSubview:[VIaRows key:@"Stored in the app" value:_storedKnown ? [VIaTheme formatBytes:_storedBytes] : @"counting"]];
             }
-            NSNumber* avail = nil;
-            [_folderURL getResourceValue:&avail forKey:NSURLVolumeAvailableCapacityForImportantUsageKey error:nil];
-            if (avail) {
-                const BOOL enough = avail.unsignedLongLongValue >= via::app::kRequiredFreeBytes;
-                [card.stack addArrangedSubview:[VIaRows status:enough ? VIaStatusOK : VIaStatusWarn
-                                                          text:[NSString stringWithFormat:@"%@ free on that volume", [VIaTheme formatBytes:avail.unsignedLongLongValue]]
-                                                        detail:[NSString stringWithFormat:@"The setup step needs %.0f GiB", via::app::kRequiredFreeBytes / double(1ull << 30)]]];
-            }
+            const uint64_t free = [VIaDeviceInfo freeDiskBytes];
+            [card.stack addArrangedSubview:[VIaRows status:free >= via::app::kLowFreeBytes ? VIaStatusOK : VIaStatusWarn
+                                                      text:[NSString stringWithFormat:@"%@ free on this phone", [VIaTheme formatBytes:free]]
+                                                    detail:@"A run writes its caches, the saves and the log into the app. The game's files are only read."]];
         } else {
             [card.stack addArrangedSubview:[VIaRows caption:@"A folder you pick stays where it is: the app reads it in place from the Files app and never copies or changes it. A ZIP or RAR you import is unpacked into this app's own storage (the Files app shows it under GTA VI Port); the archive itself is not changed."]];
+        }
+        NSArray<NSDictionary<NSString*, NSString*>*>* unfinished = [self unfinishedUnpacks];
+        for (NSDictionary<NSString*, NSString*>* u in unfinished)
+            [card.stack addArrangedSubview:[VIaRows status:VIaStatusWarn
+                                                      text:[NSString stringWithFormat:@"“%@” is not unpacked completely", u[@"folder"]]
+                                                    detail:u[@"archive"].length
+                                                        ? [NSString stringWithFormat:@"The app was closed in the middle of it. Import “%@” again (with all its parts) and it continues where it stopped, or delete what is there to get the space back.", u[@"archive"]]
+                                                        : @"The app was closed in the middle of it. Import the archive again, or delete what is there to get the space back."]];
+        if (unfinished.count) {
+            VIaGradientButton* del = [VIaGradientButton buttonWithTitle:@"Delete unfinished files" symbol:@"trash" style:VIaButtonStyleDestructive];
+            [del addTarget:self action:@selector(deleteUnfinishedTapped) forControlEvents:UIControlEventTouchUpInside];
+            [card.stack addArrangedSubview:del];
         }
         VIaGradientButton* arc = [VIaGradientButton buttonWithTitle:@"Import ZIP or RAR" symbol:@"archivebox" style:VIaButtonStyleSecondary];
         [arc addTarget:self action:@selector(importArchiveTapped) forControlEvents:UIControlEventTouchUpInside];
@@ -297,6 +305,37 @@ static const int kExtractedScanDepth = 4;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(0.1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         [self runWhenPickerGone:block tries:tries - 1];
     });
+}
+
+// Unpacks the app did not live to finish, other than one into the game on this screen: {folder, archive}. Without this their files, tens of
+// GB, would sit in the app's storage with nothing on screen that says so.
+- (NSArray<NSDictionary<NSString*, NSString*>*>*)unfinishedUnpacks {
+    NSMutableArray* out = [NSMutableArray array];
+    if ([VIaArchiveImporter isRunning]) return out;
+    for (const auto& u : via::app::find_unfinished_unpacks([VIaArchiveImporter gamesRootPath].fileSystemRepresentation)) {
+        NSString* folder = [NSString stringWithUTF8String:u.dir.c_str()].lastPathComponent ?: @"";
+        if (!folder.length || [[@"Games" stringByAppendingPathComponent:folder] isEqualToString:_extractedRel]) continue;
+        [out addObject:@{@"folder" : folder, @"archive" : [NSString stringWithUTF8String:u.archive.c_str()] ?: @""}];
+    }
+    return out;
+}
+
+- (void)deleteUnfinishedTapped {
+    NSArray<NSString*>* folders = [[self unfinishedUnpacks] valueForKey:@"folder"];
+    if (!folders.count) return;
+    UIAlertController* a = [UIAlertController
+        alertControllerWithTitle:@"Delete the unfinished files?"
+                         message:[NSString stringWithFormat:@"“%@” is removed from GTA VI Port's storage. The archive it came from is not touched.",
+                                                            [folders componentsJoinedByString:@"”, “"]]
+                  preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Delete" style:UIAlertActionStyleDestructive handler:^(UIAlertAction*) {
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            for (NSString* f in folders) [VIaArchiveImporter deleteGameAtRelative:[@"Games" stringByAppendingPathComponent:f]];
+            dispatch_async(dispatch_get_main_queue(), ^{ [self rebuild]; });
+        });
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:a animated:YES completion:nil];
 }
 
 - (void)forgetTapped {

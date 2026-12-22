@@ -28,6 +28,7 @@ NS_ASSUME_NONNULL_BEGIN
 + (NSString*)documentsPath;
 + (NSString*)gamesRootPath;                                  // <Documents>/Games (created on demand, excluded from backups)
 + (NSString*)absolutePathForRelative:(NSString*)rel;         // nil-safe: "" when rel is empty or climbs out of Documents
++ (BOOL)isRunning;                                           // an import is on screen (its folder has the marker of an unfinished unpack)
 // Removes an unpacked game folder (only folders under Games/). NO when it could not be removed.
 + (BOOL)deleteGameAtRelative:(NSString*)rel;
 // Total size of the files under a folder, for "stored in the app". Walks the tree: call it off the main thread.

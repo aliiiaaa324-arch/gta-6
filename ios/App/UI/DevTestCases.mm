@@ -550,8 +550,8 @@ static dev::Result CheckFramePacing(VIaWindowBlock, NSInteger, double) {
 static dev::Result CheckStorageSpace() {
     const uint64_t free = [VIaDeviceInfo freeDiskBytes];
     if (!free) return dev::skip("iOS did not say how much space is free.");
-    const std::string text = F(@"%@ free  ·  setup writes about 36 GiB next to the game and wants %@ free", ns_of(Bytes(free)), ns_of(Bytes(via::app::kRequiredFreeBytes)));
-    return free >= via::app::kRequiredFreeBytes ? dev::pass(text) : dev::fail(text);
+    const std::string text = F(@"%@ free  ·  a run writes its caches, the saves and the log here; below %@ storage is low", ns_of(Bytes(free)), ns_of(Bytes(via::app::kLowFreeBytes)));
+    return free >= via::app::kLowFreeBytes ? dev::pass(text) : dev::fail(text);
 }
 
 // 64 MiB written to the app's storage and flushed, then read back without the cache and compared.

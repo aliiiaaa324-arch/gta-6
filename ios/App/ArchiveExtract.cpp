@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <map>
 #include <system_error>
 #include <unordered_set>
@@ -134,6 +135,50 @@ bool parse_volume_name(const std::string& base, VolName* out) {
 }
 
 std::string file_problem_name(const std::string& path) { return "\u201c" + base_name(path) + "\u201d"; }
+
+// ---- the marker of a running unpack ----------------------------------------------------------------------------------
+// A sentence for whoever opens the file, then one line per archive that is not completely unpacked into the folder: "archive", then the
+// size and the name of each of its files, separated by tabs.
+
+std::string marker_line(const std::vector<std::string>& volumes) {
+    std::string line = "archive";
+    for (const auto& v : volumes) {
+        struct stat st;
+        std::string name = base_name(v);
+        for (char& c : name)
+            if (static_cast<unsigned char>(c) < 0x20) c = '_';
+        line += "\t" + std::to_string(::stat(v.c_str(), &st) == 0 ? static_cast<unsigned long long>(st.st_size) : 0ull) + "\t" + name;
+    }
+    return line;
+}
+
+bool read_marker(const std::string& dir, std::vector<std::string>* archives) {
+    std::ifstream f(dir + "/" + kIncompleteMarker, std::ios::binary);
+    if (!f) return false;
+    for (std::string line; std::getline(f, line);)
+        if (line.rfind("archive\t", 0) == 0) archives->push_back(line);
+    return true;
+}
+
+// Replaced in one step, so that an app killed right here leaves the old marker or the new one. With no archive left the marker goes.
+void write_marker(const std::string& dir, const std::vector<std::string>& archives) {
+    const std::string marker = dir + "/" + kIncompleteMarker;
+    if (archives.empty()) {
+        ::unlink(marker.c_str());
+        return;
+    }
+    std::string text = "GTA VI Port was unpacking an archive into this folder and did not finish.\n";
+    for (const auto& a : archives) text += a + "\n";
+    const std::string tmp = dir + "/" + kTempName;
+    const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
+    if (fd < 0) return;
+    const bool whole = ::write(fd, text.data(), text.size()) == static_cast<ssize_t>(text.size());
+    if (::close(fd) != 0 || !whole || ::rename(tmp.c_str(), marker.c_str()) != 0) ::unlink(tmp.c_str());
+}
+
+bool names(const std::vector<std::string>& archives, const std::string& line) {
+    return std::find(archives.begin(), archives.end(), line) != archives.end();
+}
 
 }  // namespace
 
@@ -338,6 +383,37 @@ EntryPath sanitize_entry_path(const std::string& raw_name) {
     return r;
 }
 
+// ---- public: an unpack that did not finish ---------------------------------------------------------------------------
+
+std::vector<UnfinishedUnpack> find_unfinished_unpacks(const std::string& games_root) {
+    std::vector<UnfinishedUnpack> out;
+    std::error_code ec;
+    for (fs::directory_iterator it(games_root, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code e2;
+        if (it->is_symlink(e2) || !it->is_directory(e2)) continue;
+        std::vector<std::string> archives;
+        UnfinishedUnpack u;
+        u.dir = it->path().string();
+        if (!read_marker(u.dir, &archives)) continue;
+        if (!archives.empty()) {  // archive <size> <name> ...
+            const size_t name = archives.front().find('\t', sizeof "archive");
+            if (name != std::string::npos) u.archive = archives.front().substr(name + 1, archives.front().find('\t', name + 1) - name - 1);
+        }
+        out.push_back(std::move(u));
+    }
+    std::sort(out.begin(), out.end(), [](const UnfinishedUnpack& a, const UnfinishedUnpack& b) { return a.dir < b.dir; });
+    return out;
+}
+
+std::string unfinished_unpack_of(const std::string& games_root, const std::vector<std::string>& volumes) {
+    const std::string line = marker_line(volumes);
+    for (const auto& u : find_unfinished_unpacks(games_root)) {
+        std::vector<std::string> archives;
+        if (read_marker(u.dir, &archives) && names(archives, line)) return u.dir;
+    }
+    return {};
+}
+
 // ---- the reader ------------------------------------------------------------------------------------------------------
 namespace {
 
@@ -525,6 +601,13 @@ Entry classify(const la::Api& api, archive_entry* e) {
     return en;
 }
 
+// Whether an earlier unpack of the same archive finished this file: only a complete file ever gets its final name.
+bool already_unpacked(const std::string& root, const Entry& en) {
+    struct stat st;
+    return en.size_known && en.size >= kKeepFromBytes && ::lstat((root + "/" + en.rel).c_str(), &st) == 0 && S_ISREG(st.st_mode) &&
+           static_cast<uint64_t>(st.st_size) == en.size;
+}
+
 size_t depth_of(const std::string& rel) { return static_cast<size_t>(std::count(rel.begin(), rel.end(), '/')); }
 
 std::string parent_of(const std::string& rel) {
@@ -562,6 +645,9 @@ ArchiveScan scan_archive(const std::vector<std::string>& volumes, const ArchiveO
     Reader rd;
     if (!open_reader(*api, s.kind, volumes, &rd, &s.error)) return s;
 
+    std::vector<std::string> unfinished;
+    const bool resume = !opt.resume_dir.empty() && read_marker(opt.resume_dir, &unfinished) && names(unfinished, marker_line(volumes));
+    std::unordered_set<std::string> big_names;
     size_t best_depth = static_cast<size_t>(-1);
     uint64_t links = 0, specials = 0;
     for (;;) {
@@ -592,6 +678,11 @@ ArchiveScan scan_archive(const std::vector<std::string>& volumes, const ArchiveO
                 }
                 ++s.files;
                 s.unpacked_bytes += en.size;
+                if (en.size >= kKeepFromBytes && !big_names.insert(lower(en.rel)).second) s.repeated_names = true;
+                if (resume && already_unpacked(opt.resume_dir, en)) {
+                    ++s.kept_files;
+                    s.kept_bytes += en.size;
+                }
                 const size_t slash = en.rel.rfind('/');
                 const std::string last = lower(slash == std::string::npos ? en.rel : en.rel.substr(slash + 1));
                 if (last == "shaders.rpf") {
@@ -617,16 +708,20 @@ ArchiveScan scan_archive(const std::vector<std::string>& volumes, const ArchiveO
         }
     }
     add_skip_notes(&s, links, specials);
+    if (s.repeated_names) s.kept_files = s.kept_bytes = 0;
 
     if (opt.require_shaders_rpf && !s.has_shaders_rpf) {
         s.error = "There is no shaders.rpf in this archive, so it is not an Xbox package this app can run. If it holds extra files for a game "
                   "that is already imported (such as the translated shaders), add it with \u201cAdd archive to this game\u201d instead.";
         return s;
     }
-    if (opt.free_bytes && s.unpacked_bytes + opt.reserve_bytes > opt.free_bytes) {
-        const uint64_t need = s.unpacked_bytes + opt.reserve_bytes;
-        s.error = "Not enough free space. The archive unpacks to " + fmt_bytes(s.unpacked_bytes) + " and the phone has " + fmt_bytes(opt.free_bytes) +
-                  " free; about " + fmt_bytes(need - opt.free_bytes) + " more is needed (a small reserve is kept).";
+    if (opt.free_bytes && s.needed_bytes() + opt.reserve_bytes > opt.free_bytes) {
+        const uint64_t need = s.needed_bytes() + opt.reserve_bytes;
+        s.error = "Not enough free space. The archive unpacks to " + fmt_bytes(s.unpacked_bytes) +
+                  (s.kept_bytes ? " (" + fmt_bytes(s.kept_bytes) + " of it is there already)" : std::string()) + " and the phone has " +
+                  fmt_bytes(opt.free_bytes) + " free; about " + fmt_bytes(need - opt.free_bytes) +
+                  " more is needed (a small reserve is kept). An unpacked folder needs no second copy: unpack the archive on a computer, put the "
+                  "folder on the phone or on a USB-C drive, and use \u201cImport game folder\u201d.";
         return s;
     }
     s.ok = true;
@@ -670,6 +765,14 @@ struct Counters {
 };
 
 enum class Write { Ok, Failed, Cancelled };
+
+// The file's data goes to the disk before its new name does.
+bool flush_before_rename(int fd) {
+#if defined(__APPLE__)
+    if (::fcntl(fd, F_BARRIERFSYNC) == 0) return true;  // not every file system has it
+#endif
+    return ::fsync(fd) == 0;
+}
 
 Write write_file(const la::Api& api, archive* a, DirMaker& dirs, const std::string& root, const Entry& en, const ArchiveScan& scan,
                  Counters* counters, uint64_t* since_report, const ProgressFn& progress, std::string* err) {
@@ -742,6 +845,8 @@ Write write_file(const la::Api& api, archive* a, DirMaker& dirs, const std::stri
         return fail("\u201c" + en.rel + "\u201d came out " + fmt_bytes(pos) + " but the archive says " + fmt_bytes(en.size) +
                     ". If this is a multi-part RAR, one or more parts are missing; otherwise the archive is damaged.");
     }
+    if (pos >= kKeepFromBytes && !flush_before_rename(fd))
+        return fail(errno == ENOSPC ? "The phone ran out of storage space while unpacking." : "Writing \u201c" + en.rel + "\u201d failed (" + std::strerror(errno) + ").");
     if (::close(fd) != 0) {
         ::unlink(tmp.c_str());
         *err = errno == ENOSPC ? "The phone ran out of storage space while unpacking." : "Writing \u201c" + en.rel + "\u201d failed (" + std::strerror(errno) + ").";
@@ -789,16 +894,13 @@ ExtractResult extract_archive(const std::vector<std::string>& volumes, const std
         res.error = "The folder for the game could not be created (" + (ec ? ec.message() : std::string("not a folder")) + ").";
         return res;
     }
-    const std::string marker = dest + "/" + kIncompleteMarker;
-    {
-        const int mfd = ::open(marker.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
-        if (mfd >= 0) {
-            const char text[] = "GTA VI Port was unpacking an archive into this folder and did not finish.\n";
-            const ssize_t ignored = ::write(mfd, text, sizeof text - 1);
-            (void)ignored;
-            ::close(mfd);
-        }
-    }
+    const std::string mine = marker_line(volumes);
+    std::vector<std::string> unfinished;
+    read_marker(dest, &unfinished);
+    const bool was_unfinished = names(unfinished, mine);
+    const bool resume = was_unfinished && !scan->repeated_names;
+    if (!was_unfinished) unfinished.push_back(mine);
+    write_marker(dest, unfinished);
     auto abandon = [&]() {
         std::error_code e2;
         if (!existed) fs::remove_all(dest, e2);  // a folder this call made: nothing of it is worth keeping
@@ -815,7 +917,7 @@ ExtractResult extract_archive(const std::vector<std::string>& volumes, const std
 
     DirMaker dirs(dest);
     Counters counters;
-    uint64_t since_report = 0;
+    uint64_t since_report = 0, bytes_kept = 0;
     for (;;) {
         archive_entry* e = nullptr;
         const Next nx = next_entry(*api, rd.a, &e, &err);
@@ -860,6 +962,13 @@ ExtractResult extract_archive(const std::vector<std::string>& volumes, const std
                 return res;
             }
         }
+        if (resume && already_unpacked(dest, en)) {
+            ++res.files_kept;
+            bytes_kept += en.size;
+            ++counters.files_done;
+            counters.bytes_done += en.size;
+            continue;
+        }
         const Write w = write_file(*api, rd.a, dirs, dest, en, *scan, &counters, &since_report, progress, &err);
         if (w == Write::Cancelled) {
             res.cancelled = true;
@@ -874,10 +983,11 @@ ExtractResult extract_archive(const std::vector<std::string>& volumes, const std
         }
         ++counters.files_done;
     }
-    ::unlink(marker.c_str());
+    unfinished.erase(std::find(unfinished.begin(), unfinished.end(), mine));
+    write_marker(dest, unfinished);
     res.ok = true;
-    res.files_written = counters.files_done;
-    res.bytes_written = counters.bytes_done;
+    res.files_written = counters.files_done - res.files_kept;
+    res.bytes_written = counters.bytes_done - bytes_kept;
     if (progress) {
         Progress pr;
         pr.phase = Progress::Phase::Writing;

@@ -143,9 +143,9 @@ static VIaStatus StatusFor(via::app::ExecuteAttempt::Outcome o) {
                                              detail:[VIaDeviceInfo isSimulator]
                                                  ? @"Simulator: these figures describe the Mac."
                                                  : @"Measured on this phone with the increased-memory-limit entitlement. The Target phones card compares it with what the title held on a Mac, phase by phase."]];
-    [ready.stack addArrangedSubview:[VIaRows status:free >= via::app::kRequiredFreeBytes ? VIaStatusOK : VIaStatusWarn
+    [ready.stack addArrangedSubview:[VIaRows status:free >= via::app::kLowFreeBytes ? VIaStatusOK : VIaStatusWarn
                                                text:[NSString stringWithFormat:@"%@ free storage", [VIaTheme formatBytes:free]]
-                                             detail:[NSString stringWithFormat:@"%.0f GiB are needed next to the game for caches and translated shaders.", via::app::kRequiredFreeBytes / double(1ull << 30)]]];
+                                             detail:@"A run writes its caches, the saves and the log here. An archive needs room for what it unpacks to; a folder is read where it is."]];
     NSString* vkSummary = nil;
     const BOOL vkOK = [VIaDeviceInfo probeVulkanDriver:&vkSummary];
     [ready.stack addArrangedSubview:[VIaRows status:vkOK ? VIaStatusOK : VIaStatusWarn

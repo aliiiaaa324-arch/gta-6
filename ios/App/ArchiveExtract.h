@@ -19,8 +19,9 @@
 //   * A file is written to a temporary name beside its final place and renamed when complete; the total it received has to
 //     equal the size the archive declares (a RAR set with a missing part must not leave a short file behind).
 //   * A failed or cancelled unpack into a folder that did not exist before removes that folder again. A marker file
-//     (.via-import-incomplete) sits in the folder while unpacking and is removed at the end; if the app is killed
-//     half-way the marker is how the next launch knows the folder is incomplete.
+//     (.via-import-incomplete) sits in the folder while unpacking, names the archive, and is removed at the end. If the app
+//     is killed half-way the marker is how the next launch finds the folder; unpacking the same archive into it again keeps
+//     the big files that are complete (kKeepFromBytes) and writes the rest.
 
 #include <cstdint>
 #include <functional>
@@ -62,6 +63,7 @@ EntryPath sanitize_entry_path(const std::string& raw_name);
 
 // ---- scan and unpack -------------------------------------------------------------------------------------------------
 struct ArchiveOptions {
+    std::string resume_dir;                    // the folder unfinished_unpack_of() found for this archive: what is complete there needs no space
     uint64_t free_bytes = 0;                   // space available for the unpacked data; 0 = unknown, do not check
     uint64_t reserve_bytes = 256ull << 20;     // kept free on top of the unpacked size
     uint64_t max_entries = 1000000;            // refuse an archive with more entries than this
@@ -95,10 +97,13 @@ struct ArchiveScan {
     uint64_t dirs = 0;            // folders (explicit entries)
     uint64_t skipped = 0;         // links and special files that will not be created
     uint64_t unpacked_bytes = 0;  // sum of the declared sizes of the files
+    uint64_t kept_files = 0;      // of those, files that are complete in resume_dir already
+    uint64_t kept_bytes = 0;
+    bool repeated_names = false;  // a big file is in the archive twice: which one a folder holds cannot be told, so nothing is kept
     bool has_shaders_rpf = false;
     std::string package_dir;      // folder (relative to the unpack folder, "" = the folder itself) that holds shaders.rpf
     std::vector<std::string> notes;  // short remarks for the user ("2 links skipped")
-    uint64_t needed_bytes() const { return unpacked_bytes; }
+    uint64_t needed_bytes() const { return unpacked_bytes - kept_bytes; }
 };
 
 // Reads headers only (see the note about solid RARs above). `volumes` is the ordered list from order_archive_volumes.
@@ -110,6 +115,7 @@ struct ExtractResult {
     std::string error;
     uint64_t files_written = 0;
     uint64_t bytes_written = 0;
+    uint64_t files_kept = 0;  // complete already, from an earlier unpack of the same archive that did not finish
     uint64_t skipped = 0;
     std::string package_dir;  // as in ArchiveScan
 };
@@ -121,6 +127,20 @@ ExtractResult extract_archive(const std::vector<std::string>& volumes, const std
 
 // The file that is present in a folder while an unpack is running (and stays if the app dies during it).
 constexpr const char* kIncompleteMarker = ".via-import-incomplete";
+
+// ---- an unpack that did not finish -----------------------------------------------------------------------------------
+// Files of this size and more are kept when the same archive is unpacked into its folder again. They are flushed before they get their
+// final name, so one that has it is whole even after the phone lost power. Smaller files are simply written again.
+constexpr uint64_t kKeepFromBytes = 8ull << 20;
+
+struct UnfinishedUnpack {
+    std::string dir;       // the folder inside games_root that still has the marker
+    std::string archive;   // the file name of the archive (its first part); empty when the marker does not say
+};
+std::vector<UnfinishedUnpack> find_unfinished_unpacks(const std::string& games_root);
+
+// The folder in games_root that these same files (names and sizes, in the order of order_archive_volumes) were being unpacked into, or "".
+std::string unfinished_unpack_of(const std::string& games_root, const std::vector<std::string>& volumes);
 
 // Whether the system libarchive can be used, and what it is ("libarchive 3.7.4 zlib/1.2.12 ..." or why not).
 bool archive_library_ready(std::string* detail);

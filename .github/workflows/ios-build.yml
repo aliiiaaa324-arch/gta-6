@@ -946,6 +946,23 @@ jobs:
           # Back to the normal build for the archive import shots.
           xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
           xcrun simctl install "$UDID" "$APP"
+          # An unpack the app did not live to finish: the folder it leaves is staged (its first file, and the marker that names the
+          # archive), the Library of a fresh start shows it, and the same ZIP imported again continues in that folder.
+          mkdir -p fixture_big/ExampleBig
+          head -c 16777216 /dev/zero > fixture_big/ExampleBig/shaders.rpf
+          printf 'MZ' > fixture_big/ExampleBig/ExampleGame.exe
+          (cd fixture_big && zip -qr ../ExampleBig.zip ExampleBig)
+          GAMES="$(xcrun simctl get_app_container "$UDID" "$BID" data)/Documents/Games"
+          mkdir -p "$GAMES/ExampleBig/ExampleBig"
+          cp fixture_big/ExampleBig/shaders.rpf "$GAMES/ExampleBig/ExampleBig/"
+          printf 'staged by CI\narchive\t%s\tExampleBig.zip\n' "$(stat -f %z ExampleBig.zip)" > "$GAMES/ExampleBig/.via-import-incomplete"
+          shot 26-library-unfinished-unpack
+          shot 27-library-unpack-continued -via-import-archive "$PWD/ExampleBig.zip"
+          ls -A "$GAMES" "$GAMES/ExampleBig"
+          [ "$(ls -A "$GAMES")" = "ExampleBig" ] && [ ! -e "$GAMES/ExampleBig/.via-import-incomplete" ] && [ -f "$GAMES/ExampleBig/ExampleBig/ExampleGame.exe" ]
+          xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
+          xcrun simctl uninstall "$UDID" "$BID"
+          xcrun simctl install "$UDID" "$APP"
           # A ZIP imported through the real Library flow (-via-import-archive skips only the confirmation question): the progress
           # sheet, the unpacking into the app's own Documents/Games and the game card with its "Stored in the app" row. Then the
           # app is started again without arguments: the unpacked game is remembered by its path inside Documents.
@@ -965,7 +982,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           rm -rf /tmp/pub && mkdir /tmp/pub && cp shots/*.png /tmp/pub/
-          printf 'Screenshots of the GTA VI Port app running in the iOS Simulator (iPhone Pro Max), taken by CI for commit %s.\nThe game folder shown in 02 is a placeholder (1 MiB of zeros), not game data.\nShots 09-11 show a SIMULATED DualSense (the Simulator cannot attach a controller): a fixed pose, to show how the live test is drawn. Shot 03 shows the built-in virtual Gamepad of the Simulator (the Simulator has one even with nothing attached), not a physical controller.\nShots 12-15 are the lower cards of the Device tab (Target phones, Signing of this install, Last engine run) and the bottom of that page. A Simulator build has no engine and no phone, so those cards say what they cannot measure here.\nThe app has two builds, one binary with one Info.plist key (VIADeveloperBuild): the NORMAL build (every shot except 19 to 22, 24 and 25) has no developer options at all, and shot 23 shows it ignoring the developer switches; the DEVELOPER build has a chip on the Library page (24), a card on the Device tab that asks for the code (25), and the developer page (19 to 21: internal tests, switched on for one launch). Shot 22 is the question for the developer code that seven taps on the Library title bring up; the code is not in the repository or in CI. They ran in the Simulator on a CI Mac, not on a phone: a check that needs a phone says skip, a Simulator without a GPU skips the GPU checks, and the results are those of this machine.\nShots 17 and 18: the same placeholder files in a ZIP, imported through the real Library flow (unpacked into the app Documents/Games), then the app started again: the unpacked game is remembered. Still not game data.\n' "$GITHUB_SHA" > /tmp/pub/README.txt
+          printf 'Screenshots of the GTA VI Port app running in the iOS Simulator (iPhone Pro Max), taken by CI for commit %s.\nThe game folder shown in 02 is a placeholder (1 MiB of zeros), not game data.\nShots 09-11 show a SIMULATED DualSense (the Simulator cannot attach a controller): a fixed pose, to show how the live test is drawn. Shot 03 shows the built-in virtual Gamepad of the Simulator (the Simulator has one even with nothing attached), not a physical controller.\nShots 12-15 are the lower cards of the Device tab (Target phones, Signing of this install, Last engine run) and the bottom of that page. A Simulator build has no engine and no phone, so those cards say what they cannot measure here.\nThe app has two builds, one binary with one Info.plist key (VIADeveloperBuild): the NORMAL build (every shot except 19 to 22, 24 and 25) has no developer options at all, and shot 23 shows it ignoring the developer switches; the DEVELOPER build has a chip on the Library page (24), a card on the Device tab that asks for the code (25), and the developer page (19 to 21: internal tests, switched on for one launch). Shot 22 is the question for the developer code that seven taps on the Library title bring up; the code is not in the repository or in CI. They ran in the Simulator on a CI Mac, not on a phone: a check that needs a phone says skip, a Simulator without a GPU skips the GPU checks, and the results are those of this machine.\nShots 17 and 18: the same placeholder files in a ZIP, imported through the real Library flow (unpacked into the app Documents/Games), then the app started again: the unpacked game is remembered. Still not game data.\nShots 26 and 27: a folder staged as an interrupted unpack would leave it (placeholder files), and the same ZIP imported again: it continues in that folder.\n' "$GITHUB_SHA" > /tmp/pub/README.txt
           git checkout --orphan ci-screenshots-new
           git rm -rf . -q
           cp /tmp/pub/* .

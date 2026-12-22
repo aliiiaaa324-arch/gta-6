@@ -705,6 +705,129 @@ static void test_merge_into_existing() {
     CHECK(exists(guarded + "/" + kIncompleteMarker));
 }
 
+// ---- an unpack the app did not live to finish ---------------------------------------------------------------------------
+
+static uint64_t inode(const std::string& p) {
+    struct stat st;
+    return ::lstat(p.c_str(), &st) == 0 ? static_cast<uint64_t>(st.st_ino) : 0;
+}
+
+// What an app that is killed while it writes file number `after` + 1 leaves behind: the files before it, the marker, and a half-written
+// temporary file. (A cancelled unpack into a folder that was there before leaves the first two.)
+static std::string killed_unpack(const std::string& games, const char* folder, const std::string& zip, uint64_t after, const char* half_in) {
+    const std::string dest = games + "/" + folder;
+    fs::create_directories(dest);
+    const ExtractResult r = extract_archive({zip}, dest, ArchiveOptions{}, nullptr,
+                                            [&](const Progress& p) { return !(p.phase == Progress::Phase::Writing && p.files_done >= after); });
+    CHECK(!r.ok && r.cancelled);
+    fs::create_directories(dest + "/" + half_in);
+    spit(dest + "/" + half_in + "/.via-part", "half");
+    return dest;
+}
+
+static void test_resume() {
+    const std::string zip = zipf("resume.zip"), other = zipf("basic_deflate.zip");
+    const std::string shaders = repeat(blob(1024, 11), 9 << 10), a = repeat(blob(1024, 12), 8 << 10), small = repeat(blob(1024, 13), 100),
+                      b = repeat(blob(1024, 14), 12 << 10);
+    const uint64_t total = shaders.size() + g_exe.size() + a.size() + small.size() + b.size();
+    const auto check_whole = [&](const std::string& dest) {
+        CHECK_TREE(dest, ({"Game/", "Game/Data/", "Game/Data/a.bin", "Game/Data/b.bin", "Game/Data/small.bin", "Game/game.exe", "Game/shaders.rpf"}));
+        CHECK(slurp(dest + "/Game/shaders.rpf") == shaders && slurp(dest + "/Game/game.exe") == g_exe);
+        CHECK(slurp(dest + "/Game/Data/a.bin") == a && slurp(dest + "/Game/Data/small.bin") == small && slurp(dest + "/Game/Data/b.bin") == b);
+    };
+    const std::string games = new_dest("games");
+    fs::create_directories(games);
+    CHECK(find_unfinished_unpacks(games).empty() && find_unfinished_unpacks(games + "/nothing").empty());
+
+    // Killed in the third file: the folder is found by the archive's files, and only by them.
+    const std::string dest = killed_unpack(games, "Game", zip, 2, "Game/Data");
+    fs::create_directories(games + "/Finished");
+    spit(games + "/readme.txt", "a file, not a folder");
+    std::vector<UnfinishedUnpack> left = find_unfinished_unpacks(games);
+    CHECK(left.size() == 1 && left[0].dir == dest && left[0].archive == "resume.zip");
+    CHECK(unfinished_unpack_of(games, {zip}) == dest && unfinished_unpack_of(games, {other}).empty());
+    {
+        const std::string moved = new_dest("moved");  // the same archive in another place is still the same; one of another size is not
+        fs::create_directories(moved);
+        fs::copy_file(zip, moved + "/resume.zip");
+        CHECK(unfinished_unpack_of(games, {moved + "/resume.zip"}) == dest);
+        std::ofstream(moved + "/resume.zip", std::ios::app | std::ios::binary) << "x";
+        CHECK(unfinished_unpack_of(games, {moved + "/resume.zip"}).empty());
+    }
+
+    // What is there already needs no space: the check counts the rest only, and says so when even that does not fit.
+    ArchiveOptions o;
+    o.resume_dir = dest;
+    o.reserve_bytes = 0;
+    o.free_bytes = total - shaders.size();
+    ArchiveScan scan = scan_archive({zip}, o);
+    CHECK_MSG(scan.ok, scan.error);
+    CHECK(scan.unpacked_bytes == total && scan.kept_files == 1 && scan.kept_bytes == shaders.size() && scan.needed_bytes() == o.free_bytes);
+    --o.free_bytes;
+    const ArchiveScan tight = scan_archive({zip}, o);
+    CHECK(!tight.ok && contains(tight.error, "Not enough free space") && contains(tight.error, "there already") && contains(tight.error, "Import game folder"));
+    ArchiveOptions fresh = o;
+    fresh.resume_dir.clear();
+    fresh.free_bytes = total - 1;
+    const ArchiveScan full = scan_archive({zip}, fresh);
+    CHECK(!full.ok && full.kept_files == 0 && !contains(full.error, "there already"));
+
+    // The second run keeps the big file (the same inode), writes the small one again, ends at the declared total and leaves no marker.
+    const uint64_t shaders_inode = inode(dest + "/Game/shaders.rpf");
+    spit(dest + "/Game/game.exe", std::string(g_exe.size(), 'x'));  // a small file is never trusted
+    Progress last;
+    bool mono = true;
+    const ExtractResult res = extract_archive({zip}, dest, o, &scan, [&](const Progress& p) {
+        mono = mono && p.bytes_done >= last.bytes_done && p.files_done >= last.files_done;
+        last = p;
+        return true;
+    });
+    CHECK_MSG(res.ok, res.error);
+    CHECK(res.files_kept == 1 && res.files_written == 4 && res.bytes_written == total - shaders.size());
+    CHECK(mono && last.files_done == 5 && last.bytes_done == total);
+    CHECK(inode(dest + "/Game/shaders.rpf") == shaders_inode);
+    check_whole(dest);
+    CHECK(find_unfinished_unpacks(games).empty());
+
+    // A finished folder is no unfinished one: the same archive unpacked over it writes everything.
+    const ExtractResult again = extract_archive({zip}, dest, ArchiveOptions{});
+    CHECK(again.ok && again.files_kept == 0 && again.files_written == 5 && inode(dest + "/Game/shaders.rpf") != shaders_inode);
+
+    // A big file of another size is not the archive's: written again.
+    const std::string odd = killed_unpack(games, "Odd", zip, 4, "Game/Data");
+    spit(odd + "/Game/Data/a.bin", a + "x");
+    const ExtractResult fixed = extract_archive({zip}, odd, ArchiveOptions{});
+    CHECK_MSG(fixed.ok, fixed.error);
+    CHECK(fixed.files_kept == 1);
+    check_whole(odd);
+
+    // Another archive added to an unfinished folder does not make it finished: the first one is still named, and can still go on.
+    const std::string both = killed_unpack(games, "Both", zip, 3, "Game/Data");
+    const ExtractResult added = extract_archive({rarf("test_read_format_rar5_stored.rar")}, both, loose());
+    CHECK_MSG(added.ok, added.error);
+    CHECK(added.files_kept == 0 && slurp(both + "/helloworld.txt") == "hello libarchive test suite!\n");
+    CHECK(unfinished_unpack_of(games, {zip}) == both);
+    const ExtractResult rest = extract_archive({zip}, both, ArchiveOptions{});
+    CHECK(rest.ok && rest.files_kept == 2 && !exists(both + "/" + kIncompleteMarker));
+
+    // A big file that is in the archive twice (the second one counts): which one the folder holds cannot be told, so nothing is kept.
+    const std::string dup = killed_unpack(games, "Dup", zipf("resume_dup.zip"), 2, "Game");
+    o = ArchiveOptions{};
+    o.resume_dir = dup;
+    scan = scan_archive({zipf("resume_dup.zip")}, o);
+    CHECK(scan.ok && scan.repeated_names && scan.kept_files == 0 && scan.kept_bytes == 0);
+    const ExtractResult dres = extract_archive({zipf("resume_dup.zip")}, dup, o, &scan);
+    CHECK(dres.ok && dres.files_kept == 0 && slurp(dup + "/Game/a.bin") == repeat(blob(1024, 15), 8 << 10));
+
+    // The marker of an app version that did not name the archive: the folder is listed, and nothing in it is taken for granted.
+    const std::string old = killed_unpack(games, "Old", zip, 3, "Game/Data");
+    spit(old + "/" + kIncompleteMarker, "GTA VI Port was unpacking an archive into this folder and did not finish.\n");
+    left = find_unfinished_unpacks(games);
+    CHECK(left.size() == 1 && left[0].dir == old && left[0].archive.empty() && unfinished_unpack_of(games, {zip}).empty());
+    const ExtractResult ores = extract_archive({zip}, old, ArchiveOptions{});
+    CHECK(ores.ok && ores.files_kept == 0 && find_unfinished_unpacks(games).empty());
+}
+
 static void test_rar_single() {
     {
         const Run r = unpack({rarf("test_read_format_rar.rar")}, "rar4", loose());
@@ -864,6 +987,7 @@ int main(int argc, char** argv) {
     test_zip_requirements();
     test_bad_archives();
     test_merge_into_existing();
+    test_resume();
     test_rar_single();
     test_rar_multi();
     test_other_formats_in_the_zip_reader();
