@@ -54,7 +54,7 @@
 #include "gdk_text.h"
 #include "gdk_thread.h"
 #include "gdk_title_memory.h"
-#include "guest_vtable.h"
+#include "guest_facing.h"
 #include "startup_trace.h"
 #include "xmem.h"
 #include "shims.h"
@@ -123,25 +123,6 @@ const char* kind_name(Kind k) {
     }
     return "?";
 }
-
-// What the title holds. x86_64: the guest calls the C++ vtables of the classes below directly, so nothing is added. arm64: the guest is
-// translated x86-64 and cannot call arm64 vtables, so every object also carries this subobject, whose first word points at the kind's
-// table of guest-callable thunks (the section after Factory). The title is handed the subobject's address, every slot gets it back as
-// `this`, and the object's own reference count is the one the title's AddRef and Release move.
-#if defined(__x86_64__)
-template <class Object>
-struct GuestFacing {};
-#else
-const void* const* guest_table(Kind kind);
-
-template <class Object>
-struct GuestFacing {
-    GuestFacing() : guest_vtable(guest_table(Object::kKind)) {}
-    GuestFacing(const GuestFacing&) = delete;
-    GuestFacing& operator=(const GuestFacing&) = delete;
-    const void* const* guest_vtable;  // must stay the first word: it is what the title calls through
-};
-#endif
 
 // System interfaces: the COM base range {xxxxxxxx-0000-0000-C000-000000000046} (IClassFactory, IMarshal,
 // IStdMarshalInfo, IExternalConnection, IMultiQI, IClientSecurity, IServerSecurity, IRpcOptions, IMarshal2,
@@ -291,9 +272,9 @@ bool add_ref_if_live(std::atomic<ULONG>& refs) {
 
 // ---- Status arrays ------------------------------------------------------------------------------------------------
 
-class StatusArray final : public IDStorageStatusArrayX, public GuestFacing<StatusArray> {
+class StatusArray final : public IDStorageStatusArrayX, public ::rt::gdk::GuestFacing<StatusArray> {
 public:
-    static constexpr Kind kKind = Kind::StatusArray;
+    static const void* const* guest_table();  // arm64 (guest_facing.h)
     StatusArray(uint32_t capacity, std::unique_ptr<std::atomic<HRESULT>[]> entries)
         : capacity_(capacity), entries_(std::move(entries)) {
         for (uint32_t i = 0; i < capacity_; ++i) entries_[i].store(S_OK, std::memory_order_relaxed);
@@ -395,9 +376,9 @@ int native_fd_of(HANDLE h) {
     return fn ? reinterpret_cast<Fn>(fn)(h) : -1;
 }
 
-class File final : public IDStorageFileX, public GuestFacing<File> {
+class File final : public IDStorageFileX, public ::rt::gdk::GuestFacing<File> {
 public:
-    static constexpr Kind kKind = Kind::File;
+    static const void* const* guest_table();  // arm64 (guest_facing.h)
     File(HANDLE handle, std::u16string path) : handle_(handle), path_(std::move(path)), fd_(native_fd_of(handle)) {
         if (fd_ >= 0) {
             const IoPolicy& p = io_policy();
@@ -808,9 +789,9 @@ private:
     unsigned started_ = 0;
 };
 
-class Queue final : public IDStorageQueueX2, public GuestFacing<Queue> {
+class Queue final : public IDStorageQueueX2, public ::rt::gdk::GuestFacing<Queue> {
 public:
-    static constexpr Kind kKind = Kind::Queue;
+    static const void* const* guest_table();  // arm64 (guest_facing.h)
     explicit Queue(const DSTORAGE_QUEUE_DESC1& desc) : desc_(desc) {
         error_event_ = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         clear_record_locked();
@@ -1738,9 +1719,9 @@ HANDLE open_title_file(const WCHAR* path) {
 std::atomic<uint32_t> g_staging_bytes{0};
 uint64_t staging_bytes_now() { return g_staging_bytes.load(std::memory_order_relaxed); }
 
-class Factory final : public IDStorageFactoryX2, public GuestFacing<Factory> {
+class Factory final : public IDStorageFactoryX2, public ::rt::gdk::GuestFacing<Factory> {
 public:
-    static constexpr Kind kKind = Kind::Factory;
+    static const void* const* guest_table();  // arm64 (guest_facing.h)
     Factory() {
         g_staging_bytes.store(staging_size_, std::memory_order_relaxed);
         rt::xmem::set_directstorage_used_fn(&staging_bytes_now);
@@ -1880,55 +1861,23 @@ HRESULT WINAPI dstorage_get_factory(REFIID riid, void** ppv) {
 #if !defined(__x86_64__)
 // ---- What the guest calls (arm64) ---------------------------------------------------------------------------------------
 //
-// One table of thunks per kind, in the vtable order of dstorage_xs_abi.h; the longest interface of a kind serves every version of it
-// (X2 extends X1 extends X). Each slot takes the object's GuestFacing subobject as `this` and does what the C++ method does on the host
-// object, with two translations: an object the title passes back (a request's file, a status array) is one of these subobject addresses
-// and becomes the host pointer, and an object a creating call returns becomes its subobject address. Both are pointer arithmetic on
-// the address alone; the live sets above then decide whether the host pointer is one of ours, so an address that is not is an error in
-// the request, never a read. Parameters that name objects are plain `void*` here on purpose: the frame adapter passes them through.
+// One table of thunks per kind (guest_facing.h), in the vtable order of dstorage_xs_abi.h; the longest interface of a kind serves every
+// version of it (X2 extends X1 extends X). What needs more than a translated parameter has a function here. An object the title passes back
+// (a request's file, a status array) becomes a host pointer by arithmetic on the address alone; the live sets above then decide whether it is
+// one of ours, so an address that is not is an error in the request, never a read.
 
-template <class Object>
-void* to_guest(Object* object) {
-    return object ? static_cast<GuestFacing<Object>*>(object) : nullptr;
-}
+using ::rt::gdk::from_guest;
+using ::rt::gdk::hand_over;
+using ::rt::gdk::to_guest;
 
-template <class Object>
-Object* from_guest(const void* guest) {
-    return static_cast<Object*>(static_cast<GuestFacing<Object>*>(const_cast<void*>(guest)));
-}
-
-// A creating call's result: the object the host method wrote through `host_out` (the interface pointer `Iface`) as the title is to
-// receive it.
-template <class Object, class Iface>
-HRESULT hand_over(HRESULT hr, void* host_out, void** guest_out) {
-    if (guest_out) *guest_out = SUCCEEDED(hr) && host_out ? to_guest(static_cast<Object*>(static_cast<Iface*>(host_out))) : nullptr;
-    return hr;
-}
-
-// IUnknown, the same for the four kinds. A QueryInterface the object accepts answers with the same subobject: one table serves every
-// interface of the kind.
-template <class Object>
-HRESULT STDMETHODCALLTYPE guest_query_interface(void* self, REFIID riid, void** ppv) {
-    if (!ppv) return E_POINTER;
-    *ppv = nullptr;
-    void* host = nullptr;
-    const HRESULT hr = from_guest<Object>(self)->QueryInterface(riid, &host);
-    if (SUCCEEDED(hr) && host) *ppv = self;
-    return hr;
-}
-template <class Object>
-ULONG STDMETHODCALLTYPE guest_add_ref(void* self) {
-    return from_guest<Object>(self)->AddRef();
-}
-template <class Object>
-ULONG STDMETHODCALLTYPE guest_release(void* self) {
-    return from_guest<Object>(self)->Release();
-}
-
-// Factory.
 HRESULT STDMETHODCALLTYPE guest_create_queue(void* self, const DSTORAGE_QUEUE_DESC* desc, REFIID riid, void** ppv) {
     void* host = nullptr;
     const HRESULT hr = from_guest<Factory>(self)->CreateQueue(desc, riid, ppv ? &host : nullptr);
+    return hand_over<Queue, IDStorageQueueX2>(hr, host, ppv);
+}
+HRESULT STDMETHODCALLTYPE guest_create_queue1(void* self, const DSTORAGE_QUEUE_DESC1* desc, REFIID riid, void** ppv) {
+    void* host = nullptr;
+    const HRESULT hr = from_guest<Factory>(self)->CreateQueue1(desc, riid, ppv ? &host : nullptr);
     return hand_over<Queue, IDStorageQueueX2>(hr, host, ppv);
 }
 HRESULT STDMETHODCALLTYPE guest_open_file(void* self, const WCHAR* path, REFIID riid, void** ppv) {
@@ -1941,18 +1890,14 @@ HRESULT STDMETHODCALLTYPE guest_create_status_array(void* self, UINT32 capacity,
     const HRESULT hr = from_guest<Factory>(self)->CreateStatusArray(capacity, name, riid, ppv ? &host : nullptr);
     return hand_over<StatusArray, IDStorageStatusArrayX>(hr, host, ppv);
 }
-HRESULT STDMETHODCALLTYPE guest_set_cpu_affinity(void* self, UINT64 affinity) {
-    return from_guest<Factory>(self)->SetCpuAffinity(affinity);
-}
-void STDMETHODCALLTYPE guest_set_debug_flags(void* self, UINT32 flags) { from_guest<Factory>(self)->SetDebugFlags(flags); }
-HRESULT STDMETHODCALLTYPE guest_set_staging_buffer_size(void* self, UINT32 size) {
-    return from_guest<Factory>(self)->SetStagingBufferSize(size);
-}
-void STDMETHODCALLTYPE guest_get_stats(void* self, DSTORAGE_STATS* out) { from_guest<Factory>(self)->GetStats(out); }
-HRESULT STDMETHODCALLTYPE guest_create_queue1(void* self, const DSTORAGE_QUEUE_DESC1* desc, REFIID riid, void** ppv) {
-    void* host = nullptr;
-    const HRESULT hr = from_guest<Factory>(self)->CreateQueue1(desc, riid, ppv ? &host : nullptr);
-    return hand_over<Queue, IDStorageQueueX2>(hr, host, ppv);
+
+void STDMETHODCALLTYPE guest_enqueue_request(void* self, const DSTORAGE_REQUEST* request) {
+    Queue* queue = from_guest<Queue>(self);
+    if (!request) return queue->EnqueueRequest(nullptr);
+    DSTORAGE_REQUEST r = *request;  // the title may reuse its structure as soon as this returns
+    if (options::source_type(r.Options.AsUINT64) == DSTORAGE_REQUEST_SOURCE_FILE && r.File)
+        r.File = from_guest<File>(r.File);
+    queue->EnqueueRequest(&r);
 }
 
 // The guest fences handed to EnqueueSignal, by the host fence each stands for, so a failure record can name the one the title passed.
@@ -1964,19 +1909,6 @@ std::unordered_map<const ID3D12Fence*, void*>& fence_names() {
     static auto* m = new std::unordered_map<const ID3D12Fence*, void*>;
     return *m;
 }
-
-// Queue.
-void STDMETHODCALLTYPE guest_enqueue_request(void* self, const DSTORAGE_REQUEST* request) {
-    Queue* queue = from_guest<Queue>(self);
-    if (!request) return queue->EnqueueRequest(nullptr);
-    DSTORAGE_REQUEST r = *request;  // the title may reuse its structure as soon as this returns
-    if (options::source_type(r.Options.AsUINT64) == DSTORAGE_REQUEST_SOURCE_FILE && r.File)
-        r.File = from_guest<File>(r.File);
-    queue->EnqueueRequest(&r);
-}
-void STDMETHODCALLTYPE guest_enqueue_status(void* self, void* status_array, UINT32 index) {
-    from_guest<Queue>(self)->EnqueueStatus(from_guest<StatusArray>(status_array), index);
-}
 void STDMETHODCALLTYPE guest_enqueue_signal(void* self, void* fence, UINT64 value) {
     ID3D12Fence* host = rt::gdk::dstorage_host_fence(reinterpret_cast<uintptr_t>(fence));
     if (host) {
@@ -1985,12 +1917,6 @@ void STDMETHODCALLTYPE guest_enqueue_signal(void* self, void* fence, UINT64 valu
     }
     from_guest<Queue>(self)->EnqueueSignal(host, value);
 }
-void STDMETHODCALLTYPE guest_submit(void* self) { from_guest<Queue>(self)->Submit(); }
-void STDMETHODCALLTYPE guest_cancel_requests_with_tag(void* self, UINT64 mask, UINT64 value) {
-    from_guest<Queue>(self)->CancelRequestsWithTag(mask, value);
-}
-void STDMETHODCALLTYPE guest_queue_close(void* self) { from_guest<Queue>(self)->Close(); }
-HANDLE STDMETHODCALLTYPE guest_get_error_event(void* self) { return from_guest<Queue>(self)->GetErrorEvent(); }
 // The record names the status array or fence of the first failed entry; the host wrote the host pointers, the title is given its own.
 void STDMETHODCALLTYPE guest_retrieve_error_record(void* self, DSTORAGE_ERROR_RECORD* record) {
     from_guest<Queue>(self)->RetrieveErrorRecord(record);
@@ -2005,65 +1931,49 @@ void STDMETHODCALLTYPE guest_retrieve_error_record(void* self, DSTORAGE_ERROR_RE
         if (it != fence_names().end()) f.Signal.Fence = static_cast<ID3D12Fence*>(it->second);
     }
 }
-void STDMETHODCALLTYPE guest_query(void* self, DSTORAGE_QUEUE_INFO* info) { from_guest<Queue>(self)->Query(info); }
-void STDMETHODCALLTYPE guest_enqueue_set_event(void* self, HANDLE event) { from_guest<Queue>(self)->EnqueueSetEvent(event); }
-void STDMETHODCALLTYPE guest_query1(void* self, DSTORAGE_QUEUE_INFO1* info) { from_guest<Queue>(self)->Query1(info); }
 
-// File.
-void STDMETHODCALLTYPE guest_file_close(void* self) { from_guest<File>(self)->Close(); }
-HANDLE STDMETHODCALLTYPE guest_file_get_handle(void* self) { return from_guest<File>(self)->GetHandle(); }
-
-// Status array.
-bool STDMETHODCALLTYPE guest_is_complete(void* self, UINT32 index) { return from_guest<StatusArray>(self)->IsComplete(index); }
-HRESULT STDMETHODCALLTYPE guest_get_hresult(void* self, UINT32 index) { return from_guest<StatusArray>(self)->GetHResult(index); }
-
+using Guest = ::rt::gdk::GuestObjects<Factory, Queue, File, StatusArray>;
 const ::rt::gdk::GuestVtable kFactoryGuestVtable{
-    GDK_SLOT(guest_query_interface<Factory>), GDK_SLOT(guest_add_ref<Factory>), GDK_SLOT(guest_release<Factory>),
-    GDK_SLOT(guest_create_queue),             // 3
-    GDK_SLOT(guest_open_file),                // 4
-    GDK_SLOT(guest_create_status_array),      // 5
-    GDK_SLOT(guest_set_cpu_affinity),         // 6
-    GDK_SLOT(guest_set_debug_flags),          // 7
-    GDK_SLOT(guest_set_staging_buffer_size),  // 8
-    GDK_SLOT(guest_get_stats),                // 9  (IDStorageFactoryX1)
-    GDK_SLOT(guest_create_queue1),            // 10 (IDStorageFactoryX2)
+    GDK_UNKNOWN_SLOTS(Factory),
+    GDK_METHOD_SLOT_AS(Factory, CreateQueue, guest_create_queue),               // 3
+    GDK_METHOD_SLOT_AS(Factory, OpenFile, guest_open_file),                     // 4
+    GDK_METHOD_SLOT_AS(Factory, CreateStatusArray, guest_create_status_array),  // 5
+    GDK_METHOD_SLOT(Guest, Factory, SetCpuAffinity),                            // 6
+    GDK_METHOD_SLOT(Guest, Factory, SetDebugFlags),                             // 7
+    GDK_METHOD_SLOT(Guest, Factory, SetStagingBufferSize),                      // 8
+    GDK_METHOD_SLOT(Guest, Factory, GetStats),                                  // 9  (IDStorageFactoryX1)
+    GDK_METHOD_SLOT_AS(Factory, CreateQueue1, guest_create_queue1),             // 10 (IDStorageFactoryX2)
 };
 const ::rt::gdk::GuestVtable kQueueGuestVtable{
-    GDK_SLOT(guest_query_interface<Queue>), GDK_SLOT(guest_add_ref<Queue>), GDK_SLOT(guest_release<Queue>),
-    GDK_SLOT(guest_enqueue_request),          // 3
-    GDK_SLOT(guest_enqueue_status),           // 4
-    GDK_SLOT(guest_enqueue_signal),           // 5
-    GDK_SLOT(guest_submit),                   // 6
-    GDK_SLOT(guest_cancel_requests_with_tag), // 7
-    GDK_SLOT(guest_queue_close),              // 8
-    GDK_SLOT(guest_get_error_event),          // 9
-    GDK_SLOT(guest_retrieve_error_record),    // 10
-    GDK_SLOT(guest_query),                    // 11
-    GDK_SLOT(guest_enqueue_set_event),        // 12 (IDStorageQueueX1)
-    GDK_SLOT(guest_query1),                   // 13 (IDStorageQueueX2)
+    GDK_UNKNOWN_SLOTS(Queue),
+    GDK_METHOD_SLOT_AS(Queue, EnqueueRequest, guest_enqueue_request),             // 3
+    GDK_METHOD_SLOT(Guest, Queue, EnqueueStatus),                                 // 4
+    GDK_METHOD_SLOT_AS(Queue, EnqueueSignal, guest_enqueue_signal),               // 5
+    GDK_METHOD_SLOT(Guest, Queue, Submit),                                        // 6
+    GDK_METHOD_SLOT(Guest, Queue, CancelRequestsWithTag),                         // 7
+    GDK_METHOD_SLOT(Guest, Queue, Close),                                         // 8
+    GDK_METHOD_SLOT(Guest, Queue, GetErrorEvent),                                 // 9
+    GDK_METHOD_SLOT_AS(Queue, RetrieveErrorRecord, guest_retrieve_error_record),  // 10
+    GDK_METHOD_SLOT(Guest, Queue, Query),                                         // 11
+    GDK_METHOD_SLOT(Guest, Queue, EnqueueSetEvent),                               // 12 (IDStorageQueueX1)
+    GDK_METHOD_SLOT(Guest, Queue, Query1),                                        // 13 (IDStorageQueueX2)
 };
 const ::rt::gdk::GuestVtable kFileGuestVtable{
-    GDK_SLOT(guest_query_interface<File>), GDK_SLOT(guest_add_ref<File>), GDK_SLOT(guest_release<File>),
-    GDK_SLOT(guest_file_close),       // 3
-    GDK_SLOT(guest_file_get_handle),  // 4
+    GDK_UNKNOWN_SLOTS(File),
+    GDK_METHOD_SLOT(Guest, File, Close),      // 3
+    GDK_METHOD_SLOT(Guest, File, GetHandle),  // 4
 };
 const ::rt::gdk::GuestVtable kStatusArrayGuestVtable{
-    GDK_SLOT(guest_query_interface<StatusArray>), GDK_SLOT(guest_add_ref<StatusArray>), GDK_SLOT(guest_release<StatusArray>),
-    GDK_SLOT(guest_is_complete),  // 3
-    GDK_SLOT(guest_get_hresult),  // 4
+    GDK_UNKNOWN_SLOTS(StatusArray),
+    GDK_METHOD_SLOT(Guest, StatusArray, IsComplete),  // 3
+    GDK_METHOD_SLOT(Guest, StatusArray, GetHResult),  // 4
 };
 static_assert(std::size(kFactoryGuestVtable) == 11 && std::size(kQueueGuestVtable) == 14 && std::size(kFileGuestVtable) == 5 &&
               std::size(kStatusArrayGuestVtable) == 5, "the table sizes are those of dstorage_xs_abi.h's interfaces");
-
-const void* const* guest_table(Kind kind) {
-    switch (kind) {
-        case Kind::Factory: return kFactoryGuestVtable.data();
-        case Kind::Queue: return kQueueGuestVtable.data();
-        case Kind::File: return kFileGuestVtable.data();
-        case Kind::StatusArray: return kStatusArrayGuestVtable.data();
-    }
-    return nullptr;
-}
+const void* const* Factory::guest_table() { return kFactoryGuestVtable.data(); }
+const void* const* Queue::guest_table() { return kQueueGuestVtable.data(); }
+const void* const* File::guest_table() { return kFileGuestVtable.data(); }
+const void* const* StatusArray::guest_table() { return kStatusArrayGuestVtable.data(); }
 
 // DStorageGetFactory as the title's thunk reaches it: the factory's subobject address in place of the C++ interface pointer.
 HRESULT WINAPI dstorage_get_factory_guest(REFIID riid, void** ppv) {

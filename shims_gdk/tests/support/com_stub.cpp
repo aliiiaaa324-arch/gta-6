@@ -24,7 +24,7 @@ std::map<std::string, ClassFactoryFn>& classes() {
 std::string key(const Guid& g) { return std::string(reinterpret_cast<const char*>(&g), sizeof g); }
 }  // namespace
 
-void register_class(const Guid& clsid, ClassFactoryFn factory) {
+void register_class(const Guid& clsid, ClassFactoryFn factory, ClassFactoryFn /*title_factory*/) {
     std::lock_guard lock(g_mu);
     classes()[key(clsid)] = factory;
 }

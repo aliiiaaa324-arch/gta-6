@@ -136,6 +136,9 @@ void* guest_fn() {
 #endif
 
 #define SHIM(dll, name, f) ::rt::shims::Entry{dll, name, ::rt::shims::guest_fn<&f>(), GTA6RT_FRAME_OF(f), false}
+// A row whose host function `f` (what host code finds) is not what the title calls on arm64: `g` is, because it hands the title the
+// guest-callable form of an object. On x86_64 `f` serves both and `g` is never named.
+#define SHIM_GUEST(dll, name, f, g) ::rt::shims::Entry{dll, name, ::rt::shims::guest_fn<&f>(), GTA6RT_FRAME_OF(g), false}
 #define SHIM_DATA(dll, name, addr) ::rt::shims::Entry{dll, name, reinterpret_cast<void*>(addr), nullptr, true}
 // A row served by a frame adapter that is written by hand (variadic, or a signature the template cannot express).
 #define SHIM_FRAME(dll, name, handler) ::rt::shims::Entry{dll, name, nullptr, handler, false}

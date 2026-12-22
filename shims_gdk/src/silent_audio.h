@@ -54,6 +54,10 @@ HRESULT serve_enumerator(IMMDeviceEnumerator* host, HRESULT host_hr, Mode mode, 
 // The CoCreateInstance hook: the mode from the environment, the host's enumerator (not made in Mode::Silent), then
 // serve_enumerator.
 HRESULT create_enumerator(DWORD cls_context, REFIID riid, void** ppv);
+#if !defined(__x86_64__)
+// The same for the title: the enumerator by the address translated code can call (guest_facing.h).
+HRESULT create_enumerator_guest(DWORD cls_context, REFIID riid, void** ppv);
+#endif
 
 // For tests: how many silent devices have been handed out.
 uint32_t devices_served();

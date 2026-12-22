@@ -8,7 +8,7 @@
 
 // Local change: GDK_FRAME_OF(f) is the arm64 frame adapter for the function f (nullptr on x86_64, where the guest
 // calls f directly); GDK_SHIM(dll, name, f) is a table row carrying both. See support/guest_vtable.h.
-#if defined(__x86_64__)
+#if defined(__x86_64__) && !defined(GTA6RT_FRAME_FORCE_THUNKS)  // the tests force the arm64 path on x86_64 hosts
 #define GDK_FRAME_OF(...) (static_cast<gta6rt_frame_handler>(nullptr))
 #else
 #define GDK_FRAME_OF(...) (::gta6rt::frame::frame_of<&__VA_ARGS__>())

@@ -37,9 +37,12 @@ struct ThreadState {
 };
 thread_local ThreadState t_state;
 
+struct ClassFactories {
+    ClassFactoryFn host = nullptr, title = nullptr;
+};
 std::mutex g_class_mutex;
-std::map<std::string, ClassFactoryFn>& classes() {
-    static auto* m = new std::map<std::string, ClassFactoryFn>;
+std::map<std::string, ClassFactories>& classes() {
+    static auto* m = new std::map<std::string, ClassFactories>;
     return *m;
 }
 
@@ -62,7 +65,7 @@ void WINAPI co_uninitialize() {
     if (--t_state.depth == 0) t_state.coinit = 0;
 }
 
-int32_t WINAPI co_create_instance(const Guid* clsid, void* outer, uint32_t cls_context, const Guid* riid, void** ppv) {
+int32_t create_instance(const Guid* clsid, void* outer, uint32_t cls_context, const Guid* riid, void** ppv, bool for_title) {
     if (!ppv) return kEPointer;
     *ppv = nullptr;
     if (!clsid || !riid) return kEInvalidArg;
@@ -70,7 +73,7 @@ int32_t WINAPI co_create_instance(const Guid* clsid, void* outer, uint32_t cls_c
     {
         std::lock_guard lock(g_class_mutex);
         auto it = classes().find(guid_key(*clsid));
-        if (it != classes().end()) factory = it->second;
+        if (it != classes().end()) factory = for_title && it->second.title ? it->second.title : it->second.host;
     }
     if (factory) return outer ? kNoAggregation : factory(cls_context, riid, ppv);
     static std::mutex m;
@@ -83,6 +86,15 @@ int32_t WINAPI co_create_instance(const Guid* clsid, void* outer, uint32_t cls_c
     }
     return kClassNotReg;
 }
+
+int32_t WINAPI co_create_instance(const Guid* clsid, void* outer, uint32_t cls_context, const Guid* riid, void** ppv) {
+    return create_instance(clsid, outer, cls_context, riid, ppv, false);
+}
+#if !defined(__x86_64__)
+int32_t WINAPI co_create_instance_title(const Guid* clsid, void* outer, uint32_t cls_context, const Guid* riid, void** ppv) {
+    return create_instance(clsid, outer, cls_context, riid, ppv, true);
+}
+#endif
 
 int32_t WINAPI co_create_guid(Guid* g) {
     if (!g) return kEInvalidArg;
@@ -136,9 +148,9 @@ int WINAPI string_from_guid2(const Guid* g, char16_t* out, int cch_max) {
 
 }  // namespace
 
-void register_class(const Guid& clsid, ClassFactoryFn factory) {
+void register_class(const Guid& clsid, ClassFactoryFn factory, ClassFactoryFn title_factory) {
     std::lock_guard lock(g_class_mutex);
-    classes()[guid_key(clsid)] = factory;
+    classes()[guid_key(clsid)] = {factory, title_factory};
 }
 
 uint32_t thread_depth() { return t_state.depth; }
@@ -149,7 +161,8 @@ namespace {
 using namespace rt::com_shim;
 #define COM_L1_API(dll)                                                                                         \
     SHIM(dll, "CoInitializeEx", co_initialize_ex), SHIM(dll, "CoUninitialize", co_uninitialize),                \
-    SHIM(dll, "CoCreateInstance", co_create_instance), SHIM(dll, "CoCreateGuid", co_create_guid),               \
+    SHIM_GUEST(dll, "CoCreateInstance", co_create_instance, co_create_instance_title),                          \
+    SHIM(dll, "CoCreateGuid", co_create_guid),                                                                  \
     SHIM(dll, "CoTaskMemFree", co_task_mem_free), SHIM(dll, "CoTaskMemAlloc", co_task_mem_alloc),               \
     SHIM(dll, "PropVariantClear", prop_variant_clear), SHIM(dll, "StringFromGUID2", string_from_guid2),            \
     SHIM(dll, "CoGetApartmentType", co_get_apartment_type)

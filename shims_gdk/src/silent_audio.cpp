@@ -7,6 +7,7 @@
 #include "gdk_env.h"
 #include "gdk_platform.h"
 #include "gdk_thread.h"
+#include "guest_facing.h"
 
 #include <windows.h>
 #include <objbase.h>
@@ -292,8 +293,9 @@ private:
 
 // ---- IAudioClient3 --------------------------------------------------------------------------------------------
 
-class AudioClient final : public Unknown<IAudioClient3> {
+class AudioClient final : public Unknown<IAudioClient3>, public rt::gdk::GuestFacing<AudioClient> {
 public:
+    static const void* const* guest_table();  // arm64 (guest_facing.h)
     // IAudioClient
     HRESULT STDMETHODCALLTYPE Initialize(AUDCLNT_SHAREMODE mode, DWORD flags, REFERENCE_TIME buffer_hns,
                                          REFERENCE_TIME, const WAVEFORMATEX* format, LPCGUID) override {
@@ -713,8 +715,9 @@ protected:
     AudioClient* client_;
 };
 
-class RenderClient final : public Service<IAudioRenderClient> {
+class RenderClient final : public Service<IAudioRenderClient>, public rt::gdk::GuestFacing<RenderClient> {
 public:
+    static const void* const* guest_table();  // arm64 (guest_facing.h)
     using Service::Service;
     HRESULT STDMETHODCALLTYPE GetBuffer(UINT32 frames, BYTE** data) override { return client_->get_buffer(frames, data); }
     HRESULT STDMETHODCALLTYPE ReleaseBuffer(UINT32 frames, DWORD flags) override {
@@ -722,8 +725,9 @@ public:
     }
 };
 
-class Clock final : public Service<IAudioClock> {
+class Clock final : public Service<IAudioClock>, public rt::gdk::GuestFacing<Clock> {
 public:
+    static const void* const* guest_table();  // arm64 (guest_facing.h)
     using Service::Service;
     HRESULT STDMETHODCALLTYPE GetFrequency(UINT64* frequency) override {
         if (!frequency) return E_POINTER;
@@ -742,8 +746,9 @@ public:
     }
 };
 
-class SimpleVolume final : public Service<ISimpleAudioVolume> {
+class SimpleVolume final : public Service<ISimpleAudioVolume>, public rt::gdk::GuestFacing<SimpleVolume> {
 public:
+    static const void* const* guest_table();  // arm64 (guest_facing.h)
     using Service::Service;
     HRESULT STDMETHODCALLTYPE SetMasterVolume(float level, LPCGUID) override {
         if (level < 0.0f || level > 1.0f) return E_INVALIDARG;
@@ -768,8 +773,9 @@ public:
     }
 };
 
-class StreamVolume final : public Service<IAudioStreamVolume> {
+class StreamVolume final : public Service<IAudioStreamVolume>, public rt::gdk::GuestFacing<StreamVolume> {
 public:
+    static const void* const* guest_table();  // arm64 (guest_facing.h)
     using Service::Service;
     HRESULT STDMETHODCALLTYPE GetChannelCount(UINT32* count) override {
         if (!count) return E_POINTER;
@@ -849,8 +855,9 @@ bool is_object_format(const WAVEFORMATEX* f) {
 
 bool one_type(uint32_t t) { return t != 0 && (t & (t - 1)) == 0; }
 
-class FormatEnumerator final : public Unknown<IAudioFormatEnumerator> {
+class FormatEnumerator final : public Unknown<IAudioFormatEnumerator>, public rt::gdk::GuestFacing<FormatEnumerator> {
 public:
+    static const void* const* guest_table();  // arm64 (guest_facing.h)
     FormatEnumerator() { object_format(&format_); }
     HRESULT STDMETHODCALLTYPE GetCount(UINT32* count) override {
         if (!count) return E_POINTER;
@@ -871,8 +878,9 @@ private:
 
 class SpatialStream;
 
-class SpatialObject final : public Unknown<ISpatialAudioObject> {
+class SpatialObject final : public Unknown<ISpatialAudioObject>, public rt::gdk::GuestFacing<SpatialObject> {
 public:
+    static const void* const* guest_table();  // arm64 (guest_facing.h)
     SpatialObject(SpatialStream* stream, uint32_t type);
     HRESULT STDMETHODCALLTYPE GetBuffer(BYTE** buffer, UINT32* length) override;
     HRESULT STDMETHODCALLTYPE SetEndOfStream(UINT32 frames) override;
@@ -911,8 +919,9 @@ private:
     LONG ending_ = 0;
 };
 
-class SpatialStream final : public Unknown<ISpatialAudioObjectRenderStream> {
+class SpatialStream final : public Unknown<ISpatialAudioObjectRenderStream>, public rt::gdk::GuestFacing<SpatialStream> {
 public:
+    static const void* const* guest_table();  // arm64 (guest_facing.h)
     SpatialStream(HANDLE event, uint32_t mask) : event_(event), mask_(mask) {
         scratch_.assign(static_cast<size_t>(kObjectFrames) * 4, 0);
     }
@@ -1226,8 +1235,9 @@ HRESULT SpatialObject::SetEndOfStream(UINT32) {
     return hr;
 }
 
-class SpatialClient final : public Unknown<ISpatialAudioClient2> {
+class SpatialClient final : public Unknown<ISpatialAudioClient2>, public rt::gdk::GuestFacing<SpatialClient> {
 public:
+    static const void* const* guest_table();  // arm64 (guest_facing.h)
     HRESULT STDMETHODCALLTYPE GetStaticObjectPosition(AudioObjectType type, float* x, float* y, float* z) override {
         if (!x || !y || !z) return E_POINTER;
         // Unit directions: x right, y up, z back (the listener faces -z).
@@ -1341,8 +1351,9 @@ private:
 
 // ---- IPropertyStore -------------------------------------------------------------------------------------------
 
-class PropertyStore final : public Unknown<IPropertyStore> {
+class PropertyStore final : public Unknown<IPropertyStore>, public rt::gdk::GuestFacing<PropertyStore> {
 public:
+    static const void* const* guest_table();  // arm64 (guest_facing.h)
     HRESULT STDMETHODCALLTYPE GetCount(DWORD* count) override {
         if (!count) return E_POINTER;
         *count = static_cast<DWORD>(sizeof kKeys / sizeof kKeys[0]);
@@ -1379,8 +1390,15 @@ public:
 
 // ---- IMMDevice ------------------------------------------------------------------------------------------------
 
-class Device final : public IMMDevice, public IMMEndpoint {
+// The table of a Device's IMMEndpoint, which is a second base at an address of its own.
+struct EndpointFace {
+    static const void* const* guest_table();
+};
+
+class Device final : public IMMDevice, public IMMEndpoint, public rt::gdk::GuestFacing<Device>,
+                     public rt::gdk::GuestFacing<Device, EndpointFace> {
 public:
+    static const void* const* guest_table();  // arm64 (guest_facing.h)
     ULONG STDMETHODCALLTYPE AddRef() override { return static_cast<ULONG>(InterlockedIncrement(&refs_)); }
     ULONG STDMETHODCALLTYPE Release() override {
         const LONG n = InterlockedDecrement(&refs_);
@@ -1462,8 +1480,9 @@ IMMDevice* make_device(const char* reason) {
 
 // ---- IMMDeviceCollection --------------------------------------------------------------------------------------
 
-class Collection final : public Unknown<IMMDeviceCollection> {
+class Collection final : public Unknown<IMMDeviceCollection>, public rt::gdk::GuestFacing<Collection> {
 public:
+    static const void* const* guest_table();  // arm64 (guest_facing.h)
     void add(IMMDevice* device) { devices_.push_back(device); }  // takes the reference
     HRESULT STDMETHODCALLTYPE GetCount(UINT* count) override {
         if (!count) return E_POINTER;
@@ -1503,8 +1522,9 @@ HRESULT append_host(IMMDeviceEnumerator* host, EDataFlow flow, DWORD mask, Colle
 
 // ---- IMMDeviceEnumerator --------------------------------------------------------------------------------------
 
-class Enumerator final : public Unknown<IMMDeviceEnumerator> {
+class Enumerator final : public Unknown<IMMDeviceEnumerator>, public rt::gdk::GuestFacing<Enumerator> {
 public:
+    static const void* const* guest_table();  // arm64 (guest_facing.h)
     Enumerator(IMMDeviceEnumerator* host, HRESULT host_hr, Mode mode, HostFactory factory)
         : host_(host), host_hr_(host_hr), mode_(mode), factory_(factory) {
         if (host_) host_->AddRef();
@@ -1626,6 +1646,188 @@ private:
 // macOS has no host MMDevice enumerator. A CoreAudio-backed one would be returned here.
 IMMDeviceEnumerator* make_host_enumerator() { return nullptr; }
 
+#if !defined(__x86_64__)
+// ---- What the guest calls (arm64) ------------------------------------------------------------------------------
+//
+// One table per class, in the order of its interface; the longest interface of a class serves the shorter ones it extends (guest_facing.h).
+// The calls that choose an interface by its id have a function here. A device the title is given is always ours: create_enumerator has no
+// host enumerator to take one from.
+using rt::gdk::from_guest;
+using rt::gdk::hand_over;
+using rt::gdk::to_guest;
+
+HRESULT STDMETHODCALLTYPE guest_get_service(void* self, REFIID riid, void** ppv) {
+    void* host = nullptr;
+    const HRESULT hr = from_guest<AudioClient>(self)->GetService(riid, ppv ? &host : nullptr);
+    if (IsEqualIID(riid, __uuidof(IAudioRenderClient))) return hand_over<RenderClient, IAudioRenderClient>(hr, host, ppv);
+    if (IsEqualIID(riid, __uuidof(IAudioClock))) return hand_over<Clock, IAudioClock>(hr, host, ppv);
+    if (IsEqualIID(riid, __uuidof(ISimpleAudioVolume))) return hand_over<SimpleVolume, ISimpleAudioVolume>(hr, host, ppv);
+    return hand_over<StreamVolume, IAudioStreamVolume>(hr, host, ppv);  // the fourth service; any other id made nothing
+}
+
+HRESULT STDMETHODCALLTYPE guest_activate_stream(void* self, const PROPVARIANT* params, REFIID riid, void** ppv) {
+    void* host = nullptr;
+    const HRESULT hr = from_guest<SpatialClient>(self)->ActivateSpatialAudioStream(params, riid, ppv ? &host : nullptr);
+    return hand_over<SpatialStream, ISpatialAudioObjectRenderStream>(hr, host, ppv);
+}
+
+HRESULT STDMETHODCALLTYPE guest_activate(void* self, REFIID riid, DWORD context, PROPVARIANT* params, void** ppv) {
+    void* host = nullptr;
+    const HRESULT hr = from_guest<Device>(self)->Activate(riid, context, params, ppv ? &host : nullptr);
+    if (IsEqualIID(riid, __uuidof(ISpatialAudioClient)) || IsEqualIID(riid, __uuidof(ISpatialAudioClient2)))
+        return hand_over<SpatialClient, ISpatialAudioClient2>(hr, host, ppv);
+    return hand_over<AudioClient, IAudioClient3>(hr, host, ppv);
+}
+
+template <class Face>
+HRESULT STDMETHODCALLTYPE guest_device_query_interface(void* self, REFIID riid, void** ppv) {
+    Device* device = from_guest<Device, Face>(self);
+    void* host = nullptr;
+    const HRESULT hr = device->QueryInterface(riid, ppv ? &host : nullptr);
+    if (ppv)
+        *ppv = !host ? nullptr : IsEqualIID(riid, __uuidof(IMMEndpoint)) ? to_guest<Device, EndpointFace>(device) : to_guest(device);
+    return hr;
+}
+HRESULT STDMETHODCALLTYPE guest_get_data_flow(void* self, EDataFlow* flow) {
+    return from_guest<Device, EndpointFace>(self)->GetDataFlow(flow);
+}
+
+using Guest = rt::gdk::GuestObjects<Enumerator, Collection, Device, PropertyStore, AudioClient, RenderClient, Clock, SimpleVolume,
+                                    StreamVolume, SpatialClient, FormatEnumerator, SpatialStream, SpatialObject>;
+const rt::gdk::GuestVtable kEnumeratorTable{
+    GDK_UNKNOWN_SLOTS(Enumerator),
+    GDK_METHOD_SLOT(Guest, Enumerator, EnumAudioEndpoints),                      // 3
+    GDK_METHOD_SLOT(Guest, Enumerator, GetDefaultAudioEndpoint),                 // 4
+    GDK_METHOD_SLOT(Guest, Enumerator, GetDevice),                               // 5
+    GDK_METHOD_SLOT(Guest, Enumerator, RegisterEndpointNotificationCallback),    // 6
+    GDK_METHOD_SLOT(Guest, Enumerator, UnregisterEndpointNotificationCallback),  // 7
+};
+const rt::gdk::GuestVtable kCollectionTable{
+    GDK_UNKNOWN_SLOTS(Collection),
+    GDK_METHOD_SLOT(Guest, Collection, GetCount),  // 3
+    GDK_METHOD_SLOT(Guest, Collection, Item),      // 4
+};
+const rt::gdk::GuestVtable kDeviceTable{
+    GDK_SLOT(guest_device_query_interface<Device>), GDK_SLOT(rt::gdk::guest_add_ref<Device>), GDK_SLOT(rt::gdk::guest_release<Device>),
+    GDK_METHOD_SLOT_AS(Device, Activate, guest_activate),  // 3
+    GDK_METHOD_SLOT(Guest, Device, OpenPropertyStore),     // 4
+    GDK_METHOD_SLOT(Guest, Device, GetId),                 // 5
+    GDK_METHOD_SLOT(Guest, Device, GetState),              // 6
+};
+const rt::gdk::GuestVtable kEndpointTable{
+    GDK_SLOT(guest_device_query_interface<EndpointFace>), GDK_SLOT(rt::gdk::guest_add_ref<Device, EndpointFace>),
+    GDK_SLOT(rt::gdk::guest_release<Device, EndpointFace>),
+    GDK_METHOD_SLOT_AS(IMMEndpoint, GetDataFlow, guest_get_data_flow),  // 3
+};
+const rt::gdk::GuestVtable kPropertyStoreTable{
+    GDK_UNKNOWN_SLOTS(PropertyStore),
+    GDK_METHOD_SLOT(Guest, PropertyStore, GetCount),  // 3
+    GDK_METHOD_SLOT(Guest, PropertyStore, GetAt),     // 4
+    GDK_METHOD_SLOT(Guest, PropertyStore, GetValue),  // 5
+    GDK_METHOD_SLOT(Guest, PropertyStore, SetValue),  // 6
+    GDK_METHOD_SLOT(Guest, PropertyStore, Commit),    // 7
+};
+const rt::gdk::GuestVtable kAudioClientTable{
+    GDK_UNKNOWN_SLOTS(AudioClient),
+    GDK_METHOD_SLOT(Guest, AudioClient, Initialize),                        // 3
+    GDK_METHOD_SLOT(Guest, AudioClient, GetBufferSize),                     // 4
+    GDK_METHOD_SLOT(Guest, AudioClient, GetStreamLatency),                  // 5
+    GDK_METHOD_SLOT(Guest, AudioClient, GetCurrentPadding),                 // 6
+    GDK_METHOD_SLOT(Guest, AudioClient, IsFormatSupported),                 // 7
+    GDK_METHOD_SLOT(Guest, AudioClient, GetMixFormat),                      // 8
+    GDK_METHOD_SLOT(Guest, AudioClient, GetDevicePeriod),                   // 9
+    GDK_METHOD_SLOT(Guest, AudioClient, Start),                             // 10
+    GDK_METHOD_SLOT(Guest, AudioClient, Stop),                              // 11
+    GDK_METHOD_SLOT(Guest, AudioClient, Reset),                             // 12
+    GDK_METHOD_SLOT(Guest, AudioClient, SetEventHandle),                    // 13
+    GDK_METHOD_SLOT_AS(AudioClient, GetService, guest_get_service),         // 14
+    GDK_METHOD_SLOT(Guest, AudioClient, IsOffloadCapable),                  // 15 (IAudioClient2)
+    GDK_METHOD_SLOT(Guest, AudioClient, SetClientProperties),               // 16
+    GDK_METHOD_SLOT(Guest, AudioClient, GetBufferSizeLimits),               // 17
+    GDK_METHOD_SLOT(Guest, AudioClient, GetSharedModeEnginePeriod),         // 18 (IAudioClient3)
+    GDK_METHOD_SLOT(Guest, AudioClient, GetCurrentSharedModeEnginePeriod),  // 19
+    GDK_METHOD_SLOT(Guest, AudioClient, InitializeSharedAudioStream),       // 20
+};
+const rt::gdk::GuestVtable kRenderClientTable{
+    GDK_UNKNOWN_SLOTS(RenderClient),
+    GDK_METHOD_SLOT(Guest, RenderClient, GetBuffer),      // 3
+    GDK_METHOD_SLOT(Guest, RenderClient, ReleaseBuffer),  // 4
+};
+const rt::gdk::GuestVtable kClockTable{
+    GDK_UNKNOWN_SLOTS(Clock),
+    GDK_METHOD_SLOT(Guest, Clock, GetFrequency),        // 3
+    GDK_METHOD_SLOT(Guest, Clock, GetPosition),         // 4
+    GDK_METHOD_SLOT(Guest, Clock, GetCharacteristics),  // 5
+};
+const rt::gdk::GuestVtable kSimpleVolumeTable{
+    GDK_UNKNOWN_SLOTS(SimpleVolume),
+    GDK_METHOD_SLOT(Guest, SimpleVolume, SetMasterVolume),  // 3
+    GDK_METHOD_SLOT(Guest, SimpleVolume, GetMasterVolume),  // 4
+    GDK_METHOD_SLOT(Guest, SimpleVolume, SetMute),          // 5
+    GDK_METHOD_SLOT(Guest, SimpleVolume, GetMute),          // 6
+};
+const rt::gdk::GuestVtable kStreamVolumeTable{
+    GDK_UNKNOWN_SLOTS(StreamVolume),
+    GDK_METHOD_SLOT(Guest, StreamVolume, GetChannelCount),   // 3
+    GDK_METHOD_SLOT(Guest, StreamVolume, SetChannelVolume),  // 4
+    GDK_METHOD_SLOT(Guest, StreamVolume, GetChannelVolume),  // 5
+    GDK_METHOD_SLOT(Guest, StreamVolume, SetAllVolumes),     // 6
+    GDK_METHOD_SLOT(Guest, StreamVolume, GetAllVolumes),     // 7
+};
+const rt::gdk::GuestVtable kSpatialClientTable{
+    GDK_UNKNOWN_SLOTS(SpatialClient),
+    GDK_METHOD_SLOT(Guest, SpatialClient, GetStaticObjectPosition),                         // 3
+    GDK_METHOD_SLOT(Guest, SpatialClient, GetNativeStaticObjectTypeMask),                   // 4
+    GDK_METHOD_SLOT(Guest, SpatialClient, GetMaxDynamicObjectCount),                        // 5
+    GDK_METHOD_SLOT(Guest, SpatialClient, GetSupportedAudioObjectFormatEnumerator),         // 6
+    GDK_METHOD_SLOT(Guest, SpatialClient, GetMaxFrameCount),                                // 7
+    GDK_METHOD_SLOT(Guest, SpatialClient, IsAudioObjectFormatSupported),                    // 8
+    GDK_METHOD_SLOT(Guest, SpatialClient, IsSpatialAudioStreamAvailable),                   // 9
+    GDK_METHOD_SLOT_AS(SpatialClient, ActivateSpatialAudioStream, guest_activate_stream),  // 10
+    GDK_METHOD_SLOT(Guest, SpatialClient, IsOffloadCapable),                                // 11 (ISpatialAudioClient2)
+    GDK_METHOD_SLOT(Guest, SpatialClient, GetMaxFrameCountForCategory),                     // 12
+};
+const rt::gdk::GuestVtable kFormatEnumeratorTable{
+    GDK_UNKNOWN_SLOTS(FormatEnumerator),
+    GDK_METHOD_SLOT(Guest, FormatEnumerator, GetCount),   // 3
+    GDK_METHOD_SLOT(Guest, FormatEnumerator, GetFormat),  // 4
+};
+const rt::gdk::GuestVtable kSpatialStreamTable{
+    GDK_UNKNOWN_SLOTS(SpatialStream),
+    GDK_METHOD_SLOT(Guest, SpatialStream, GetAvailableDynamicObjectCount),  // 3
+    GDK_METHOD_SLOT(Guest, SpatialStream, GetService),                      // 4: serves none, so its void** is only ever cleared
+    GDK_METHOD_SLOT(Guest, SpatialStream, Start),                           // 5
+    GDK_METHOD_SLOT(Guest, SpatialStream, Stop),                            // 6
+    GDK_METHOD_SLOT(Guest, SpatialStream, Reset),                           // 7
+    GDK_METHOD_SLOT(Guest, SpatialStream, BeginUpdatingAudioObjects),       // 8
+    GDK_METHOD_SLOT(Guest, SpatialStream, EndUpdatingAudioObjects),         // 9
+    GDK_METHOD_SLOT(Guest, SpatialStream, ActivateSpatialAudioObject),      // 10
+};
+const rt::gdk::GuestVtable kSpatialObjectTable{
+    GDK_UNKNOWN_SLOTS(SpatialObject),
+    GDK_METHOD_SLOT(Guest, SpatialObject, GetBuffer),           // 3
+    GDK_METHOD_SLOT(Guest, SpatialObject, SetEndOfStream),      // 4
+    GDK_METHOD_SLOT(Guest, SpatialObject, IsActive),            // 5
+    GDK_METHOD_SLOT(Guest, SpatialObject, GetAudioObjectType),  // 6
+    GDK_METHOD_SLOT(Guest, SpatialObject, SetPosition),         // 7
+    GDK_METHOD_SLOT(Guest, SpatialObject, SetVolume),           // 8
+};
+const void* const* Enumerator::guest_table() { return kEnumeratorTable.data(); }
+const void* const* Collection::guest_table() { return kCollectionTable.data(); }
+const void* const* Device::guest_table() { return kDeviceTable.data(); }
+const void* const* EndpointFace::guest_table() { return kEndpointTable.data(); }
+const void* const* PropertyStore::guest_table() { return kPropertyStoreTable.data(); }
+const void* const* AudioClient::guest_table() { return kAudioClientTable.data(); }
+const void* const* RenderClient::guest_table() { return kRenderClientTable.data(); }
+const void* const* Clock::guest_table() { return kClockTable.data(); }
+const void* const* SimpleVolume::guest_table() { return kSimpleVolumeTable.data(); }
+const void* const* StreamVolume::guest_table() { return kStreamVolumeTable.data(); }
+const void* const* SpatialClient::guest_table() { return kSpatialClientTable.data(); }
+const void* const* FormatEnumerator::guest_table() { return kFormatEnumeratorTable.data(); }
+const void* const* SpatialStream::guest_table() { return kSpatialStreamTable.data(); }
+const void* const* SpatialObject::guest_table() { return kSpatialObjectTable.data(); }
+#endif
+
 }  // namespace
 
 Mode mode_from_env() {
@@ -1657,6 +1859,14 @@ HRESULT create_enumerator(DWORD, REFIID riid, void** ppv) {
     if (mode == Mode::Silent) return serve_enumerator(nullptr, S_OK, mode, &make_host_enumerator, riid, ppv);
     return serve_enumerator(nullptr, REGDB_E_CLASSNOTREG, mode, nullptr, riid, ppv);
 }
+
+#if !defined(__x86_64__)
+HRESULT create_enumerator_guest(DWORD cls_context, REFIID riid, void** ppv) {
+    void* host = nullptr;
+    const HRESULT hr = create_enumerator(cls_context, riid, ppv ? &host : nullptr);
+    return hand_over<Enumerator, IMMDeviceEnumerator>(hr, host, ppv);
+}
+#endif
 
 uint32_t devices_served() { return static_cast<uint32_t>(InterlockedCompareExchange(&g_served, 0, 0)); }
 

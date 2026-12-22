@@ -42,6 +42,7 @@
 #include <thread>
 #include <vector>
 
+#include "guest_facing.h"
 #include "shims.h"
 #include "startup_trace.h"
 #if defined(LEONIDA_HAVE_XMA2_DECODER)
@@ -846,7 +847,9 @@ struct IAcpHal {
     virtual HRESULT __stdcall release() = 0;
 };
 
-struct AcpHalImpl final : IAcpHal {
+struct AcpHalImpl final : IAcpHal, ::rt::gdk::GuestFacing<AcpHalImpl> {
+    static const void* const* guest_table();  // arm64 (guest_facing.h)
+
     std::mutex mutex_;
     bool connected_ = false;
     uint32_t mask_ = 0;
@@ -1005,13 +1008,32 @@ HRESULT __stdcall AcpHalCreate(void** ppAcpHal) {
     if (!ppAcpHal) return E_POINTER;
     *ppAcpHal = nullptr;
     try {
-        *ppAcpHal = new AcpHalImpl();
+        *ppAcpHal = static_cast<IAcpHal*>(new AcpHalImpl());
     } catch (const std::bad_alloc&) {
         return E_OUTOFMEMORY;
     }
     trace_call("AcpHalCreate", "");
     return S_OK;
 }
+
+#if !defined(__x86_64__)
+using Guest = ::rt::gdk::GuestObjects<AcpHalImpl>;
+const ::rt::gdk::GuestVtable kAcpHalGuestVtable{
+    GDK_METHOD_SLOT(Guest, AcpHalImpl, connect),           // 0: no IUnknown
+    GDK_METHOD_SLOT(Guest, AcpHalImpl, disconnect),        // 1
+    GDK_METHOD_SLOT(Guest, AcpHalImpl, submit_command),    // 2
+    GDK_METHOD_SLOT(Guest, AcpHalImpl, pop_message),       // 3
+    GDK_METHOD_SLOT(Guest, AcpHalImpl, get_num_messages),  // 4
+    GDK_METHOD_SLOT(Guest, AcpHalImpl, release),           // 5
+};
+const void* const* AcpHalImpl::guest_table() { return kAcpHalGuestVtable.data(); }
+
+HRESULT __stdcall acp_hal_create_guest(void** ppAcpHal) {
+    void* host = nullptr;
+    const HRESULT hr = AcpHalCreate(ppAcpHal ? &host : nullptr);
+    return ::rt::gdk::hand_over<AcpHalImpl, IAcpHal>(hr, host, ppAcpHal);
+}
+#endif
 
 // ---- AcpHalAllocateShapeContexts ----
 
@@ -1279,7 +1301,7 @@ uint32_t __stdcall ApuMapVirtualAddress(void* virtualAddress) {
 
 SHIM_TABLE(acphal,
     GDK_SHIM("acphal.dll", "AcpHalAllocateShapeContexts", AcpHalAllocateShapeContexts),
-    GDK_SHIM("acphal.dll", "AcpHalCreate", AcpHalCreate),
+    GDK_SHIM_GUEST("acphal.dll", "AcpHalCreate", AcpHalCreate, acp_hal_create_guest),
     GDK_SHIM("acphal.dll", "AcpHalReleaseShapeContexts", AcpHalReleaseShapeContexts),
     GDK_SHIM("acphal.dll", "ApuAlloc", ApuAlloc),
     GDK_SHIM("acphal.dll", "ApuCreateHeap", ApuCreateHeap),

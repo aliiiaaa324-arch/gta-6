@@ -95,6 +95,11 @@ jobs:
         run: |
           clang++ -std=c++20 -w -D__stdcall= -Iinclude -Ishims_gdk/shared -Ishims_gdk/support shims_gdk/tests/guest_vtable_test.cpp -o /tmp/guest_vtable_test
           /tmp/guest_vtable_test
+      - name: GuestFacing test (objects of a C++ class that the arm64 title calls through a table of thunks)
+        run: |
+          D=third_party/DirectX-Headers/include
+          clang++ -std=c++20 -Wall -Wextra -include $D/wsl/winadapter.h -I$D/wsl/stubs -Iinclude -Ishims_gdk/shared -Ishims_gdk/support shims_gdk/tests/guest_facing_test.cpp -o /tmp/guest_facing_test
+          /tmp/guest_facing_test
       - name: Game folder scan test
         run: |
           clang++ -std=c++17 ios/App/tests/game_folder_test.cpp ios/App/GameFolder.cpp -o /tmp/game_folder_test

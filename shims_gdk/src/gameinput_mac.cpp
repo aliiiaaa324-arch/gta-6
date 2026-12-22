@@ -37,7 +37,7 @@
 #include "gameinput_backend.h"
 #include "gameinput_script.h"
 #include "gdk_thread.h"
-#include "guest_vtable.h"
+#include "guest_facing.h"
 #include "shims.h"
 
 using namespace gi;
@@ -191,8 +191,9 @@ enum class Source { Script, Controller, Keyboard, Aggregate };
 struct Device;
 class Reading;
 
-class Reading final : public IGameInputReading {
+class Reading final : public IGameInputReading, public rt::gdk::GuestFacing<Reading> {
 public:
+    static const void* const* guest_table();  // arm64 (guest_facing.h)
     Reading(Device* device, const mac::PadState& state, bool guide, uint64_t seq, uint64_t order, uint64_t ts)
         : device_(device), state_(state), guide_(guide), seq_(seq), order_(order), ts_(ts) {}
 
@@ -339,7 +340,8 @@ void fnv_fill(const std::string& key, uint8_t* out32) {
 }
 
 // A device lives for the process. The hub's lock guards every member below `refs_`.
-struct Device final : IGameInputDevice {
+struct Device final : IGameInputDevice, rt::gdk::GuestFacing<Device> {
+    static const void* const* guest_table();  // arm64 (guest_facing.h)
     Device(Source source, std::string key, const mac::PadDesc& desc) : source(source), key(std::move(key)), name(desc.name) {
         wireless = desc.wireless;
         rumble_motors = desc.rumble_motors;
@@ -867,16 +869,18 @@ void Hub::deliver() {
                 }
         }
         if (found && c.fn) {
+            IGameInputDevice* const device = rt::gdk::callback_object<IGameInputDevice>(c.fn, e.device);
             switch (e.type) {
                 case CbType::Device:
-                    GDK_INVOKE_CALLBACK(reinterpret_cast<GameInputDeviceCallback>(c.fn), c.token, c.context, e.device,
+                    GDK_INVOKE_CALLBACK(reinterpret_cast<GameInputDeviceCallback>(c.fn), c.token, c.context, device,
                                         e.timestamp, e.current, e.previous);
                     break;
                 case CbType::Reading:
-                    GDK_INVOKE_CALLBACK(reinterpret_cast<GameInputReadingCallback>(c.fn), c.token, c.context, e.reading, e.pressed);
+                    GDK_INVOKE_CALLBACK(reinterpret_cast<GameInputReadingCallback>(c.fn), c.token, c.context,
+                                        rt::gdk::callback_object<IGameInputReading>(c.fn, e.reading), e.pressed);
                     break;
                 case CbType::Guide:
-                    GDK_INVOKE_CALLBACK(reinterpret_cast<GameInputGuideButtonCallback>(c.fn), c.token, c.context, e.device,
+                    GDK_INVOKE_CALLBACK(reinterpret_cast<GameInputGuideButtonCallback>(c.fn), c.token, c.context, device,
                                         e.timestamp, e.pressed);
                     break;
                 case CbType::KeyboardLayout:
@@ -929,8 +933,9 @@ void Device::SetRumbleState(const GameInputRumbleParams* params) {
     if (backend) backend->set_rumble(handle, levels);
 }
 
-class Dispatcher final : public IGameInputDispatcher {
+class Dispatcher final : public IGameInputDispatcher, public rt::gdk::GuestFacing<Dispatcher> {
 public:
+    static const void* const* guest_table();  // arm64 (guest_facing.h)
     Dispatcher() {
         std::lock_guard lock(hub().mu);
         ++hub().dispatchers;
@@ -1031,8 +1036,9 @@ HRESULT find_reading(IGameInputReading* ref, uint32_t kind, IGameInputDevice* de
 // out-of-date scripted release does not hide the other.
 bool is_idle(const Reading* r) { return r->pad() == mac::PadState{}; }
 
-class MacInput final : public IGameInput {
+class MacInput final : public IGameInput, public rt::gdk::GuestFacing<MacInput> {
 public:
+    static const void* const* guest_table();  // arm64 (guest_facing.h)
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** out) override {
         if (!out) return E_POINTER;
         if (same_guid(riid, __uuidof(IUnknown)) || same_guid(riid, IID_IGameInput)) {
@@ -1140,7 +1146,7 @@ public:
         // Blocking enumeration: the devices are reported before this returns, on the caller's thread.
         if (enumeration == GameInputBlockingEnumeration)
             for (const auto& [d, status] : report)
-                GDK_INVOKE_CALLBACK(reinterpret_cast<GameInputDeviceCallback>(fn), c.token, context, d, now_us(), status,
+                GDK_INVOKE_CALLBACK(fn, c.token, context, rt::gdk::callback_object<IGameInputDevice>(fn, d), now_us(), status,
                                     GameInputDeviceNoStatus);
         return S_OK;
     }
@@ -1356,6 +1362,100 @@ HRESULT WINAPI GameInputCreate(void** out) {
     return S_OK;
 }
 
+#if !defined(__x86_64__)
+// ---- What the guest calls (arm64) ------------------------------------------------------------------------------------
+//
+// The tables of the four objects in the order of gameinput_abi.h (guest_facing.h). A device or reading the title passes is compared or
+// read by its host address, as on x86_64; the GTA6RT_INPUT=none object above is guest-callable by itself.
+using Guest = rt::gdk::GuestObjects<MacInput, Reading, Device, Dispatcher>;
+const rt::gdk::GuestVtable kInputTable{
+    GDK_UNKNOWN_SLOTS(MacInput),
+    GDK_METHOD_SLOT(Guest, MacInput, GetCurrentTimestamp),             // 3
+    GDK_METHOD_SLOT(Guest, MacInput, GetCurrentReading),               // 4
+    GDK_METHOD_SLOT(Guest, MacInput, GetNextReading),                  // 5
+    GDK_METHOD_SLOT(Guest, MacInput, GetPreviousReading),              // 6
+    GDK_METHOD_SLOT(Guest, MacInput, GetTemporalReading),              // 7
+    GDK_METHOD_SLOT(Guest, MacInput, RegisterReadingCallback),         // 8
+    GDK_METHOD_SLOT(Guest, MacInput, RegisterDeviceCallback),          // 9
+    GDK_METHOD_SLOT(Guest, MacInput, RegisterGuideButtonCallback),     // 10
+    GDK_METHOD_SLOT(Guest, MacInput, RegisterKeyboardLayoutCallback),  // 11
+    GDK_METHOD_SLOT(Guest, MacInput, StopCallback),                    // 12
+    GDK_METHOD_SLOT(Guest, MacInput, UnregisterCallback),              // 13
+    GDK_METHOD_SLOT(Guest, MacInput, CreateDispatcher),                // 14
+    GDK_METHOD_SLOT(Guest, MacInput, CreateAggregateDevice),           // 15
+    GDK_METHOD_SLOT(Guest, MacInput, FindDeviceFromId),                // 16
+    GDK_METHOD_SLOT(Guest, MacInput, FindDeviceFromObject),            // 17
+    GDK_METHOD_SLOT(Guest, MacInput, FindDeviceFromPlatformHandle),    // 18
+    GDK_METHOD_SLOT(Guest, MacInput, FindDeviceFromPlatformString),    // 19
+    GDK_METHOD_SLOT(Guest, MacInput, EnableOemDeviceSupport),          // 20
+    GDK_METHOD_SLOT(Guest, MacInput, SetFocusPolicy),                  // 21
+};
+const rt::gdk::GuestVtable kReadingTable{
+    GDK_UNKNOWN_SLOTS(Reading),
+    GDK_METHOD_SLOT(Guest, Reading, GetInputKind),              // 3
+    GDK_METHOD_SLOT(Guest, Reading, GetSequenceNumber),         // 4
+    GDK_METHOD_SLOT(Guest, Reading, GetTimestamp),              // 5
+    GDK_METHOD_SLOT(Guest, Reading, GetDevice),                 // 6
+    GDK_METHOD_SLOT(Guest, Reading, GetRawReport),              // 7
+    GDK_METHOD_SLOT(Guest, Reading, GetControllerAxisCount),    // 8
+    GDK_METHOD_SLOT(Guest, Reading, GetControllerAxisState),    // 9
+    GDK_METHOD_SLOT(Guest, Reading, GetControllerButtonCount),  // 10
+    GDK_METHOD_SLOT(Guest, Reading, GetControllerButtonState),  // 11
+    GDK_METHOD_SLOT(Guest, Reading, GetControllerSwitchCount),  // 12
+    GDK_METHOD_SLOT(Guest, Reading, GetControllerSwitchState),  // 13
+    GDK_METHOD_SLOT(Guest, Reading, GetKeyCount),               // 14
+    GDK_METHOD_SLOT(Guest, Reading, GetKeyState),               // 15
+    GDK_METHOD_SLOT(Guest, Reading, GetMouseState),             // 16
+    GDK_METHOD_SLOT(Guest, Reading, GetTouchCount),             // 17
+    GDK_METHOD_SLOT(Guest, Reading, GetTouchState),             // 18
+    GDK_METHOD_SLOT(Guest, Reading, GetMotionState),            // 19
+    GDK_METHOD_SLOT(Guest, Reading, GetArcadeStickState),       // 20
+    GDK_METHOD_SLOT(Guest, Reading, GetFlightStickState),       // 21
+    GDK_METHOD_SLOT(Guest, Reading, GetGamepadState),           // 22
+    GDK_METHOD_SLOT(Guest, Reading, GetRacingWheelState),       // 23
+    GDK_METHOD_SLOT(Guest, Reading, GetUiNavigationState),      // 24
+};
+const rt::gdk::GuestVtable kDeviceTable{
+    GDK_UNKNOWN_SLOTS(Device),
+    GDK_METHOD_SLOT(Guest, Device, GetDeviceInfo),                    // 3
+    GDK_METHOD_SLOT(Guest, Device, GetDeviceStatus),                  // 4
+    GDK_METHOD_SLOT(Guest, Device, GetBatteryState),                  // 5
+    GDK_METHOD_SLOT(Guest, Device, CreateForceFeedbackEffect),        // 6
+    GDK_METHOD_SLOT(Guest, Device, IsForceFeedbackMotorPoweredOn),    // 7
+    GDK_METHOD_SLOT(Guest, Device, SetForceFeedbackMotorGain),        // 8
+    GDK_METHOD_SLOT(Guest, Device, SetHapticMotorState),              // 9
+    GDK_METHOD_SLOT(Guest, Device, SetRumbleState),                   // 10
+    GDK_METHOD_SLOT(Guest, Device, SetInputSynchronizationState),     // 11
+    GDK_METHOD_SLOT(Guest, Device, SendInputSynchronizationHint),     // 12
+    GDK_METHOD_SLOT(Guest, Device, PowerOff),                         // 13
+    GDK_METHOD_SLOT(Guest, Device, CreateRawDeviceReport),            // 14
+    GDK_METHOD_SLOT(Guest, Device, GetRawDeviceFeature),              // 15
+    GDK_METHOD_SLOT(Guest, Device, SetRawDeviceFeature),              // 16
+    GDK_METHOD_SLOT(Guest, Device, SendRawDeviceOutput),              // 17
+    GDK_METHOD_SLOT(Guest, Device, SendRawDeviceOutputWithResponse),  // 18
+    GDK_METHOD_SLOT(Guest, Device, ExecuteRawDeviceIoControl),        // 19
+    GDK_METHOD_SLOT(Guest, Device, AcquireExclusiveRawDeviceAccess),  // 20
+    GDK_METHOD_SLOT(Guest, Device, ReleaseExclusiveRawDeviceAccess),  // 21
+};
+const rt::gdk::GuestVtable kDispatcherTable{
+    GDK_UNKNOWN_SLOTS(Dispatcher),
+    GDK_METHOD_SLOT(Guest, Dispatcher, Dispatch),        // 3
+    GDK_METHOD_SLOT(Guest, Dispatcher, OpenWaitHandle),  // 4
+};
+const void* const* MacInput::guest_table() { return kInputTable.data(); }
+const void* const* Reading::guest_table() { return kReadingTable.data(); }
+const void* const* Device::guest_table() { return kDeviceTable.data(); }
+const void* const* Dispatcher::guest_table() { return kDispatcherTable.data(); }
+
+HRESULT WINAPI game_input_create_guest(void** out) {
+    void* host = nullptr;
+    const HRESULT hr = GameInputCreate(out ? &host : nullptr);
+    if (host != &g_gameinput) return rt::gdk::hand_over<MacInput, IGameInput>(hr, host, out);
+    *out = host;
+    return hr;
+}
+#endif
+
 }  // namespace
 
 namespace rt::gameinput_mac {
@@ -1379,8 +1479,8 @@ void set_clock(ClockFn now) { g_clock.store(now ? now : &qpc_now_us); }
 }  // namespace rt::gameinput_mac
 
 SHIM_TABLE(gameinput_mac,
-    GDK_SHIM("gameinput.dll", "GameInputCreate", GameInputCreate),
+    GDK_SHIM_GUEST("gameinput.dll", "GameInputCreate", GameInputCreate, game_input_create_guest),
     // The retail executable imports this one by ordinal, so the registry key is "#1"; without the alias the loader
     // fell through to the host's gameinput.dll, which handed the title a null interface.
-    GDK_SHIM("gameinput.dll", "#1", GameInputCreate),
+    GDK_SHIM_GUEST("gameinput.dll", "#1", GameInputCreate, game_input_create_guest),
 );

@@ -47,12 +47,20 @@ int32_t create_audio_enumerator(uint32_t cls_context, const ::rt::com_shim::Guid
     if (!riid || !ppv) return static_cast<int32_t>(E_POINTER);
     return silent_audio::create_enumerator(cls_context, *reinterpret_cast<const GUID*>(riid), ppv);
 }
+#if defined(__x86_64__)
+constexpr ::rt::com_shim::ClassFactoryFn create_audio_enumerator_for_title = nullptr;
+#else
+int32_t create_audio_enumerator_for_title(uint32_t cls_context, const ::rt::com_shim::Guid* riid, void** ppv) {
+    if (!riid || !ppv) return static_cast<int32_t>(E_POINTER);
+    return silent_audio::create_enumerator_guest(cls_context, *reinterpret_cast<const GUID*>(riid), ppv);
+}
+#endif
 }  // namespace
 
 void register_com_classes() {
     static_assert(sizeof(GUID) == sizeof(::rt::com_shim::Guid));
     ::rt::com_shim::register_class(*reinterpret_cast<const ::rt::com_shim::Guid*>(&silent_audio::kClsidMMDeviceEnumerator),
-                                   &create_audio_enumerator);
+                                   create_audio_enumerator, create_audio_enumerator_for_title);
 }
 
 gta6rt_status register_all() {

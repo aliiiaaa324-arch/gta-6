@@ -13,6 +13,6 @@ struct Guid {
 static_assert(sizeof(Guid) == 16);
 
 using ClassFactoryFn = int32_t (*)(uint32_t cls_context, const Guid* riid, void** ppv);
-void register_class(const Guid& clsid, ClassFactoryFn factory);
+void register_class(const Guid& clsid, ClassFactoryFn factory, ClassFactoryFn title_factory = nullptr);
 
 }  // namespace rt::com_shim

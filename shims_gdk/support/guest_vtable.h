@@ -6,9 +6,9 @@
 // arm64:  guest code is translated x86-64, so each row and slot needs a thunk that reads the Win64 register frame
 //         and calls the typed host function. GDK_FRAME_OF(f) is that adapter, GDK_SLOT(f) a vtable slot carrying it.
 //
-// A GuestVtable keeps the host pointers in its array from the start (host-side code and the unit tests call slots
-// natively) and, on arm64, materialize_guest_vtables() (called by gta6rt_shims_gdk_register) replaces them with
-// guest-callable thunk addresses. The array address never changes, so objects can point at it from static
+// A GuestVtable keeps the host pointers in its array from the start (the unit tests call slots natively) and, on arm64,
+// materialize_guest_vtables() (called by gta6rt_shims_gdk_register) replaces them with guest-callable thunk addresses: host
+// code must never call an object through such a table. The array address never changes, so objects can point at it from static
 // initialisers. A slot without an adapter becomes a trap thunk that logs its name when called.
 
 #include <cstddef>
@@ -31,12 +31,13 @@ struct Slot {
     const void* native;
     gta6rt_frame_handler frame;
     const char* name;
+    int index = -1;  // the method's index in its C++ interface when the slot was made from one (guest_facing.h), else -1
 };
 
 #define GDK_SLOT(...) \
     ::rt::gdk::Slot { reinterpret_cast<const void*>(&__VA_ARGS__), GDK_FRAME_OF(__VA_ARGS__), #__VA_ARGS__ }
 
-#if defined(__x86_64__)
+#if defined(__x86_64__) && !defined(GTA6RT_FRAME_FORCE_THUNKS)
 
 template <size_t N>
 class GuestVtable {
