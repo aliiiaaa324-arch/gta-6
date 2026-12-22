@@ -6,7 +6,7 @@
 // vtables must hold such thunks too. This program calls them the way the title does, by guest address through the ISA (FEXCore), and
 // runs small x86-64 functions of its own (kGuestCode) where the title would hand the runtime a function: a task queue callback, an
 // XAsync work and completion routine, an XAsync provider that calls back into the runtime (XAsyncSchedule, XAsyncComplete) and an error
-// callback. What is checked:
+// callback, a GameInput device and reading callback. What is checked:
 //   - every table row and every COM slot has an arm64 adapter, and resolves through the registry as an export (a row without one is
 //     not registered on arm64: the title would get a logging stub);
 //   - the title's loader path: LoadLibraryExW("xgameruntime.dll") and GetProcAddress for the names xgameruntime.lib looks up;
@@ -15,7 +15,12 @@
 //     delayed one not early; XAsyncRun and XAsyncBegin with guest work, completion and provider code; XErrorReport reaching a guest
 //     callback;
 //   - DirectStorage: DStorageGetFactory, CreateQueue1, OpenFile, CreateStatusArray, requests from a file and from memory, status
-//     entries, the failure record, QueryInterface and the counts, and a fence the title holds being signalled.
+//     entries, the failure record, QueryInterface and the counts, and a fence the title holds being signalled;
+//   - AcpHal: the object the title connects at boot, its commands, messages and the notification word on the APU heap;
+//   - the sound endpoint behind CoCreateInstance: devices, properties, an event-driven IAudioClient stream with its services, and the
+//     spatial stream with its objects;
+//   - GameInput with a synthetic pad: blocking enumeration, readings, callbacks of guest code on a runtime thread and through a
+//     dispatcher, the rumble, and the pad being unplugged.
 //
 // The data is made here (a file of known bytes under a scratch folder), never the title's. arm64 only: on x86-64 the table entries are
 // host functions and there is no wall to test.
@@ -27,6 +32,7 @@
 #include <gta6rt/isa.h>
 #include <gta6rt/shims.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -52,10 +58,21 @@ int main() {
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <audioclient.h>
+#include <mmdeviceapi.h>
+#include <mmreg.h>
+#include <objbase.h>
+#include <propidl.h>
+#include <propsys.h>
+#include <spatialaudioclient.h>
+
 #include "dstorage_xs_abi.h"
+#include "gameinput_abi.h"
+#include "gameinput_backend.h"
 #include "gdk_register.h"
 #include "guest_vtable.h"
 #include "shims.h"
+#include "silent_audio.h"
 
 namespace {
 
@@ -76,9 +93,10 @@ void info(bool ok, const char* what) {
 
 // ---- x86-64 code of this test ----------------------------------------------------------------------------------------------
 //
-// Five Win64 functions, assembled once (Intel syntax, no relocations) and kept as bytes so the build needs no x86 assembler. Each one
+// Seven Win64 functions, assembled once (Intel syntax, no relocations) and kept as bytes so the build needs no x86 assembler. Each one
 // records what it was called with and where it ran: gs:[0x30] is the thread's TEB, which only a thread the runtime attached to the
-// guest has. Offsets: gdk_cb 0x00, gdk_work 0x20, gdk_done 0x40, gdk_error_cb 0x60, gdk_provider 0x80.
+// guest has. Offsets: gdk_cb 0x00, gdk_work 0x20, gdk_done 0x40, gdk_error_cb 0x60, gdk_provider 0x80, gdk_device_cb 0xE0,
+// gdk_reading_cb 0x140.
 //
 //   gdk_cb(void* context, bool canceled)                  XTaskQueueCallback; context = CbCtx
 //       lock inc [rcx]; [rcx+4] = dl; [rcx+8] = gs:[0x30]
@@ -93,6 +111,12 @@ void info(bool ok, const char* what) {
 //       Begin:     (*schedule)(data->async, 0)                       the runtime's XAsyncSchedule, called as the title would
 //       DoWork:    dowork_teb = gs:[0x30]; (*complete)(data->async, hr, size)      XAsyncComplete
 //       GetResult: *(uint64_t*)data->buffer = result
+//   gdk_device_cb(token, void* context, IGameInputDevice* device, uint64_t timestamp, status current, status previous)
+//       context = DeviceCtx: the arguments, gs:[0x30], and (*device)->slot[4](device), GetDeviceStatus through the pointer it was given;
+//       calls++ last
+//   gdk_reading_cb(token, void* context, IGameInputReading* reading, bool overrun)
+//       context = ReadingCtx: the arguments, gs:[0x30], slot[22](reading, &state), GetGamepadState, and slot[1], AddRef: the title keeps the
+//       reading; calls++ last
 const unsigned char kGuestCode[] = {
     0xf0, 0xff, 0x01, 0x0f, 0xb6, 0xc2, 0x89, 0x41, 0x04, 0x65, 0x48, 0x8b, 0x04, 0x25, 0x30, 0x00, 0x00, 0x00, 0x48, 0x89, 0x41, 0x08,
     0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0x48, 0x8b, 0x51, 0x08, 0xf0, 0xff, 0x02, 0x65, 0x48, 0x8b, 0x04, 0x25,
@@ -104,9 +128,20 @@ const unsigned char kGuestCode[] = {
     0x01, 0x74, 0x0b, 0x77, 0x25, 0x48, 0x8b, 0x0a, 0x31, 0xd2, 0xff, 0x13, 0xeb, 0x2c, 0x65, 0x48, 0x8b, 0x04, 0x25, 0x30, 0x00, 0x00,
     0x00, 0x48, 0x89, 0x43, 0x20, 0x48, 0x8b, 0x0a, 0x44, 0x8b, 0x43, 0x14, 0x8b, 0x53, 0x10, 0xff, 0x53, 0x08, 0xeb, 0x10, 0x83, 0xf9,
     0x02, 0x75, 0x0b, 0x48, 0x8b, 0x43, 0x28, 0x48, 0x8b, 0x4a, 0x10, 0x48, 0x89, 0x01, 0x31, 0xc0, 0x48, 0x83, 0xc4, 0x20, 0x5b, 0xc3,
+    0xcc, 0xcc, 0xcc, 0xcc,
+    0x53, 0x48, 0x83, 0xec, 0x20, 0x48, 0x89, 0xd3, 0x48, 0x89, 0x4b, 0x08, 0x4c, 0x89, 0x43, 0x10, 0x4c, 0x89, 0x4b, 0x18, 0x8b, 0x44,
+    0x24, 0x50, 0x89, 0x43, 0x20, 0x8b, 0x44, 0x24, 0x58, 0x89, 0x43, 0x24, 0x65, 0x48, 0x8b, 0x04, 0x25, 0x30, 0x00, 0x00, 0x00, 0x48,
+    0x89, 0x43, 0x28, 0x4c, 0x89, 0xc1, 0x48, 0x8b, 0x01, 0xff, 0x50, 0x20, 0x89, 0x43, 0x30, 0xf0, 0xff, 0x03, 0x48, 0x83, 0xc4, 0x20,
+    0x5b, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc,
+    0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0x53, 0x56, 0x48, 0x83, 0xec, 0x28, 0x48, 0x89, 0xd3, 0x4c, 0x89, 0xc6, 0x41, 0x0f,
+    0xb6, 0xc1, 0x89, 0x43, 0x04, 0x48, 0x89, 0x4b, 0x08, 0x4c, 0x89, 0x43, 0x10, 0x65, 0x48, 0x8b, 0x04, 0x25, 0x30, 0x00, 0x00, 0x00,
+    0x48, 0x89, 0x43, 0x18, 0x48, 0x89, 0xf1, 0x48, 0x8d, 0x53, 0x20, 0x48, 0x8b, 0x01, 0xff, 0x90, 0xb0, 0x00, 0x00, 0x00, 0x0f, 0xb6,
+    0xc0, 0x89, 0x43, 0x3c, 0x48, 0x89, 0xf1, 0x48, 0x8b, 0x01, 0xff, 0x50, 0x08, 0x89, 0x43, 0x40, 0xf0, 0xff, 0x03, 0x48, 0x83, 0xc4,
+    0x28, 0x5e, 0x5b, 0xc3,
 };
-static_assert(sizeof(kGuestCode) == 220, "the five functions");
-constexpr size_t kOffCb = 0x00, kOffWork = 0x20, kOffDone = 0x40, kOffErrorCb = 0x60, kOffProvider = 0x80;
+static_assert(sizeof(kGuestCode) == 404, "the seven functions");
+constexpr size_t kOffCb = 0x00, kOffWork = 0x20, kOffDone = 0x40, kOffErrorCb = 0x60, kOffProvider = 0x80, kOffDeviceCb = 0xE0,
+                 kOffReadingCb = 0x140;
 
 // What the functions above write (the layouts they were assembled against).
 struct CbCtx {
@@ -137,7 +172,32 @@ struct ProviderCtx {
     uint64_t dowork_teb;
     uint64_t result;
 };
+struct DeviceCtx {
+    uint32_t calls;
+    uint32_t pad;
+    uint64_t token;
+    uint64_t device;
+    uint64_t timestamp;
+    uint32_t current;
+    uint32_t previous;
+    uint64_t teb;
+    uint32_t status;  // what the device answered inside the callback
+    uint32_t pad2;
+};
+struct ReadingCtx {
+    uint32_t calls;
+    uint32_t overrun;
+    uint64_t token;
+    uint64_t reading;
+    uint64_t teb;
+    gi::GameInputGamepadState state;
+    uint32_t answered;
+    uint32_t refs;
+    uint32_t pad;
+};
 static_assert(sizeof(CbCtx) == 16 && sizeof(AsyncCtx) == 32 && sizeof(ErrCtx) == 16 && sizeof(ProviderCtx) == 48, "layouts");
+static_assert(sizeof(DeviceCtx) == 0x38 && offsetof(DeviceCtx, status) == 0x30 && sizeof(ReadingCtx) == 0x48 && offsetof(ReadingCtx, answered) == 0x3C,
+              "layouts");
 
 // The XAsyncBlock of xtaskqueue/Include/XAsync.h: queue, context, completion routine, then 32 bytes the runtime owns.
 struct AsyncBlock {
@@ -194,7 +254,7 @@ constexpr unsigned kQueryInterface = 0, kAddRef = 1, kRelease = 2;
 
 // ---- memory the guest code and its data live in ----------------------------------------------------------------------------
 
-unsigned char* g_code = nullptr;  // the five functions, registered as guest code
+unsigned char* g_code = nullptr;  // the seven functions, registered as guest code
 unsigned char* g_data = nullptr;  // their contexts, on pages of their own
 size_t g_data_used = 0;
 
@@ -217,6 +277,13 @@ bool map_memory() {
     g_data = static_cast<unsigned char*>(d);
     std::memcpy(g_code, kGuestCode, sizeof kGuestCode);
     return gta6rt_isa_register_guest_code(reinterpret_cast<gta6rt_gva>(g_code), 16384) == GTA6RT_OK;
+}
+
+// The TEB guest code sees on this thread.
+uint64_t current_teb() {
+    auto* c = make<CbCtx>();
+    gcall<void>(code(kOffCb), static_cast<void*>(c), false);
+    return c->teb;
 }
 
 // ---- a fence the title holds ----------------------------------------------------------------------------------------------
@@ -315,7 +382,7 @@ void check_registration() {
     check(count.rows > 0 && count.no_adapter == 0, "every table row has an arm64 frame adapter");
     check(count.rows > 0 && count.unresolved == 0, "every table row is served to the loader as an export (no logging stub)");
 
-    size_t vtables = 0, slots = 0, traps = 0, unset = 0;
+    size_t vtables = 0, slots = 0, traps = 0, unset = 0, misplaced = 0;
     std::vector<std::string> trapped;
     for (const auto& record : rt::gdk::detail::vtable_registry()) {
         ++vtables;
@@ -326,12 +393,17 @@ void check_registration() {
                 trapped.push_back(record.slots[i].name);
             }
             if (!record.data[i]) ++unset;
+            if (record.slots[i].index >= 0 && record.slots[i].index != static_cast<int>(i)) {
+                ++misplaced;
+                std::printf("       slot %zu holds %s, slot %d of its interface\n", i, record.slots[i].name, record.slots[i].index);
+            }
         }
     }
     std::printf("     %zu COM vtables, %zu slots, %zu without an adapter\n", vtables, slots, traps);
     for (size_t i = 0; i < trapped.size() && i < 64; ++i) std::printf("       %s\n", trapped[i].c_str());
     check(vtables > 0 && unset == 0, "every COM vtable slot holds a guest address after registration");
     check(vtables > 0 && traps == 0, "every COM vtable slot has an arm64 frame adapter (a trap thunk would stop the title)");
+    check(misplaced == 0, "every slot made from a C++ method sits where the interface has the method");
 }
 
 // ---- 2. the title's loader path --------------------------------------------------------------------------------------------
@@ -377,6 +449,9 @@ Runtime check_loader() {
 
 // ---- 3. QueryApiImpl and the objects it hands out ---------------------------------------------------------------------------
 
+constexpr unsigned kThreadingSlots = 31;     // IUnknown and XThreadingImpl's slots 3-30
+constexpr uint32_t kRuntimeFeatures = 22;    // XGameRuntimeFeature's values
+
 struct Objects {
     void* threading = nullptr;
     void* error = nullptr;
@@ -415,10 +490,19 @@ Objects check_runtime_objects(const Runtime& rt) {
         check(qhr == S_OK && same == out.threading, "QueryInterface of the class id answers the same object");
         if (same) vcall<ULONG>(same, kRelease);
     }
-    if (feature) {
-        // IXGameRuntimeFeatureImpl slot 3: is_feature_available(feature). XAsync is there; XDisplay is the console's and is not.
+    if (feature && out.threading) {
+        // IXGameRuntimeFeatureImpl slot 3: is_feature_available(feature). XAsync is there; XDisplay is the console's and is not. The answer is
+        // made from the class's own object, which must come out of it as it was: its table, and its count.
+        const void* const* const table = *static_cast<const void* const**>(out.threading);
+        const std::vector<const void*> slots(table, table + kThreadingSlots);
+        const ULONG count = (vcall<ULONG>(out.threading, kAddRef), vcall<ULONG>(out.threading, kRelease));
         check(vcall<bool>(feature, 3, uint32_t(2)) == true, "feature slot 3: XAsync is available");
         check(vcall<bool>(feature, 3, uint32_t(4)) == false, "feature slot 3: XDisplay (console only) is not");
+        unsigned available = 0;
+        for (uint32_t f = 0; f < kRuntimeFeatures; ++f) available += vcall<bool>(feature, 3, f) ? 1 : 0;
+        const ULONG after = (vcall<ULONG>(out.threading, kAddRef), vcall<ULONG>(out.threading, kRelease));
+        check(available > 0 && available < kRuntimeFeatures && std::equal(slots.begin(), slots.end(), table) && after == count,
+              "asking for all 22 features leaves the threading object's table and count as they were");
         vcall<ULONG>(feature, kRelease);
     }
     if (analytics) {
@@ -464,11 +548,8 @@ void check_task_queue_and_async(const Objects& obj) {
         check(false, "the threading object is there to drive the queue and async slots");
         return;
     }
-    // The TEB the main thread's guest code sees.
-    auto* direct = make<CbCtx>();
-    gcall<void>(code(kOffCb), static_cast<void*>(direct), false);
-    const uint64_t main_teb = direct->teb;
-    check(direct->calls == 1 && main_teb != 0, "guest code of this test runs and reads the main thread's TEB through gs:[0x30]");
+    const uint64_t main_teb = current_teb();
+    check(main_teb != 0, "guest code of this test runs and reads the main thread's TEB through gs:[0x30]");
 
     // A manual queue: the callback waits for a dispatch and runs on the thread that dispatches.
     void* manual = nullptr;
@@ -764,10 +845,490 @@ void check_dstorage() {
     fence->Release();
 }
 
+// ---- 6. AcpHal ------------------------------------------------------------------------------------------------------------------
+
+// What PopMessage writes (acphal.cpp's AcpMessage), and the SHAPE_CONTEXTS of the GDK: six counts, six arrays, six APU addresses.
+struct AcpMessage {
+    uint32_t kind, dropped, usec;
+    uint32_t data[4];
+};
+struct ShapeContexts {
+    uint32_t counts[6];
+    void* arrays[6];
+    uint64_t apu[6];
+};
+static_assert(sizeof(AcpMessage) == 28 && sizeof(ShapeContexts) == 120, "acphal.dll layouts");
+
+void check_acphal() {
+    const gta6rt_gva create = guest_export("acphal.dll", "AcpHalCreate");
+    const gta6rt_gva create_heap = guest_export("acphal.dll", "ApuCreateHeap");
+    const gta6rt_gva alloc = guest_export("acphal.dll", "ApuAlloc");
+    const gta6rt_gva apu_free = guest_export("acphal.dll", "ApuFree");
+    const gta6rt_gva map_apu = guest_export("acphal.dll", "ApuMapApuAddress");
+    const gta6rt_gva alloc_contexts = guest_export("acphal.dll", "AcpHalAllocateShapeContexts");
+    const gta6rt_gva release_contexts = guest_export("acphal.dll", "AcpHalReleaseShapeContexts");
+    const bool served = create && create_heap && alloc && apu_free && map_apu && alloc_contexts && release_contexts;
+    check(served, "AcpHalCreate, the APU heap and the SHAPE contexts are served as acphal.dll's exports");
+    if (!served) return;
+
+    check(gcall<HRESULT>(create, static_cast<void*>(nullptr)) == E_POINTER, "AcpHalCreate refuses no out pointer");
+    void* hal = nullptr;
+    check(gcall<HRESULT>(create, &hal) == S_OK && hal, "AcpHalCreate gives the title an object");
+    if (!hal) return;
+
+    // IAcpHal has no IUnknown: 0 Connect, 1 Disconnect, 2 SubmitCommand, 3 PopMessage, 4 GetNumMessages, 5 Release.
+    auto* message = make<AcpMessage>();
+    check(vcall<HRESULT>(hal, 1) == E_FAIL, "Disconnect (slot 1) before Connect fails");
+    check(vcall<HRESULT>(hal, 0, uint32_t(0), uint32_t(16)) == E_INVALIDARG, "Connect (slot 0) with room for no commands is refused");
+    check(vcall<HRESULT>(hal, 0, uint32_t(0x1000), uint32_t(0x1000)) == S_OK, "Connect (slot 0) with the title's own boot arguments");
+    check(vcall<uint32_t>(hal, 4) == 0 && vcall<uint32_t>(hal, 3, static_cast<void*>(message)) == 0, "no messages yet (slots 4 and 3)");
+
+    // The word the console's audio processor writes when a command is done lives on the APU heap, at an address the title passes.
+    void* word = nullptr;
+    auto* apu = make<uint32_t>();
+    check(gcall<HRESULT>(create_heap, uint32_t(1u << 20), uint32_t(0)) == S_OK, "ApuCreateHeap");
+    check(gcall<HRESULT>(alloc, &word, apu, uint32_t(64), uint32_t(16), uint32_t(1)) == S_OK && word && *apu, "ApuAlloc gives an address and its APU address (a fifth argument on the stack)");
+    check(gcall<void*>(map_apu, *apu) == word, "ApuMapApuAddress leads back to it");
+
+    auto* config = make<AcpMessage>()->data;
+    config[0] = 0x02 | 0x10 | 0x80;  // flowgraph completed, command completed, disconnected
+    check(vcall<HRESULT>(hal, 2, uint32_t(2), uint64_t(0), uint32_t(0), static_cast<const void*>(config), uint32_t(0)) == S_OK, "SubmitCommand (slot 2): the message kinds the title wants");
+    config[0] = 5;
+    config[1] = 77;
+    const uint64_t id = 0x1122334455667788ull;
+    check(vcall<HRESULT>(hal, 2, uint32_t(1), id, uint32_t(3), static_cast<const void*>(config), *apu) == S_OK, "SubmitCommand: load a flowgraph, with an id and a notification address");
+    check(word && *static_cast<const uint32_t*>(word) == 1, "the notification word at that APU address is written");
+    check(vcall<uint32_t>(hal, 4) == 2, "two messages wait");
+    check(vcall<uint32_t>(hal, 3, static_cast<void*>(message)) == 1 && message->kind == 0x02 && message->data[0] == 77, "PopMessage (slot 3): the flowgraph is loaded");
+    check(vcall<uint32_t>(hal, 3, static_cast<void*>(message)) == 1 && message->kind == 0x10 && message->data[0] == 1 && std::memcmp(&message->data[1], &id, 8) == 0,
+          "and the command completed, with its number and the 64-bit id");
+
+    auto* contexts = make<ShapeContexts>();
+    const uint32_t counts[6] = {8, 2, 8, 2, 4, 2};
+    std::memcpy(contexts->counts, counts, sizeof counts);
+    bool all = gcall<HRESULT>(alloc_contexts, static_cast<void*>(contexts)) == S_OK;
+    for (int i = 0; i < 6; ++i) all = all && contexts->counts[i] == counts[i] && contexts->arrays[i] && contexts->apu[i];
+    check(all, "AcpHalAllocateShapeContexts fills the six arrays and their APU addresses");
+    check(gcall<HRESULT>(release_contexts, hal) == S_OK, "AcpHalReleaseShapeContexts");
+
+    check(vcall<HRESULT>(hal, 1) == S_OK, "Disconnect (slot 1)");
+    check(vcall<uint32_t>(hal, 3, static_cast<void*>(message)) == 1 && message->kind == 0x80, "tells the title so in a message");
+    check(vcall<HRESULT>(hal, 5) == S_OK, "Release (slot 5)");
+    gcall<void>(apu_free, word);
+}
+
+// ---- 7. sound: the endpoint behind CoCreateInstance ----------------------------------------------------------------------------------
+
+struct Kernel {
+    gta6rt_gva create_event = 0, wait = 0, close = 0;
+};
+Kernel kernel_exports() {
+    return {guest_export("kernel32.dll", "CreateEventW"), guest_export("kernel32.dll", "WaitForSingleObject"), guest_export("kernel32.dll", "CloseHandle")};
+}
+void* make_event(const Kernel& k) {
+    return gcall<void*>(k.create_event, static_cast<void*>(nullptr), int32_t(0), int32_t(0), static_cast<void*>(nullptr));
+}
+
+// An event-driven shared stream, driven as a title's audio thread drives one, and its four services.
+void check_audio_client(void* device, const Kernel& k) {
+    void* client = nullptr;
+    check(vcall<HRESULT>(device, 3, &__uuidof(IAudioClient), uint32_t(CLSCTX_ALL), static_cast<void*>(nullptr), &client) == S_OK && client,
+          "IMMDevice::Activate (slot 3) makes an IAudioClient");
+    void* event = make_event(k);
+    if (!client || !event) return;
+    void* newer = nullptr;
+    check(vcall<HRESULT>(client, kQueryInterface, &__uuidof(IAudioClient3), &newer) == S_OK && newer == client, "it is an IAudioClient3 too, at the same address");
+    if (newer) vcall<ULONG>(newer, kRelease);
+
+    WAVEFORMATEX* mix = nullptr;
+    check(vcall<HRESULT>(client, 8, &mix) == S_OK && mix && mix->nChannels == 8 && mix->nSamplesPerSec == 48000 && mix->nBlockAlign == 32,
+          "GetMixFormat (slot 8): 7.1 at 48 kHz");
+    if (!mix) return;
+    WAVEFORMATEX* closest = reinterpret_cast<WAVEFORMATEX*>(1);
+    check(vcall<HRESULT>(client, 7, int32_t(0), static_cast<const void*>(mix), &closest) == S_OK && !closest, "IsFormatSupported (slot 7) takes it");
+    auto* period = make<int64_t>();
+    auto* minimum = make<int64_t>();
+    check(vcall<HRESULT>(client, 9, period, minimum) == S_OK && *period == 100000 && *minimum == 30000, "GetDevicePeriod (slot 9): 10 ms, 3 ms at least");
+    void* early = reinterpret_cast<void*>(1);
+    check(vcall<HRESULT>(client, 14, &__uuidof(IAudioRenderClient), &early) == AUDCLNT_E_NOT_INITIALIZED && !early,
+          "GetService (slot 14) before Initialize is refused and clears the out pointer");
+    check(vcall<HRESULT>(client, 3, int32_t(0), uint32_t(AUDCLNT_STREAMFLAGS_EVENTCALLBACK), int64_t(200000), int64_t(0), static_cast<const void*>(mix),
+                         static_cast<void*>(nullptr)) == S_OK,
+          "Initialize (slot 3): three of its seven arguments are on the stack");
+    auto* frames = make<uint32_t>();
+    check(vcall<HRESULT>(client, 4, frames) == S_OK && *frames == 960, "GetBufferSize (slot 4): the 20 ms asked for");
+    check(vcall<HRESULT>(client, 13, event) == S_OK, "SetEventHandle (slot 13)");
+
+    void *render = nullptr, *clock = nullptr, *volume = nullptr, *channels = nullptr;
+    check(vcall<HRESULT>(client, 14, &__uuidof(IAudioRenderClient), &render) == S_OK && render && vcall<HRESULT>(client, 14, &__uuidof(IAudioClock), &clock) == S_OK && clock &&
+              vcall<HRESULT>(client, 14, &__uuidof(ISimpleAudioVolume), &volume) == S_OK && volume &&
+              vcall<HRESULT>(client, 14, &__uuidof(IAudioStreamVolume), &channels) == S_OK && channels,
+          "GetService hands out the render client, the clock and the two volumes");
+    void* none = reinterpret_cast<void*>(1);
+    check(vcall<HRESULT>(client, 14, &__uuidof(IMMDevice), &none) == E_NOINTERFACE && !none, "and refuses what is not a service");
+    if (!render || !clock || !volume || !channels) return;
+
+    check(vcall<HRESULT>(client, 10) == S_OK, "Start (slot 10)");
+    uint64_t rendered = 0;
+    bool ok = true;
+    for (int pass = 0; pass < 20 && ok; ++pass) {
+        auto* padding = make<uint32_t>();
+        unsigned char* data = nullptr;
+        ok = gcall<uint32_t>(k.wait, event, uint32_t(2000)) == 0 && vcall<HRESULT>(client, 6, padding) == S_OK && *padding <= *frames;
+        const uint32_t room = *frames - *padding;
+        ok = ok && vcall<HRESULT>(render, 3, room, &data) == S_OK && (data || !room);
+        if (ok && room) std::memset(data, 0, size_t(room) * mix->nBlockAlign);
+        ok = ok && vcall<HRESULT>(render, 4, room, uint32_t(0)) == S_OK;
+        rendered += room;
+    }
+    check(ok && rendered > *frames, "twenty passes of a render loop: the event wakes the title, the free part of the buffer is filled and given back");
+    auto* position = make<uint64_t>();
+    auto* when = make<uint64_t>();
+    auto* frequency = make<uint64_t>();
+    check(vcall<HRESULT>(clock, 3, frequency) == S_OK && *frequency == 48000 && vcall<HRESULT>(clock, 4, position, when) == S_OK && *position > 0 && *position <= rendered && *when,
+          "the clock's position (slot 4) moved with the frames, at 48000 a second (slot 3)");
+
+    auto* level = make<float>();
+    check(vcall<HRESULT>(volume, 3, 0.25f, static_cast<void*>(nullptr)) == S_OK && vcall<HRESULT>(volume, 4, level) == S_OK && *level == 0.25f,
+          "SetMasterVolume (slot 3) takes its level in xmm1");
+    check(vcall<HRESULT>(volume, 3, 1.5f, static_cast<void*>(nullptr)) == E_INVALIDARG, "and refuses one above 1");
+    auto* mute = make<int32_t>();
+    check(vcall<HRESULT>(volume, 5, int32_t(1), static_cast<void*>(nullptr)) == S_OK && vcall<HRESULT>(volume, 6, mute) == S_OK && *mute == 1, "SetMute and GetMute (slots 5 and 6)");
+    auto* count = make<uint32_t>();
+    *level = 0;
+    check(vcall<HRESULT>(channels, 3, count) == S_OK && *count == 8 && vcall<HRESULT>(channels, 4, uint32_t(3), 0.5f) == S_OK &&
+              vcall<HRESULT>(channels, 5, uint32_t(3), level) == S_OK && *level == 0.5f,
+          "SetChannelVolume (slot 4) takes the channel in edx and the level in xmm2");
+    float* all = reinterpret_cast<float*>(make<Bytes>());
+    for (int i = 0; i < 8; ++i) all[i] = static_cast<float>(i) / 8;
+    check(vcall<HRESULT>(channels, 6, uint32_t(8), static_cast<const float*>(all)) == S_OK && vcall<HRESULT>(channels, 7, uint32_t(8), all + 8) == S_OK && std::memcmp(all, all + 8, 32) == 0,
+          "SetAllVolumes and GetAllVolumes (slots 6 and 7)");
+
+    check(vcall<HRESULT>(client, 11) == S_OK && vcall<HRESULT>(client, 12) == S_OK, "Stop and Reset (slots 11 and 12)");
+    bool gone = true;
+    for (void* service : {render, clock, volume, channels}) gone = vcall<ULONG>(service, kRelease) == 0 && gone;
+    check(gone && vcall<ULONG>(client, kRelease) == 0, "the services go, then the client: its count was held by each of them");
+    gcall<void>(guest_export("ole32.dll", "CoTaskMemFree"), static_cast<void*>(mix));
+    gcall<int32_t>(k.close, event);
+}
+
+// What the title plays through: a spatial stream with a bed of static objects.
+void check_spatial_audio(void* device, const Kernel& k) {
+    void* spatial = nullptr;
+    check(vcall<HRESULT>(device, 3, &__uuidof(ISpatialAudioClient), uint32_t(CLSCTX_ALL), static_cast<void*>(nullptr), &spatial) == S_OK && spatial,
+          "IMMDevice::Activate makes an ISpatialAudioClient");
+    void* event = make_event(k);
+    if (!spatial || !event) return;
+    auto* mask = make<uint32_t>();
+    check(vcall<HRESULT>(spatial, 4, mask) == S_OK && *mask == 0x1FE, "GetNativeStaticObjectTypeMask (slot 4): the eight of a 7.1 bed");
+    float* at = reinterpret_cast<float*>(make<Bytes>());
+    check(vcall<HRESULT>(spatial, 3, uint32_t(AudioObjectType_SideRight), at, at + 1, at + 2) == S_OK && at[0] == 1.0f && at[1] == 0.0f && at[2] == 0.0f,
+          "GetStaticObjectPosition (slot 3) writes three floats, the last through the stack");
+    void* formats = nullptr;
+    WAVEFORMATEX* format = nullptr;
+    auto* count = make<uint32_t>();
+    check(vcall<HRESULT>(spatial, 6, &formats) == S_OK && formats && vcall<HRESULT>(formats, 3, count) == S_OK && *count == 1 &&
+              vcall<HRESULT>(formats, 4, uint32_t(0), &format) == S_OK && format && format->nChannels == 1 && format->nSamplesPerSec == 48000,
+          "the format enumerator (slot 6) lists one format: mono at 48 kHz");
+    if (!format) return;
+    check(vcall<HRESULT>(spatial, 7, static_cast<const void*>(format), count) == S_OK && *count == 480 && vcall<HRESULT>(spatial, 8, static_cast<const void*>(format)) == S_OK &&
+              vcall<HRESULT>(spatial, 9, &__uuidof(ISpatialAudioObjectRenderStream), static_cast<const void*>(nullptr)) == S_OK,
+          "the questions about it (slots 7 to 9)");
+
+    auto* params = make<SpatialAudioObjectRenderStreamActivationParams>();
+    params->ObjectFormat = format;
+    params->StaticObjectTypeMask = static_cast<AudioObjectType>(AudioObjectType_FrontLeft | AudioObjectType_FrontRight);
+    params->EventHandle = event;
+    auto* blob = make<PROPVARIANT>();
+    blob->vt = VT_BLOB;
+    blob->blob.cbSize = sizeof *params;
+    blob->blob.pBlobData = reinterpret_cast<BYTE*>(params);
+    void* stream = nullptr;
+    check(vcall<HRESULT>(spatial, 10, static_cast<const void*>(blob), &__uuidof(ISpatialAudioObjectRenderStream), &stream) == S_OK && stream,
+          "ActivateSpatialAudioStream (slot 10) with the title's parameters");
+    if (!stream) return;
+    void* left = nullptr;
+    check(vcall<HRESULT>(stream, 10, uint32_t(AudioObjectType_FrontLeft), &left) == S_OK && left, "ActivateSpatialAudioObject (slot 10): front left");
+    void* twice = reinterpret_cast<void*>(1);
+    check(vcall<HRESULT>(stream, 10, uint32_t(AudioObjectType_FrontLeft), &twice) == SPTLAUDCLNT_E_OBJECT_ALREADY_ACTIVE && !twice, "a second one is refused and clears the out pointer");
+    if (!left) return;
+    auto* kind = make<uint32_t>();
+    auto* active = make<int32_t>();
+    check(vcall<HRESULT>(left, 6, kind) == S_OK && *kind == AudioObjectType_FrontLeft && vcall<HRESULT>(left, 5, active) == S_OK && *active == 1, "it says what it is and that it is active (slots 6 and 5)");
+
+    check(vcall<HRESULT>(stream, 5) == S_OK, "Start (slot 5)");
+    bool ok = true;
+    for (int pass = 0; pass < 10 && ok; ++pass) {
+        auto* dynamic = make<uint32_t>();
+        auto* frames = make<uint32_t>();
+        auto* length = make<uint32_t>();
+        unsigned char* data = nullptr;
+        ok = gcall<uint32_t>(k.wait, event, uint32_t(2000)) == 0 && vcall<HRESULT>(stream, 8, dynamic, frames) == S_OK && *frames == 480;
+        ok = ok && vcall<HRESULT>(left, 3, &data, length) == S_OK && data && *length == 1920;
+        if (ok) std::memset(data, 0, *length);
+        ok = ok && vcall<HRESULT>(left, 7, 1.0f, -2.0f, 3.0f) == S_OK && vcall<HRESULT>(left, 8, 0.5f) == S_OK;
+        if (pass == 9) ok = ok && vcall<HRESULT>(left, 4, uint32_t(480)) == S_OK;  // SetEndOfStream
+        ok = ok && vcall<HRESULT>(stream, 9) == S_OK;
+    }
+    check(ok, "ten passes: the event, BeginUpdating (8), the object's 1920-byte buffer (3), position (7) and volume (8), EndUpdating (9)");
+    check(vcall<HRESULT>(left, 5, active) == S_OK && *active == 0, "after SetEndOfStream (slot 4) the object is no longer active");
+    check(vcall<HRESULT>(left, 8, 2.0f) == E_INVALIDARG, "SetVolume (slot 8) refuses a level above 1");
+    check(vcall<HRESULT>(stream, 6) == S_OK && vcall<HRESULT>(stream, 7) == S_OK, "Stop and Reset (slots 6 and 7)");
+    check(vcall<ULONG>(left, kRelease) == 0 && vcall<ULONG>(stream, kRelease) == 0 && vcall<ULONG>(formats, kRelease) == 0 && vcall<ULONG>(spatial, kRelease) == 0,
+          "the object, the stream, the enumerator and the client are released");
+    gcall<int32_t>(k.close, event);
+}
+
+void check_audio() {
+    const gta6rt_gva create = guest_export("api-ms-win-core-com-l1-1-0.dll", "CoCreateInstance");
+    const gta6rt_gva task_free = guest_export("api-ms-win-core-com-l1-1-0.dll", "CoTaskMemFree");
+    const gta6rt_gva variant_clear = guest_export("api-ms-win-core-com-l1-1-0.dll", "PropVariantClear");
+    const Kernel k = kernel_exports();
+    const bool served = create && task_free && variant_clear && k.create_event && k.wait && k.close;
+    check(served, "CoCreateInstance and what a sound thread needs are served as exports");
+    if (!served) return;
+    const GUID* clsid = &rt::silent_audio::kClsidMMDeviceEnumerator;
+    void* enumerator = nullptr;
+    check(gcall<HRESULT>(create, clsid, static_cast<void*>(nullptr), uint32_t(CLSCTX_ALL), &__uuidof(IMMDeviceEnumerator), &enumerator) == S_OK && enumerator,
+          "CoCreateInstance(MMDeviceEnumerator) from the title");
+    void* unserved = reinterpret_cast<void*>(1);
+    check(gcall<HRESULT>(create, &kUnknownClass, static_cast<void*>(nullptr), uint32_t(CLSCTX_ALL), &__uuidof(IUnknown), &unserved) == static_cast<HRESULT>(0x80040154) && !unserved,
+          "a class nobody registered answers REGDB_E_CLASSNOTREG");
+    // Host code that asks the same table keeps getting an object it can call itself.
+    using CoCreate = HRESULT(WINAPI*)(const GUID*, void*, uint32_t, const GUID*, void**);
+    const auto host_create = reinterpret_cast<CoCreate>(rt::shims::find("ole32.dll", "CoCreateInstance"));
+    IMMDeviceEnumerator* host = nullptr;
+    IMMDevice* host_device = nullptr;
+    check(host_create && host_create(clsid, nullptr, CLSCTX_ALL, &__uuidof(IMMDeviceEnumerator), reinterpret_cast<void**>(&host)) == S_OK && host &&
+              host->GetDefaultAudioEndpoint(eRender, eConsole, &host_device) == S_OK && host_device,
+          "a host caller of CoCreateInstance still gets the C++ object");
+    if (host_device) host_device->Release();
+    if (host) host->Release();
+    if (!enumerator) return;
+
+    void* other = reinterpret_cast<void*>(1);
+    check(vcall<HRESULT>(enumerator, kQueryInterface, &__uuidof(IMMDevice), &other) == E_NOINTERFACE && !other, "QueryInterface of another interface on the enumerator is refused");
+    void* device = nullptr;
+    check(vcall<HRESULT>(enumerator, 4, int32_t(eRender), int32_t(eConsole), &device) == S_OK && device, "GetDefaultAudioEndpoint (slot 4) gives an output");
+    void* collection = nullptr;
+    void *first = nullptr, *again = nullptr;
+    auto* count = make<uint32_t>();
+    check(vcall<HRESULT>(enumerator, 3, int32_t(eRender), uint32_t(DEVICE_STATE_ACTIVE), &collection) == S_OK && collection && vcall<HRESULT>(collection, 3, count) == S_OK && *count == 1,
+          "EnumAudioEndpoints (slot 3) lists it");
+    if (collection) {
+        check(vcall<HRESULT>(collection, 4, uint32_t(0), &first) == S_OK && first && vcall<HRESULT>(collection, 4, uint32_t(0), &again) == S_OK && again == first, "Item (slot 4) answers the same device each time");
+        void* past = reinterpret_cast<void*>(1);
+        check(vcall<HRESULT>(collection, 4, uint32_t(1), &past) == E_INVALIDARG && !past, "and refuses an index past the end");
+        for (void* p : {first, again, collection})
+            if (p) vcall<ULONG>(p, kRelease);
+    }
+    if (!device) return;
+
+    char16_t* id = nullptr;
+    void* by_id = nullptr;
+    check(vcall<HRESULT>(device, 5, &id) == S_OK && id && vcall<HRESULT>(enumerator, 5, static_cast<const char16_t*>(id), &by_id) == S_OK && by_id, "the device's id (slot 5) finds it again (enumerator slot 5)");
+    gcall<void>(task_free, static_cast<void*>(id));
+    if (by_id) vcall<ULONG>(by_id, kRelease);
+    auto* state = make<uint32_t>();
+    check(vcall<HRESULT>(device, 6, state) == S_OK && *state == DEVICE_STATE_ACTIVE, "GetState (slot 6): active");
+
+    // IMMEndpoint is a second interface of the device, at an address of its own.
+    void* endpoint = nullptr;
+    void* back = nullptr;
+    auto* flow = make<int32_t>();
+    *flow = 7;
+    check(vcall<HRESULT>(device, kQueryInterface, &__uuidof(IMMEndpoint), &endpoint) == S_OK && endpoint && endpoint != device && vcall<HRESULT>(endpoint, 3, flow) == S_OK && *flow == eRender,
+          "QueryInterface to IMMEndpoint, whose GetDataFlow (slot 3) says render");
+    if (endpoint) {
+        check(vcall<HRESULT>(endpoint, kQueryInterface, &__uuidof(IMMDevice), &back) == S_OK && back == device, "and back to the device it came from");
+        if (back) vcall<ULONG>(back, kRelease);
+        vcall<ULONG>(endpoint, kRelease);
+    }
+
+    void* store = nullptr;
+    check(vcall<HRESULT>(device, 4, uint32_t(STGM_READ), &store) == S_OK && store, "OpenPropertyStore (slot 4)");
+    if (store) {
+        static const PROPERTYKEY kFriendlyName{{0xa45c254e, 0xdf1c, 0x4efd, {0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0}}, 14};
+        auto* value = make<PROPVARIANT>();
+        auto* key = make<PROPERTYKEY>();
+        check(vcall<HRESULT>(store, 3, count) == S_OK && *count > 0 && vcall<HRESULT>(store, 4, uint32_t(0), key) == S_OK && std::memcmp(key, &kFriendlyName, sizeof kFriendlyName) == 0,
+              "GetCount and GetAt (slots 3 and 4)");
+        check(vcall<HRESULT>(store, 5, &kFriendlyName, value) == S_OK && value->vt == VT_LPWSTR && value->pwszVal && std::char_traits<char16_t>::length(value->pwszVal) > 0,
+              "GetValue (slot 5) of the name gives a string the title owns");
+        check(gcall<HRESULT>(variant_clear, value) == S_OK && value->vt == VT_EMPTY, "which PropVariantClear frees");
+        check(vcall<ULONG>(store, kRelease) == 0, "the store is released");
+    }
+
+    check_audio_client(device, k);
+    check_spatial_audio(device, k);
+    check(vcall<ULONG>(device, kRelease) == 0 && vcall<ULONG>(enumerator, kRelease) == 0, "the device and the enumerator are released");
+}
+
+// ---- 8. GameInput -----------------------------------------------------------------------------------------------------------------
+
+std::atomic<uint64_t> g_rumble_pad{0};
+rt::gameinput_mac::RumbleLevels g_rumble;
+
+void check_gameinput() {
+    using namespace gi;
+    namespace mac = rt::gameinput_mac;
+    const gta6rt_gva create = guest_export("gameinput.dll", "#1");  // the executable imports it by ordinal
+    const Kernel k = kernel_exports();
+    check(create && guest_export("gameinput.dll", "GameInputCreate") && k.wait && k.close, "GameInputCreate is served by name and by ordinal");
+    if (!create || !k.wait || !k.close) return;
+    void* input = nullptr;
+    void* again = nullptr;
+    check(gcall<HRESULT>(create, &input) == S_OK && input && gcall<HRESULT>(create, &again) == S_OK && again == input, "GameInputCreate gives the title one IGameInput");
+    if (!input) return;
+    void* same = nullptr;
+    check(vcall<HRESULT>(input, kQueryInterface, &IID_IGameInput, &same) == S_OK && same == input, "QueryInterface of its own id answers it");
+    void* refused = reinterpret_cast<void*>(1);
+    check(vcall<HRESULT>(input, kQueryInterface, &IID_IGameInputDevice, &refused) == E_NOINTERFACE && !refused, "and of a device's id is refused");
+    for (void* p : {again, same})
+        if (p) vcall<ULONG>(p, kRelease);
+
+    // IGameInput: 3 GetCurrentTimestamp, 4 GetCurrentReading, 5 GetNextReading, 6 GetPreviousReading, 8 RegisterReadingCallback,
+    // 9 RegisterDeviceCallback, 13 UnregisterCallback, 14 CreateDispatcher, 15 CreateAggregateDevice, 16 FindDeviceFromId.
+    // IGameInputDevice: 3 GetDeviceInfo, 4 GetDeviceStatus, 5 GetBatteryState, 10 SetRumbleState. IGameInputReading: 4 GetSequenceNumber,
+    // 5 GetTimestamp, 6 GetDevice, 9 GetControllerAxisState, 11 GetControllerButtonState, 22 GetGamepadState.
+    const uint64_t main_teb = current_teb();
+    const uint32_t kPad = GameInputKindGamepad;
+    constexpr uint32_t kStatus = GameInputDeviceConnected | GameInputDeviceInputEnabled | GameInputDeviceOutputEnabled | GameInputDeviceWireless;
+    mac::PadDesc desc;
+    desc.key = "gdk-wall-pad";
+    desc.name = "Wall test pad";
+    desc.vendor = 0x054C;
+    desc.product = 0x0CE6;
+    desc.rumble_motors = mac::kRumbleLow | mac::kRumbleHigh;
+    desc.wireless = true;
+    const uint64_t pad = mac::sink().connect(desc);
+
+    auto* plugged = make<DeviceCtx>();
+    auto* device_token = make<uint64_t>();
+    check(vcall<HRESULT>(input, 9, static_cast<void*>(nullptr), kPad, uint32_t(GameInputDeviceAnyStatus), int32_t(GameInputBlockingEnumeration), static_cast<void*>(plugged),
+                         code(kOffDeviceCb), device_token) == S_OK && load(plugged->calls) == 1,
+          "RegisterDeviceCallback (slot 9), blocking: the guest callback heard of the pad before the call returned");
+    check(plugged->token == *device_token && *device_token && plugged->current == kStatus && plugged->previous == 0 && plugged->teb == main_teb,
+          "on the caller's thread, with its token and the status (two arguments on the stack)");
+    check(plugged->device && plugged->status == kStatus, "and guest code called the device it was given (GetDeviceStatus, slot 4)");
+    void* device = reinterpret_cast<void*>(plugged->device);
+    if (!device) return;
+    const auto* info = vcall<const GameInputDeviceInfo*>(device, 3);
+    check(info && info->infoSize == sizeof(GameInputDeviceInfo) && info->vendorId == 0x054C && info->productId == 0x0CE6 && info->displayName && desc.name == info->displayName->data,
+          "GetDeviceInfo (slot 3) describes the pad");
+    void* found = nullptr;
+    check(info && vcall<HRESULT>(input, 16, static_cast<const void*>(&info->deviceId), &found) == S_OK && found == device, "FindDeviceFromId (slot 16) answers it by the same pointer");
+    if (found) vcall<ULONG>(found, kRelease);
+
+    // Readings: one from before a change, one from after, and the way between them.
+    const auto same_state = [](const GameInputGamepadState& g, const mac::PadState& p) {
+        return g.buttons == p.buttons && g.leftTrigger == p.lt && g.rightTrigger == p.rt && g.leftThumbstickX == p.lx && g.leftThumbstickY == p.ly &&
+               g.rightThumbstickX == p.rx && g.rightThumbstickY == p.ry;
+    };
+    void* before = nullptr;
+    check(vcall<HRESULT>(input, 4, kPad, device, &before) == S_OK && before, "GetCurrentReading (slot 4) of that device");
+    if (!before) return;
+    mac::PadState held;
+    held.buttons = mac::btn::A | mac::btn::RightShoulder;
+    held.lt = 0.25f;
+    held.rt = 1.0f;
+    held.lx = -0.5f;
+    held.ly = 0.75f;
+    held.rx = 0.125f;
+    held.ry = -1.0f;
+    mac::sink().state(pad, held, false);
+    void* after = nullptr;
+    check(vcall<HRESULT>(input, 5, before, kPad, device, &after) == S_OK && after && after != before, "GetNextReading (slot 5) from a reading the title holds");
+    if (!after) return;
+    void* previous = nullptr;
+    check(vcall<HRESULT>(input, 6, after, kPad, static_cast<void*>(nullptr), &previous) == S_OK && previous == before, "GetPreviousReading (slot 6) leads back to the same object");
+    if (previous) vcall<ULONG>(previous, kRelease);
+    auto* state = make<GameInputGamepadState>();
+    check(vcall<bool>(after, 22, static_cast<void*>(state)) && same_state(*state, held), "GetGamepadState (slot 22): the buttons, triggers and sticks");
+    float* axes = reinterpret_cast<float*>(make<Bytes>());
+    check(vcall<uint32_t>(after, 9, uint32_t(6), axes) == 6 && axes[0] == 0.25f && axes[1] == 0.875f && axes[4] == 0.25f && axes[5] == 1.0f, "GetControllerAxisState (slot 9)");
+    bool* buttons = reinterpret_cast<bool*>(make<Bytes>());
+    check(vcall<uint32_t>(after, 11, uint32_t(15), buttons) == 15 && buttons[0] && !buttons[1], "GetControllerButtonState (slot 11)");
+    void* source = nullptr;
+    vcall<void>(after, 6, &source);
+    check(source == device, "GetDevice (slot 6) of a reading is the device by the same pointer");
+    if (source) vcall<ULONG>(source, kRelease);
+    check(vcall<uint64_t>(after, 4, kPad) == vcall<uint64_t>(before, 4, kPad) + 1 && vcall<uint64_t>(after, 5) >= vcall<uint64_t>(before, 5) && vcall<uint64_t>(input, 3) >= vcall<uint64_t>(after, 5),
+          "sequence numbers and timestamps (slots 4 and 5, IGameInput slot 3) are in order");
+    void* none = reinterpret_cast<void*>(1);
+    check(vcall<HRESULT>(input, 4, kPad, reinterpret_cast<void*>(0x1000), &none) == GAMEINPUT_E_DEVICE_NOT_FOUND && !none, "a pointer that is no device is refused, not read");
+    void* aggregate = nullptr;
+    void* any = nullptr;
+    check(vcall<HRESULT>(input, 15, kPad, &aggregate) == S_OK && aggregate && aggregate != device && vcall<HRESULT>(input, 4, kPad, aggregate, &any) == S_OK && any == after,
+          "the aggregate gamepad (slot 15) answers with the pad's current reading");
+    for (void* p : {aggregate, any})
+        if (p) vcall<ULONG>(p, kRelease);
+
+    // A reading callback with a threshold of 0.5, which is the fourth argument: xmm3.
+    auto* heard = make<ReadingCtx>();
+    auto* reading_token = make<uint64_t>();
+    check(vcall<HRESULT>(input, 8, device, kPad, 0.5f, static_cast<void*>(heard), code(kOffReadingCb), reading_token) == S_OK && *reading_token, "RegisterReadingCallback (slot 8)");
+    mac::PadState nudged = held;
+    nudged.lx = -0.25f;
+    mac::sink().state(pad, nudged, false);
+    mac::PadState moved = nudged;
+    moved.lx = 0.75f;
+    mac::sink().state(pad, moved, false);
+    check(wait_for([&] { return load(heard->calls) >= 1; }), "a change past the threshold reaches the guest callback");
+    check(load(heard->calls) == 1 && same_state(heard->state, moved) && heard->answered == 1, "the smaller one before it did not, and guest code read the pad through the reading it was given");
+    check(heard->token == *reading_token && !heard->overrun && heard->teb && heard->teb != main_teb, "on a thread of the runtime's with a TEB of its own");
+    void* kept = reinterpret_cast<void*>(heard->reading);
+    void* now = nullptr;
+    check(heard->refs >= 2 && vcall<HRESULT>(input, 4, kPad, device, &now) == S_OK && now == kept, "the reading guest code kept with AddRef is the current one");
+    for (void* p : {kept, now})
+        if (p) vcall<ULONG>(p, kRelease);
+
+    // A dispatcher: the title's own thread runs the callbacks, when it asks.
+    void* dispatcher = nullptr;
+    void* woken = nullptr;
+    check(vcall<HRESULT>(input, 14, &dispatcher) == S_OK && dispatcher && vcall<HRESULT>(dispatcher, 4, &woken) == S_OK && woken, "CreateDispatcher (slot 14) and its wait handle (slot 4)");
+    if (dispatcher && woken) {
+        mac::PadState pressed = moved;
+        pressed.buttons = mac::btn::B;
+        mac::sink().state(pad, pressed, false);
+        check(gcall<uint32_t>(k.wait, woken, uint32_t(5000)) == 0 && load(heard->calls) == 1, "a new reading wakes the title's wait, and no callback runs yet");
+        check(vcall<bool>(dispatcher, 3, uint64_t(1000)) == false && load(heard->calls) == 2, "Dispatch (slot 3) runs it and answers that nothing is left");
+        check(heard->teb == main_teb && same_state(heard->state, pressed), "on the thread that dispatched, with the new state");
+        if (load(heard->calls) == 2) vcall<ULONG>(reinterpret_cast<void*>(heard->reading), kRelease);
+        gcall<int32_t>(k.close, woken);
+        check(vcall<ULONG>(dispatcher, kRelease) == 0, "the dispatcher is released");
+    }
+    check(vcall<bool>(input, 13, *reading_token, uint64_t(1000)) && !vcall<bool>(input, 13, *reading_token, uint64_t(1000)), "UnregisterCallback (slot 13) finds it once");
+
+    mac::set_rumble_observer([](uint64_t handle, const mac::RumbleLevels& levels) {
+        g_rumble = levels;
+        g_rumble_pad = handle;
+    });
+    auto* rumble = make<GameInputRumbleParams>();
+    *rumble = {0.5f, 0.25f, 0.0f, 1.0f};
+    vcall<void>(device, 10, static_cast<const void*>(rumble));
+    mac::set_rumble_observer(nullptr);
+    check(g_rumble_pad == pad && g_rumble.low == 0.5f && g_rumble.high == 0.25f && g_rumble.right_trigger == 1.0f, "SetRumbleState (slot 10) reaches the pad's motors");
+    auto* battery = make<GameInputBatteryState>();
+    battery->status = GameInputBatteryCharging;
+    vcall<void>(device, 5, static_cast<void*>(battery));
+    check(battery->status == GameInputBatteryUnknown, "GetBatteryState (slot 5) writes the title's structure");
+
+    mac::sink().disconnect(pad);
+    check(wait_for([&] { return load(plugged->calls) == 2; }) && plugged->device == reinterpret_cast<uint64_t>(device) && plugged->current == 0 && plugged->previous == kStatus && plugged->status == 0,
+          "unplugging the pad reaches the device callback, by the same pointer");
+    none = reinterpret_cast<void*>(1);
+    check(vcall<HRESULT>(input, 4, kPad, device, &none) == GAMEINPUT_E_DEVICE_DISCONNECTED && !none, "and its readings are gone");
+    vcall<bool>(input, 13, *device_token, uint64_t(1000));
+    check(vcall<ULONG>(before, kRelease) == 0 && vcall<ULONG>(after, kRelease) == 0, "the title's last references free the two readings");
+}
+
 }  // namespace
 
 int main() {
     std::setvbuf(stdout, nullptr, _IOLBF, 0);
+    ::setenv("GTA6RT_INPUT", "test", 1);  // no controller framework: the pad of this test
+    ::setenv("GTA6RT_AUDIO", "off", 1);   // the streams run on their own clock, no output is opened
     gta6rt_isa_config cfg{};
     check(gta6rt_isa_init(&cfg) == GTA6RT_OK, "isa_init");
     check(gta6rt_shims_init() == GTA6RT_OK, "shims_init");
@@ -794,8 +1355,11 @@ int main() {
     check_registration();
     const Runtime runtime = check_loader();
     const Objects objects = check_runtime_objects(runtime);
+    check_acphal();
+    check_audio();
     check_dstorage();
     check_task_queue_and_async(objects);
+    check_gameinput();
     if (runtime.uninit) check(gcall<HRESULT>(runtime.uninit) == S_OK, "UninitializeApiImpl answers S_OK to a guest call");
 
     remove_tree(root);
