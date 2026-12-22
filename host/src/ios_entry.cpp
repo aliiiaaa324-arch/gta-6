@@ -4,9 +4,9 @@
 //
 // What it does, and nothing more:
 //   - runs the host on a thread with the title's 8 MiB stack (GCD queue threads have 512 KiB, the main thread 1 MiB);
-//   - passes the arguments an iOS run needs (ios_launch_args.h explains each one: --no-reexec, --seh dispatch, --package, --exe,
-//     --run-dir, --hud from PORTBETA_HUD, and --title-watchdog off so that a slow first run is not ended by the title's own 30 s
-//     hang watchdog);
+//   - passes the arguments and sets the environment an iOS run needs (ios_launch_args.h explains each one: --no-reexec, --seh dispatch,
+//     --package, --exe, --run-dir, --memory-report, --hud from PORTBETA_HUD, --title-watchdog off so that a slow first run is not ended by
+//     the title's own 30 s hang watchdog, and GTA6RT_AUDIO=on);
 //   - waits for the host to return and hands its exit code back.
 // The app's game screen owns a CAMetalLayer. It is handed to d3d12_vulkan/platform/ios_window.mm before the host starts, and the
 // first visible window the title creates (through the Win32 window shim, on the title's own thread) renders into that layer, which
@@ -74,6 +74,7 @@ extern "C" int gta6rt_host_ios_main(const char* package_dir, const char* exe_pat
     if (!package_dir || !exe_path) return -1;
     gta6rt_ios_set_render_layer(metal_layer);
     place_pipeline_cache();
+    for (const gta6rt_ios::EnvDefault& d : gta6rt_ios::kEnvDefaults) setenv(d.name, d.value, 0);
     Job job;
     // The app's overlay setting (Graphics tab): off, fps (the host's "min") or full. The other PORTBETA_* values are not read here:
     // the title picks its own frame interval and resolution. PORTBETA_TITLE_WATCHDOG=on leaves the title's own hang watchdog armed.

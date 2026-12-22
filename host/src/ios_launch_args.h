@@ -5,6 +5,7 @@
 //   --no-reexec             the host must not exec itself again (it is a library inside the app, not a process of its own);
 //   --seh dispatch          guest exceptions run the title's own handlers (the host default only logs and aborts);
 //   --package/--exe/--run-dir   the game folder, the title's executable, and where the title writes what it keeps;
+//   --memory-report 30      a memory line in the kept run log every 30 s, as the Mac launcher asks for: what the run held before iOS ended it;
 //   --hud <mode>            the overlay setting of the Graphics tab (PORTBETA_HUD): off, fps (the host's "min") or full;
 //   --title-watchdog off    the title's own 30 s hang watchdog (the title ends itself with a "freeze for 30 seconds" crash) is kept
 //                           kicked. A first run on a phone does work that a Mac run has behind it (the title's code is translated as it
@@ -21,10 +22,20 @@
 
 namespace gta6rt_ios {
 
+// Environment the engine reads and an iOS run needs; a value that is already set (a debugger launch) is kept.
+struct EnvDefault {
+    const char* name;
+    const char* value;
+};
+inline constexpr EnvDefault kEnvDefaults[] = {
+    {"GTA6RT_AUDIO", "on"},  // the title's sound goes to the phone's output (audio_out/); unset means off: the title mixes, nothing is heard
+};
+
 inline std::vector<std::string> launch_args(const char* package_dir, const char* exe_path, const std::string& run_dir,
                                             const char* hud_env, const char* title_watchdog_env) {
     std::vector<std::string> args = {"gta6rt",    "--no-reexec", "--seh",      "dispatch", "--package",
-                                     package_dir, "--exe",       exe_path,     "--run-dir", run_dir};
+                                     package_dir, "--exe",       exe_path,     "--run-dir", run_dir,
+                                     "--memory-report", "30"};
     // The overlay setting: only the three values the host knows; anything else (unset, empty, a typo) leaves the host's default.
     if (hud_env) {
         const std::string mode = std::strcmp(hud_env, "fps") == 0 ? "min" : hud_env;
