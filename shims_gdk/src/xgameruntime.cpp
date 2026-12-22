@@ -633,13 +633,13 @@ bool query_served(const GUID& class_id, REFIID interface_id, void** out, HRESULT
            rt::shims::xgameruntime_offline_query(class_id, interface_id, out, hr);      // xgameruntime_offline.cpp
 }
 
-// Whether QueryApiImpl serves the class, whichever file serves it (the reference taken to find out is released).
+// Whether QueryApiImpl serves the class, whichever file serves it. It leaves no reference behind: this file's objects are only looked up,
+// and the other files' objects do not count theirs.
 bool class_served(const GUID& class_id) {
+    if (find_object(class_id)) return true;
     void* obj = nullptr;
     HRESULT hr = S_OK;
-    if (!query_served(class_id, kIUnknown, &obj, &hr)) return false;
-    if (obj) (*static_cast<ULONG(STDMETHODCALLTYPE* const* const*)(void*)>(obj))[2](obj);   // Release
-    return true;
+    return query_served(class_id, kIUnknown, &obj, &hr);
 }
 
 HRESULT WINAPI QueryApiImpl(const GUID* class_id, REFIID interface_id, void** out) {
