@@ -8,12 +8,25 @@
 #
 # The objects are prelinked (ld -r) into one object that exports only gta6rt_d3d12_metal_* and the D3D12 trace
 # switch, so a host can force-load this library and gta6rt_d3d12_vulkan side by side: both define leonida's classes.
+#
+# iOS: the top-level CMakeLists.txt adds this directory itself (there is one app, and it holds both renderers); the
+# window, the display and the frameworks are UIKit's, the title is arm64-translated (d3d12_xs.cpp, ffx_exports.cpp).
 
 
 set(D3D12VK_DIR "${GTA6RT_ROOT}/d3d12_vulkan")
 get_filename_component(D3D12MTL_DIR "${CMAKE_CURRENT_LIST_DIR}" ABSOLUTE)
 if(NOT D3D12MTL_BIN)
-  set(D3D12MTL_BIN "${D3D12MTL_BIN}")
+  set(D3D12MTL_BIN "${CMAKE_CURRENT_BINARY_DIR}")
+endif()
+set(_d3d12mtl_simulator OFF)
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  string(TOLOWER "${CMAKE_OSX_SYSROOT}" _sysroot_lower)
+  if(_sysroot_lower MATCHES "simulator")
+    set(_d3d12mtl_simulator ON)
+  endif()
+  set(_display_info "${D3D12VK_DIR}/platform/display_info_ios.mm")
+else()
+  set(_display_info "${D3D12VK_DIR}/platform/display_info.cpp")
 endif()
 
 set(_overlay "${D3D12MTL_BIN}/d3d12_metal_overlay.yaml")
@@ -45,7 +58,7 @@ set(D3D12MTL_UPSTREAM_SOURCES
   ${D3D12VK_DIR}/shims/package_splash.cpp)
 set(D3D12MTL_UPSTREAM_PLATFORM
   ${D3D12VK_DIR}/platform/image_decode.cpp
-  ${D3D12VK_DIR}/platform/display_info.cpp
+  ${_display_info}
   ${D3D12VK_DIR}/platform/win32_host.cpp
   ${D3D12VK_DIR}/platform/register.cpp
   ${D3D12VK_DIR}/platform/rts0_serializer.cpp
@@ -87,6 +100,9 @@ target_compile_options(gta6rt_d3d12_metal_objs PRIVATE
 set_source_files_properties(${D3D12MTL_UPSTREAM_SOURCES} ${D3D12MTL_FORKED_SOURCES} PROPERTIES
   COMPILE_OPTIONS "-include;${D3D12VK_DIR}/platform/win32_host.h"
   OBJECT_DEPENDS "${_overlay}")
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  set_source_files_properties("${_display_info}" PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+endif()
 # -DGTA6RT_D3D12_METAL_ASAN=ON (a diagnostic tree): this module and port/metal under AddressSanitizer, recoverable.
 option(GTA6RT_D3D12_METAL_ASAN "AddressSanitizer for the D3D12-on-Metal layer and the Metal backend" OFF)
 if(GTA6RT_D3D12_METAL_ASAN)
@@ -100,7 +116,8 @@ endif()
 # Besides the entry points: the process-wide state the front end shares with the host and the shims (title-memory
 # notes, XG layouts, value sinks, labels, DirectStorage staging, traces). Their inline functions and statics are
 # exported weak, so they coalesce with the host's and the shims' copies instead of forming a second, empty set.
-set(_shared_namespaces
+# gta6rt::com::Registry (arm64): the title's proxies; the GDK shims take the renderer's objects back from it.
+set(_shared_namespaces "6gta6rt3com8Registry"
   "2rt11d3d12_trace" "2rt4xmem" "2rt5xg_xs" "2rt13startup_trace"
   "7leonida5label" "7leonida15title_gpu_views" "7leonida18title_texel_writes" "7leonida16title_xg_layouts"
   "7leonida10value_sink" "7leonida13kernel_writes" "7leonida8dstorage" "7leonida15console_texture")
@@ -113,9 +130,19 @@ endforeach()
 set(_exports "${D3D12MTL_BIN}/d3d12_metal_exports.txt")
 file(CONFIGURE OUTPUT "${_exports}" CONTENT "${_export_text}")
 set(_prelinked "${D3D12MTL_BIN}/gta6rt_d3d12_metal_prelinked.o")
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  # Through the compiler driver, which tells the linker the platform: the phone's and the Simulator's objects differ in it.
+  set(_prelink_target "${GTA6RT_ARCH}-apple-ios${CMAKE_OSX_DEPLOYMENT_TARGET}")
+  if(_d3d12mtl_simulator)
+    string(APPEND _prelink_target "-simulator")
+  endif()
+  set(_prelink "${CMAKE_CXX_COMPILER}" -target "${_prelink_target}" -isysroot "${CMAKE_OSX_SYSROOT}" -nostdlib -r
+               "-Wl,-exported_symbols_list,${_exports}")
+else()
+  set(_prelink "${CMAKE_LINKER}" -r -arch "${GTA6RT_ARCH}" -exported_symbols_list "${_exports}")
+endif()
 add_custom_command(OUTPUT "${_prelinked}"
-  COMMAND "${CMAKE_LINKER}" -r -arch "${GTA6RT_ARCH}" -exported_symbols_list "${_exports}"
-          -o "${_prelinked}" "$<TARGET_OBJECTS:gta6rt_d3d12_metal_objs>"
+  COMMAND ${_prelink} -o "${_prelinked}" "$<TARGET_OBJECTS:gta6rt_d3d12_metal_objs>"
   COMMAND "${D3D12MTL_DIR}/tools/check_prelink.sh" "${_prelinked}"
   DEPENDS gta6rt_d3d12_metal_objs $<TARGET_OBJECTS:gta6rt_d3d12_metal_objs> "${_exports}"
   COMMAND_EXPAND_LISTS
@@ -127,7 +154,12 @@ set_target_properties(gta6rt_d3d12_metal PROPERTIES LINKER_LANGUAGE CXX)
 target_include_directories(gta6rt_d3d12_metal INTERFACE "${D3D12MTL_DIR}/include")
 target_link_libraries(gta6rt_d3d12_metal INTERFACE gta6rt_metal gta6rt_shims_core gta6rt_os gta6rt_dxguids
   gta6rt_d3d12_portable "-framework Metal" "-framework QuartzCore" "-framework ImageIO" "-framework CoreGraphics"
-  "-framework CoreFoundation" "-framework Cocoa")
+  "-framework CoreFoundation")
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  target_link_libraries(gta6rt_d3d12_metal INTERFACE "-framework UIKit" "-framework Foundation")
+else()
+  target_link_libraries(gta6rt_d3d12_metal INTERFACE "-framework Cocoa")
+endif()
 
 add_library(gta6rt_d3d12_select STATIC ${D3D12MTL_DIR}/platform/backend_select.cpp)
 target_include_directories(gta6rt_d3d12_select PUBLIC "${D3D12MTL_DIR}/include")

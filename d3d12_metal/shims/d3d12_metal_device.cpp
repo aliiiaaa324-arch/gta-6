@@ -107,8 +107,7 @@
 #include <smmintrin.h>
 #endif
 #include <vector>
-#include <mach/mach.h>
-#include <mach/mach_vm.h>
+#include <gta6rt/mach_vm_compat.h>
 #include <malloc/malloc.h>
 #include <gta6rt/os.h>
 
@@ -13841,9 +13840,13 @@ public:
         std::fprintf(stderr, "[rt] footprint snapshot at %.0f MiB (t=%.0fs):\n", double(footprint) / 1048576.0,
                      leonida::run_counters::process_age_s());
         std::fflush(stderr);
+#if TARGET_OS_IPHONE  // no such tool, and no app may start one
+        footprint_trace(footprint);
+#else
         char command[96];
         std::snprintf(command, sizeof command, "/usr/bin/footprint --pid %d --swapped --wired 1>&2", int(getpid()));
         if (std::system(command) != 0) std::fprintf(stderr, "[rt] footprint snapshot: the tool failed\n");
+#endif
     }
 
     void footprint_trace(std::uint64_t footprint) {

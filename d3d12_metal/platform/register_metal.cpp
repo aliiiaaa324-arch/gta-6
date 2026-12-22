@@ -1,4 +1,5 @@
 #include <gta6rt/d3d12_backend.h>
+#include <gta6rt/mach_vm_compat.h>
 #include <gta6rt/os.h>
 #include <gta6rt/shims.h>
 
@@ -7,8 +8,6 @@
 #include <cxxabi.h>
 #include <dlfcn.h>
 #include <execinfo.h>
-#include <mach/mach.h>
-#include <mach/mach_vm.h>
 #include <fcntl.h>
 #include <pthread.h>
 #include <sys/wait.h>
@@ -70,13 +69,30 @@ void print_backtrace() {
     for (int i = 0; i < n; ++i) print_frame(i, reinterpret_cast<std::uint64_t>(frames[i]));
 }
 
-void walk_context(void* uc) {
+std::uint64_t pc_of(void* uc) {
+    if (!uc) return 0;
+    const auto& ss = static_cast<ucontext_t*>(uc)->uc_mcontext->__ss;
 #if defined(__x86_64__)
+    return ss.__rip;
+#else
+    return reinterpret_cast<std::uintptr_t>(__darwin_arm_thread_state64_get_pc_fptr(ss));
+#endif
+}
+
+void walk_context(void* uc) {
     if (!uc) return;
-    const auto* mc = static_cast<ucontext_t*>(uc)->uc_mcontext;
-    std::uint64_t pc = mc->__ss.__rip, fp = mc->__ss.__rbp;
+    const std::uint64_t pc = pc_of(uc);
+    const auto& ss = static_cast<ucontext_t*>(uc)->uc_mcontext->__ss;
+#if defined(__x86_64__)
+    std::uint64_t fp = ss.__rbp;
     std::fprintf(stderr, "[d3m-crash] interrupted context: rip %#" PRIx64 " rsp %#" PRIx64 " rbp %#" PRIx64 "\n", pc,
-                 std::uint64_t(mc->__ss.__rsp), fp);
+                 std::uint64_t(ss.__rsp), fp);
+#else
+    std::uint64_t fp = __darwin_arm_thread_state64_get_fp(ss);
+    std::fprintf(stderr, "[d3m-crash] interrupted context: pc %#" PRIx64 " sp %#" PRIx64 " fp %#" PRIx64 " lr %#" PRIx64 "\n", pc,
+                 std::uint64_t(__darwin_arm_thread_state64_get_sp(ss)), fp,
+                 std::uint64_t(__darwin_arm_thread_state64_get_lr(ss)));
+#endif
     print_frame(0, pc);
     for (int i = 1; i < 64 && fp; ++i) {
         std::uint64_t next = 0, ret = 0;
@@ -85,11 +101,9 @@ void walk_context(void* uc) {
         if (next <= fp) break;
         fp = next;
     }
-#else
-    (void)uc;
-#endif
 }
 
+#if !TARGET_OS_IPHONE  // iOS lets no app start another program
 // GTA6RT_METAL_CRASH_MEMGRAPH=<file>: at a SIGABRT, `leaks --outputGraph` writes a memory graph of the process (with
 // the malloc stack logs when GTA6RT_METAL_STACK_LOG_AT_S turned them on), for `malloc_history <file> <address>` of
 // the block a malloc error names. Waits for it, at most 600 s.
@@ -161,6 +175,7 @@ void history_of_reported_block() {
     }
     kill(child, SIGKILL);
 }
+#endif
 
 void on_abort(int sig, siginfo_t* si, void* uc) {
     if (g_in_crash.exchange(1) == 0) {
@@ -168,8 +183,10 @@ void on_abort(int sig, siginfo_t* si, void* uc) {
         walk_context(uc);
         print_backtrace();
         std::fflush(stderr);
+#if !TARGET_OS_IPHONE
         history_of_reported_block();
         write_memgraph();
+#endif
     }
     if ((g_prev_abort.sa_flags & SA_SIGINFO) && g_prev_abort.sa_sigaction) {
         g_prev_abort.sa_sigaction(sig, si, uc);
@@ -188,14 +205,15 @@ void on_abort(int sig, siginfo_t* si, void* uc) {
 struct sigaction g_prev_segv{}, g_prev_bus{};
 
 void on_fault(int sig, siginfo_t* si, void* uc) {
-    std::uint64_t pc = 0;
-#if defined(__x86_64__)
-    if (uc) pc = static_cast<ucontext_t*>(uc)->uc_mcontext->__ss.__rip;
-#endif
+    const std::uint64_t pc = pc_of(uc);
     Dl_info info{};
     const bool near_null = si && reinterpret_cast<std::uintptr_t>(si->si_addr) < 0x10000;
+#if TARGET_OS_IPHONE  // the app holds the whole runtime: host code is any code dladdr places in an image (translated guest code is in none)
+    const bool host = near_null && pc && dladdr(reinterpret_cast<void*>(pc), &info) && info.dli_fname;
+#else
     const bool host = near_null && pc && dladdr(reinterpret_cast<void*>(pc), &info) && info.dli_fname &&
                       std::strstr(info.dli_fname, "gta6rt");
+#endif
     if (host && g_in_crash.exchange(1) == 0) {
         print_thread(sig == SIGSEGV ? "SIGSEGV near 0 in host code" : "SIGBUS near 0 in host code");
         walk_context(uc);

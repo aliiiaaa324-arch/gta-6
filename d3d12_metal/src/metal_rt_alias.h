@@ -21,8 +21,8 @@
 
 #pragma push_macro("__reserved")
 #undef __reserved
-#include <mach/mach.h>
-#include <mach/mach_vm.h>
+#include <TargetConditionals.h>
+#include <gta6rt/mach_vm_compat.h>
 #pragma pop_macro("__reserved")
 
 #include <algorithm>
@@ -38,6 +38,10 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+
+namespace rt::xmem {
+bool title_pool_view(std::uint64_t va, void** host, std::uint64_t* run_bytes);  // shims_core/src/xmem.h
+}
 
 namespace leonida::metal_rt_alias {
 
@@ -120,6 +124,20 @@ inline bool title_runs(std::uint64_t address, std::uint64_t size, Runs& out) {
     out.clear();
     if (!address || !size) return false;
     const std::uint64_t end = address + size;
+#if TARGET_OS_IPHONE
+    // iOS has no public call that names the VM object behind a page. The title's targets are views of the title pool, which knows the host
+    // bytes behind each of its pages: two views of one slot are the same bytes there, which is what a run compares.
+    for (std::uint64_t va = address; va < end;) {
+        void* host = nullptr;
+        std::uint64_t run = 0;
+        if (!rt::xmem::title_pool_view(va, &host, &run) || !run) return false;
+        const std::uint64_t n = std::min(run, end - va), begin = reinterpret_cast<std::uintptr_t>(host);
+        if (!out.empty() && out.back().end == begin) out.back().end = begin + n;
+        else out.push_back({1, begin, begin + n});
+        va += n;
+    }
+    (void)small, (void)slot;
+#else
     for (std::uint64_t va = address; va < end;) {
         const std::uint64_t next = std::min(end, (va + slot) & ~(slot - 1));
         vm_page_info_basic_data_t info{};
@@ -135,6 +153,7 @@ inline bool title_runs(std::uint64_t address, std::uint64_t size, Runs& out) {
             out.push_back({info.object_id, begin, begin + (next - va)});
         va = next;
     }
+#endif
     std::sort(out.begin(), out.end(), [](const Run& a, const Run& b) {
         return a.object != b.object ? a.object < b.object : a.begin < b.begin;
     });

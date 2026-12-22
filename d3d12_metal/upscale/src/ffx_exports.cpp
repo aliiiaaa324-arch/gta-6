@@ -9,6 +9,9 @@
 
 #include <gta6rt/isa.h>
 #include <gta6rt/loader.h>
+#if !defined(__x86_64__)
+#include <gta6rt/com_proxy.hpp>
+#endif
 
 #include <array>
 #include <atomic>
@@ -84,7 +87,12 @@ ID3D12GraphicsCommandList* real_list(void* list) {
 }
 
 std::uintptr_t id_of(const ffx::Resource& r) {
-    return r.resource ? rt::d3d12::resource_id(static_cast<const ID3D12Resource*>(r.resource)) : 0;
+    if (!r.resource) return 0;
+    const void* resource = r.resource;
+#if !defined(__x86_64__)  // the title holds the COM layer's proxy for a resource; the layer knows it by its host object
+    if (const void* host = ::gta6rt::com::host_pointer(reinterpret_cast<std::uintptr_t>(resource))) resource = host;
+#endif
+    return rt::d3d12::resource_id(static_cast<const ID3D12Resource*>(resource));
 }
 
 GTA6RT_GUEST_ABI std::uint32_t up_create(void** context, ffx::Header* desc, const void*) {
@@ -272,11 +280,16 @@ GTA6RT_GUEST_ABI std::uint32_t up_dispatch(void** context, const ffx::Header* de
 
 struct Export {
     const char* name;
+    gta6rt_thunk_kind kind;
     const void* fn;
 };
+#if defined(__x86_64__)
+#define UPSCALE_EXPORT(name, fn) {name, GTA6RT_THUNK_NATIVE, reinterpret_cast<const void*>(&fn)}
+#else
+#define UPSCALE_EXPORT(name, fn) {name, GTA6RT_THUNK_FRAME, reinterpret_cast<const void*>(::gta6rt::frame::frame_of<&fn>())}
+#endif
 
 void patch_loader() {
-#if defined(__x86_64__)
     gta6rt_image* img = gta6rt_loader_package_find("amd_fidelityfx_loader_xbox.dll");
     if (!img) {
         std::fprintf(stderr, "[upscale] amd_fidelityfx_loader_xbox.dll is not loaded at device creation; the "
@@ -289,11 +302,11 @@ void patch_loader() {
         return;
     }
     static const Export exports[] = {
-        {"ffxCreateContext", reinterpret_cast<const void*>(&up_create)},
-        {"ffxDestroyContext", reinterpret_cast<const void*>(&up_destroy)},
-        {"ffxConfigure", reinterpret_cast<const void*>(&up_configure)},
-        {"ffxQuery", reinterpret_cast<const void*>(&up_query)},
-        {"ffxDispatch", reinterpret_cast<const void*>(&up_dispatch)},
+        UPSCALE_EXPORT("ffxCreateContext", up_create),
+        UPSCALE_EXPORT("ffxDestroyContext", up_destroy),
+        UPSCALE_EXPORT("ffxConfigure", up_configure),
+        UPSCALE_EXPORT("ffxQuery", up_query),
+        UPSCALE_EXPORT("ffxDispatch", up_dispatch),
     };
     struct Found {
         std::uint32_t rva[5] = {};
@@ -315,7 +328,7 @@ void patch_loader() {
             continue;
         }
         gta6rt_thunk_desc td{};
-        td.kind = GTA6RT_THUNK_NATIVE;
+        td.kind = exports[i].kind;
         td.fn = exports[i].fn;
         char dbg[96];
         std::snprintf(dbg, sizeof dbg, "gta6rt-upscale!%s", exports[i].name);
@@ -341,9 +354,6 @@ void patch_loader() {
     std::fprintf(stderr, "[upscale] %d of 5 amd_fidelityfx_loader_xbox.dll exports (at %#llx) now go to the host "
                          "upscaler (%s); the FSR4 DLL is not loaded\n",
                  patched, static_cast<unsigned long long>(info.base), mode_name(g_mode));
-#else
-    std::fprintf(stderr, "[upscale] arm64: the loader exports are not patched (no guest thunks); FSR4 runs\n");
-#endif
 }
 
 }  // namespace

@@ -1,11 +1,10 @@
 #include "phase.h"
 
+#include <gta6rt/mach_vm_compat.h>
 #include <gta6rt/os.h>
 
 #include <cstdint>
 #include <cstring>
-#include <mach/mach.h>
-#include <mach/mach_vm.h>
 #include <sys/sysctl.h>
 #include <sys/time.h>
 #include <unistd.h>

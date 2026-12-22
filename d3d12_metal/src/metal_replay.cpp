@@ -18,8 +18,7 @@
 #include "vulkan_gpu_labels.h"
 #include "upscale.h"
 
-#include <mach/mach.h>
-#include <mach/mach_vm.h>
+#include <gta6rt/mach_vm_compat.h>
 #include <pthread.h>
 
 #include <algorithm>

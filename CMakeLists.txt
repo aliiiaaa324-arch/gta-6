@@ -104,6 +104,15 @@ foreach(_m IN LISTS GTA6RT_ALL_MODULES)
   endif()
 endforeach()
 
+# The D3D12-on-Metal renderer. A macOS build that wants it is a tree of its own (d3d12_metal/superbuild/attach.cmake). On iOS there is one
+# app: it holds both renderers and GTA6RT_GPU picks one at start (d3d12_metal/platform/backend_select.cpp).
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  option(GTA6RT_WITH_D3D12_METAL "Link the D3D12-on-Metal renderer next to the Vulkan one" ON)
+  if(GTA6RT_WITH_D3D12_METAL AND TARGET gta6rt_d3d12_vulkan AND TARGET gta6rt_metal)
+    add_subdirectory(d3d12_metal)
+  endif()
+endif()
+
 set(_gta6rt_have_all ON)
 foreach(_m IN LISTS GTA6RT_ALL_MODULES)
   if(NOT _m IN_LIST _gta6rt_modules)

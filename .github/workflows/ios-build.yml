@@ -57,10 +57,15 @@ jobs:
             clang++ -std=c++20 -O1 $v d3d12_vulkan/tests/jthread_compat_test.cpp -o jthread_test
             ./jthread_test
           done
-      - name: Frame pacer frame-rate floor test (30 fps lock, manual clock)
+      - name: Frame pacer tests (30 fps lock on a manual clock, in both renderers' copies; the Metal copy's console statistics)
         run: |
-          clang++ -std=c++20 -O1 -Wall -Wextra -Id3d12_vulkan/src d3d12_vulkan/tests/frame_pacer_cap_test.cpp -o /tmp/frame_pacer_cap_test
-          /tmp/frame_pacer_cap_test
+          for r in d3d12_vulkan d3d12_metal; do
+            clang++ -std=c++20 -O1 -Wall -Wextra -I$r/src d3d12_vulkan/tests/frame_pacer_cap_test.cpp -o /tmp/frame_pacer_cap_test
+            /tmp/frame_pacer_cap_test
+          done
+          clang++ -std=c++20 -O1 -Id3d12_metal/src d3d12_metal/tests/frame_pacer_console_test.cpp -o /tmp/frame_pacer_console_test
+          env -u GTA6RT_FRAME_STATS /tmp/frame_pacer_console_test
+          GTA6RT_FRAME_STATS=console /tmp/frame_pacer_console_test
       - name: COM proxy test
         run: |
           clang++ -std=c++17 -Wall -Wextra -Wno-unused-parameter -Iinclude shims_core/tests/com_proxy_test.cpp -o /tmp/com_proxy_test

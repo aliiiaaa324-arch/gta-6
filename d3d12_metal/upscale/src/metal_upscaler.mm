@@ -2,7 +2,12 @@
 
 #import <CoreGraphics/CoreGraphics.h>
 #import <ImageIO/ImageIO.h>
+#if __has_include(<MetalFX/MetalFX.h>)
 #import <MetalFX/MetalFX.h>
+#define UPSCALE_METALFX 1
+#else  // the iOS Simulator's SDK has none: both MetalFX modes refuse the frame there and the stage goes on with the bilinear pass
+#define UPSCALE_METALFX 0
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -115,8 +120,10 @@ struct MetalUpscaler::Impl {
     Mode mode;
     Conventions conv = default_conventions();
     id<MTLComputePipelineState> bilinear = nil, copy = nil, depth_r32 = nil, sanitize = nil;
+#if UPSCALE_METALFX
     id<MTLFXTemporalScaler> temporal = nil;
     id<MTLFXSpatialScaler> spatial = nil;
+#endif
     std::string key;
     id<MTLTexture> depth_tmp = nil, out_tmp = nil, color_clean = nil, motion_clean = nil;
     bool sanitize_on = [] {
@@ -197,6 +204,16 @@ struct MetalUpscaler::Impl {
         return true;
     }
 
+#if !UPSCALE_METALFX
+    bool encode_spatial(id<MTLCommandBuffer>, const MetalInputs&, std::string& why) {
+        why = "this SDK has no MetalFX";
+        return false;
+    }
+    bool encode_temporal(id<MTLCommandBuffer>, const MetalInputs&, std::string& why) {
+        why = "this SDK has no MetalFX";
+        return false;
+    }
+#else
     bool encode_spatial(id<MTLCommandBuffer> cb, const MetalInputs& in, std::string& why) {
         char k[160];
         std::snprintf(k, sizeof k, "s %lu %lu %ux%u %ux%u", (unsigned long)in.color.pixelFormat,
@@ -344,6 +361,7 @@ struct MetalUpscaler::Impl {
         }
         return true;
     }
+#endif
 };
 
 MetalUpscaler::MetalUpscaler(id<MTLDevice> device, Mode mode) : impl_(std::make_unique<Impl>()) {

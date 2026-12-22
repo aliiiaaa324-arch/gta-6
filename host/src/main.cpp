@@ -6,6 +6,9 @@
 #include <gta6rt/seh.h>
 #include <gta6rt/shims.h>
 #include <gta6rt_hud/hud.h>
+#if defined(GTA6RT_HOST_D3D12_SELECT)
+#include <gta6rt/d3d12_backend.h>
+#endif
 
 #include "guest_address.h"
 #include "host_cpu.h"
@@ -926,7 +929,11 @@ void finish_run(const char* why) {
     if (g_args.governor.mode == host::governor::Mode::off) gta6rt_os_memory_report(why, 64ull << 20, 12);
     else host::governor::finish(why);
     const auto t0 = std::chrono::steady_clock::now();
+#if defined(GTA6RT_HOST_D3D12_SELECT)
+    const gta6rt_status st = gta6rt_d3d12_backend_at_exit(2000);
+#else
     const gta6rt_status st = gta6rt_d3d12_vulkan_at_exit(2000);
+#endif
     logf("d3d12_vulkan_at_exit: %s after %.0f ms", gta6rt_status_name(st),
          std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
     std::fflush(stderr);
@@ -1006,7 +1013,11 @@ int main(int argc, char** argv) {
         logf("shims_init: %s", gta6rt_status_name(st));
         return 1;
     }
+#if defined(GTA6RT_HOST_D3D12_SELECT)  // both renderers are linked in: GTA6RT_GPU picks
+    const gta6rt_status gdk_st = gta6rt_shims_gdk_register(), d3d_st = gta6rt_d3d12_backend_register();
+#else
     const gta6rt_status gdk_st = gta6rt_shims_gdk_register(), d3d_st = gta6rt_d3d12_vulkan_register();
+#endif
     logf("shims_gdk_register=%s d3d12_vulkan_register=%s media_register=%s", gta6rt_status_name(gdk_st),
          gta6rt_status_name(d3d_st), gta6rt_status_name(gta6rt_media_register()));
 #if !defined(__x86_64__)

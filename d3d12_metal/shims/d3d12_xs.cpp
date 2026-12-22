@@ -1,4 +1,5 @@
-// Metal layer copy of d3d12_vulkan/shims/d3d12_xs.cpp (d3d12_metal/ORIGIN.md): only configure_virtual_memory differs.
+// Metal layer copy of d3d12_vulkan/shims/d3d12_xs.cpp (d3d12_metal/ORIGIN.md): configure_virtual_memory differs, and the log line of the
+// arm64 device names this layer's test.
 // Xbox Series D3D12 imports forwarded to the Windows D3D12 exports.
 // The SDK types describe the Windows side. The measured guest ABI differs in the root-signature flag word: Xbox
 // sets bits in the high byte (observed 0x03000000) and the PC serializer rejects them, so descriptors are copied
@@ -33,6 +34,14 @@
 #include "rts0_serializer.h"
 #include "rts0_deserializer.h"
 #include "shims.h"
+#if !defined(__x86_64__)
+// arm64 (FEXCore): the title is translated x86-64 code and cannot call a host object's arm64 vtable. With these headers in front of the
+// frame adapters below, an interface pointer an export returns (the ID3DBlob** of the serializers, REFIID + void** of the
+// deserializers) reaches the guest as a proxy whose vtable holds guest-callable thunks (include/gta6rt/com_proxy.hpp).
+#include <dxgi1_6.h>
+#include <gta6rt/com_tables_d3d12.hpp>
+#include <gta6rt/com_tables_dxgi.hpp>
+#endif
 
 namespace {
 
@@ -177,6 +186,13 @@ HRESULT WINAPI D3D12XboxCreateDevice(IUnknown* adapter, const void* params, cons
     if (!out) return result(method, E_POINTER);
     *out = nullptr;
     if (!riid) return result(method, E_POINTER);
+#if !defined(__x86_64__)
+    {
+        static std::atomic<bool> noted{false};
+        if (!noted.exchange(true, std::memory_order_relaxed))
+            std::fprintf(stderr, "[rt] d3d12_xs: D3D12XboxCreateDevice on arm64, Metal layer: the device is the guest-callable proxy\n");
+    }
+#endif
 
     const bool tracing = rt::d3d12_trace::enabled();
     if (!tracing)
@@ -320,16 +336,40 @@ HRESULT WINAPI configure_virtual_memory(void* desc) {
 
 // Registered with gta6rt_shims_register_dll by platform/register.cpp (no leonida shim registry on this host).
 namespace rt::d3d12_vulkan {
+void register_guest_com_interfaces() {
+#if !defined(__x86_64__)
+    gta6rt::com::register_d3d12_interfaces();
+    gta6rt::com::register_dxgi_interfaces();
+    // The queue, fence, heap, allocator, list and the device itself are hand-built Xbox-ABI proxies (d3d12_xs_device.cpp), not in
+    // the COM layer's registry: the layer asks this to tell what a pointer it does not know stands for.
+    gta6rt::com::Registry::get().set_foreign_resolver(&rt::d3d12_xs::resolve_hand_built_proxy);
+    // An object the layer wraps answers GetDevice with the host device; the title holds the Xbox-ABI device proxy and must get that.
+    gta6rt::com::Registry::get().set_object_mapper(
+        [](void* host, const gta6rt::com::Guid& riid) -> void* {
+            IID iid;
+            static_assert(sizeof(iid) == sizeof(riid), "the layer's Guid is a GUID");
+            std::memcpy(&iid, &riid, sizeof(iid));
+            return rt::d3d12_xs::device_proxy_for_host(host, iid);
+        });
+#endif
+}
+
 extern const rt::shims::Entry kD3d12XsExports[] = {
-    {"d3d12_xs.dll", "D3D12SerializeVersionedRootSignature", reinterpret_cast<void*>(&serialize_root_signature)},
-    {"d3d12_xs.dll", "D3D12SerializeRootSignature", reinterpret_cast<void*>(&serialize_root_signature_legacy)},
-    {"d3d12_xs.dll", "D3D12CreateRootSignatureDeserializer",
-     reinterpret_cast<void*>(&create_root_signature_deserializer)},
+    {"d3d12_xs.dll", "D3D12SerializeVersionedRootSignature", reinterpret_cast<void*>(&serialize_root_signature),
+     D3D12_FRAME_OF(serialize_root_signature)},
+    {"d3d12_xs.dll", "D3D12SerializeRootSignature", reinterpret_cast<void*>(&serialize_root_signature_legacy),
+     D3D12_FRAME_OF(serialize_root_signature_legacy)},
+    {"d3d12_xs.dll", "D3D12CreateRootSignatureDeserializer", reinterpret_cast<void*>(&create_root_signature_deserializer),
+     D3D12_FRAME_OF(create_root_signature_deserializer)},
     {"d3d12_xs.dll", "D3D12CreateVersionedRootSignatureDeserializer",
-     reinterpret_cast<void*>(&create_versioned_root_signature_deserializer)},
-    {"d3d12_xs.dll", "#7", reinterpret_cast<void*>(&create_versioned_root_signature_deserializer)},
-    {"d3d12_xs.dll", "D3D12XboxCreateDevice", reinterpret_cast<void*>(&D3D12XboxCreateDevice)},
-    {"d3d12_xs.dll", "D3D12ConfigureVirtualMemoryX", reinterpret_cast<void*>(&configure_virtual_memory)},
+     reinterpret_cast<void*>(&create_versioned_root_signature_deserializer),
+     D3D12_FRAME_OF(create_versioned_root_signature_deserializer)},
+    {"d3d12_xs.dll", "#7", reinterpret_cast<void*>(&create_versioned_root_signature_deserializer),
+     D3D12_FRAME_OF(create_versioned_root_signature_deserializer)},
+    {"d3d12_xs.dll", "D3D12XboxCreateDevice", reinterpret_cast<void*>(&D3D12XboxCreateDevice),
+     D3D12_FRAME_OF(D3D12XboxCreateDevice)},
+    {"d3d12_xs.dll", "D3D12ConfigureVirtualMemoryX", reinterpret_cast<void*>(&configure_virtual_memory),
+     D3D12_FRAME_OF(configure_virtual_memory)},
 };
 extern const std::size_t kD3d12XsExportCount = sizeof(kD3d12XsExports) / sizeof(kD3d12XsExports[0]);
 }  // namespace rt::d3d12_vulkan

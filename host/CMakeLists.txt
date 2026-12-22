@@ -25,6 +25,11 @@ else()
 endif()
 
 set(_gta6rt_force_load gta6rt_shims_core gta6rt_shims_gdk gta6rt_d3d12_vulkan)
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS" AND TARGET gta6rt_d3d12_metal)
+  list(APPEND _gta6rt_force_load gta6rt_d3d12_metal)
+  target_link_libraries(gta6rt PUBLIC gta6rt_d3d12_select)
+  target_compile_definitions(gta6rt PRIVATE GTA6RT_HOST_D3D12_SELECT=1)
+endif()
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "iOS")
   target_link_libraries(gta6rt PRIVATE gta6rt_build_options gta6rt_wincompat ${_gta6rt_force_load} gta6rt_media
     gta6rt_loader gta6rt_seh gta6rt_isa gta6rt_os gta6rt_portable)
