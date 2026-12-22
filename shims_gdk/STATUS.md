@@ -40,11 +40,13 @@ generation counter, a callback may terminate its own timer).
 
 ## Stubs and gaps (by name)
 
-- **arm64 registration**: implemented (`src/gdk_register.cpp`): on arm64 every table row is registered as a
-  `GTA6RT_SHIM_CODE_FRAME` export built from `GDK_FRAME_OF(...)`, and `materialize_guest_vtables()` swaps the host
-  pointers of the COM vtables handed to the guest (IXGameImpl*, IDStorage*, IAudioClient3, IGameInput, ...) for
-  frame thunks (`support/guest_vtable.h`). Native unit tests call the functions directly; nothing has been called from
-  guest code under FEXCore yet (no device or FEX run so far).
+- **arm64 registration** (`src/gdk_register.cpp`): every table row is registered as a `GTA6RT_SHIM_CODE_FRAME` export
+  built from `GDK_FRAME_OF(...)`, and `materialize_guest_vtables()` swaps the host pointers of every `GuestVtable` for
+  frame thunks (`support/guest_vtable.h`). The xgameruntime and GameInput objects use such a table directly; the
+  DirectStorage objects are C++ classes that carry a guest-facing subobject with one (`GuestFacing` in
+  `src/dstorage.cpp`). `tests/gdk_wall_test.cpp` calls the exports and objects as guest code through FEXCore, with
+  guest callbacks (it runs in the iOS Simulator job). The silent_audio objects are still plain C++ classes: a title on
+  arm64 cannot call their vtables.
 - **gameinput**: see "GameInput on GameController" below. Not served: every one of the 62 slots of IGameInput, IGameInputDevice, IGameInputReading and IGameInputDispatcher logs its first call once, and an unserved one logs `first call of X: not served, returns R (logged once)` (the `--census` test proves it for all 34 unserved slots). Failure codes: `GetTemporalReading` E_NOTIMPL (as GameInput v0 itself), `CreateAggregateDevice` for any kind but gamepad E_NOTIMPL, `FindDeviceFromObject/PlatformHandle/PlatformString` DEVICE_NOT_FOUND, `CreateForceFeedbackEffect` and `SetHapticMotorState` E_INVALIDARG, the six raw-device slots E_NOTIMPL, `EnableOemDeviceSupport` E_NOTIMPL, `AcquireExclusiveRawDeviceAccess` false. Void slots that cannot fail (`SetForceFeedbackMotorGain`, `SetInputSynchronizationState`, `SendInputSynchronizationHint`, `PowerOff`, `ReleaseExclusiveRawDeviceAccess`, `SetFocusPolicy`) and getters that answer 0/false (switch, key, mouse, touch, motion, arcade, flight, wheel, raw report) are logged as "not served" with that answer; `RegisterKeyboardLayoutCallback` returns S_OK and the callback never fires (logged as such). The title uses none of the unserved slots (see Review response, round 3).
 - **silent_audio**: output is silence by design; no WASAPI/CoreAudio.
 - **title memory hooks** (`support/gdk_title_memory.h`): `set_title_memory_hooks()` is where d3d12_vulkan plugs in
@@ -92,7 +94,6 @@ ERROR_GEN_FAILURE (31); mapping it to ERROR_NOACCESS there is the cleaner fix).
 
 ## Open issues
 
-- arm64 guest-facing registration is implemented but has not run under FEXCore yet.
 - Rosetta/x86_64 SDL3 and Vulkan availability gate the SDL3 GameInput path.
 - Title memory hooks header placement (above).
 - `shims_gdk` tests use os's Win32 file/event layer, so os changes (path spelling, EFAULT) can break them; the two cases above were found that way.
@@ -200,8 +201,7 @@ Results: x86_64 under Rosetta `tests/run_all.sh` 42 of 42 PASS (`build/gameinput
 GameInput tests pass natively (the other arm64 gdk tests were not re-run). Counts: identity-only 9 checks, script 50, synthetic 57, pad mapping 21.
 
 Open: key and controller input verified only synthetically (above); `GCKeyboard` delivers events only while the app is key (or with
-`GTA6RT_INPUT_BACKGROUND=1`); the mouse is a right stick since the input round (below); `GCController` motion, touchpad and DualSense adaptive triggers are not read;
-arm64 guest registration is still `E_UNSUPPORTED` (module-wide).
+`GTA6RT_INPUT_BACKGROUND=1`); the mouse is a right stick since the input round (below); `GCController` motion, touchpad and DualSense adaptive triggers are not read.
 
 ## Input round (2026-11-26): mouse as right stick, script alongside live input, scripted-press delivery
 

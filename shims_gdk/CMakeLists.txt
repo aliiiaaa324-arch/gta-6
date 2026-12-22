@@ -29,6 +29,7 @@ set(GDK_SHIM_SOURCES
   src/gameinput_gc.mm
   src/acphal.cpp
   src/dstorage.cpp
+  src/dstorage_guest_fence.cpp
   src/gdk_title_memory.cpp
   src/silent_audio.cpp
   src/gdk_register.cpp

@@ -131,3 +131,6 @@ struct TableRegistration {
     static ::rt::gdk::TableRegistration id##_table(id##_entries, sizeof(id##_entries) / sizeof(id##_entries[0]))
 
 #define GDK_SHIM(dll, name, f) ::rt::shims::Entry{dll, name, reinterpret_cast<void*>(&f), GDK_FRAME_OF(f)}
+// A row whose host function `f` (what host code finds with rt::shims::find) is not what the title calls on arm64: `g` is, because it
+// hands the guest the guest-facing form of an object (DStorageGetFactory). On x86_64 `f` serves both and `g` is never named.
+#define GDK_SHIM_GUEST(dll, name, f, g) ::rt::shims::Entry{dll, name, reinterpret_cast<void*>(&f), GDK_FRAME_OF(g)}
