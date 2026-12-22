@@ -188,3 +188,15 @@ if(GTA6RT_GDK_TESTS AND TARGET gta6rt_shims_core AND TARGET gta6rt_isa)
   add_test(NAME gdk_real_core COMMAND gdk_real_core_test)
   set_tests_properties(gdk_real_core PROPERTIES TIMEOUT 120)
 endif()
+
+# The arm64 wall of these shims run for real: exports and COM objects entered as guest code through the ISA, with x86-64 callbacks (see
+# the comment at the top of the file). arm64 only; on x86-64 the program says so and passes. Not a ctest: the iOS Simulator job runs it.
+if(TARGET gta6rt_shims_core AND TARGET gta6rt_isa)
+  add_executable(gdk_xs_wall_test tests/gdk_wall_test.cpp)
+  target_include_directories(gdk_xs_wall_test PRIVATE shared support src)
+  target_compile_options(gdk_xs_wall_test PRIVATE -Wno-deprecated-declarations)
+  target_link_libraries(gdk_xs_wall_test PRIVATE gta6rt_shims_core gta6rt_shims_gdk gta6rt_isa gta6rt_os gta6rt_portable
+    gta6rt_wincompat gta6rt_dxheaders gta6rt_dxguids ZLIB::ZLIB)
+  target_link_options(gdk_xs_wall_test PRIVATE "LINKER:-no_warn_duplicate_libraries"
+    "LINKER:-force_load,$<TARGET_FILE:gta6rt_shims_core>" "LINKER:-force_load,$<TARGET_FILE:gta6rt_shims_gdk>")
+endif()
