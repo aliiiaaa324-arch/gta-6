@@ -144,6 +144,9 @@ Scan scan_game_folder(const std::string& dir, int package_depth) {
         s.shader_dir = corpus.dir.string();
         s.shader_native_hashes = corpus.native_hashes;
         s.shader_index_bytes = corpus.index_bytes;
+        const fs::path beside = corpus.dir.parent_path();
+        s.metal_texts = fs::is_regular_file(beside / "metal" / "runs" / "main" / "manifest.tsv", ec);
+        s.texture_profile = fs::is_regular_file(beside / "bcpack" / "history.bcph", ec);
     }
 
     // The executable can sit in the package folder or beside it (README: --exe is "the game's executable file").

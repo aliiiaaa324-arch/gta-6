@@ -176,9 +176,14 @@ static const int kExtractedScanDepth = 4;
                                                               text:@"Translated shaders found"
                                                             detail:s.shader_native_hashes ? shown
                                                                                           : [shown stringByAppendingString:@"  ·  native_hashes.txt is missing beside index.json (the shader tool writes it), so the native pipeline states are off"]]];
+                    [card.stack addArrangedSubview:s.metal_texts
+                        ? [VIaRows status:VIaStatusOK text:@"Metal shaders found" detail:@"This phone's GPU compiles each one the first time the game uses it, so a first run is slow."]
+                        : [VIaRows status:VIaStatusBad text:@"Metal shaders missing" detail:@"The engine falls back to Vulkan, which does not draw the game's world. Run tools/ios/build_shader_corpus.py again and copy the whole apple folder (metal, spirv, dxbc, bcpack)."]];
+                    if (!s.texture_profile)
+                        [card.stack addArrangedSubview:[VIaRows status:VIaStatusWarn text:@"Texture profile missing" detail:@"Without apple/bcpack/history.bcph many textures cannot be unpacked. The shader tool writes it (step textures)."]];
                 } else {
                     [card.stack addArrangedSubview:[VIaRows status:VIaStatusWarn text:@"Translated shaders not found"
-                                                            detail:@"Make them once on a computer from your package: tools/mac/GTA-VI-Port-Mac.command on a Mac, or tools/ios/build_shader_corpus.py anywhere. Copy the apple folder it writes (spirv and dxbc side by side) into this game folder. Play starts the engine anyway, but no pipeline that needs a shader can be built without them."]];
+                                                            detail:@"Make them once on a computer from your package: tools/mac/GTA-VI-Port-Mac.command on a Mac, or tools/ios/build_shader_corpus.py anywhere. Copy the whole apple folder it writes into this game folder. Play starts the engine anyway, but no pipeline that needs a shader can be built without them."]];
                 }
             }
             for (const auto& p : s.problems)

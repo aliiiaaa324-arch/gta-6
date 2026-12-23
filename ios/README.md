@@ -33,9 +33,10 @@ on a phone, and the title itself. The largest missing piece is the folder of tra
 * **Library**: imports a game folder, or a ZIP or RAR archive of one, from the Files picker and remembers it. A folder is used
   in place and only read; an archive is unpacked into the app's own storage, and an interrupted unpack continues when the same
   archive is imported again. Nothing is downloaded, decrypted or unlocked, and a password-protected archive is refused.
-* **Shader folder**: the Vulkan route reads `apple/spirv` and `apple/dxbc` from the game folder (the Library says when it finds
-  them). A computer makes them once with `tools/ios/build_shader_corpus.py` or the Mac launcher (`tools/mac/README.md`); a
-  phone cannot. Even with them the world is not drawn on this route yet (`d3d12_vulkan/STATUS.md`).
+* **Shader folder**: `apple` in the game folder (the Library says what it finds of it). With its `metal` part the engine takes
+  the Metal renderer (`host/src/ios_metal_route.h`), the one that draws the world on a Mac; never run on a phone. Without it,
+  Vulkan. A computer makes them once with `tools/ios/build_shader_corpus.py` or the Mac launcher (`tools/mac/README.md`); a
+  phone cannot. The Vulkan route does not draw the world (`d3d12_vulkan/STATUS.md`).
 * **Controls**: touch layout and game controllers (GameController framework); DualSense mapping, battery, light bar and haptics.
 * **Graphics**: a limit of 30 or 60 fps, or none (the default: the title never waits for the display, up to its 120 Hz), tested on a
   manual clock only, and the overlay. The title picks its own resolution, so the resolution setting is stored and passed on but changes nothing yet.

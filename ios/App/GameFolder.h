@@ -27,6 +27,9 @@ struct Scan {
     std::string shader_dir;
     bool shader_native_hashes = false;      // native_hashes.txt beside index.json (the native pipeline states need it)
     uint64_t shader_index_bytes = 0;        // size of index.json
+    // Beside shader_dir, where the engine looks (host/src/ios_metal_route.h, shims_gdk/src/dstorage.cpp):
+    bool metal_texts = false;               // ../metal/runs/main/manifest.tsv: the run uses the Metal renderer, the one that draws the world on a Mac
+    bool texture_profile = false;           // ../bcpack/history.bcph: without it the BC7 and BC6H textures cannot be unpacked
     bool ready() const { return layout == Layout::XboxPackage && !executables.empty() && problems.empty(); }
 };
 

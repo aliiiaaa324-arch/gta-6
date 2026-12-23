@@ -7,10 +7,13 @@
 //   - passes the arguments and sets the environment an iOS run needs (ios_launch_args.h explains each one: --no-reexec, --seh dispatch,
 //     --package, --exe, --run-dir, --memory-report, --hud from PORTBETA_HUD, --title-watchdog off so that a slow first run is not ended by
 //     the title's own 30 s hang watchdog, and GTA6RT_AUDIO=on);
+//   - picks the renderer: Metal when the game folder has its shader texts, else Vulkan (ios_metal_route.h);
 //   - waits for the host to return and hands its exit code back.
 // The app's game screen owns a CAMetalLayer. It is handed to d3d12_vulkan/platform/ios_window.mm before the host starts, and the
 // first visible window the title creates (through the Win32 window shim, on the title's own thread) renders into that layer, which
 // is on the screen the user is looking at. Without a layer the window shim builds a view of its own on the main thread.
+#include <mach/mach.h>
+#include <os/proc.h>
 #include <pthread.h>
 #include <unistd.h>
 
@@ -22,6 +25,7 @@
 #include <vector>
 
 #include "ios_launch_args.h"
+#include "ios_metal_route.h"
 #include "ios_state_paths.h"
 
 // main.cpp is compiled with -Dmain=gta6rt_host_main (host/CMakeLists.txt). The compiler only exempts the function named
@@ -68,12 +72,40 @@ void place_pipeline_cache() {
     setenv("LEONIDA_PIPELINE_CACHE_DIR", dir.c_str(), 1);
 }
 
+uint64_t own_footprint() {
+    task_vm_info_data_t info{};
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) != KERN_SUCCESS) return 0;
+    return info.phys_footprint;
+}
+
+void choose_renderer() {
+    const std::string manifest = gta6rt_ios::metal_manifest(std::getenv("LEONIDA_SHADERS"));
+    const bool there = !manifest.empty() && ::access(manifest.c_str(), R_OK) == 0;
+    if (!gta6rt_ios::use_metal(std::getenv("GTA6RT_GPU"), there)) {
+        std::fprintf(stderr, "[rt] ios: renderer: Vulkan%s\n", there ? " (GTA6RT_GPU asks for it)" : ", which does not draw the world: "
+                     "the game folder has no Metal shader texts (apple/metal)");
+        return;
+    }
+    if (!there) std::fprintf(stderr, "[rt] ios: error: no Metal shader texts at %s\n", manifest.c_str());
+    const char* home = std::getenv("HOME");
+    std::error_code ec;
+    std::filesystem::create_directories(gta6rt_ios::metal_archive_dir(home), ec);
+    if (ec) std::fprintf(stderr, "[rt] ios: cannot create the folder for compiled pipelines (%s)\n", ec.message().c_str());
+    std::fprintf(stderr, "[rt] ios: renderer: Metal\n");
+    for (const auto& [name, value] : gta6rt_ios::metal_env(manifest, home, own_footprint(), os_proc_available_memory())) {
+        setenv(name.c_str(), value.c_str(), 0);
+        std::fprintf(stderr, "[rt] ios:   %s=%s\n", name.c_str(), std::getenv(name.c_str()));
+    }
+}
+
 }  // namespace
 
 extern "C" int gta6rt_host_ios_main(const char* package_dir, const char* exe_path, void* metal_layer) {
     if (!package_dir || !exe_path) return -1;
     gta6rt_ios_set_render_layer(metal_layer);
     place_pipeline_cache();
+    choose_renderer();
     for (const gta6rt_ios::EnvDefault& d : gta6rt_ios::kEnvDefaults) setenv(d.name, d.value, 0);
     Job job;
     // The app's overlay setting (Graphics tab): off, fps (the host's "min") or full. The other PORTBETA_* values are not read here:

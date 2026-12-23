@@ -82,6 +82,11 @@ int main() {
         Scan s = scan_game_folder(d.string());
         CHECK(s.shader_dir == (d / "shaders_vk" / "apple" / "spirv").string());
         CHECK(!s.shader_native_hashes && s.shader_index_bytes == 100);
+        CHECK(!s.metal_texts && !s.texture_profile);
+        touch(d / "shaders_vk" / "apple" / "metal" / "runs" / "main" / "manifest.tsv", 10);
+        CHECK(scan_game_folder(d.string()).metal_texts && !scan_game_folder(d.string()).texture_profile);
+        touch(d / "shaders_vk" / "apple" / "bcpack" / "history.bcph", 10);
+        CHECK(scan_game_folder(d.string()).texture_profile);
         CHECK(s.ready());
         touch(d / "shaders_vk" / "apple" / "spirv" / "native_hashes.txt", 10);
         s = scan_game_folder(d.string());

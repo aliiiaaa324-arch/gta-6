@@ -22,4 +22,7 @@ inline std::string state_dir(const char* home) { return container_dir(home) + "/
 
 inline std::string pipeline_cache_dir(const char* home) { return container_dir(home) + "/Library/Caches/PortBeta/pipeline_cache"; }
 
+// The Metal renderer's compiled pipelines, rebuildable too.
+inline std::string metal_archive_dir(const char* home) { return container_dir(home) + "/Library/Caches/PortBeta/metal_archive"; }
+
 }  // namespace gta6rt_ios

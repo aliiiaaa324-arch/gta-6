@@ -1,0 +1,50 @@
+// Which renderer an iOS run uses, and the settings of the Metal one. Plain string code, checked by host/tests/ios_metal_route_test.cpp;
+// host/src/ios_entry.cpp is the only user.
+//
+// The Metal route draws the game's world on the Mac, the Vulkan one does not, so the phone takes it whenever its shader texts are there:
+// tools/ios/build_shader_corpus.py writes them to apple/metal, beside the apple/spirv folder that LEONIDA_SHADERS names. A value that is
+// already set (a debugger launch) wins; GTA6RT_GPU=vulkan keeps the Vulkan route.
+#pragma once
+
+#include <cstdint>
+#include <cstring>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "ios_state_paths.h"
+
+namespace gta6rt_ios {
+
+// The manifest of the Metal shader texts that belongs to a translated-shader folder ("" for none given).
+inline std::string metal_manifest(const char* shader_dir) {
+    std::string dir = shader_dir ? shader_dir : "";
+    while (dir.size() > 1 && dir.back() == '/') dir.pop_back();
+    const size_t slash = dir.rfind('/');
+    return slash == std::string::npos ? std::string() : dir.substr(0, slash) + "/metal/runs/main/manifest.tsv";
+}
+
+// `gpu`: GTA6RT_GPU as the caller set it, null when not set.
+inline bool use_metal(const char* gpu, bool manifest_exists) {
+    return gpu && *gpu ? std::strcmp(gpu, "metal") == 0 : manifest_exists;
+}
+
+// `footprint` + `available` (os_proc_available_memory, 0 when iOS says nothing) is where iOS ends the app without a word: the renderer ends
+// the run 300 MiB before that, with a line in the log.
+inline std::vector<std::pair<std::string, std::string>> metal_env(const std::string& manifest, const char* home, uint64_t footprint,
+                                                                  uint64_t available) {
+    std::vector<std::pair<std::string, std::string>> env = {
+        {"GTA6RT_GPU", "metal"},
+        {"GTA6RT_METAL_SHADER_MANIFEST", manifest},
+        {"GTA6RT_METAL_DEFAULTS", "off"},  // the Mac's shader overlays: the phone's texts hold their passes already
+        {"GTA6RT_METAL_ARCHIVE_DIR", metal_archive_dir(home)},
+        // Address space: an iPhone process has 63 GiB in all. The measured run took 4.6 GiB of physical pages and 2.9 GiB of runs.
+        {"LEONIDA_XMEM_POOL_GIB", "6"},
+        {"GTA6RT_XMEM_POOL_VIRTUAL_GIB", "4"},
+    };
+    const uint64_t margin = 300ull << 20, limit = footprint + available;
+    if (available && limit > 2 * margin) env.emplace_back("GTA6RT_METAL_FOOTPRINT_CAP_MB", std::to_string((limit - margin) >> 20));
+    return env;
+}
+
+}  // namespace gta6rt_ios
