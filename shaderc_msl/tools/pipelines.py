@@ -23,7 +23,16 @@ ZHDR = re.compile(rb"\x78[\x01\x5e\x9c\xda]")
 
 def extract(rpf):
     data = open(rpf, "rb").read()
-    pos, parts, total, need = LIB_OFFSET, [], 0, None
+    for start in (LIB_OFFSET, 0):    # another build of the archive can have it elsewhere
+        lib, need = library_from(data, start)
+        if need is not None and len(lib) == need:
+            return lib
+    raise SystemExit(f"library size {len(lib)} != header size {need}")
+
+
+def library_from(data, pos):
+    """(the bytes of the library's blocks from `pos` on, the size its header gives or None)"""
+    parts, total, need = [], 0, None
     while pos < len(data):
         m = ZHDR.search(data, pos)
         if not m:
@@ -48,10 +57,7 @@ def extract(rpf):
         pos = m.start() + (min(len(data) - m.start(), 1 << 20) - len(d.unused_data))
         if total >= need:
             break
-    lib = b"".join(parts)
-    if need is None or len(lib) != need:
-        raise SystemExit(f"library size {len(lib)} != header size {need}")
-    return lib
+    return b"".join(parts), need
 
 
 def blob_digest(blob):

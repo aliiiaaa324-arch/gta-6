@@ -144,21 +144,11 @@ def fits_packed(b, s, nv):
     return nv * b <= 32768 and s <= 124
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--spirv-dir", required=True)
-    ap.add_argument("--pairs", required=True)
-    ap.add_argument("--out", required=True)
-    ap.add_argument("--jobs", type=int, default=4)
-    ap.add_argument("--s52", default=None, help="spike/s5.2-msl-corpus, to check the scalar model against its MSL")
-    ap.add_argument("--stems", default=None, help="only the mesh shaders listed in this file (one name a line)")
-    a = ap.parse_args()
-    os.makedirs(a.out, exist_ok=True)
-    index = json.load(open(os.path.join(a.spirv_dir, "index.json")))
-    pairs = json.load(open(a.pairs))
-    alias = pairs.get("digest_aliases", {})
+def pairing(pairs):
+    """From pairs.json: mesh shader -> the pixel shaders drawn with it (None among them: a record without one), and mesh shader ->
+    its number of records. Every name of a digest counts for the others."""
     group = {}
-    for first, rest in alias.items():
+    for first, rest in pairs.get("digest_aliases", {}).items():
         for n in [first] + rest:
             group[n] = [first] + rest
     ms_ps = collections.defaultdict(set)
@@ -172,6 +162,60 @@ def main():
                 ms_ps[msn].update(group.get(g["ps"], [g["ps"]]))
             else:
                 ms_ps[msn].add(None)
+    return ms_ps, ms_records
+
+
+def fit_row(stem, o, nv, records, paired, reads):
+    """The mesh_fit.jsonl row of one mesh shader with the outputs `o` and `nv` vertices, drawn with the pixel shaders `paired`
+    (None: in no record), whose ps_reads are looked up in `reads`."""
+    s0 = vertex_scalars(o)
+    row = {"stem": stem, "nv": nv, "s0": s0, "records": records}
+    user = [x["location"] for x in o if x["builtin"] is None]
+    if fits(s0, nv):
+        row["step"] = 0
+        return row
+    row["paired_ps"] = sorted(p for p in paired if p) if paired else None
+    if paired is not None:
+        live = {}
+        for p in paired:
+            if p is None:
+                continue
+            for loc, w in reads[p].items():
+                live[loc] = max(live.get(loc, 0), w)
+        drop = sorted(l for l in user if live.get(l, 0) == 0)
+        s1 = vertex_scalars(o, drop)
+        widths = {l: live[l] for l in user if live.get(l, 0) > 0}
+        s2 = vertex_scalars(o, drop, widths)
+        b2 = packed_bytes(o, drop, widths)
+        row.update({"drop": drop, "s1": s1, "widths": widths, "s2": s2, "b2": b2})
+        if fits(s1, nv):
+            row["step"] = 1
+        elif fits_packed(b2, s2, nv):
+            row["step"] = 2
+    if "step" not in row:
+        s_best = row.get("s2", s0)
+        b_best = row.get("b2", 16 * math.ceil(s0 / 4))
+        if fits_packed(b_best, s_best, 64):
+            row["step"] = 3
+        else:
+            row["step"] = 4
+            row["why"] = "unique scalars > 124" if s_best > 124 else "size at 64 vertices"
+    return row
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--spirv-dir", required=True)
+    ap.add_argument("--pairs", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--s52", default=None, help="spike/s5.2-msl-corpus, to check the scalar model against its MSL")
+    ap.add_argument("--stems", default=None, help="only the mesh shaders listed in this file (one name a line)")
+    a = ap.parse_args()
+    os.makedirs(a.out, exist_ok=True)
+    index = json.load(open(os.path.join(a.spirv_dir, "index.json")))
+    pairs = json.load(open(a.pairs))
+    ms_ps, ms_records = pairing(pairs)
     mss = sorted(k for k, v in index.items() if v["stage"] == "ms")
     if a.stems:
         keep = {l.rstrip("\n") for l in open(a.stems)}
@@ -187,40 +231,9 @@ def main():
     for k in mss:
         o, decl = outs[k]
         nv = decl[0] if decl and decl[0] else index[k].get("max_vertices", 128)
-        s0 = vertex_scalars(o)
-        row = {"stem": k, "nv": nv, "s0": s0, "records": ms_records.get(k, 0)}
-        user = [x["location"] for x in o if x["builtin"] is None]
-        if fits(s0, nv):
-            row["step"] = 0
-        else:
-            paired = ms_ps.get(k)
-            row["paired_ps"] = sorted(p for p in paired if p) if paired else None
-            if paired is not None:
-                live = {}
-                for p in paired:
-                    if p is None:
-                        continue
-                    for loc, w in reads[p].items():
-                        live[loc] = max(live.get(loc, 0), w)
-                drop = sorted(l for l in user if live.get(l, 0) == 0)
-                s1 = vertex_scalars(o, drop)
-                widths = {l: live[l] for l in user if live.get(l, 0) > 0}
-                s2 = vertex_scalars(o, drop, widths)
-                b2 = packed_bytes(o, drop, widths)
-                row.update({"drop": drop, "s1": s1, "widths": widths, "s2": s2, "b2": b2})
-                if fits(s1, nv):
-                    row["step"] = 1
-                elif fits_packed(b2, s2, nv):
-                    row["step"] = 2
-            if "step" not in row:
-                s_best = row.get("s2", s0)
-                b_best = row.get("b2", 16 * math.ceil(s0 / 4))
-                if fits_packed(b_best, s_best, 64):
-                    row["step"] = 3
-                else:
-                    row["step"] = 4
-                    row["why"] = "unique scalars > 124" if s_best > 124 else "size at 64 vertices"
-            detail[("paired" if paired is not None else "unpaired", row["step"])] += 1
+        row = fit_row(k, o, nv, ms_records.get(k, 0), ms_ps.get(k), reads)
+        if row["step"]:
+            detail[("paired" if k in ms_ps else "unpaired", row["step"])] += 1
         step_count[row["step"]] += 1
         rows.append(row)
     check = None

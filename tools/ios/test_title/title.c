@@ -147,7 +147,7 @@ static int is(const char* value, const char* word) {
     return !*word;
 }
 
-// ---- the shaders, named to the engine by their contents: a program of ours is the four letters of the console's container and its name
+// ---- the shaders: programs in the console's instruction set (rdna2/), or the digests of their containers in shaders.rpf
 #include "programs.inc"  // written by build.py
 
 // ---- text: five columns a letter, the lowest bit on top

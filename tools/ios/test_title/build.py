@@ -1,30 +1,32 @@
 #!/usr/bin/env python3
 """Builds package/, a small game folder of our own that the app imports and plays like the real one, to test the whole way from Play to
-a picture without game files. It holds no game data: title.c is the program, shaders/ its shaders.
+a picture without game files. It holds no game data: title.c is the program, rdna2/ its shaders.
 
-  build.py            compiles everything into package/ (needs clang, lld-link, llvm-lib, glslangValidator, spirv-val, SPIRV-Cross)
+  build.py            compiles everything into package/ (needs clang, lld-link, llvm-lib, llvm-mc, llvm-objcopy, SPIRV-Cross)
   build.py --check    only says whether package/ was built from the sources as they are now (no tools needed; CI runs it)
-  build.py --zip F    also packs the folder as a ZIP to import on a phone
+  build.py --zip F    also packs the program and its shaders.rpf, what a copy of a game has, as a ZIP to import on a phone;
+                      with --prepared the folder shaders/ too
 
-package/ has the shape of a prepared game folder: the .exe beside shaders.rpf (here a line of text), and shaders/apple with what
-tools/ios/build_shader_corpus.py makes from a real copy: spirv/index.json with the modules, native_hashes.txt naming containers in
-dxbc/, and metal/ with the Metal texts. A shader's program is the four letters of the console's format and our name for it: the engine
-only takes its SHA-256 to find the translation.
+package/ has the shape of a prepared game folder: the .exe beside shaders.rpf, with the shaders in the console's instruction set and
+containers (title_shaders.py), and shaders/apple with what tools/ios/build_shader_corpus.py makes from a real copy, here made by the
+phone's own shader maker (ios/ShaderMaker): spirv/index.json, native_hashes.txt naming containers in dxbc/, and the Metal texts.
 """
 import argparse
 import hashlib
 import json
 import os
 import shutil
-import struct
 import subprocess
 import sys
 import tempfile
 import zipfile
-import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
+sys.path.insert(0, HERE)
+import console_files  # noqa: E402
+import title_shaders  # noqa: E402
+
 PACKAGE = os.path.join(HERE, "package")
 EXE, STAMP = "test_title.exe", "built_from.txt"
 IMAGE_BASE = 0x150000000  # above the first 4 GiB, which an iOS process can never map
@@ -34,37 +36,7 @@ IMPORTS = {
                    "TranslateMessage"],
     "d3d12_xs.dll": ["D3D12ConfigureVirtualMemoryX", "D3D12SerializeRootSignature", "D3D12XboxCreateDevice"],
 }
-LITERAL_SAMPLER = [0x92, 0x00FFF000, 0x00500000, 0]  # shaders/bindless.glsl
-# name: (source, stage of the engine, reads the tables of set 0, named by a container's digest instead of its program)
-SHADERS = {
-    "FullscreenVs": ("fullscreen.vert", "vs", False, False),
-    "BackgroundPs": ("background.frag", "ps", False, False),
-    "TriangleVs": ("triangle.vert", "vs", False, True),
-    "TrianglePs": ("triangle.frag", "ps", False, True),
-    "QuadVs": ("quad.vert", "vs", False, False),
-    "QuadPs": ("quad.frag", "ps", True, False),
-    "WavesCs": ("waves.comp", "cs", True, False),
-}
-
-
-def program(name):
-    return b"FSSM" + ("GTA VI Port test title: " + name).encode()
-
-
-def container(name):
-    """The shader's container and its digest: a HASH part, and a DXIL part whose XDAT entry 0x0D is the packed program."""
-    packed = zlib.compress(program(name), 9)
-    blob = b"XBCH" + struct.pack("<5I", 0, 0, 0, len(program(name)), len(packed)) + packed
-    dxil = b"XDAT" + struct.pack("<2I", 1, 0) + struct.pack("<3I", 0x0D, 24, len(blob)) + blob
-    dxil += b"\0" * (-len(dxil) % 4)
-    digest = hashlib.sha256(program(name)).digest()[:16]
-    parts = [b"HASH" + struct.pack("<2I", 20, 0) + digest, b"DXIL" + struct.pack("<I", len(dxil)) + dxil]
-    at, offsets = 32 + 4 * len(parts), []
-    for p in parts:
-        offsets.append(at)
-        at += len(p)
-    head = b"DXBC" + digest + struct.pack("<3I", 1, at, len(parts)) + struct.pack("<%dI" % len(parts), *offsets)
-    return head + b"".join(parts), digest
+NATIVE = {"TriangleVs", "TrianglePs"}  # the program names these by the digest of their container, the others by their program
 
 
 def tool(names, variable=None):
@@ -87,11 +59,11 @@ def c_bytes(name, data):
 
 def build_program(work, out):
     text = ""
-    for name, (_, _, _, native) in SHADERS.items():
-        if native:
-            text += c_bytes("k%sDigest" % name, container(name)[1])
+    for name in title_shaders.SHADERS:
+        if name in NATIVE:
+            text += c_bytes("k%sDigest" % name, console_files.digest(title_shaders.program(name)))
         else:
-            text += c_bytes("k%sProgram" % name, program(name))
+            text += c_bytes("k%sProgram" % name, title_shaders.program(name))
             text += "static const Bytecode k%s = {k%sProgram, sizeof k%sProgram};\n" % (name, name, name)
     with open(os.path.join(work, "programs.inc"), "w") as f:
         f.write(text)
@@ -110,57 +82,29 @@ def build_program(work, out):
          "/base:0x%x" % IMAGE_BASE, "/out:" + os.path.join(out, EXE), objects] + libraries)
 
 
-def build_modules(spirv, dxbc):
-    os.makedirs(spirv)
-    os.makedirs(dxbc)
-    source = lambda name: open(os.path.join(HERE, "shaders", name)).read()
-    index, hashes = {}, "# native_pso_hashes 1\n"
-    for name, (path, stage, tables, native) in SHADERS.items():
-        module, text = os.path.join(spirv, name + ".spv"), os.path.join(spirv, path)
-        with open(text, "w") as f:
-            f.write(source("common.glsl") + (source("bindless.glsl") if tables else "") + source(path))
-        run([tool(["glslangValidator"]), "-V", "-g0", "--target-env", "vulkan1.2", "-DROOT=%d" % (4 if stage == "cs" else 8), text,
-             "-o", module])
-        os.remove(text)
-        run([tool(["spirv-val"]), "--target-env", "vulkan1.2", module])
-        index[name] = {"stage": stage, "spv": name + ".spv", "fssm_sha256": hashlib.sha256(program(name)).hexdigest(),
-                       "push_constant_bytes": 144, "uses_code_base": False, "input_signature": []}
-        if tables:
-            index[name].update(bindings=[0, 1, 2, 8], literal_samplers=[LITERAL_SAMPLER] if stage == "ps" else [])
-        if stage == "cs":
-            index[name].update(local_size=[8, 8, 1], lds_bytes=0)
-        if native:
-            data, digest = container(name)
-            with open(os.path.join(dxbc, name + ".dxbc"), "wb") as f:
-                f.write(data)
-            hashes += "%s\t%s\t../dxbc/%s.dxbc\n" % (digest.hex(), stage, name)
-    with open(os.path.join(spirv, "index.json"), "w") as f:
-        json.dump(index, f, indent=1)
+def build_shaders(work, package):
+    """shaders.rpf and, made from it as on the phone, shaders/apple in the shape a computer gives it."""
+    with open(os.path.join(package, "shaders.rpf"), "wb") as f:
+        f.write(console_files.archive([(name, title_shaders.container(name)) for name in title_shaders.SHADERS]))
+    os.environ["SHADERC_SPIRV_CROSS"] = tool(["spirv-cross"], "SHADERC_SPIRV_CROSS")
+    sys.path.insert(0, os.path.join(ROOT, "ios", "ShaderMaker"))
+    import maker
+    store = maker.Store(os.path.join(work, "store"))
+    maker.prepare(package, "", store.folder)
+    worker = maker.Maker(store.folder)
+    made = {name: worker.make(name) for name in title_shaders.SHADERS}
+    failed = {name: r["error"] for name, r in made.items() if r["status"] != "ok"}
+    if failed:
+        raise SystemExit("not every shader could be made: %s" % failed)
+    apple = os.path.join(package, "shaders", "apple")
+    shutil.copytree(store.dxbc, os.path.join(apple, "dxbc"))
+    shutil.copytree(store.metal, os.path.join(apple, "metal"))
+    os.makedirs(os.path.join(apple, "spirv"))
+    for name in ("native_hashes.txt", "wave64_emulate.txt"):
+        shutil.copy(os.path.join(store.spirv, name), os.path.join(apple, "spirv", name))
+    with open(os.path.join(apple, "spirv", "index.json"), "w") as f:
+        json.dump({name: r["entry"] for name, r in made.items()}, f, indent=1)
         f.write("\n")
-    with open(os.path.join(spirv, "native_hashes.txt"), "w") as f:
-        f.write(hashes)
-
-
-def build_texts(spirv, work, metal):
-    """The Metal texts, made by the game's own tools (shaderc_msl) and copied without their working files."""
-    store, tools = os.path.join(work, "store"), os.path.join(ROOT, "shaderc_msl", "tools")
-    os.makedirs(os.path.join(store, "pipelines"))
-    pairs = os.path.join(store, "pipelines", "pairs.json")
-    draws = [{"vs": "FullscreenVs", "ps": "BackgroundPs"}, {"vs": "TriangleVs", "ps": "TrianglePs"}, {"vs": "QuadVs", "ps": "QuadPs"}]
-    with open(pairs, "w") as f:
-        json.dump({"graphics": draws, "compute": [{"cs": "WavesCs"}], "digest_aliases": {}}, f)
-    environment = dict(os.environ, SHADERC_SPIRV_CROSS=tool(["spirv-cross"], "SHADERC_SPIRV_CROSS"))
-    run([sys.executable, "-B", os.path.join(tools, "mesh_fit.py"), "--spirv-dir", spirv, "--pairs", pairs, "--out",
-         os.path.join(store, "mesh"), "--jobs", "2"], env=environment)
-    run([sys.executable, "-B", os.path.join(tools, "batch.py"), "--spirv-dir", spirv, "--build", store, "--jobs", "4", "--extra-dirs",
-         "", "--runtime-logs", "", "--text"], env=environment)
-    manifest = os.path.join("runs", "main", "manifest.tsv")
-    rows = [line.split("\t") for line in open(os.path.join(store, manifest)) if not line.startswith("#")]
-    if {r[0] for r in rows} != set(SHADERS):
-        raise SystemExit("the text store has not every shader: " + ", ".join(sorted(set(SHADERS) - {r[0] for r in rows})))
-    for path in [manifest] + [r[4] for r in rows]:
-        os.makedirs(os.path.dirname(os.path.join(metal, path)), exist_ok=True)
-        shutil.copyfile(os.path.join(store, path), os.path.join(metal, path))
 
 
 def digest_of(paths):
@@ -172,8 +116,9 @@ def digest_of(paths):
 
 
 def sources():
-    folder = os.path.join(HERE, "shaders")
-    return digest_of([os.path.join(HERE, "build.py"), os.path.join(HERE, "title.c")] + [os.path.join(folder, n) for n in sorted(os.listdir(folder))])
+    folder = os.path.join(HERE, "rdna2")
+    return digest_of([os.path.join(HERE, n) for n in ("build.py", "console_files.py", "title.c", "title_shaders.py")] +
+                     [os.path.join(folder, n) for n in sorted(os.listdir(folder))])
 
 
 def contents(package):
@@ -194,13 +139,9 @@ def stamp(package):
 def build():
     with tempfile.TemporaryDirectory() as work:
         out = os.path.join(work, "package")
-        apple = os.path.join(out, "shaders", "apple")
-        os.makedirs(apple)
-        with open(os.path.join(out, "shaders.rpf"), "w") as f:
-            f.write("Not a game archive: a placeholder of the GTA VI Port test title (tools/ios/test_title).\n")
+        os.makedirs(out)
         build_program(work, out)
-        build_modules(os.path.join(apple, "spirv"), os.path.join(apple, "dxbc"))
-        build_texts(os.path.join(apple, "spirv"), work, os.path.join(apple, "metal"))
+        build_shaders(work, out)
         with open(os.path.join(out, STAMP), "w") as f:
             f.write(stamp(out))
         shutil.rmtree(PACKAGE, ignore_errors=True)
@@ -211,6 +152,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--zip")
+    ap.add_argument("--prepared", action="store_true")
     a = ap.parse_args()
     if not a.check:
         build()
@@ -225,8 +167,9 @@ def main():
         with zipfile.ZipFile(a.zip, "w", zipfile.ZIP_DEFLATED) as z:
             for folder, _, names in sorted(os.walk(PACKAGE)):
                 for n in sorted(names):
-                    path = os.path.join(folder, n)
-                    z.write(path, os.path.join("GTA VI Port test title", os.path.relpath(path, PACKAGE)))
+                    path = os.path.relpath(os.path.join(folder, n), PACKAGE)
+                    if a.prepared or path in (EXE, "shaders.rpf"):
+                        z.write(os.path.join(PACKAGE, path), os.path.join("GTA VI Port test title", path))
     print("package: %d files, %d bytes" % (len(contents(PACKAGE)), sum(os.path.getsize(os.path.join(d, n)) for d, _, ns in os.walk(PACKAGE) for n in ns)))
 
 

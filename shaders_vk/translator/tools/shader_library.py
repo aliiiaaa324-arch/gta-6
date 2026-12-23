@@ -88,10 +88,10 @@ def layout(h: dict) -> dict:
             "code": code, "end": code + h["code_bytes"]}
 
 
-def find_library(m) -> bytes:
-    """Reassemble the library from the archive's zlib blocks: the first stream that inflates to the header starts
-    it, and the following streams are appended until the size the header gives."""
-    pos, out, need, start = 0, None, None, None
+def library_blocks(m):
+    """(offset in the archive, inflated bytes) of the library's blocks in order: the first zlib stream that inflates to the header
+    starts it, and the following streams belong to it until the size the header gives."""
+    pos, have, need, start = 0, 0, None, None
     while pos < len(m):
         mt = ZHDR.search(m, pos)
         if not mt:
@@ -107,20 +107,24 @@ def find_library(m) -> bytes:
         if not d.eof:
             pos = s + 1
             continue
-        used = len(inp) - len(d.unused_data)
-        if out is None:
-            if data[:4] == MAGIC and len(data) >= HEADER:
-                need, out, start = layout(header(data))["end"], bytearray(data), s
-        else:
-            out += data
-        pos = s + used
-        if out is not None and len(out) >= need:
+        pos = s + len(inp) - len(d.unused_data)
+        if need is None:
+            if data[:4] != MAGIC or len(data) < HEADER:
+                continue
+            need, start = layout(header(data))["end"], s
+        have += len(data)
+        yield s, data
+        if have >= need:
             break
-    if out is None:
+    if need is None:
         raise LibraryError("no pipeline library found")
-    if len(out) != need:
-        raise LibraryError(f"library at 0x{start:x} is {len(out)} bytes, the header gives {need}")
-    return bytes(out)
+    if have != need:
+        raise LibraryError(f"library at 0x{start:x} is {have} bytes, the header gives {need}")
+
+
+def find_library(m) -> bytes:
+    """The whole library of the archive `m`."""
+    return b"".join(data for _, data in library_blocks(m))
 
 
 def table(b: bytes, off: int, count: int):
@@ -263,6 +267,19 @@ def program_name(i: int, stages) -> str:
     return f"lib_{st}_{i:05d}"
 
 
+def program_meta(b: bytes, lib: dict, i: int, state) -> "tuple[bytes, dict]":
+    """Program i and what fspx/<name>.json says about it, dispatched with the kind-0 entry `state` (None: a graphics program)."""
+    stages = lib["stage"].get(i, set())
+    code = program(b, lib, i)
+    start, end = code_range(code)
+    meta = {"program": i, "stage": "+".join(sorted(stages)) if stages else "unused", "offset": lib["programs"][i][0],
+            "size": len(code), "code": {"start": start, "end": end, "prologue": start > 0}}
+    if state is not None:
+        meta.update(fspx_unpack.decode_kind0(state))
+    meta["digest"] = [d.hex() for d in sorted(lib["digest"].get(i, ()))]
+    return code, meta
+
+
 def compute_variants(b: bytes, lib: dict, names: dict):
     """Keep each distinct dispatch state of the same program, with a stable name for every pipeline record."""
     variants, by_record = {}, {}
@@ -393,17 +410,9 @@ def main(argv=None) -> int:
             f.write(b)
     index, written, work = [], 0, []
     for i, name, state in programs():
-        stages = lib["stage"].get(i, set())
-        st = "+".join(sorted(stages)) if stages else "unused"
-        code = program(b, lib, i)
-        start, end = code_range(code)
-        meta = {"program": i, "stage": st, "offset": lib["programs"][i][0], "size": len(code),
-                "code": {"start": start, "end": end, "prologue": start > 0}}
-        if state is not None:
-            meta.update(fspx_unpack.decode_kind0(state))
+        code, meta = program_meta(b, lib, i, state)
+        st, start, end = meta["stage"], meta["code"]["start"], meta["code"]["end"]
         entry = {"file": name + ".dxbc", "stage": st, "program": i}
-        digests = sorted(lib["digest"].get(i, ()))
-        meta["digest"] = [d.hex() for d in digests]
         if sources is not None:
             found = carved_sources(i)
             entry["source"] = meta["source"] = sorted({n for n, _ in found})

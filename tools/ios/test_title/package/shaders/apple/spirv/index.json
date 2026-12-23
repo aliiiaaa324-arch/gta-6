@@ -1,56 +1,352 @@
 {
  "FullscreenVs": {
   "stage": "vs",
-  "spv": "FullscreenVs.spv",
-  "fssm_sha256": "816bc2168025a02a180be8a3e8d2edc16b6159049f66099feee9702f59faa220",
+  "wave64": true,
+  "control_flow": "straight line",
+  "fma": "glsl",
+  "capabilities": [
+   "DenormPreserve",
+   "DrawParameters",
+   "Shader",
+   "SignedZeroInfNanPreserve"
+  ],
+  "extensions": [],
+  "features": [
+   "shaderDrawParameters"
+  ],
+  "bindings": [],
   "push_constant_bytes": 144,
-  "uses_code_base": false,
-  "input_signature": []
+  "vsharp_base_sign_extended": true,
+  "subgroup_size": 64,
+  "wave64_emulated": true,
+  "wave64_graphics": "A",
+  "float_controls": [
+   "shaderSignedZeroInfNanPreserveFloat32",
+   "shaderDenormPreserveFloat16"
+  ],
+  "outputs": [
+   0,
+   28,
+   29
+  ],
+  "f16_halves": {
+   "0": [
+    28,
+    29
+   ]
+  },
+  "fssm_sha256": "849ddc4f864844426e890ed50ce87d60694a0a03c670b36364cfb8fdfffced94",
+  "input_signature": [
+   {
+    "semantic": "SV_VertexID",
+    "semantic_index": 0,
+    "register": 0,
+    "mask": 1,
+    "rw_mask": 1,
+    "system_value": 6,
+    "component_type": "uint"
+   }
+  ]
  },
  "BackgroundPs": {
   "stage": "ps",
-  "spv": "BackgroundPs.spv",
-  "fssm_sha256": "2484f86add4d37339753f25c275ea4634abca7d0011634b54a3f74fe5063fca5",
+  "wave64": true,
+  "control_flow": "straight line",
+  "fma": "glsl",
+  "capabilities": [
+   "DenormPreserve",
+   "Shader",
+   "SignedZeroInfNanPreserve"
+  ],
+  "extensions": [],
+  "features": [],
+  "bindings": [],
   "push_constant_bytes": 144,
-  "uses_code_base": false,
-  "input_signature": []
+  "vsharp_base_sign_extended": true,
+  "subgroup_size": 64,
+  "wave64_emulated": true,
+  "wave64_graphics": "A",
+  "float_controls": [
+   "shaderSignedZeroInfNanPreserveFloat32",
+   "shaderDenormPreserveFloat16"
+  ],
+  "ps_interpolants": 1,
+  "ps_fp16_interpolants": [],
+  "ps_flat_interpolants": [],
+  "outputs": [
+   0
+  ],
+  "inputs": [
+   0
+  ],
+  "fssm_sha256": "d2ac583ee4119013797b6ed40afcc2a7c9da18b8b71e18400a2a46a9caac1735",
+  "input_signature": [
+   {
+    "semantic": "TEXCOORD",
+    "semantic_index": 0,
+    "register": 0,
+    "mask": 3,
+    "rw_mask": 3,
+    "system_value": 0,
+    "component_type": "float"
+   }
+  ],
+  "user_sgpr_reads": [
+   {
+    "sgpr": 8,
+    "kind": "const32"
+   },
+   {
+    "sgpr": 9,
+    "kind": "const32"
+   }
+  ]
  },
  "TriangleVs": {
   "stage": "vs",
-  "spv": "TriangleVs.spv",
-  "fssm_sha256": "21ab1b25b96edaa875727171abd7883b910822d8122f6005464f35a7d15b6f9e",
+  "wave64": true,
+  "control_flow": "straight line",
+  "fma": "glsl",
+  "capabilities": [
+   "DenormPreserve",
+   "DrawParameters",
+   "Shader",
+   "SignedZeroInfNanPreserve"
+  ],
+  "extensions": [],
+  "features": [
+   "shaderDrawParameters"
+  ],
+  "bindings": [],
   "push_constant_bytes": 144,
-  "uses_code_base": false,
-  "input_signature": []
+  "vsharp_base_sign_extended": true,
+  "subgroup_size": 64,
+  "wave64_emulated": true,
+  "wave64_graphics": "A",
+  "float_controls": [
+   "shaderSignedZeroInfNanPreserveFloat32",
+   "shaderDenormPreserveFloat16"
+  ],
+  "outputs": [
+   0,
+   28,
+   29
+  ],
+  "f16_halves": {
+   "0": [
+    28,
+    29
+   ]
+  },
+  "fssm_sha256": "4c7d032bac8a6a9e655625b2dbc972e21f38b5401abfce256fb565e8fb85c631",
+  "input_signature": [
+   {
+    "semantic": "SV_VertexID",
+    "semantic_index": 0,
+    "register": 0,
+    "mask": 1,
+    "rw_mask": 1,
+    "system_value": 6,
+    "component_type": "uint"
+   }
+  ],
+  "user_sgpr_reads": [
+   {
+    "sgpr": 8,
+    "kind": "const32"
+   },
+   {
+    "sgpr": 9,
+    "kind": "const32"
+   }
+  ]
  },
  "TrianglePs": {
   "stage": "ps",
-  "spv": "TrianglePs.spv",
-  "fssm_sha256": "917f1b3532b6217a4436e26dd4d1eb107465ca0dc623abed9d66333e540fd3e6",
+  "wave64": true,
+  "control_flow": "straight line",
+  "fma": "glsl",
+  "capabilities": [
+   "DenormPreserve",
+   "Shader",
+   "SignedZeroInfNanPreserve"
+  ],
+  "extensions": [],
+  "features": [],
+  "bindings": [],
   "push_constant_bytes": 144,
-  "uses_code_base": false,
-  "input_signature": []
+  "vsharp_base_sign_extended": true,
+  "subgroup_size": 64,
+  "wave64_emulated": true,
+  "wave64_graphics": "A",
+  "float_controls": [
+   "shaderSignedZeroInfNanPreserveFloat32",
+   "shaderDenormPreserveFloat16"
+  ],
+  "ps_interpolants": 1,
+  "ps_fp16_interpolants": [],
+  "ps_flat_interpolants": [],
+  "outputs": [
+   0
+  ],
+  "inputs": [
+   0
+  ],
+  "fssm_sha256": "e64d370b1ceb2a0415cacf88aebd5beca2543ace10745f8e8b4a535259b8b075",
+  "input_signature": [
+   {
+    "semantic": "TEXCOORD",
+    "semantic_index": 0,
+    "register": 0,
+    "mask": 15,
+    "rw_mask": 15,
+    "system_value": 0,
+    "component_type": "float"
+   }
+  ]
  },
  "QuadVs": {
   "stage": "vs",
-  "spv": "QuadVs.spv",
-  "fssm_sha256": "10f8da9dd65c8f80d4028d852a7010db9ecd4cce9acef1d71a5c4e4bb54800e8",
+  "wave64": true,
+  "control_flow": "straight line",
+  "fma": "glsl",
+  "capabilities": [
+   "DenormPreserve",
+   "DrawParameters",
+   "Shader",
+   "SignedZeroInfNanPreserve"
+  ],
+  "extensions": [],
+  "features": [
+   "shaderDrawParameters"
+  ],
+  "bindings": [],
   "push_constant_bytes": 144,
-  "uses_code_base": false,
-  "input_signature": []
+  "vsharp_base_sign_extended": true,
+  "subgroup_size": 64,
+  "wave64_emulated": true,
+  "wave64_graphics": "A",
+  "float_controls": [
+   "shaderSignedZeroInfNanPreserveFloat32",
+   "shaderDenormPreserveFloat16"
+  ],
+  "outputs": [
+   0,
+   28,
+   29
+  ],
+  "f16_halves": {
+   "0": [
+    28,
+    29
+   ]
+  },
+  "fssm_sha256": "c07d7bc9f804c60684665c915e6cc7c03f5ba20ed403a6e38f86c6eb71d953fd",
+  "input_signature": [
+   {
+    "semantic": "SV_VertexID",
+    "semantic_index": 0,
+    "register": 0,
+    "mask": 1,
+    "rw_mask": 1,
+    "system_value": 6,
+    "component_type": "uint"
+   }
+  ],
+  "user_sgpr_reads": [
+   {
+    "sgpr": 10,
+    "kind": "const32"
+   },
+   {
+    "sgpr": 11,
+    "kind": "const32"
+   },
+   {
+    "sgpr": 12,
+    "kind": "const32"
+   },
+   {
+    "sgpr": 13,
+    "kind": "const32"
+   }
+  ]
  },
  "QuadPs": {
   "stage": "ps",
-  "spv": "QuadPs.spv",
-  "fssm_sha256": "058119a16ee4cd193d298a371afbf072875cf8283eda5f8a6e9bf500486325e7",
-  "push_constant_bytes": 144,
-  "uses_code_base": false,
-  "input_signature": [],
+  "wave64": false,
+  "control_flow": "straight line",
+  "fma": "glsl",
+  "capabilities": [
+   "DenormPreserve",
+   "GroupNonUniform",
+   "GroupNonUniformBallot",
+   "GroupNonUniformQuad",
+   "GroupNonUniformShuffle",
+   "GroupNonUniformVote",
+   "Int64",
+   "PhysicalStorageBufferAddresses",
+   "RuntimeDescriptorArray",
+   "SampledImageArrayDynamicIndexing",
+   "Shader",
+   "SignedZeroInfNanPreserve"
+  ],
+  "extensions": [
+   "SPV_EXT_descriptor_indexing",
+   "SPV_KHR_physical_storage_buffer"
+  ],
+  "features": [
+   "bufferDeviceAddress",
+   "runtimeDescriptorArray",
+   "shaderInt64",
+   "shaderSampledImageArrayDynamicIndexing"
+  ],
   "bindings": [
    0,
    1,
-   2,
-   8
+   2
+  ],
+  "push_constant_bytes": 144,
+  "vsharp_base_sign_extended": true,
+  "subgroup_size": 32,
+  "wave64_emulated": false,
+  "float_controls": [
+   "shaderSignedZeroInfNanPreserveFloat32",
+   "shaderDenormPreserveFloat16"
+  ],
+  "ps_interpolants": 1,
+  "ps_fp16_interpolants": [],
+  "ps_flat_interpolants": [],
+  "outputs": [
+   0
+  ],
+  "inputs": [
+   0
+  ],
+  "fssm_sha256": "82b8d965433d9e7bc7f2e256efa4050605b38bc2f623f327d60c1d8a8cb62326",
+  "input_signature": [
+   {
+    "semantic": "TEXCOORD",
+    "semantic_index": 0,
+    "register": 0,
+    "mask": 3,
+    "rw_mask": 3,
+    "system_value": 0,
+    "component_type": "float"
+   }
+  ],
+  "user_sgpr_reads": [
+   {
+    "sgpr": 14,
+    "kind": "const32"
+   },
+   {
+    "sgpr": 16,
+    "kind": "ptr32_lo"
+   }
+  ],
+  "descriptor_strides": [
+   32
   ],
   "literal_samplers": [
    [
@@ -59,27 +355,77 @@
     5242880,
     0
    ]
-  ]
+  ],
+  "descriptor_access": {
+   "table_loads": true,
+   "truncates_table_ptr_high": true
+  }
  },
  "WavesCs": {
   "stage": "cs",
-  "spv": "WavesCs.spv",
-  "fssm_sha256": "f25a0ecf1f92f44e030785d16c80296792f3efaf66318e8676f4ced79fa1c025",
-  "push_constant_bytes": 144,
-  "uses_code_base": false,
-  "input_signature": [],
+  "wave64": false,
+  "control_flow": "structured",
+  "fma": "glsl",
+  "capabilities": [
+   "DenormPreserve",
+   "GroupNonUniform",
+   "GroupNonUniformBallot",
+   "GroupNonUniformVote",
+   "Int64",
+   "PhysicalStorageBufferAddresses",
+   "RuntimeDescriptorArray",
+   "Shader",
+   "SignedZeroInfNanPreserve",
+   "StorageImageArrayDynamicIndexing",
+   "StorageImageWriteWithoutFormat"
+  ],
+  "extensions": [
+   "SPV_EXT_descriptor_indexing",
+   "SPV_KHR_physical_storage_buffer"
+  ],
+  "features": [
+   "bufferDeviceAddress",
+   "runtimeDescriptorArray",
+   "shaderInt64",
+   "shaderStorageImageArrayDynamicIndexing",
+   "shaderStorageImageWriteWithoutFormat"
+  ],
   "bindings": [
    0,
    1,
    2,
-   8
+   8,
+   9,
+   10
   ],
-  "literal_samplers": [],
+  "push_constant_bytes": 144,
+  "vsharp_base_sign_extended": true,
+  "subgroup_size": 32,
+  "wave64_emulated": false,
+  "float_controls": [
+   "shaderSignedZeroInfNanPreserveFloat32",
+   "shaderDenormPreserveFloat16"
+  ],
   "local_size": [
    8,
    8,
    1
   ],
-  "lds_bytes": 0
+  "user_sgprs": 16,
+  "fssm_sha256": "97ea9c4a27b4e18fe7a2051e224073ae0789c16eabd000792e3df36c8b9763d7",
+  "user_sgpr_reads": [
+   {
+    "sgpr": 4,
+    "kind": "const32"
+   },
+   {
+    "sgpr": 13,
+    "kind": "ptr32_lo"
+   }
+  ],
+  "descriptor_access": {
+   "table_loads": true,
+   "truncates_table_ptr_high": true
+  }
  }
 }

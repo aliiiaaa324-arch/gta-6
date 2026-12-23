@@ -79,6 +79,40 @@ def file_name(name: str, seen: dict, used: set) -> str:
     return fname
 
 
+def carve(m, search, rejected):
+    """(index row, container) of every shader in the archive `m`, in file order; `rejected` gets the offset of each candidate that
+    turned out to be none."""
+    seen, used, pos = {}, set(), 0
+    while (mt := search(pos)) is not None:
+        # A rejected header is rescanned past its name (a real entry can start inside it); a carved
+        # shader resumes after its stored bytes, so deflate output never becomes a name or a match.
+        pos = mt.end(1) + 1
+        name = mt.group(1).decode("latin-1")
+        stored = struct.unpack("<I", mt.group(3))[0]
+        size = struct.unpack("<I", mt.group(5))[0]
+        if not (16 < stored < 64 << 20 and 32 < size < 256 << 20):
+            continue
+        start = mt.end()
+        decompressor = zlib.decompressobj(-15)
+        try:
+            data = decompressor.decompress(m[start:start + stored], size + 1)
+        except zlib.error:
+            rejected.append(mt.start())
+            continue
+        if not decompressor.eof or data[:4] != b"DXBC" or len(data) != size:
+            rejected.append(mt.start())
+            continue
+        try:
+            p = parts(data)
+            stage, sm = shader_model(data, p)
+        except ValueError:
+            rejected.append(mt.start())
+            continue
+        pos = start + stored
+        yield {"name": name, "file": file_name(name, seen, used), "offset": mt.start(), "kind": mt.group(2)[0],
+               "stage": stage, "sm": sm, "size": size, "parts": {k: v[1] for k, v in p.items()}}, data
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Carve DXBC shader containers out of an RPF9 archive.")
     ap.add_argument("src", help="the shaders.rpf archive")
@@ -95,43 +129,15 @@ def main(argv=None) -> int:
         os.makedirs(out, exist_ok=True)
     except OSError as e:  # a regular file where a parent folder is expected
         ap.error(f"cannot create {out}: {e.strerror or e}")
-    index, seen, used, bad = [], {}, set(), 0
+    index, bad = [], []
     with (open(src, "rb") as fh, mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as m,
           entry_search(m, ENTRY) as search):
-        pos = 0
-        while (mt := search(pos)) is not None:
-            # A rejected header is rescanned past its name (a real entry can start inside it); a carved
-            # shader resumes after its stored bytes, so deflate output never becomes a name or a match.
-            pos = mt.end(1) + 1
-            name = mt.group(1).decode("latin-1")
-            stored = struct.unpack("<I", mt.group(3))[0]
-            size = struct.unpack("<I", mt.group(5))[0]
-            if not (16 < stored < 64 << 20 and 32 < size < 256 << 20):
-                continue
-            start = mt.end()
-            decompressor = zlib.decompressobj(-15)
-            try:
-                data = decompressor.decompress(m[start:start + stored], size + 1)
-            except zlib.error:
-                bad += 1
-                continue
-            if not decompressor.eof or data[:4] != b"DXBC" or len(data) != size:
-                bad += 1
-                continue
-            try:
-                p = parts(data)
-                stage, sm = shader_model(data, p)
-            except ValueError:
-                bad += 1
-                continue
-            pos = start + stored
-            fname = file_name(name, seen, used)
-            with open(os.path.join(out, fname), "wb") as f:
+        for row, data in carve(m, search, bad):
+            with open(os.path.join(out, row["file"]), "wb") as f:
                 f.write(data)
-            index.append({"name": name, "file": fname, "offset": mt.start(), "kind": mt.group(2)[0],
-                          "stage": stage, "sm": sm, "size": size, "parts": {k: v[1] for k, v in p.items()}})
+            index.append(row)
     if not index:
-        print(f"ERROR: no shaders carved from {src} (rejected candidates: {bad}).", file=sys.stderr)
+        print(f"ERROR: no shaders carved from {src} (rejected candidates: {len(bad)}).", file=sys.stderr)
         return 1
     # make_game.py takes index.json as proof the carve finished: write it last, under another name, then rename.
     with tempfile.TemporaryDirectory(dir=out, prefix=".shader-index-") as staging:
@@ -142,7 +148,7 @@ def main(argv=None) -> int:
             os.fsync(f.fileno())
         replace_retry(tmp, os.path.join(out, "index.json"))
     from collections import Counter
-    print(f"{len(index)} shaders carved, {bad} candidates rejected")
+    print(f"{len(index)} shaders carved, {len(bad)} candidates rejected")
     print("stages:", dict(Counter(e["stage"] for e in index)))
     print("shader models:", dict(Counter(e["sm"] for e in index)))
     print("parts:", dict(Counter(k for e in index for k in e["parts"])))

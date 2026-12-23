@@ -40,6 +40,24 @@ def hash_digest(data: bytes):
     return data[offset + 4:offset + 20]
 
 
+def add(found: dict, stem: str, digest: bytes, entry: dict, path: str) -> None:
+    """Adds the container `stem` to {digest hex: (stage, path, FSSM hash, first container)}; the first of a digest stays. Raises
+    DigestClash when one digest names two programs."""
+    stage, fssm = entry.get("stage"), entry.get("fssm_sha256")
+    if (not isinstance(stage, str) or re.fullmatch(r"[a-z]+", stage) is None or
+            not isinstance(fssm, str) or re.fullmatch(r"[0-9a-f]{64}", fssm) is None):
+        raise ValueError(f"invalid translated stage or FSSM hash for {stem + '.dxbc'!r}")
+    if any(c in stem for c in "\\:\t\r\n"):
+        raise ValueError(f"cannot represent this container name in the native catalog: {stem + '.dxbc'!r}")
+    key = digest.hex()
+    if key in found:
+        first = found[key]
+        if first[2] != fssm or first[0] != stage:
+            raise DigestClash(f"digest {key} names two programs: {first[3]} and {stem}")
+        return
+    found[key] = (stage, path, fssm, stem)
+
+
 def build(dxbc: str, spirv: str) -> dict:
     """{digest hex: (stage, path relative to spirv)}. Raises DigestClash when one digest names two programs."""
     workspace = os.path.dirname(os.path.realpath(spirv))
@@ -53,28 +71,13 @@ def build(dxbc: str, spirv: str) -> dict:
     for name in sorted(os.listdir(dxbc)):
         if not name.endswith(".dxbc"):
             continue
-        stem = name[:-5]
-        entry = index.get(stem)
+        entry = index.get(name[:-5])
         if not isinstance(entry, dict):
             continue
         with open(os.path.join(dxbc, name), "rb") as f:
             digest = hash_digest(f.read())
-        if digest is None:
-            continue
-        stage, fssm = entry.get("stage"), entry.get("fssm_sha256")
-        if (not isinstance(stage, str) or re.fullmatch(r"[a-z]+", stage) is None or
-                not isinstance(fssm, str) or re.fullmatch(r"[0-9a-f]{64}", fssm) is None):
-            raise ValueError(f"invalid translated stage or FSSM hash for {name!r}")
-        if any(c in stem for c in "\\:\t\r\n"):
-            raise ValueError(f"cannot represent this container name in the native catalog: {name!r}")
-        key = digest.hex()
-        path = os.path.relpath(os.path.join(dxbc, name), spirv).replace(os.sep, "/")
-        if key in found:
-            first = found[key]
-            if first[2] != fssm or first[0] != stage:
-                raise DigestClash(f"digest {key} names two programs: {first[3]} and {stem}")
-            continue
-        found[key] = (stage, path, fssm, stem)
+        if digest is not None:
+            add(found, name[:-5], digest, entry, os.path.relpath(os.path.join(dxbc, name), spirv).replace(os.sep, "/"))
     return {k: (v[0], v[1]) for k, v in found.items()}
 
 

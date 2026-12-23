@@ -24,6 +24,8 @@ records, and with chunks = 7 (the bound for vmax 64, pmax 64) no input can overf
 Requires: the entry function holds the single OpSetMeshOutputsEXT, local size x is 128, the epilogue reads the lane
 index from LocalInvocationIndex and stores the per-vertex outputs and PrimitiveTriangleIndicesEXT / CullPrimitiveEXT
 at that index. Anything else raises SplitError.
+
+SPIRV_AS and SPIRV_DIS may be "python": the translator's own spirv_asm.py and spirv_dis.py, where no program can be started.
 """
 import os, re, subprocess, sys, tempfile
 
@@ -42,6 +44,9 @@ class SplitError(Exception):
 
 def disassemble(words):
     import struct
+    if SPIRV_DIS == "python":
+        import spirv_dis
+        return spirv_dis.disassemble(words)
     with tempfile.TemporaryDirectory() as d:
         p = os.path.join(d, "m.spv")
         open(p, "wb").write(struct.pack("<%dI" % len(words), *words))
@@ -53,6 +58,10 @@ def disassemble(words):
 
 def assemble(text, target="spv1.5"):
     import struct
+    if SPIRV_AS == "python":
+        import spirv_asm
+        raw = spirv_asm.assemble(text, target)
+        return list(struct.unpack("<%dI" % (len(raw) // 4), raw))
     with tempfile.TemporaryDirectory() as d:
         p, o = os.path.join(d, "m.spvasm"), os.path.join(d, "m.spv")
         open(p, "w").write(text)

@@ -111,16 +111,24 @@ def order(index, pairs, runtime=()):
     return seq, {"runtime_logs": len(runtime), "ui": len(first[0]), "blit": len(first[1]), "movie": len(first[2])}
 
 
+def fit_opts(r):
+    """The recipe options of a mesh_fit row: which outputs go and how wide the others stay (None: as translated)."""
+    if r["step"] not in (1, 2, 3) or r.get("drop") is None:
+        return None
+    o = {"drop_outputs": r["drop"]}
+    if r["step"] >= 2 and r.get("widths"):
+        o["trim_outputs"] = r["widths"]
+    return o
+
+
 def mesh_opts(path):
     out = {}
     if not os.path.exists(path):
         return out
     for line in open(path):
         r = json.loads(line)
-        if r["step"] in (1, 2, 3) and r.get("drop") is not None:
-            o = {"drop_outputs": r["drop"]}
-            if r["step"] >= 2 and r.get("widths"):
-                o["trim_outputs"] = r["widths"]
+        o = fit_opts(r)
+        if o is not None:
             out[r["stem"]] = o
     return out
 
@@ -441,7 +449,6 @@ def summarize(a, index, done, run_dir, wall, new, cached, jobs):
             if not x.get("split64") and x["pso"] != "OK" and "Total mesh size" in x.get("error", "") \
                     and "unique scalar" not in x.get("error", ""):
                 mesh_step[x["stem"]] = 3
-    route_of = {0: "hw", 1: "hw", 2: "hw", 3: "split64", 4: "mesh_as_compute"}
     mr_path = os.path.join(a.build, "mesh", "mesh_route.json")
     mesh_route = json.load(open(mr_path)) if os.path.exists(mr_path) else {}
     man = {}
@@ -453,7 +460,7 @@ def summarize(a, index, done, run_dir, wall, new, cached, jobs):
                 info = text_mesh_info(r, mesh_step.get(r["stem"]))
             man[r["stem"]] = manifest_entry(
                 r, index[r["stem"]]["stage"],
-                ((info or {}).get("route") or route_of.get(mesh_step.get(r["stem"]))) if ms else None, info)
+                ((info or {}).get("route") or MESH_ROUTES.get(mesh_step.get(r["stem"]))) if ms else None, info)
     json.dump(man, open(os.path.join(run_dir, "manifest.json"), "w"))
     with open(os.path.join(run_dir, "manifest.tsv"), "w", newline="\n") as f:
         f.write("# shaderc_msl manifest v3 %sroot=../..\n" % ("hash=fnv1a_fmix32 " if a.text else ""))
@@ -468,12 +475,13 @@ def summarize(a, index, done, run_dir, wall, new, cached, jobs):
                 "is refused with this reason)\n")
         for r in sorted(rows, key=lambda r: r["stem"]):
             if r["status"] != "ok" and "\t" not in r["stem"]:
-                why = "geometry shader: no Metal stage; in no pipeline-library record and no logged pipeline (STATUS.md section 4)" \
-                    if index[r["stem"]]["stage"] == "gs" else (r.get("error") or r["status"])[:160]
+                why = NO_GEOMETRY_STAGE if index[r["stem"]]["stage"] == "gs" else (r.get("error") or r["status"])[:160]
                 f.write("\t".join([r["stem"], index[r["stem"]]["stage"], r["status"], why.replace("\n", " ")]) + "\n")
     print(json.dumps({k: res[k] for k in ("rows", "by_stage", "this_invocation", "projection")}, indent=1))
 
 
+MESH_ROUTES = {0: "hw", 1: "hw", 2: "hw", 3: "split64", 4: "mesh_as_compute"}  # of a mesh_fit step
+NO_GEOMETRY_STAGE = "geometry shader: no Metal stage; in no pipeline-library record and no logged pipeline (STATUS.md section 4)"
 MANIFEST_COLUMNS = (
     "# name key stage entry metallib push tables(binding:buffer) vertex_as_kernel passes "
     "descriptor_arrays(binding:buffer) mesh_route(hw|split64|mesh_as_compute|unresolved) "

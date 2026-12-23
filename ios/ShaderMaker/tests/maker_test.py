@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""The shader maker of the phone (../maker.py) against the computer's tools (what tools/ios/build_shader_corpus.py runs), on a game
+folder of our own programs (synth_game.py): the same shaders, the same index entries, the same Metal texts. Then what a phone does to
+it: stops in the middle, damaged last lines, another version of the game, several workers.
+
+  LLVM_MC=llvm-mc-18 SHADERC_SPIRV_CROSS=/path/to/spirv-cross python3 -B ios/ShaderMaker/tests/maker_test.py [FOLDER TO KEEP]
+Needs llvm-mc and llvm-objcopy, SPIRV-Tools and a SPIRV-Cross that writes Metal mesh shaders."""
+import concurrent.futures
+import contextlib
+import json
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import zlib
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
+sys.path[:0] = [HERE, os.path.dirname(HERE), os.path.join(ROOT, "tools", "ios"), os.path.join(ROOT, "shaders_vk", "translator")]
+import build_shader_corpus  # noqa: E402
+import maker  # noqa: E402
+from maker import batch  # noqa: E402
+import synth_game  # noqa: E402
+
+failures = 0
+
+
+def check(ok, what, *details):
+    global failures
+    failures += not ok
+    print(("ok    " if ok else "FAIL  ") + what + ("" if ok else ": " + " ".join(map(str, details))[:2000]), flush=True)
+
+
+def by_computer(game, out):
+    """The base translation and its Metal texts. Left out: the mesh shaders' second form (two console lanes a thread), which needs
+    spirv-opt. Returns the folders of the modules and of the store."""
+    paths = build_shader_corpus.Paths(out)
+    build_shader_corpus.link_tree(game, os.path.join(game, synth_game.EXE), paths.game)
+    shaders = "import sys; sys.path[:0] = [%r]; import make_game; make_game.shaders(%r, %r, 4, emulate=True, fallbacks=('--f16-interp-fallback',))"
+    command = [sys.executable, "-B", "-c", shaders % (os.path.join(ROOT, "shaders_vk", "translator"), paths.game, paths.work)]
+    steps, environment = ["pairs", "mesh sizes", "metal"], build_shader_corpus.tool_env(None)
+    for step in ["translate"] + steps:
+        if step in steps:
+            command = build_shader_corpus.commands(paths, sys.executable, 4, game)[step]
+            if step == "metal":
+                command = command[:command.index("--lanes-dir")]
+        r = subprocess.run(command, capture_output=True, text=True, env=environment)
+        if r.returncode:
+            raise SystemExit("the computer's step %s failed:\n%s%s" % (step, r.stdout[-3000:], r.stderr[-3000:]))
+    return paths.base, paths.metal_work
+
+
+def entries_of(spirv):
+    found = {}
+    for part in ("", "exe", "fspx", "bvh", "library"):
+        path = os.path.join(spirv, part, "index.json")
+        if os.path.exists(path):
+            with open(path) as f:
+                found.update({(part + "/" if part else "") + n: e for n, e in json.load(f).items()})
+    return found
+
+
+def rows_of(metal, run=os.path.join("runs", "main")):
+    """name: (the columns that say how a shader is used, its texts) and the names without a row."""
+    rows, columns = {}, batch.MANIFEST_COLUMNS[2:].split()
+    text = lambda path: b"" if path == "-" else unpacked(os.path.join(metal, path))
+    for line in open(os.path.join(metal, run, "manifest.tsv")):
+        if not line.startswith("#"):
+            row = dict(zip(columns, line.rstrip("\n").split("\t")))
+            texts = [text(row.pop(c)) for c in ("metallib", "split_metallib", "split_object_metallib")]
+            del row["key"]                  # of the tools that made it, whose versions differ
+            rows[row["name"]] = row, texts
+    refused = [line.split("\t")[0] for line in open(os.path.join(metal, run, "unsupported.tsv")) if not line.startswith("#")]
+    return rows, refused
+
+
+def unpacked(path):
+    with open(path, "rb") as f:
+        data = f.read()
+    text = zlib.decompress(data[8:])
+    assert data[:4] == b"MSLZ" and struct.unpack_from("<I", data, 4)[0] == len(text)
+    return text
+
+
+def text_of(path):
+    with open(path) as f:
+        return f.read()
+
+
+def make(store, names, number=0):
+    worker = maker.Maker(store, number)
+    return {name: worker.make(name) for name in names}
+
+
+def make_all(store):
+    return make(store.folder, text_of(store.order).split())
+
+
+def compare(work):
+    game = os.path.join(work, "game")
+    expected = synth_game.write(game)
+    spirv, metal = by_computer(game, os.path.join(work, "computer"))
+    store = maker.Store(os.path.join(work, "phone"))
+    result = maker.prepare(game, os.path.join(game, synth_game.EXE), store.folder)
+    results = make_all(store)
+    computer, listed = entries_of(spirv), store.entries()
+    made = {row["name"]: row["entry"] for row in map(json.loads, open(store.made))}
+    check(result["new"] and result["shaders"] == len(listed), "the list is new", result)
+    check(all(listed.get(n, {}).get("stage") == s and not listed[n]["made"] for n, s in expected.items()), "every shader of the archive is in it")
+    check(set(made) == set(computer) and set(expected) <= set(made), "both ways translate the same shaders", set(made) ^ set(computer),
+          set(expected) - set(made))
+    for name in sorted(made):
+        ours, theirs = dict(made[name]), dict(computer.get(name, {}))
+        for e in (ours, theirs):
+            for key in ("src_sha256", "spv"):         # the listing's digest and the module's name: neither is on the phone
+                e.pop(key, None)
+        check(ours == theirs, "index entry of " + name, {k: (ours.get(k), theirs.get(k)) for k in {*ours, *theirs} if ours.get(k) != theirs.get(k)})
+        known = {k: v for k, v in listed[name].items() if k != "made"}
+        check(all(theirs.get(k, []) == v for k, v in known.items()), "and what the list knows before", known, theirs)
+    (ours, left), (theirs, theirs_left) = rows_of(store.metal), rows_of(metal)
+    check(set(ours) == set(theirs) == set(made), "both stores have a row for each", set(ours) ^ set(theirs))
+    for name in sorted(set(ours) & set(theirs)):
+        (row, texts), (their_row, their_texts) = ours[name], theirs[name]
+        check(row == their_row, "manifest row of " + name, {c: (row[c], their_row[c]) for c in row if row[c] != their_row[c]})
+        check(texts == their_texts and texts[0], "Metal text of %s (%d bytes)" % (name, sum(map(len, texts))))
+    check(left == theirs_left == [], "and none is left out", left, theirs_left)
+    for file in ("native_hashes.txt", "wave64_emulate.txt"):
+        check(text_of(os.path.join(store.spirv, file)) == text_of(os.path.join(spirv, file)), file)
+    check(all(r["status"] == "ok" for n, r in results.items() if n in expected), "every shader is made",
+          {n: r["error"] for n, r in results.items() if r["status"] != "ok"})
+    return store
+
+
+def cut_last_line(path):
+    with open(path, "r+b") as f:
+        f.truncate(os.path.getsize(path) - 7)
+
+
+def after_a_stop(game, store):
+    """The app can end at any moment, and iOS ends it without a word."""
+    exe, names = os.path.join(game, synth_game.EXE), set(text_of(store.order).split())
+    rows = rows_of(store.metal)[0]
+    cut_last_line(store.manifest)
+    cut_last_line(store.made)
+    result = maker.prepare(game, exe, store.folder)
+    check(not result["new"] and result["made"] == len(names) - 1, "a shader whose last line is cut is made again, the others stay", result)
+    lost = names - set(rows_of(store.metal)[0])
+    check(all(r["status"] == "ok" for r in make(store.folder, lost).values()) and rows_of(store.metal)[0] == rows, "and comes out the same")
+
+    os.utime(os.path.join(game, "shaders.rpf"), (1, 1))        # the list must be made again
+    steps = []
+    try:
+        maker.prepare(game, exe, store.folder, lambda *step: steps.append(step), lambda: len(steps) > 3)
+        check(False, "a stop is heard")
+    except maker.Stopped:
+        with open(store.state) as f:
+            check("files" not in json.load(f), "a stopped list is not taken for a whole one")
+    result = maker.prepare(game, exe, store.folder)
+    check(result["new"] and result["made"] == len(names) and rows_of(store.metal)[0] == rows, "the next start finishes it and keeps every shader", result)
+
+
+def another_version(work, store):
+    """The user puts in an update of the game: only what changed is made again."""
+    game = os.path.join(work, "update")
+    synth_game.write(game, broken=True, without=("QuadPs",), changed={"BackgroundPs": "TrianglePs"})
+    before = rows_of(store.metal)[0]
+    result = maker.prepare(game, os.path.join(game, synth_game.EXE), store.folder)
+    rows, refused = rows_of(store.metal)
+    check(set(before) - set(rows) == {"QuadPs", "BackgroundPs"} and result["new"], "the other shaders stay", set(before) ^ set(rows))
+    check(refused == ["AnyGs"], "a geometry shader is refused without a try", refused)
+    results = make(store.folder, ["BackgroundPs", "BrokenPs", "AnyGs"])
+    check([r["status"] for r in results.values()] == ["ok", "untranslated", "cross_fail"], "the changed one is made, the broken one is not", results)
+    check(rows_of(store.metal)[0]["BackgroundPs"][1] == before["TrianglePs"][1], "from its new program")
+    again = maker.prepare(game, os.path.join(game, synth_game.EXE), store.folder)
+    check(sorted(rows_of(store.metal)[1]) == ["AnyGs", "BrokenPs"] and again["refused"] == 2, "each refused shader is written down once", again)
+
+    with open(store.state) as f:
+        state = json.load(f)
+    maker.write(store.state, json.dumps({**state, "tools": "older"}))
+    result = maker.prepare(game, os.path.join(game, synth_game.EXE), store.folder)
+    check(result["made"] == 0 and result["refused"] == 1, "a newer app makes every shader again", result)
+
+
+def several_workers(work, done):
+    """Three workers share a store."""
+    game, store = os.path.join(work, "game"), maker.Store(os.path.join(work, "workers"))
+    maker.prepare(game, os.path.join(game, synth_game.EXE), store.folder)
+    names = text_of(store.order).split()
+    with concurrent.futures.ProcessPoolExecutor(3) as pool:
+        for future in [pool.submit(make, store.folder, names[n::3], n) for n in range(3)]:
+            future.result()
+    check(rows_of(store.metal) == rows_of(done.metal), "three workers make the same store")
+
+
+def main():
+    with contextlib.ExitStack() as stack:
+        work = sys.argv[1] if len(sys.argv) > 1 else stack.enter_context(tempfile.TemporaryDirectory())
+        shutil.rmtree(work, ignore_errors=True)
+        store = compare(work)
+        several_workers(work, store)
+        after_a_stop(os.path.join(work, "game"), store)
+        another_version(work, store)
+    print("%d checks failed" % failures if failures else "all checks pass")
+    return failures != 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
