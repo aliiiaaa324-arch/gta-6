@@ -1,0 +1,85 @@
+{
+ "FullscreenVs": {
+  "stage": "vs",
+  "spv": "FullscreenVs.spv",
+  "fssm_sha256": "816bc2168025a02a180be8a3e8d2edc16b6159049f66099feee9702f59faa220",
+  "push_constant_bytes": 144,
+  "uses_code_base": false,
+  "input_signature": []
+ },
+ "BackgroundPs": {
+  "stage": "ps",
+  "spv": "BackgroundPs.spv",
+  "fssm_sha256": "2484f86add4d37339753f25c275ea4634abca7d0011634b54a3f74fe5063fca5",
+  "push_constant_bytes": 144,
+  "uses_code_base": false,
+  "input_signature": []
+ },
+ "TriangleVs": {
+  "stage": "vs",
+  "spv": "TriangleVs.spv",
+  "fssm_sha256": "21ab1b25b96edaa875727171abd7883b910822d8122f6005464f35a7d15b6f9e",
+  "push_constant_bytes": 144,
+  "uses_code_base": false,
+  "input_signature": []
+ },
+ "TrianglePs": {
+  "stage": "ps",
+  "spv": "TrianglePs.spv",
+  "fssm_sha256": "917f1b3532b6217a4436e26dd4d1eb107465ca0dc623abed9d66333e540fd3e6",
+  "push_constant_bytes": 144,
+  "uses_code_base": false,
+  "input_signature": []
+ },
+ "QuadVs": {
+  "stage": "vs",
+  "spv": "QuadVs.spv",
+  "fssm_sha256": "10f8da9dd65c8f80d4028d852a7010db9ecd4cce9acef1d71a5c4e4bb54800e8",
+  "push_constant_bytes": 144,
+  "uses_code_base": false,
+  "input_signature": []
+ },
+ "QuadPs": {
+  "stage": "ps",
+  "spv": "QuadPs.spv",
+  "fssm_sha256": "058119a16ee4cd193d298a371afbf072875cf8283eda5f8a6e9bf500486325e7",
+  "push_constant_bytes": 144,
+  "uses_code_base": false,
+  "input_signature": [],
+  "bindings": [
+   0,
+   1,
+   2,
+   8
+  ],
+  "literal_samplers": [
+   [
+    146,
+    16773120,
+    5242880,
+    0
+   ]
+  ]
+ },
+ "WavesCs": {
+  "stage": "cs",
+  "spv": "WavesCs.spv",
+  "fssm_sha256": "f25a0ecf1f92f44e030785d16c80296792f3efaf66318e8676f4ced79fa1c025",
+  "push_constant_bytes": 144,
+  "uses_code_base": false,
+  "input_signature": [],
+  "bindings": [
+   0,
+   1,
+   2,
+   8
+  ],
+  "literal_samplers": [],
+  "local_size": [
+   8,
+   8,
+   1
+  ],
+  "lds_bytes": 0
+ }
+}

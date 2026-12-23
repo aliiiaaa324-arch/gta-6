@@ -4,6 +4,7 @@
 #import "ControlsViewController.h"
 #import "DeveloperMode.h"
 #import "DiagnosticsViewController.h"
+#import "EngineBridge.h"
 #import "GraphicsViewController.h"
 #import "LayersViewController.h"
 #import "LibraryViewController.h"
@@ -64,7 +65,8 @@ static UIViewController* Tab(UIViewController* vc, NSString* title, NSString* sy
     // (Info.plist VIADeveloperBuild) reacts to this and to the two hooks below: the normal build ignores all three),
     // -via-devtests 1 (the internal tests opened over the tabs and run in full; the scroll hooks then apply to that page once the run
     // has ended), -via-devtests 2 (the same page opened without a run: it shows the results the last run stored),
-    // -via-ask-developer-code 1 (the question for the developer code, as seven taps on the Library title bring it up; CI has no code).
+    // -via-ask-developer-code 1 (the question for the developer code, as seven taps on the Library title bring it up; CI has no code),
+    // -via-play 1 (the Library's Play button, tapped as soon as the folder and the code memory are ready).
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
@@ -85,6 +87,19 @@ static UIViewController* Tab(UIViewController* vc, NSString* title, NSString* sy
         if ([d boolForKey:@"via-selftest"]) {
             self.selectedIndex = 3;
             [_diagnostics runEngineSelfTest];
+        }
+        if ([d boolForKey:@"via-play"]) {
+            self.selectedIndex = 0;
+            [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer* timer) {
+                if (![VIaEngineBridge jitAvailable]) return;
+                for (UIView* v in self->_library.content.arrangedSubviews) {
+                    if (![v isKindOfClass:VIaGradientButton.class] || ![((UIButton*)v).configuration.title isEqualToString:@"Play"]) continue;
+                    if (!((UIButton*)v).enabled) return;
+                    [timer invalidate];
+                    [(UIButton*)v sendActionsForControlEvents:UIControlEventTouchUpInside];
+                    return;
+                }
+            }];
         }
         // -via-scroll POINTS: the page on top, scrolled down by POINTS (clamped to the end of the page, so 99999 is all the way down; a negative
         // number cannot be passed on the command line: the defaults parser takes "-1" for the name of another argument, and the screenshot

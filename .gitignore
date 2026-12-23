@@ -43,6 +43,8 @@
 # The app icon is a source file of the iOS app (the *.png rule above is for captures and textures)
 !ios/App/Resources/*.png
 !shaderc_msl/tools/soft_f64.metal
+# Our own test program in a prepared game folder, built by tools/ios/test_title/build.py (no game data in it)
+!tools/ios/test_title/package/**
 io_bench/results/
 shaderc_msl/warmup/*
 !shaderc_msl/warmup/translator_version.txt

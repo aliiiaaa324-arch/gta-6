@@ -70,6 +70,12 @@ int main(int argc, char** argv) {
         CHECK(count_of(gta6rt_ios::launch_args("p", "e", "r", "full", "on"), "--title-watchdog") == 1);
         CHECK(count_of(gta6rt_ios::launch_args("p", "e", "r", "full", nullptr), "--title-watchdog") == 1);
     }
+    // The title's own command line comes last, behind "--": one argument a word.
+    {
+        const Args a = gta6rt_ios::launch_args("p", "e", "r", nullptr, nullptr, "  -one  two=2 ");
+        CHECK(a.size() == 17 && a[14] == "--" && a[15] == "-one" && a[16] == "two=2");
+        for (const char* none : {"", "   "}) CHECK(gta6rt_ios::launch_args("p", "e", "r", nullptr, nullptr, none).size() == 14);
+    }
     // Every option is one the host parses: its main.cpp compares the argument with the option's text (a == "--option").
     if (argc >= 2) {
         std::ifstream in(argv[1], std::ios::binary);

@@ -13,10 +13,12 @@
 //                           work, not a hang, and the watchdog would end the run. The kicker only acts on the exact executable it was
 //                           written for (host/src/title_watch.cpp checks the bytes at the trap's address first) and leaves the watchdog
 //                           armed on any other. PORTBETA_TITLE_WATCHDOG=on keeps the title's watchdog armed, for finding a real hang
-//                           (an environment variable: no screen of the app sets it; a debugger launch or a test can).
+//                           (an environment variable: no screen of the app sets it; a debugger launch or a test can);
+//   -- <words>              the title's own command line, from PORTBETA_TITLE_ARGS (words between blanks; unset: none).
 #pragma once
 
 #include <cstring>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -32,7 +34,7 @@ inline constexpr EnvDefault kEnvDefaults[] = {
 };
 
 inline std::vector<std::string> launch_args(const char* package_dir, const char* exe_path, const std::string& run_dir,
-                                            const char* hud_env, const char* title_watchdog_env) {
+                                            const char* hud_env, const char* title_watchdog_env, const char* title_args_env = nullptr) {
     std::vector<std::string> args = {"gta6rt",    "--no-reexec", "--seh",      "dispatch", "--package",
                                      package_dir, "--exe",       exe_path,     "--run-dir", run_dir,
                                      "--memory-report", "30"};
@@ -47,6 +49,13 @@ inline std::vector<std::string> launch_args(const char* package_dir, const char*
     const bool armed = title_watchdog_env && std::strcmp(title_watchdog_env, "on") == 0;
     args.push_back("--title-watchdog");
     args.push_back(armed ? "on" : "off");
+    std::istringstream words(title_args_env ? title_args_env : "");
+    std::string word;
+    if (words >> word) {
+        args.push_back("--");
+        do args.push_back(word);
+        while (words >> word);
+    }
     return args;
 }
 
