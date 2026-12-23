@@ -6,8 +6,9 @@
 #   Terminal:  tools/mac/GTA-VI-Port-Mac.command [menu | check | iphone | mac | play]
 #
 #   check    what this Mac has and lacks for each of the two jobs below, and what each costs (nothing is installed or changed)
-#   iphone   builds OUT/apple (apple/spirv + apple/dxbc): the translated shaders the iPhone app needs, from your own game
-#            folder, with tools/ios/build_shader_corpus.py (hours; needs Homebrew python, llvm, spirv-tools). Any Mac works.
+#   iphone   builds OUT/apple (spirv, dxbc, metal, bcpack): the translated shaders and the texture profile the iPhone app needs,
+#            from your own game folder, with tools/ios/build_shader_corpus.py (hours; needs Homebrew python, llvm, spirv-tools and
+#            spirv-cross). Any Mac works.
 #   mac      the repository's own route to play on this Mac: tools/setup.sh (about 16 h and 36 GiB on the M4 Pro it was
 #            written on) and then tools/play.sh. README: that route reaches gameplay at about 2 frames/s; one M4 Pro MacBook Pro
 #            with 24 GB on macOS 27.0.1 is the only machine it has run on; runs end after 1-3 minutes.
@@ -168,11 +169,11 @@ do_check() {
     facts
     local py
     py="$(any_py)" || py=""
-    rule "Job 1: the shader folder for the iPhone (apple/spirv + apple/dxbc), on any Mac"
+    rule "Job 1: the shader folder for the iPhone (the folder 'apple'), on any Mac"
     if [ -n "$py" ]; then
         "$py" -I "$port/tools/ios/build_shader_corpus.py" --check
     else
-        say "  MISSING  a Python 3 (install Homebrew from https://brew.sh, then: brew install python llvm spirv-tools)"
+        say "  MISSING  a Python 3 (install Homebrew from https://brew.sh, then: brew install python llvm spirv-tools spirv-cross)"
     fi
     rule "Job 2: play on this Mac with the repository's own route (tools/setup.sh, tools/play.sh)"
     load_conf
@@ -220,7 +221,7 @@ do_iphone() {
     need_repo
     rule "Shader folder for the iPhone"
     local py out
-    py="$(find_py)" || { do_check; die "Python 3.12 or newer is missing (brew install python llvm spirv-tools); see above"; }
+    py="$(find_py)" || { do_check; die "Python 3.12 or newer is missing (brew install python llvm spirv-tools spirv-cross); see above"; }
     ask_paths
     out="${GTA_MAC_OUT:-$HOME/GTA-VI-iPhone-Shaders}"
     say "game folder : $package"
@@ -234,8 +235,8 @@ do_iphone() {
 The build can take hours (about 3 h or more). Keep the Mac awake and plugged in. Start?" || { say "stopped"; return 0; }
     keep_awake "$py" -I "$port/tools/ios/build_shader_corpus.py" --package "$package" --exe "$exe" --out "$out" --clean || die "the build stopped (above); run this again to resume"
     [ -x /usr/bin/open ] && gui_ok && /usr/bin/open "$out/apple"
-    note_dialog "تم! انسخ مجلد apple (يحوي spirv و dxbc) إلى داخل مجلد اللعبة الذي تستورده في تطبيق الآيفون.
-Done! Copy the whole 'apple' folder (it holds spirv and dxbc) into the game folder you import in the iPhone app.
+    note_dialog "تم! انسخ مجلد apple كاملاً إلى داخل مجلد اللعبة الذي تستورده في تطبيق الآيفون.
+Done! Copy the whole 'apple' folder into the game folder you import in the iPhone app.
 $out/apple"
 }
 

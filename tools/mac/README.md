@@ -4,11 +4,11 @@
 
 | | **iphone**: the shader folder for the iPhone | **mac**: play on this Mac |
 |---|---|---|
-| What it makes | `apple/spirv` and `apple/dxbc`, the translated shaders the iPhone app's Vulkan path reads | the repository's own Metal route (`tools/setup.sh`, then `tools/play.sh`) |
+| What it makes | the folder `apple`: `spirv` and `dxbc` (both renderers), `metal` (shader texts for the Metal renderer), `bcpack` (the profile the game's BC7 and BC6H textures need) | the repository's own Metal route (`tools/setup.sh`, then `tools/play.sh`) |
 | Why | without them the phone has nothing to draw with; the phone cannot make them | the only route that has reached gameplay, on one machine |
-| Time and disk | about 3 h and 22 GiB for the base translation on an M4 Pro, plus a re-translation of the vertex shaders only | about 16 h and 36 GiB on an M4 Pro; 40 GiB free required |
-| Mac needed | any Mac with Python 3.12+, llvm 21+, spirv-tools | the root README's requirements (Apple silicon, 24 GB, macOS 26.4, Rosetta 2, Xcode) |
-| What you get | the phone's engine has its shaders; the world is still not drawn on that path (`d3d12_vulkan/STATUS.md`) | the Mac route in the root README: about 2 frames/s in the world, far from playable |
+| Time and disk | about 3 h and 22 GiB for the base translation on an M4 Pro, plus the vertex shaders again and the Metal texts (not timed) | about 16 h and 36 GiB on an M4 Pro; 40 GiB free required |
+| Mac needed | any Mac with Python 3.12+, llvm 21+, spirv-tools, spirv-cross | the root README's requirements (Apple silicon, 24 GB, macOS 26.4, Rosetta 2, Xcode) |
+| What you get | the phone's engine has its shaders; neither renderer has drawn a game frame on a phone | the Mac route in the root README: about 2 frames/s in the world, far from playable |
 
 Both need **your own copy** of the game's Xbox Series package (the folder that directly holds `shaders.rpf`, version 1.0.2.1) and its
 executable, on the Mac. They are only read; nothing is copied or uploaded.
@@ -25,11 +25,11 @@ tools/mac/GTA-VI-Port-Mac.command play      # job 2 again, after it finished onc
 
 In Finder, double-click the file; the first time right-click it and choose Open (it is not signed). If that fails: in Terminal,
 `bash ` followed by the file dragged into the window. Missing tools are listed with their command (`brew install python llvm
-spirv-tools` for job 1; the README's list for job 2); the launcher installs nothing. On a Mac older than macOS 26.4 it refuses job 2
+spirv-tools spirv-cross` for job 1; the README's list for job 2); the launcher installs nothing. On a Mac older than macOS 26.4 it refuses job 2
 (the Mac binary's declared minimum; `GTA_MAC_FORCE=1` tries anyway); job 1 does not depend on the macOS version.
 
-After job 1, copy the whole `apple` folder (it holds `spirv` and `dxbc`) into the game folder you import in the iPhone app. The
-Library tab then says "Translated shaders found". The tool does the same on any computer:
+After job 1, copy the whole `apple` folder into the game folder you import in the iPhone app; the Library tab then lists what it
+found of it. The tool does the same on any computer:
 
 ```sh
 python3 tools/ios/build_shader_corpus.py --check

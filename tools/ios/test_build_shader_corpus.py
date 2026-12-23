@@ -2,9 +2,10 @@
 """Tests for tools/ios/build_shader_corpus.py on synthetic folders (no game data, no translator run).
 
 What they prove: the vertex-shader list, the link tree (the package is never written), the command lines handed to the
-repository's tools, the refusals, and - with the repository's real assemble_corpus.py and strip_float_controls.py - that the
-steps names -> assemble -> verify hang together on a tiny corpus. What they do not prove: that make_game.py or the
-translator produce good modules; that needs the real package.
+repository's tools, the refusals, and - with the repository's real assemble_corpus.py, strip_float_controls.py, mesh_fit.py and
+batch.py - that the steps names -> assemble -> metal -> verify hang together on a tiny corpus (the metal step where a SPIRV-Cross
+with Metal mesh shaders and glslangValidator are installed). What they do not prove: that make_game.py or the translator produce
+good modules, or the textures step on texture pools; that needs the real package.
 
   python3 -I -B tools/ios/test_build_shader_corpus.py
 """
@@ -12,8 +13,10 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import stat
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -172,6 +175,22 @@ class Commands(unittest.TestCase):
         self.assertEqual(a[a.index("--out") + 1], "/o/apple/spirv")
         self.assertEqual(a[a.index("--retranslated") + 1], "/o/retrans")
 
+    def test_texture_and_metal_command_lines(self):
+        with tempfile.TemporaryDirectory() as t:
+            p = bsc.Paths(os.path.join(t, "o"))
+            for part in ("exe", "library"):
+                dump(os.path.join(p.base, part, "index.json"), {})
+            c = bsc.commands(p, "/py", 5, "/game files")
+            self.assertEqual(c["textures"][3:], [os.path.join(p.history_tree, "tools", "build_dstorage_history.py"), "/game files",
+                                                 "--out", os.path.join(p.out, "apple", "bcpack", "history.bcph"), "--if-needed"])
+            self.assertEqual(c["pairs"][c["pairs"].index("--rpf") + 1], os.path.join("/game files", "shaders.rpf"))
+            self.assertEqual(c["mesh sizes"][c["mesh sizes"].index("--pairs") + 1], p.pairs)
+            m = c["metal"]
+            for a, b in (("--spirv-dir", p.base), ("--build", p.metal_work), ("--jobs", "5"), ("--extra-dirs", "exe,library"),
+                         ("--runtime-logs", "")):
+                self.assertEqual(m[m.index(a) + 1], b)
+            self.assertIn("--text", m)
+
     def test_work_folder_given(self):
         p = bsc.Paths("/o", "/w/corpus")
         self.assertFalse(p.own_work)
@@ -237,6 +256,30 @@ class Refusals(unittest.TestCase):
             rc, _, _ = run_main(["--work", os.path.join(t, "w"), "--out", out, "--only", "names"])
             self.assertNotEqual(rc, 0)
             self.assertTrue(os.path.isfile(os.path.join(out, "mine.txt")))
+
+    def test_textures_and_metal_need_the_package(self):
+        with tempfile.TemporaryDirectory() as t:
+            for step in ("textures", "metal"):
+                rc, _, err = run_main(["--work", os.path.join(t, "w"), "--out", os.path.join(t, "out"), "--only", step])
+                self.assertEqual(rc, 2)
+                self.assertIn("--package DIR is needed", err)
+
+    def test_an_old_spirv_cross_is_reported(self):
+        with tempfile.TemporaryDirectory() as t:
+            old = os.path.join(t, "spirv-cross")
+            write(old, "#!/bin/sh\necho 'Execution model not supported.' >&2\nexit 1\n")
+            os.chmod(old, 0o755)
+            keep = os.environ.get("SHADERC_SPIRV_CROSS")
+            os.environ["SHADERC_SPIRV_CROSS"] = old
+            try:
+                problems = bsc.preflight(argparse_ns(), ("metal",), say=lambda *_: None)
+            finally:
+                if keep is None:
+                    del os.environ["SHADERC_SPIRV_CROSS"]
+                else:
+                    os.environ["SHADERC_SPIRV_CROSS"] = keep
+            if bsc.find_tool(["spirv-as"]):
+                self.assertTrue(any("too old" in p for p in problems), problems)
 
     def test_package_without_shaders_rpf_is_reported(self):
         with tempfile.TemporaryDirectory() as t:
@@ -323,10 +366,83 @@ class EndToEnd(unittest.TestCase):
             problems, counts = bsc.verify(paths, 0)
             self.assertTrue(any("not SPIR-V" in p for p in problems), problems)
             self.assertEqual(counts["main"], 3)
-            import shutil
             shutil.rmtree(paths.dxbc)
             problems, _ = bsc.verify(paths, 0)
             self.assertTrue(any(".dxbc container" in p for p in problems), problems)
+            self.assertFalse(any("history.bcph" in p for p in problems), "not asked for")
+            problems, _ = bsc.verify(paths, 0, ("textures",))
+            self.assertTrue(any("history.bcph" in p for p in problems), problems)
+            write(paths.history, b"BCPHIST1")
+            problems, _ = bsc.verify(paths, 0)
+            self.assertTrue(any("history.bcph is missing or damaged" in p for p in problems), problems)
+
+
+class Textures(unittest.TestCase):
+    """The real build_dstorage_history.py, run from the tree copy_history_tools() makes for it."""
+
+    def test_a_package_without_texture_pools(self):
+        with tempfile.TemporaryDirectory() as t:
+            p, pkg = bsc.Paths(os.path.join(t, "o")), os.path.join(t, "pkg")
+            bsc.copy_history_tools(p)
+            write(os.path.join(pkg, "shaders.rpf"), b"x")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = bsc.run_logged(bsc.commands(p, sys.executable, 1, pkg)["textures"], dict(os.environ), os.path.join(t, "log"))
+            self.assertNotEqual(rc, 0)
+            self.assertIn("no .ttpf pool in it", out.getvalue())
+
+    def test_everything_the_generator_reads_and_compiles_is_in_the_tree(self):
+        with tempfile.TemporaryDirectory() as t:
+            p = bsc.Paths(os.path.join(t, "o"))
+            bsc.copy_history_tools(p)
+            tools = os.path.join(p.history_tree, "tools")
+            code = "import sys; sys.path.insert(0, sys.argv[1]); import build_dstorage_history as b; b.fingerprint([], None); " \
+                   "b.pack.generate(open(sys.argv[2], 'w'))"
+            subprocess.run([sys.executable, "-I", "-c", code, tools, os.path.join(t, "bcpack_tables.inc")], check=True)
+            if os.name != "nt" and bsc.find_compiler():
+                subprocess.run([bsc.find_compiler(), "-std=c++20", "-fsyntax-only", "-I", t,
+                                os.path.join(tools, "bcpack_history_train.cpp")], check=True)
+
+
+def metal_tools():
+    cross, spirv_as = bsc.find_tool(["spirv-cross"], "SHADERC_SPIRV_CROSS"), bsc.find_tool(["spirv-as"])
+    return bool(cross and spirv_as and bsc.find_tool(["glslangValidator"], "SHADERC_GLSLANG") and
+                bsc.writes_mesh_shaders(cross, spirv_as))
+
+
+@unittest.skipUnless(metal_tools(), "needs glslangValidator, SPIRV-Tools and a SPIRV-Cross with Metal mesh shaders")
+class Metal(unittest.TestCase):
+    """The metal step with the repository's real mesh_fit.py and batch.py, on shaderc_msl's synthetic corpus."""
+
+    def test_store_is_built_installed_and_checked(self):
+        sys.path.insert(0, os.path.join(bsc.PORT, "shaderc_msl", "tests", "text_store"))
+        import synth_corpus
+        with tempfile.TemporaryDirectory() as t:
+            work, out = os.path.join(t, "work"), os.path.join(t, "out dir")
+            synth_corpus.write(os.path.join(work, "shaders"))
+            paths = bsc.Paths(out, work)
+            write(os.path.join(out, bsc.MARKER), "x")
+            dump(paths.pairs, synth_corpus.pairs())
+            args = ["--work", work, "--out", out, "--only", "metal", "--jobs", "2"]
+            rc, so, err = run_main(args)
+            self.assertEqual(rc, 0, so + err)
+            self.assertIn("== metal: %d shaders in " % len(synth_corpus.SHADERS), so)
+            problems, counts = bsc.verify_metal(paths)
+            self.assertEqual(problems, [])
+            self.assertEqual((counts["metal rows"], counts["metal: no row"]), (len(synth_corpus.SHADERS), 0))
+            found = [f for _, _, fs in os.walk(paths.metal) for f in fs]
+            self.assertEqual(len(found), counts["metal texts"] + 2, "only the manifests and the texts they name")
+            manifest = os.path.join(paths.metal, "runs", "main", "manifest.tsv")
+            first = rd(manifest)
+            write(os.path.join(paths.metal, "stale"), "x")
+            rc, so, err = run_main(args)              # again: nothing is translated twice, the folder is replaced
+            self.assertEqual(rc, 0, so + err)
+            self.assertIn("%d already in this run, 0 to do" % len(synth_corpus.SHADERS), so)
+            self.assertEqual(rd(manifest), first)
+            self.assertFalse(os.path.exists(os.path.join(paths.metal, "stale")))
+            text = os.path.join(paths.metal, *bsc.store_files(manifest)[0][0].split("/"))
+            os.unlink(text)                           # the work folder keeps its own hard link
+            self.assertIn("1 of ", bsc.verify_metal(paths)[0][0])
 
 
 if __name__ == "__main__":

@@ -190,8 +190,15 @@ jobs:
         run: |
           clang++ -std=c++20 -Wall -Wextra -Werror ios/App/tests/signing_info_test.cpp ios/App/SigningInfo.cpp -o /tmp/signing_info_test
           /tmp/signing_info_test
-      - name: Shader-folder tool tests (the iPhone's translated shaders, on synthetic folders with the repository's real assemble_corpus.py)
-        run: python3 -I -B tools/ios/test_build_shader_corpus.py
+      - name: Shader-folder tool tests (the iPhone's translated shaders, on synthetic folders with the repository's real tools)
+        run: |
+          brew install spirv-cross spirv-tools glslang
+          python3 -I -B tools/ios/test_build_shader_corpus.py
+      - name: Metal shader texts (synthetic shaders through the store tool, the engine's own loader and Apple's compiler)
+        run: |
+          clang++ -std=c++20 -O1 -Wall -Wextra -fsanitize=address,undefined -Id3d12_metal/src -Iportable/src -Ishaderc_msl/include d3d12_metal/tests/msl_text_test.cpp shaderc_msl/src/catalog.cpp -o /tmp/msl_text_test
+          /tmp/msl_text_test
+          python3 -I -B shaderc_msl/tests/text_store/text_store_test.py --reader /tmp/msl_text_test --metal
       - name: Shader-folder dry run on fake folders with spaces in their names (nothing may be created)
         run: |
           F="$RUNNER_TEMP/fake game"
