@@ -1,5 +1,7 @@
 #include "test_util.h"
 
+#include <spawn.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <chrono>
@@ -259,10 +261,19 @@ int child(const char* out_path) {
     return test::finish("metal_test_prepass_hoist child");
 }
 
+}  // namespace
+
+extern "C" char** environ;
+
+namespace {
+
 std::string run_child(const char* self, const char* hoist, const std::filesystem::path& out) {
-    const std::string cmd = std::string("GTA6RT_METAL_PREPASS_HOIST=") + hoist + " \"" + self + "\" --child \"" +
-                            out.string() + "\"";
-    const int rc = std::system(cmd.c_str());
+    ::setenv("GTA6RT_METAL_PREPASS_HOIST", hoist, 1);
+    const std::string path = out.string();
+    char* const args[] = {const_cast<char*>(self), const_cast<char*>("--child"), const_cast<char*>(path.c_str()), nullptr};
+    pid_t pid = 0;
+    int rc = ::posix_spawn(&pid, self, nullptr, nullptr, args, environ);  // iOS has no system()
+    if (rc == 0 && ::waitpid(pid, &rc, 0) != pid) rc = -1;
     CHECK(rc == 0, "child with GTA6RT_METAL_PREPASS_HOIST=%s exited %d", hoist, rc);
     return test::read_file(out.string());
 }
