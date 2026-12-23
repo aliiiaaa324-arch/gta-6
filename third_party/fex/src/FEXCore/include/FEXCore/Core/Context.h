@@ -140,6 +140,30 @@ public:
   virtual void FlushAndCloseCodeMap() = 0;
 
   FEX_DEFAULT_VISIBILITY virtual void ClearCodeCache(FEXCore::Core::InternalThreadState* Thread, bool NewCodeBuffer = true) = 0;
+
+  /**
+   * @brief Makes a thread give up its old code buffer even while it is inside a callback.
+   *
+   * A thread inside a callback normally keeps every buffer it has used since the callback began, because the host frames below return
+   * into them. For an embedder whose threads never leave their first callback that means no buffer is ever freed.
+   *
+   * With this set, a thread only keeps the buffer it runs in, and the embedder must not return into generated code after a host call
+   * during which InternalThreadState::CodeBufferGeneration has changed: it goes on through AbsoluteLoopTopAddressFillSRA instead.
+   * Call it before the first thread is created.
+   */
+  FEX_DEFAULT_VISIBILITY virtual void SetReleaseCodeBuffersInCallbacks(bool Release) = 0;
+
+  ///< Number of the newest code buffer. It only grows; the buffer can be reached once the number can be read.
+  FEX_DEFAULT_VISIBILITY virtual const std::atomic<uint64_t>& GetLatestCodeBufferGeneration() const = 0;
+
+  /**
+   * @brief Moves Thread to the newest code buffer, dropping its reference to the one it was in and everything it has cached from it.
+   *
+   * Any thread may call this, while Thread is neither in generated code nor compiling and stays that way until the call returns, and
+   * while no code is being invalidated.
+   */
+  FEX_DEFAULT_VISIBILITY virtual void MoveToLatestCodeBuffer(FEXCore::Core::InternalThreadState* Thread) = 0;
+
   FEX_DEFAULT_VISIBILITY virtual void InvalidateCodeBuffersCodeRange(uint64_t Start, uint64_t Length) = 0;
   FEX_DEFAULT_VISIBILITY virtual void
   InvalidateThreadCachedCodeRange(FEXCore::Core::InternalThreadState* Thread, uint64_t Start, uint64_t Length) = 0;

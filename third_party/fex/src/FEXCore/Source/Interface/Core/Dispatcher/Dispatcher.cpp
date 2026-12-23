@@ -470,12 +470,11 @@ void Dispatcher::EmitDispatcher() {
     // First thing we need to move the thread state pointer back in to our register
     mov(STATE, ARMEmitter::XReg::x0);
 
-#ifdef __APPLE__
-    // gta6rt: the embedder re-enters this callback level at AbsoluteLoopTopAddressFillSRA after a guest exception,
-    // which needs the stack pointer of this level. The embedder saves and restores the field around nested calls.
+    // gta6rt: the embedder re-enters this callback level at AbsoluteLoopTopAddressFillSRA after a guest exception, and after a host
+    // call during which the thread was moved to another code buffer. That needs the stack pointer of this level. The embedder saves and
+    // restores the field around nested calls.
     add(ARMEmitter::Size::i64Bit, ARMEmitter::Reg::r2, ARMEmitter::Reg::rsp, 0);
     str(ARMEmitter::XReg::x2, STATE_PTR(CpuStateFrame, ReturningStackLocation));
-#endif
 
     // Make sure to adjust the refcounter so we don't clear the cache now
     ldr(ARMEmitter::WReg::w2, STATE_PTR(CpuStateFrame, SignalHandlerRefCounter));

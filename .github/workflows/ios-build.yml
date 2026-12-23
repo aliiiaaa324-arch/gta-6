@@ -294,6 +294,19 @@ jobs:
           ./emitter_split_test | tee emitter-split-test.txt
           { echo "### FEXCore emitter on a double mapping (Linux runner)"; echo '```'; tail -n 12 emitter-split-test.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
+  fexcore-arm64:
+    name: FEXCore's code memory used up several times over, on real arm64 hardware (Linux)
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compiler and build tools
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends clang cmake ninja-build
+      - name: Build the vendored FEXCore and run the code handover test on it
+        run: |
+          set -o pipefail
+          isa/fexcore/tests/code_handover_linux.sh "$PWD/build/fex-linux" 2>&1 | tee code-handover.txt
+          { echo "### FEXCore's code memory used up several times over (arm64 Linux runner)"; echo '```'; cat code-handover.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
   engine:
     name: Engine libraries for iOS arm64 (whole tree, informational)
     runs-on: macos-15
@@ -413,7 +426,7 @@ jobs:
         run: |
           # present_clear needs a GPU window and a game package; everything else is plain logic and system calls.
           python3 -I -B tools/ios/run_sim_tests.py build/sim --udid "$UDID" --timeout 180 --codesign \
-            --skip present_clear --skip rect_list_vertex --show-output xs_wall_test --summary "$GITHUB_STEP_SUMMARY" --json sim-tests.json | tee sim-tests.txt
+            --skip present_clear --skip rect_list_vertex --show-output xs_wall_test --show-output turnover --summary "$GITHUB_STEP_SUMMARY" --json sim-tests.json | tee sim-tests.txt
       - name: Run the engine self-test in the simulator and keep its report
         if: steps.configure.conclusion == 'success'
         continue-on-error: true

@@ -21,6 +21,18 @@ add_custom_command(OUTPUT "${_fex_bench_x86}"
   DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/bench_x86.c" "${_fex_guest_obj}" VERBATIM)
 add_custom_target(isa_fex_bench_x86_build DEPENDS "${_fex_bench_x86}")
 
+# The code memory used up several times over, with the real backend (code_handover.h); on iOS also on the split arena of a phone with TXM.
+function(_fex_turnover_test name)
+  add_executable(${name} isa_fex_turnover_test.cpp)
+  target_include_directories(${name} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/.." "${CMAKE_CURRENT_SOURCE_DIR}/../../common")
+  target_link_libraries(${name} PRIVATE gta6rt_isa gta6rt_fex gta6rt_build_options)
+  target_compile_definitions(${name} PRIVATE GTA6RT_ISA_TEST_EXE="" ${ARGN})
+endfunction()
+_fex_turnover_test(isa_fex_turnover_test)
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  _fex_turnover_test(isa_fex_turnover_split_test TURNOVER_SPLIT=1)
+endif()
+
 # The Darwin futex shim (third_party/fex/compat) against FEX's own lock and condition variable, host threads only.
 add_executable(fex_futex_test fex_futex_test.cpp)
 target_link_libraries(fex_futex_test PRIVATE gta6rt_fex gta6rt_build_options)

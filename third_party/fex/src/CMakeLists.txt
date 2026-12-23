@@ -711,8 +711,8 @@ add_subdirectory(FEXHeaderUtils/)
 add_subdirectory(CodeEmitter/)
 add_subdirectory(FEXCore/)
 
-if (APPLE)
-  message(STATUS "macOS: building FEXCore library only")
+if (APPLE OR NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Source")
+  message(STATUS "Building FEXCore library only")
 else()
 if (ARCHITECTURE_arm64 AND NOT MINGW AND NOT BUILD_STEAM_SUPPORT)
   # Binfmt_misc files must be installed prior to Source/ installs

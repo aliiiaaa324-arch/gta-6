@@ -262,6 +262,8 @@ Measured on the real images (section tables; script in the session scratchpad, n
   depends on that so far.
 - **FEX-side page handling** is in the Darwin patch: 16 KiB guard pages for the JIT code buffer, the thread pool
   allocator and the call-ret stack.
+- **Code buffers that are full** are given up by every thread, sleeping ones included, so a fixed amount of code memory lasts: see
+  `code_handover.h`, tested by `isa_fex_turnover_test` (Darwin) and `tests/code_handover_linux.sh` (arm64 Linux).
 - **Not available:** FEX's `InterruptFaultPage` (a 4 KiB page inside the thread state) cannot be protected on its own,
   so FEX's async thread interrupt is unavailable. SuspendThread/ResumeThread (imported by the exe) do not need it.
 - **Self-modifying code.** FEX's SMC mode is MTRACK, which relies on the frontend. We do not write-protect translated

@@ -507,6 +507,10 @@ void ContextImpl::ClearCodeCache(FEXCore::Core::InternalThreadState* Thread, boo
   Allocator::VirtualDontNeed(Thread->CallRetStackBase, FEXCore::Core::InternalThreadState::CALLRET_STACK_SIZE);
 }
 
+void ContextImpl::MoveToLatestCodeBuffer(FEXCore::Core::InternalThreadState* Thread) {
+  Thread->CPUBackend->MoveToLatestCodeBuffer();
+}
+
 static void IRDumper(FEXCore::Core::InternalThreadState* Thread, IR::IREmitter* IREmitter, uint64_t GuestRIP) {
   FEXCore::File::File FD = FEXCore::File::File::GetStdERR();
   fextl::ostringstream out;

@@ -313,9 +313,9 @@ inline Report acquire(Platform& p, const Options& o) {
 // ---- sizes -------------------------------------------------------------------------------------------------------------
 
 // FEXCore asks for executable memory in these pieces (SharedCodeBufferManager.cpp, Dispatcher.cpp): one dispatcher of 16 KiB per
-// context, and code buffers. A buffer is replaced by a new one when it is full, and the old one is only freed when every thread
-// that compiled into it has moved on (FEX keeps a reference per thread), so the arena has to hold the current buffer plus the old
-// ones still referenced. These helpers give the sizes that go together.
+// context, and code buffers. A buffer is replaced by a new one when it is full, and the old one is only freed when every thread has
+// left it (code_handover.h), so the arena has to hold the full buffer, the new one, and any older one that a thread is still in. These
+// helpers give the sizes that go together.
 inline constexpr size_t kDispatcherBytes = 4 * 4096;
 
 // The arena that holds `buffers` code buffers of `buffer_bytes` plus the dispatcher, in whole pages.

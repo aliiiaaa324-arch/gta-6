@@ -72,6 +72,7 @@ constexpr uint64_t kFatal = ~0ull;
 
 fextl::unique_ptr<FEXCore::Context::Context> g_ctx;
 FEXCore::SignalDelegatorConfig g_cfg{};
+CodeHandover& g_handover = *new CodeHandover;  // never destroyed: guest threads can outlive the static destructors
 uint64_t g_cbret = 0;
 FEXCore::Core::CPUState::gdt_segment g_gdt[32]{};
 thread_local FexThread* t_ft = nullptr;
@@ -205,6 +206,10 @@ bool region_of(uint64_t a, uint64_t* base, uint64_t* size, bool* writable) {
 
 class Syscalls final : public FEXCore::HLE::SyscallHandler {
 public:
+    void PreCompile() override {
+        if (FexThread* ft = t_ft) g_handover.before_compile(ft->seat);
+    }
+
     void HandleSyscall(FEXCore::Core::CpuStateFrame* frame) override {
         auto& s = frame->State;
         if (g_guest_syscalls.fetch_add(1) < 16)
@@ -455,7 +460,8 @@ void on_signal(int sig, siginfo_t* si, void* ucv) {
             return;
         }
     }
-    if (!ft || !g_ctx || !g_ctx->IsAddressInCodeBuffer(ft->thread, pc)) {
+    // In host code the thread has no say over its code buffer: another thread may be replacing it right now.
+    if (!ft || !g_ctx || !CodeHandover::in_guest(ft->seat) || !g_ctx->IsAddressInCodeBuffer(ft->thread, pc)) {
         // Diagnostics before the process dies: where did the host fault, and what did the call stack look like?
         char b[512];
         int n = snprintf(b, sizeof b,
@@ -674,6 +680,10 @@ FexThread* current() {
     return t_ft;
 }
 
+CodeHandover& code_handover() {
+    return g_handover;
+}
+
 }  // namespace gta6rt::fex
 
 using namespace gta6rt::fex;
@@ -717,6 +727,7 @@ gta6rt_status backend_init(const gta6rt_isa_config*) {
         g_ctx.reset();
         return GTA6RT_E_UNSUPPORTED;
     }
+    g_handover.start(*g_ctx);
     g_cfg = g_delegator.GetConfig();
     auto& cs = g_gdt[FEXCore::Core::CPUState::DEFAULT_USER_CS];
     FEXCore::Core::CPUState::SetGDTBase(&cs, 0);
@@ -776,6 +787,7 @@ gta6rt_status backend_plant(ThreadRec* rec, gta6rt_teb_mode) {
     rec->backend = ft;
     rec->mode = GTA6RT_TEB_SWAP;  // the guest GS base is the TEB itself
     t_ft = ft;
+    g_handover.attach(ft->seat, t);
     return GTA6RT_OK;
 }
 
@@ -784,6 +796,7 @@ void backend_unplant(ThreadRec* rec) {
     if (!ft) return;
     if (ft->depth) log_line("thread_detach with %u host->guest calls active on thread %u", ft->depth, rec->thread_id);
     if (t_ft == ft) t_ft = nullptr;
+    g_handover.detach(ft->seat);
     g_ctx->DestroyThread(ft->thread);
     munmap(ft->callret, ft->callret_size);
     if (ft->split_guard) mprotect(reinterpret_cast<void*>(ft->split_guard), kHostPage, PROT_READ | PROT_WRITE);
@@ -885,6 +898,7 @@ extern "C" {
 Resume gta6rt_fex_exception_c(FEXCore::Core::CpuStateFrame* frame) {
     auto* ft = static_cast<FexThread*>(frame->Thread->FrontendPtr);
     set_fpcr(ft->host_fpcr);
+    g_handover.to_host(ft->seat);
     gta6rt_x64_exception_record rec;
     if (ft->pending) {
         rec = ft->pending_rec;
@@ -935,7 +949,22 @@ Resume gta6rt_fex_exception_c(FEXCore::Core::CpuStateFrame* frame) {
     const uint64_t rsl = target && target < ft->depth ? enter_level_for_resume(ft, target) : frame->ReturningStackLocation;
     context_to_state(ft, &ctx);
     set_fpcr(guest_fpcr(ft));
+    g_handover.to_guest(ft->seat);
     return {g_cfg.AbsoluteLoopTopAddressFillSRA, rsl};
+}
+
+// The end of a thunk handler. `buffer` is what to_host() returned when the thunk was entered.
+static void return_to_guest(FexThread* ft, uint64_t buffer) {
+    --ft->thunk_depth;
+    set_fpcr(guest_fpcr(ft));
+    if (g_handover.to_guest(ft->seat, buffer)) return;
+    // The JIT code that made the call may be gone. All it had left to do is the thunk's `ret`; the rest is the dispatcher's.
+    auto& s = ft->frame->State;
+    const uint64_t rsp = s.gregs[X::REG_RSP];
+    memcpy(&s.rip, reinterpret_cast<const void*>(rsp), 8);
+    s.gregs[X::REG_RSP] = rsp + 8;
+    s.callret_sp = reinterpret_cast<uint64_t>(ft->thread->CallRetStackBase) + FEXCore::Core::InternalThreadState::CALLRET_STACK_SIZE / 4;
+    gta6rt_fex_resume(ft->frame, g_cfg.AbsoluteLoopTopAddressFillSRA, ft->frame->ReturningStackLocation);
 }
 
 void gta6rt_fex_thunk_entry(void* p) {
@@ -943,6 +972,7 @@ void gta6rt_fex_thunk_entry(void* p) {
     FexThread* ft = t_ft;
     auto& s = ft->frame->State;
     set_fpcr(ft->host_fpcr);
+    const uint64_t buffer = g_handover.to_host(ft->seat);
     s.gregs[X::REG_RDI] = s.gregs[X::REG_R11];
     ft->thunk_level[ft->thunk_depth++] = ft->depth;
     if (t->native) {
@@ -950,9 +980,7 @@ void gta6rt_fex_thunk_entry(void* p) {
             log_line("native thunk %s: stack arguments do not fit", t->name);
             abort();
         }
-        --ft->thunk_depth;
-        set_fpcr(guest_fpcr(ft));
-        return;
+        return return_to_guest(ft, buffer);
     }
     gta6rt_guest_frame f;
     f.rcx = s.gregs[X::REG_RCX];
@@ -980,8 +1008,7 @@ void gta6rt_fex_thunk_entry(void* p) {
         s.xmm.sse.data[0][0] = f.xmm0_ret;
         s.xmm.sse.data[0][1] = 0;
     }
-    --ft->thunk_depth;
-    set_fpcr(guest_fpcr(ft));
+    return_to_guest(ft, buffer);
 }
 
 static bool in_thunk_handler(const FexThread* ft) {
@@ -1015,6 +1042,7 @@ void gta6rt_isa_resume_guest_context(const gta6rt_x64_context* ctx) {
     const uint64_t rsl = enter_level_for_resume(ft, target);
     context_to_state(ft, ctx);
     set_fpcr(guest_fpcr(ft));
+    g_handover.to_guest(ft->seat);
     gta6rt_fex_resume(ft->frame, g_cfg.AbsoluteLoopTopAddressFillSRA, rsl);
 }
 
@@ -1110,7 +1138,9 @@ gta6rt_status gta6rt_isa_call_guest(gta6rt_gva target, const gta6rt_guest_args* 
     ++ft->depth;
     const uint64_t host_fpcr = read_fpcr();
     set_fpcr(guest_fpcr(ft));
+    g_handover.to_guest(ft->seat);
     g_ctx->HandleCallback(ft->thread, target);
+    g_handover.to_host(ft->seat);
     set_fpcr(host_fpcr);
     --ft->depth;
     if (out) {

@@ -12,8 +12,10 @@ $end_info$
 #include <FEXCore/Utils/SignalScopeGuards.h>
 #include <FEXCore/Utils/TypeDefines.h>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 
 namespace FEXCore {
 struct GuestToHostMap;
@@ -22,6 +24,9 @@ struct GuestToHostMap;
 namespace FEXCore::CPU {
 struct CodeBuffer {
   fextl::unique_ptr<GuestToHostMap> LookupCache;
+
+  // 1 for the first buffer, one more for each that replaced it.
+  uint64_t Generation {};
 
   CodeBuffer(size_t Size, bool ShouldBeNamed);
   CodeBuffer(const CodeBuffer&) = delete;
@@ -118,9 +123,10 @@ public:
   // This is the only CodeBuffer that data may be written to.
   fextl::shared_ptr<CodeBuffer> GetLatest();
 
-  // Allocate a new CodeBuffer with geometric growth up to an internal maximum.
+  // Replace the CodeBuffer `Full` by a new one, with geometric growth up to an internal maximum.
   // Subsequent calls to GetLatest will point to the returned buffer.
-  fextl::shared_ptr<CodeBuffer> StartLargerCodeBuffer();
+  // Threads can find the same buffer full at the same time: only the first starts a new one, the others are given that.
+  fextl::shared_ptr<CodeBuffer> StartLargerCodeBuffer(const CodeBuffer* Full);
 
   // Allocate a new CodeBuffer with maximum internal size.
   // Subsequent calls to GetLatest will point to the returned buffer.
@@ -128,9 +134,23 @@ public:
 
   virtual void OnCodeBufferAllocated(const std::shared_ptr<CodeBuffer>&) {};
 
+  // See Context::SetReleaseCodeBuffersInCallbacks.
+  bool ReleaseBuffersInCallbacks {};
+
+protected:
+  // Generation of `Latest`, published after it.
+  std::atomic<uint64_t> LatestGeneration {};
+
 private:
+  // Guards `Latest`: threads read it whenever they compile. Never held while a buffer is being allocated, because an embedder with a
+  // fixed amount of code memory may have to wait there for other threads to leave their old buffers, and they need `Latest` for that.
+  std::mutex LatestMutex;
   fextl::shared_ptr<CodeBuffer> Latest;
 
+  // Held while a new buffer is allocated and published.
+  std::mutex AllocationMutex;
+
+  fextl::shared_ptr<CodeBuffer> CurrentLatest();
   fextl::shared_ptr<CodeBuffer> AllocateNew(size_t Size);
 
   bool NameJITBuffers {true};

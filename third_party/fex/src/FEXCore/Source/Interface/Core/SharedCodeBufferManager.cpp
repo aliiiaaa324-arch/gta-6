@@ -32,7 +32,9 @@ static size_t MaxCodeSize() {
 CodeBuffer::CodeBuffer(size_t Size, bool ShouldBeNamed)
   : AllocatedSize(Size) {
   Ptr = static_cast<uint8_t*>(FEXCore::Allocator::VirtualAlloc(Size, true));
-  LOGMAN_THROW_A_FMT(!!Ptr, "Couldn't allocate code buffer");
+  if (!Ptr || Ptr == reinterpret_cast<uint8_t*>(~uintptr_t {0})) {
+    ERROR_AND_DIE_FMT("Couldn't allocate a code buffer of {} MiB", Size >> 20);
+  }
 
   // Protect the last page of the allocated buffer to trigger SIGSEGV on write access
 #ifdef __APPLE__
@@ -97,33 +99,53 @@ fextl::shared_ptr<CodeBuffer> SharedCodeBufferManager::AllocateNew(size_t Size) 
 #endif
 
   auto Buffer = fextl::make_shared<CodeBuffer>(Size, NameJITBuffers);
-
-  Latest = Buffer;
+  Buffer->Generation = LatestGeneration.load(std::memory_order_relaxed) + 1;
 
   OnCodeBufferAllocated(Buffer);
+
+  // The one before it is released outside of the lock: this can be its last reference.
+  fextl::shared_ptr<CodeBuffer> Previous = Buffer;
+  {
+    std::scoped_lock lk {LatestMutex};
+    Latest.swap(Previous);
+  }
+  LatestGeneration = Buffer->Generation;
 
   return Buffer;
 }
 
-fextl::shared_ptr<CodeBuffer> SharedCodeBufferManager::GetLatest() {
-  if (!Latest) {
-    AllocateNew(InitialCodeSize());
-  }
+fextl::shared_ptr<CodeBuffer> SharedCodeBufferManager::CurrentLatest() {
+  std::scoped_lock lk {LatestMutex};
   return Latest;
 }
 
-fextl::shared_ptr<CodeBuffer> SharedCodeBufferManager::StartLargerCodeBuffer() {
-  if (!Latest) {
-    // Allocate initial CodeBuffer and return it
-    return GetLatest();
+fextl::shared_ptr<CodeBuffer> SharedCodeBufferManager::GetLatest() {
+  if (auto Buffer = CurrentLatest()) {
+    return Buffer;
   }
 
-  auto NewCodeBufferSize = GetLatest()->TotalAllocationSize();
-  NewCodeBufferSize = std::min<size_t>(NewCodeBufferSize * 2, MaxCodeSize());
-  return AllocateNew(NewCodeBufferSize);
+  std::scoped_lock lk {AllocationMutex};
+  if (auto Buffer = CurrentLatest()) {
+    return Buffer;
+  }
+  return AllocateNew(InitialCodeSize());
+}
+
+fextl::shared_ptr<CodeBuffer> SharedCodeBufferManager::StartLargerCodeBuffer(const CodeBuffer* Full) {
+  if (auto Buffer = GetLatest(); Buffer.get() != Full) {
+    return Buffer;
+  }
+
+  std::scoped_lock lk {AllocationMutex};
+  auto Buffer = CurrentLatest();
+  if (Buffer.get() != Full) {
+    return Buffer;
+  }
+  return AllocateNew(std::min<size_t>(Buffer->TotalAllocationSize() * 2, MaxCodeSize()));
 }
 
 fextl::shared_ptr<CodeBuffer> SharedCodeBufferManager::StartMaximalCodeBuffer() {
+  std::scoped_lock lk {AllocationMutex};
   return AllocateNew(MaxCodeSize());
 }
 } // namespace FEXCore::CPU

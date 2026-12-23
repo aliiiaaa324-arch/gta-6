@@ -1,0 +1,486 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -711,8 +711,8 @@ add_subdirectory(FEXHeaderUtils/)
+ add_subdirectory(CodeEmitter/)
+ add_subdirectory(FEXCore/)
+ 
+-if (APPLE)
+-  message(STATUS "macOS: building FEXCore library only")
++if (APPLE OR NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Source")
++  message(STATUS "Building FEXCore library only")
+ else()
+ if (ARCHITECTURE_arm64 AND NOT MINGW AND NOT BUILD_STEAM_SUPPORT)
+   # Binfmt_misc files must be installed prior to Source/ installs
+--- a/FEXCore/Source/Interface/Context/Context.h
++++ b/FEXCore/Source/Interface/Context/Context.h
+@@ -223,6 +223,13 @@ public:
+ 
+   void OnCodeBufferAllocated(const std::shared_ptr<CPU::CodeBuffer>&) override;
+   void ClearCodeCache(FEXCore::Core::InternalThreadState* Thread, bool NewCodeBuffer = true) override;
++  void SetReleaseCodeBuffersInCallbacks(bool Release) override {
++    ReleaseBuffersInCallbacks = Release;
++  }
++  const std::atomic<uint64_t>& GetLatestCodeBufferGeneration() const override {
++    return LatestGeneration;
++  }
++  void MoveToLatestCodeBuffer(FEXCore::Core::InternalThreadState* Thread) override;
+   void InvalidateCodeBuffersCodeRange(uint64_t Start, uint64_t Length) override;
+   void InvalidateThreadCachedCodeRange(FEXCore::Core::InternalThreadState* Thread, uint64_t Start, uint64_t Length) override;
+   FEXCore::Utils::WritePriorityMutex::Mutex& GetCodeInvalidationMutex() override {
+--- a/FEXCore/Source/Interface/Core/CPUBackend.cpp
++++ b/FEXCore/Source/Interface/Core/CPUBackend.cpp
+@@ -312,14 +312,29 @@ namespace CPU {
+     auto PrevCodeBuffer = CurrentCodeBuffer;
+ 
+     // Resize the code buffer and reallocate our code size
+-    CurrentCodeBuffer = SharedCodeBuffers.StartLargerCodeBuffer();
++    SetCurrentCodeBuffer(SharedCodeBuffers.StartLargerCodeBuffer(PrevCodeBuffer.get()));
+ 
+     RegisterForSignalHandler(std::move(PrevCodeBuffer));
+     return CurrentCodeBuffer.get();
+   }
+ 
++  void CPUBackend::SetCurrentCodeBuffer(fextl::shared_ptr<CodeBuffer> NewCodeBuffer) {
++    ThreadState->CodeBufferGeneration = NewCodeBuffer->Generation;
++    CurrentCodeBuffer = std::move(NewCodeBuffer);
++    // The header of the block the thread was in is in the buffer it leaves.
++    ThreadState->CurrentFrame->State.InlineJITBlockHeader = 0;
++  }
++
++  void CPUBackend::MoveToLatestCodeBuffer() {
++    if (auto Prev = CheckCodeBufferUpdate()) {
++      Allocator::VirtualDontNeed(ThreadState->CallRetStackBase, FEXCore::Core::InternalThreadState::CALLRET_STACK_SIZE);
++      auto lk = ThreadState->LookupCache->AcquireWriteLock();
++      ThreadState->LookupCache->ChangeGuestToHostMapping(*Prev, *CurrentCodeBuffer->LookupCache, lk);
++    }
++  }
++
+   void CPUBackend::RegisterForSignalHandler(fextl::shared_ptr<CodeBuffer> CodeBuffer) {
+-    if (ThreadState->CurrentFrame->SignalHandlerRefCounter != 0) {
++    if (ThreadState->CurrentFrame->SignalHandlerRefCounter != 0 && !SharedCodeBuffers.ReleaseBuffersInCallbacks) {
+       // We have signal handlers that have generated code
+       // This means that we can not safely clear the code at this point in time
+       // Keep a reference to the old code buffer to delay deallocation
+@@ -332,8 +347,10 @@ namespace CPU {
+   fextl::shared_ptr<CodeBuffer> CPUBackend::CheckCodeBufferUpdate() {
+     auto NewCodeBuffer = SharedCodeBuffers.GetLatest();
+     if (CurrentCodeBuffer != NewCodeBuffer) {
+-      RegisterForSignalHandler(CurrentCodeBuffer);
+-      return std::exchange(CurrentCodeBuffer, NewCodeBuffer);
++      auto Prev = CurrentCodeBuffer;
++      RegisterForSignalHandler(Prev);
++      SetCurrentCodeBuffer(std::move(NewCodeBuffer));
++      return Prev;
+     }
+     return nullptr;
+   }
+--- a/FEXCore/Source/Interface/Core/CPUBackend.h
++++ b/FEXCore/Source/Interface/Core/CPUBackend.h
+@@ -133,10 +133,8 @@ namespace CPU {
+ 
+     bool IsAddressInCodeBuffer(uintptr_t Address) const;
+ 
+-    // Updates the CodeBuffer if needed and returns a reference to the old one.
+-    // The returned reference should be kept alive carefully to avoid early deletion of resources.
+-    [[nodiscard]]
+-    fextl::shared_ptr<CodeBuffer> CheckCodeBufferUpdate();
++    // Brings the thread to the latest CodeBuffer if it is not there yet, and empties its caches of host code addresses.
++    void MoveToLatestCodeBuffer();
+ 
+   protected:
+     // Max spill slot size in bytes. We need at most 32 bytes
+@@ -149,8 +147,11 @@ namespace CPU {
+     [[nodiscard]]
+     CodeBuffer* AcquireNewSharedCodeBuffer();
+ 
++    // Makes `NewCodeBuffer` the thread's current one.
++    void SetCurrentCodeBuffer(fextl::shared_ptr<CodeBuffer> NewCodeBuffer);
++
+     // This is the code buffer containing the main code under execution by this thread.
+-    // CheckCodeBufferUpdate must be used before compiling new code.
++    // MoveToLatestCodeBuffer must be used before compiling new code.
+     fextl::shared_ptr<CodeBuffer> CurrentCodeBuffer;
+ 
+     // Old CodeBuffer generations required to be valid until returning from signal handlers
+@@ -159,6 +160,11 @@ namespace CPU {
+     SharedCodeBufferManager& SharedCodeBuffers;
+ 
+   private:
++    // Updates the CodeBuffer if needed and returns a reference to the old one.
++    // The returned reference should be kept alive carefully to avoid early deletion of resources.
++    [[nodiscard]]
++    fextl::shared_ptr<CodeBuffer> CheckCodeBufferUpdate();
++
+     void RegisterForSignalHandler(fextl::shared_ptr<CodeBuffer>);
+   };
+ 
+--- a/FEXCore/Source/Interface/Core/Core.cpp
++++ b/FEXCore/Source/Interface/Core/Core.cpp
+@@ -507,6 +507,10 @@ void ContextImpl::ClearCodeCache(FEXCore::Core::InternalThreadState* Thread, boo
+   Allocator::VirtualDontNeed(Thread->CallRetStackBase, FEXCore::Core::InternalThreadState::CALLRET_STACK_SIZE);
+ }
+ 
++void ContextImpl::MoveToLatestCodeBuffer(FEXCore::Core::InternalThreadState* Thread) {
++  Thread->CPUBackend->MoveToLatestCodeBuffer();
++}
++
+ static void IRDumper(FEXCore::Core::InternalThreadState* Thread, IR::IREmitter* IREmitter, uint64_t GuestRIP) {
+   FEXCore::File::File FD = FEXCore::File::File::GetStdERR();
+   fextl::ostringstream out;
+--- a/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp
++++ b/FEXCore/Source/Interface/Core/Dispatcher/Dispatcher.cpp
+@@ -470,12 +470,11 @@ void Dispatcher::EmitDispatcher() {
+     // First thing we need to move the thread state pointer back in to our register
+     mov(STATE, ARMEmitter::XReg::x0);
+ 
+-#ifdef __APPLE__
+-    // gta6rt: the embedder re-enters this callback level at AbsoluteLoopTopAddressFillSRA after a guest exception,
+-    // which needs the stack pointer of this level. The embedder saves and restores the field around nested calls.
++    // gta6rt: the embedder re-enters this callback level at AbsoluteLoopTopAddressFillSRA after a guest exception, and after a host
++    // call during which the thread was moved to another code buffer. That needs the stack pointer of this level. The embedder saves and
++    // restores the field around nested calls.
+     add(ARMEmitter::Size::i64Bit, ARMEmitter::Reg::r2, ARMEmitter::Reg::rsp, 0);
+     str(ARMEmitter::XReg::x2, STATE_PTR(CpuStateFrame, ReturningStackLocation));
+-#endif
+ 
+     // Make sure to adjust the refcounter so we don't clear the cache now
+     ldr(ARMEmitter::WReg::w2, STATE_PTR(CpuStateFrame, SignalHandlerRefCounter));
+--- a/FEXCore/Source/Interface/Core/JIT/JIT.cpp
++++ b/FEXCore/Source/Interface/Core/JIT/JIT.cpp
+@@ -566,10 +566,11 @@ uint64_t Arm64JITCore::ExitFunctionLink(FEXCore::Core::CpuStateFrame* Frame, FEX
+       HostCode = Thread->LookupCache->FindBlock(Thread, GuestRip);
+     }
+     if (!HostCode) {
+-      // Hold a reference to the code buffer, to avoid linking unmapped code if compilation triggers a recreation.
+-      auto CodeBuffer = static_cast<Arm64JITCore*>(Thread->CPUBackend.get())->CurrentCodeBuffer;
++      // Compilation can move the thread to another code buffer. The record is in the old one then, and that may be gone. (No reference is
++      // held meanwhile: the space of the old buffer can be what the compilation is waiting for.)
++      const auto Generation = Thread->CodeBufferGeneration;
+       HostCode = static_cast<Context::ContextImpl*>(Thread->CTX)->CompileBlock(Frame, GuestRip, 0);
+-      if (Thread->LookupCache->Shared != CodeBuffer->LookupCache.get()) {
++      if (Thread->CodeBufferGeneration != Generation) {
+         return HostCode;
+       }
+     }
+@@ -686,7 +687,7 @@ Arm64JITCore::Arm64JITCore(FEXCore::Context::ContextImpl* ctx, FEXCore::Core::In
+     Ptrs.RDRANDFallback = reinterpret_cast<uint64_t>(RDRANDFallback);
+   }
+ 
+-  CurrentCodeBuffer = SharedCodeBuffers.GetLatest();
++  SetCurrentCodeBuffer(SharedCodeBuffers.GetLatest());
+   ThreadState->LookupCache->Shared = CurrentCodeBuffer->LookupCache.get();
+ }
+ 
+@@ -843,11 +844,7 @@ CodeBuffer::CodeBufferAllocation Arm64JITCore::AllocateCodeBufferInSharedCache(s
+   LOGMAN_THROW_A_FMT(CurrentCodeBuffer->LookupCache.get() == ThreadState->LookupCache->Shared, "INVARIANT VIOLATED: SharedLookupCache "
+                                                                                                "doesn't match up!\n");
+   // Bring CodeBuffer up to date
+-  if (auto Prev = CheckCodeBufferUpdate()) {
+-    Allocator::VirtualDontNeed(ThreadState->CallRetStackBase, FEXCore::Core::InternalThreadState::CALLRET_STACK_SIZE);
+-    auto lk = ThreadState->LookupCache->AcquireWriteLock();
+-    ThreadState->LookupCache->ChangeGuestToHostMapping(*Prev, *CurrentCodeBuffer->LookupCache, lk);
+-  }
++  MoveToLatestCodeBuffer();
+ 
+   // Attempt to allocate a buffer from the SharedCodeBuffers.
+   while (AllocatedInfo.BufferAllocationOffset == nullptr) {
+--- a/FEXCore/Source/Interface/Core/LookupCache.cpp
++++ b/FEXCore/Source/Interface/Core/LookupCache.cpp
+@@ -24,7 +24,9 @@ GuestToHostMap::GuestToHostMap()
+ LookupCache::LookupCache(FEXCore::Context::ContextImpl* CTX)
+   : ctx {CTX} {
+ 
+-  TotalCacheSize = ctx->Config.VirtualMemSize / FEXCore::Utils::FEX_PAGE_SIZE * 8 + CODE_SIZE + MAX_L1_SIZE;
++  // The L2 part is 256MB of address space for every thread at 64GB of virtual memory: only reserve it when L2 is in use.
++  L2Size = DisableL2Cache() ? 0 : ctx->Config.VirtualMemSize / FEXCore::Utils::FEX_PAGE_SIZE * 8 + CODE_SIZE;
++  TotalCacheSize = L2Size + MAX_L1_SIZE;
+ 
+   // Block cache ends up looking like this
+   // PageMemoryMap[VirtualMemoryRegion >> 12]
+@@ -39,13 +41,16 @@ LookupCache::LookupCache(FEXCore::Context::ContextImpl* CTX)
+   // We need one pointer per page of virtual memory
+   // At 64GB of virtual memory this will allocate 128MB of virtual memory space
+   PagePointer = reinterpret_cast<uintptr_t>(FEXCore::Allocator::VirtualAlloc(TotalCacheSize, false, false));
+-  LOGMAN_THROW_A_FMT(PagePointer != -1ULL, "Failed to allocate PagePointer");
++  if (!PagePointer || PagePointer == ~uintptr_t {0}) {
++    ERROR_AND_DIE_FMT("Couldn't reserve {} MiB for a thread's lookup cache", TotalCacheSize >> 20);
++  }
+ 
+   // Disable THP on the Lookup cache.
+   FEXCore::Allocator::VirtualTHPControl(reinterpret_cast<const void*>(PagePointer), TotalCacheSize, FEXCore::Allocator::THPControl::Disable);
+ 
+-  FEXCore::Allocator::VirtualName("FEXMem_Lookup", reinterpret_cast<void*>(PagePointer),
+-                                  ctx->Config.VirtualMemSize / FEXCore::Utils::FEX_PAGE_SIZE * 8 + CODE_SIZE);
++  if (L2Size) {
++    FEXCore::Allocator::VirtualName("FEXMem_Lookup", reinterpret_cast<void*>(PagePointer), L2Size);
++  }
+   CTX->SyscallHandler->MarkOvercommitRange(PagePointer, TotalCacheSize);
+ 
+   // Allocate our memory backing our pages
+@@ -56,7 +61,7 @@ LookupCache::LookupCache(FEXCore::Context::ContextImpl* CTX)
+   PageMemory = PagePointer + ctx->Config.VirtualMemSize / FEXCore::Utils::FEX_PAGE_SIZE * 8;
+ 
+   // L1 Cache
+-  L1Pointer = PageMemory + CODE_SIZE;
++  L1Pointer = PagePointer + L2Size;
+   FEXCore::Allocator::VirtualName("FEXMem_Lookup_L1", reinterpret_cast<void*>(L1Pointer), MAX_L1_SIZE);
+ 
+   VirtualMemSize = ctx->Config.VirtualMemSize;
+@@ -81,8 +86,7 @@ LookupCache::~LookupCache() {
+ void LookupCache::ClearL2Cache(const FEXCore::LookupCacheBaseLockToken& lk) {
+   // Clear out the page memory
+   // PagePointer and PageMemory are sequential with each other. Clear both at once.
+-  FEXCore::Allocator::VirtualDontNeed(reinterpret_cast<void*>(PagePointer),
+-                                      ctx->Config.VirtualMemSize / FEXCore::Utils::FEX_PAGE_SIZE * 8 + CODE_SIZE, false);
++  FEXCore::Allocator::VirtualDontNeed(reinterpret_cast<void*>(PagePointer), L2Size, false);
+   AllocateOffset = 0;
+ }
+ 
+--- a/FEXCore/Source/Interface/Core/LookupCache.h
++++ b/FEXCore/Source/Interface/Core/LookupCache.h
+@@ -12,6 +12,10 @@
+ #include <FEXCore/fextl/vector.h>
+ #include <FEXCore/fextl/memory_resource.h>
+ 
++#ifdef __APPLE__
++#include <TargetConditionals.h>
++#endif
++
+ #include <cstdint>
+ #include <span>
+ #include <stddef.h>
+@@ -458,12 +462,18 @@ private:
+   uintptr_t L1Pointer;
+   uintptr_t L1PointerMask;
+ 
++  size_t L2Size; // 0 while L2 is disabled
+   size_t TotalCacheSize;
+ 
+   // Start with 8k entries in L1 to give 128KB of L1 cache to each thread.
+   // Max out at 1 million entries to give each thread 16MB of L1 cache maximum.
+-  constexpr static size_t MIN_L1_ENTRIES = 8 * 1024;        // Must be a power of 2
++  constexpr static size_t MIN_L1_ENTRIES = 8 * 1024; // Must be a power of 2
++#if defined(__APPLE__) && TARGET_OS_IPHONE
++  // A phone has neither the memory nor the address space for that with more than a hundred threads: 4MB there.
++  constexpr static size_t MAX_L1_ENTRIES = 256 * 1024; // Must be a power of 2
++#else
+   constexpr static size_t MAX_L1_ENTRIES = 1 * 1024 * 1024; // Must be a power of 2
++#endif
+ 
+   constexpr static size_t CODE_SIZE = 128 * 1024 * 1024;
+   constexpr static size_t SIZE_PER_PAGE = FEXCore::Utils::FEX_PAGE_SIZE * sizeof(LookupCacheEntry);
+--- a/FEXCore/Source/Interface/Core/SharedCodeBufferManager.cpp
++++ b/FEXCore/Source/Interface/Core/SharedCodeBufferManager.cpp
+@@ -32,7 +32,9 @@ static size_t MaxCodeSize() {
+ CodeBuffer::CodeBuffer(size_t Size, bool ShouldBeNamed)
+   : AllocatedSize(Size) {
+   Ptr = static_cast<uint8_t*>(FEXCore::Allocator::VirtualAlloc(Size, true));
+-  LOGMAN_THROW_A_FMT(!!Ptr, "Couldn't allocate code buffer");
++  if (!Ptr || Ptr == reinterpret_cast<uint8_t*>(~uintptr_t {0})) {
++    ERROR_AND_DIE_FMT("Couldn't allocate a code buffer of {} MiB", Size >> 20);
++  }
+ 
+   // Protect the last page of the allocated buffer to trigger SIGSEGV on write access
+ #ifdef __APPLE__
+@@ -97,33 +99,53 @@ fextl::shared_ptr<CodeBuffer> SharedCodeBufferManager::AllocateNew(size_t Size)
+ #endif
+ 
+   auto Buffer = fextl::make_shared<CodeBuffer>(Size, NameJITBuffers);
+-
+-  Latest = Buffer;
++  Buffer->Generation = LatestGeneration.load(std::memory_order_relaxed) + 1;
+ 
+   OnCodeBufferAllocated(Buffer);
+ 
++  // The one before it is released outside of the lock: this can be its last reference.
++  fextl::shared_ptr<CodeBuffer> Previous = Buffer;
++  {
++    std::scoped_lock lk {LatestMutex};
++    Latest.swap(Previous);
++  }
++  LatestGeneration = Buffer->Generation;
++
+   return Buffer;
+ }
+ 
++fextl::shared_ptr<CodeBuffer> SharedCodeBufferManager::CurrentLatest() {
++  std::scoped_lock lk {LatestMutex};
++  return Latest;
++}
++
+ fextl::shared_ptr<CodeBuffer> SharedCodeBufferManager::GetLatest() {
+-  if (!Latest) {
+-    AllocateNew(InitialCodeSize());
++  if (auto Buffer = CurrentLatest()) {
++    return Buffer;
+   }
+-  return Latest;
++
++  std::scoped_lock lk {AllocationMutex};
++  if (auto Buffer = CurrentLatest()) {
++    return Buffer;
++  }
++  return AllocateNew(InitialCodeSize());
+ }
+ 
+-fextl::shared_ptr<CodeBuffer> SharedCodeBufferManager::StartLargerCodeBuffer() {
+-  if (!Latest) {
+-    // Allocate initial CodeBuffer and return it
+-    return GetLatest();
++fextl::shared_ptr<CodeBuffer> SharedCodeBufferManager::StartLargerCodeBuffer(const CodeBuffer* Full) {
++  if (auto Buffer = GetLatest(); Buffer.get() != Full) {
++    return Buffer;
+   }
+ 
+-  auto NewCodeBufferSize = GetLatest()->TotalAllocationSize();
+-  NewCodeBufferSize = std::min<size_t>(NewCodeBufferSize * 2, MaxCodeSize());
+-  return AllocateNew(NewCodeBufferSize);
++  std::scoped_lock lk {AllocationMutex};
++  auto Buffer = CurrentLatest();
++  if (Buffer.get() != Full) {
++    return Buffer;
++  }
++  return AllocateNew(std::min<size_t>(Buffer->TotalAllocationSize() * 2, MaxCodeSize()));
+ }
+ 
+ fextl::shared_ptr<CodeBuffer> SharedCodeBufferManager::StartMaximalCodeBuffer() {
++  std::scoped_lock lk {AllocationMutex};
+   return AllocateNew(MaxCodeSize());
+ }
+ } // namespace FEXCore::CPU
+--- a/FEXCore/Source/Interface/Core/SharedCodeBufferManager.h
++++ b/FEXCore/Source/Interface/Core/SharedCodeBufferManager.h
+@@ -12,8 +12,10 @@ $end_info$
+ #include <FEXCore/Utils/SignalScopeGuards.h>
+ #include <FEXCore/Utils/TypeDefines.h>
+ 
++#include <atomic>
+ #include <cstddef>
+ #include <cstdint>
++#include <mutex>
+ 
+ namespace FEXCore {
+ struct GuestToHostMap;
+@@ -23,6 +25,9 @@ namespace FEXCore::CPU {
+ struct CodeBuffer {
+   fextl::unique_ptr<GuestToHostMap> LookupCache;
+ 
++  // 1 for the first buffer, one more for each that replaced it.
++  uint64_t Generation {};
++
+   CodeBuffer(size_t Size, bool ShouldBeNamed);
+   CodeBuffer(const CodeBuffer&) = delete;
+   CodeBuffer& operator=(const CodeBuffer&) = delete;
+@@ -118,9 +123,10 @@ public:
+   // This is the only CodeBuffer that data may be written to.
+   fextl::shared_ptr<CodeBuffer> GetLatest();
+ 
+-  // Allocate a new CodeBuffer with geometric growth up to an internal maximum.
++  // Replace the CodeBuffer `Full` by a new one, with geometric growth up to an internal maximum.
+   // Subsequent calls to GetLatest will point to the returned buffer.
+-  fextl::shared_ptr<CodeBuffer> StartLargerCodeBuffer();
++  // Threads can find the same buffer full at the same time: only the first starts a new one, the others are given that.
++  fextl::shared_ptr<CodeBuffer> StartLargerCodeBuffer(const CodeBuffer* Full);
+ 
+   // Allocate a new CodeBuffer with maximum internal size.
+   // Subsequent calls to GetLatest will point to the returned buffer.
+@@ -128,9 +134,23 @@ public:
+ 
+   virtual void OnCodeBufferAllocated(const std::shared_ptr<CodeBuffer>&) {};
+ 
++  // See Context::SetReleaseCodeBuffersInCallbacks.
++  bool ReleaseBuffersInCallbacks {};
++
++protected:
++  // Generation of `Latest`, published after it.
++  std::atomic<uint64_t> LatestGeneration {};
++
+ private:
++  // Guards `Latest`: threads read it whenever they compile. Never held while a buffer is being allocated, because an embedder with a
++  // fixed amount of code memory may have to wait there for other threads to leave their old buffers, and they need `Latest` for that.
++  std::mutex LatestMutex;
+   fextl::shared_ptr<CodeBuffer> Latest;
+ 
++  // Held while a new buffer is allocated and published.
++  std::mutex AllocationMutex;
++
++  fextl::shared_ptr<CodeBuffer> CurrentLatest();
+   fextl::shared_ptr<CodeBuffer> AllocateNew(size_t Size);
+ 
+   bool NameJITBuffers {true};
+--- a/FEXCore/include/FEXCore/Core/Context.h
++++ b/FEXCore/include/FEXCore/Core/Context.h
+@@ -140,6 +140,30 @@ public:
+   virtual void FlushAndCloseCodeMap() = 0;
+ 
+   FEX_DEFAULT_VISIBILITY virtual void ClearCodeCache(FEXCore::Core::InternalThreadState* Thread, bool NewCodeBuffer = true) = 0;
++
++  /**
++   * @brief Makes a thread give up its old code buffer even while it is inside a callback.
++   *
++   * A thread inside a callback normally keeps every buffer it has used since the callback began, because the host frames below return
++   * into them. For an embedder whose threads never leave their first callback that means no buffer is ever freed.
++   *
++   * With this set, a thread only keeps the buffer it runs in, and the embedder must not return into generated code after a host call
++   * during which InternalThreadState::CodeBufferGeneration has changed: it goes on through AbsoluteLoopTopAddressFillSRA instead.
++   * Call it before the first thread is created.
++   */
++  FEX_DEFAULT_VISIBILITY virtual void SetReleaseCodeBuffersInCallbacks(bool Release) = 0;
++
++  ///< Number of the newest code buffer. It only grows; the buffer can be reached once the number can be read.
++  FEX_DEFAULT_VISIBILITY virtual const std::atomic<uint64_t>& GetLatestCodeBufferGeneration() const = 0;
++
++  /**
++   * @brief Moves Thread to the newest code buffer, dropping its reference to the one it was in and everything it has cached from it.
++   *
++   * Any thread may call this, while Thread is neither in generated code nor compiling and stays that way until the call returns, and
++   * while no code is being invalidated.
++   */
++  FEX_DEFAULT_VISIBILITY virtual void MoveToLatestCodeBuffer(FEXCore::Core::InternalThreadState* Thread) = 0;
++
+   FEX_DEFAULT_VISIBILITY virtual void InvalidateCodeBuffersCodeRange(uint64_t Start, uint64_t Length) = 0;
+   FEX_DEFAULT_VISIBILITY virtual void
+   InvalidateThreadCachedCodeRange(FEXCore::Core::InternalThreadState* Thread, uint64_t Start, uint64_t Length) = 0;
+--- a/FEXCore/include/FEXCore/Debug/InternalThreadState.h
++++ b/FEXCore/include/FEXCore/Debug/InternalThreadState.h
+@@ -114,6 +114,9 @@ struct alignas(FEXCore::Utils::FEX_PAGE_SIZE) InternalThreadState : public FEXCo
+   // The low address of the call-ret stack allocation (not including guard pages)
+   void* CallRetStackBase {};
+ 
++  // Number of the code buffer this thread's generated code is in (see Context::GetLatestCodeBufferGeneration)
++  uint64_t CodeBufferGeneration {};
++
+   uintptr_t JITGuardPage {};
+   uint64_t JITGuardOverflowArgument {};
+   FEXCore::UncheckedLongJump::JumpBuf RestartJump;
+--- a/FEXCore/include/FEXCore/Utils/AllocatorHooks.h
++++ b/FEXCore/include/FEXCore/Utils/AllocatorHooks.h
+@@ -20,6 +20,7 @@
+ #include <new>
+ #include <cstddef>
+ #include <cstdint>
++#include <cstring>
+ #include <sys/types.h>
+ 
+ namespace FEXCore::Allocator {
+@@ -142,8 +143,20 @@ inline void* VirtualAlloc(void* Base, size_t Size, bool Execute = false, bool Co
+ inline void VirtualFree(void* Ptr, size_t Size) {
+   FEXCore::Allocator::munmap(Ptr, Size);
+ }
++// The range reads as zero afterwards. FEXCore depends on that: it drops whole tables of code pointers this way.
+ inline void VirtualDontNeed(void* Ptr, size_t Size, bool Recommit = true) {
++#ifdef __APPLE__
++  // XNU's MADV_DONTNEED only deactivates the pages and keeps what is in them, so they are replaced by fresh ones (every caller's range
++  // is plain read+write memory).
++  constexpr uintptr_t HostPageMask = 16384 - 1;
++  if (((reinterpret_cast<uintptr_t>(Ptr) | Size) & HostPageMask) == 0 &&
++      ::mmap(Ptr, Size, PROT_READ | PROT_WRITE, MAP_FIXED | MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) == Ptr) {
++    return;
++  }
++  ::memset(Ptr, 0, Size);
++#else
+   ::madvise(reinterpret_cast<void*>(Ptr), Size, MADV_DONTNEED);
++#endif
+ }
+ inline bool VirtualProtect(void* Ptr, size_t Size, ProtectOptions options) {
+   int prot {PROT_NONE};

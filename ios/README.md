@@ -48,6 +48,7 @@ skips it). The jobs:
 * `libs`, `engine`, `sweep`: the app, the engine tree and a syntax sweep against the real iPhoneOS SDK.
 * `host-tests`: tests that need no GPU (adapters, vtables, game-folder scan, archive import, shader-folder tool, Mac launcher check).
 * `guest-native`: the engine self-test's x86-64 code on real x86-64 hardware, to check its expected values.
+* `fexcore-arm64`: the vendored FEXCore on an arm64 Linux machine, with its code memory used up several times over.
 * `sim-tests`: the engine's test programs inside the iOS Simulator (FEXCore runs x86-64 code there). A failing program fails the job.
 * `moltenvk`: MoltenVK for iOS from the pinned official source, and a Vulkan capability probe.
 * `ipa`, `ipa-vulkan`, `ipa-engine`, `publish-draft`: the IPAs and their draft release. `screenshots`: real Simulator screenshots on

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "code_handover.h"
 #include "isa_internal.h"
 
 #include <FEXCore/Core/Context.h>
@@ -34,6 +35,7 @@ struct FexThread {
     uint32_t level_outer_refcount[64] = {};
     bool pending = false;
     gta6rt_x64_exception_record pending_rec{};
+    CodeSeat seat;
 };
 
 struct NativeThunk {
@@ -43,6 +45,7 @@ struct NativeThunk {
 
 FEXCore::Context::Context* context();
 FexThread* current();
+CodeHandover& code_handover();
 // Re-marshals the guest's Win64 call (state in frame) into an AAPCS64 call of t->fn; false if the stack arguments do
 // not fit.
 bool native_call(const NativeThunk* t, FEXCore::Core::CpuStateFrame* frame);

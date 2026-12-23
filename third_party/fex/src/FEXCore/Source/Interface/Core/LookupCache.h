@@ -12,6 +12,10 @@
 #include <FEXCore/fextl/vector.h>
 #include <FEXCore/fextl/memory_resource.h>
 
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
+
 #include <cstdint>
 #include <span>
 #include <stddef.h>
@@ -458,12 +462,18 @@ private:
   uintptr_t L1Pointer;
   uintptr_t L1PointerMask;
 
+  size_t L2Size; // 0 while L2 is disabled
   size_t TotalCacheSize;
 
   // Start with 8k entries in L1 to give 128KB of L1 cache to each thread.
   // Max out at 1 million entries to give each thread 16MB of L1 cache maximum.
-  constexpr static size_t MIN_L1_ENTRIES = 8 * 1024;        // Must be a power of 2
+  constexpr static size_t MIN_L1_ENTRIES = 8 * 1024; // Must be a power of 2
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+  // A phone has neither the memory nor the address space for that with more than a hundred threads: 4MB there.
+  constexpr static size_t MAX_L1_ENTRIES = 256 * 1024; // Must be a power of 2
+#else
   constexpr static size_t MAX_L1_ENTRIES = 1 * 1024 * 1024; // Must be a power of 2
+#endif
 
   constexpr static size_t CODE_SIZE = 128 * 1024 * 1024;
   constexpr static size_t SIZE_PER_PAGE = FEXCore::Utils::FEX_PAGE_SIZE * sizeof(LookupCacheEntry);

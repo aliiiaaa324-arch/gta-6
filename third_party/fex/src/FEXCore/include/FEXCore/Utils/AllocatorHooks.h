@@ -20,6 +20,7 @@
 #include <new>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <sys/types.h>
 
 namespace FEXCore::Allocator {
@@ -142,8 +143,20 @@ inline void* VirtualAlloc(void* Base, size_t Size, bool Execute = false, bool Co
 inline void VirtualFree(void* Ptr, size_t Size) {
   FEXCore::Allocator::munmap(Ptr, Size);
 }
+// The range reads as zero afterwards. FEXCore depends on that: it drops whole tables of code pointers this way.
 inline void VirtualDontNeed(void* Ptr, size_t Size, bool Recommit = true) {
+#ifdef __APPLE__
+  // XNU's MADV_DONTNEED only deactivates the pages and keeps what is in them, so they are replaced by fresh ones (every caller's range
+  // is plain read+write memory).
+  constexpr uintptr_t HostPageMask = 16384 - 1;
+  if (((reinterpret_cast<uintptr_t>(Ptr) | Size) & HostPageMask) == 0 &&
+      ::mmap(Ptr, Size, PROT_READ | PROT_WRITE, MAP_FIXED | MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) == Ptr) {
+    return;
+  }
+  ::memset(Ptr, 0, Size);
+#else
   ::madvise(reinterpret_cast<void*>(Ptr), Size, MADV_DONTNEED);
+#endif
 }
 inline bool VirtualProtect(void* Ptr, size_t Size, ProtectOptions options) {
   int prot {PROT_NONE};

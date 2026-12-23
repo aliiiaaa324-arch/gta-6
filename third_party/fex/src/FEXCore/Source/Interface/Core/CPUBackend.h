@@ -133,10 +133,8 @@ namespace CPU {
 
     bool IsAddressInCodeBuffer(uintptr_t Address) const;
 
-    // Updates the CodeBuffer if needed and returns a reference to the old one.
-    // The returned reference should be kept alive carefully to avoid early deletion of resources.
-    [[nodiscard]]
-    fextl::shared_ptr<CodeBuffer> CheckCodeBufferUpdate();
+    // Brings the thread to the latest CodeBuffer if it is not there yet, and empties its caches of host code addresses.
+    void MoveToLatestCodeBuffer();
 
   protected:
     // Max spill slot size in bytes. We need at most 32 bytes
@@ -149,8 +147,11 @@ namespace CPU {
     [[nodiscard]]
     CodeBuffer* AcquireNewSharedCodeBuffer();
 
+    // Makes `NewCodeBuffer` the thread's current one.
+    void SetCurrentCodeBuffer(fextl::shared_ptr<CodeBuffer> NewCodeBuffer);
+
     // This is the code buffer containing the main code under execution by this thread.
-    // CheckCodeBufferUpdate must be used before compiling new code.
+    // MoveToLatestCodeBuffer must be used before compiling new code.
     fextl::shared_ptr<CodeBuffer> CurrentCodeBuffer;
 
     // Old CodeBuffer generations required to be valid until returning from signal handlers
@@ -159,6 +160,11 @@ namespace CPU {
     SharedCodeBufferManager& SharedCodeBuffers;
 
   private:
+    // Updates the CodeBuffer if needed and returns a reference to the old one.
+    // The returned reference should be kept alive carefully to avoid early deletion of resources.
+    [[nodiscard]]
+    fextl::shared_ptr<CodeBuffer> CheckCodeBufferUpdate();
+
     void RegisterForSignalHandler(fextl::shared_ptr<CodeBuffer>);
   };
 

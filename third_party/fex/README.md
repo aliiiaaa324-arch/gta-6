@@ -41,6 +41,17 @@
   and a phone without TXM run the old paths. The disk code cache (`CodeCache.cpp`) is not supported in split mode.
   `isa/fexcore/tests/emitter_split_test.cpp` emits through the real emitter into a real double mapping on Linux and compares the bytes
   with an ordinary buffer. Not run on a phone.
+- `patches/0005-code-buffer-turnover.diff`: new here. 13 files. Code memory of a fixed size can be used again and again:
+  - upstream, a thread inside a callback keeps every code buffer it has used since the callback began, and a sleeping thread keeps the one
+    it slept in. `Context::SetReleaseCodeBuffersInCallbacks`, `GetLatestCodeBufferGeneration` and `MoveToLatestCodeBuffer` let the embedder
+    take a thread off its old buffer while it is in host code; `isa/fexcore/code_handover.h` is the rule for when that is allowed. Two
+    threads that find the same buffer full start one new buffer, not two, and a failed allocation of code memory stops with a message;
+  - `VirtualDontNeed` really drops the pages on Darwin, whose `MADV_DONTNEED` keeps their contents: FEXCore drops tables of code addresses
+    this way and then depends on reading zero;
+  - a thread's lookup cache no longer reserves the 256 MiB of the L2 part while L2 is disabled (the default), and its L1 part is at most
+    4 MiB instead of 16 on iOS;
+  - the callback entry of patch 0002 stores its stack pointer on every OS, and without FEX's `Source/` directory the CMake project builds
+    only the library, so that `isa/fexcore/tests/code_handover_linux.sh` can test all this on arm64 Linux.
 - `compat/`: the spike's Darwin shim (`fex_darwin_compat.{h,cpp}`, `malloc.h`, `syscall.h`, `linux/`, `sys/`),
   force-included into every FEX translation unit and into `isa/fexcore`'s C++ sources (FEX headers use `SYS_futex`
   and `MADV_*` inline). Changed from the spike (review round 3): futex emulates Linux on `os_sync_wait_on_address`;
@@ -54,9 +65,9 @@
   per source and fail wherever the scanner and the compiler do not see the same flags).
 - `verify_vendor.sh`: rebuilds `src/` from a FEX clone (`git archive` of the pin and of the four submodules, then the patches) and
   compares. It applies every patch in `patches/` and needs the FEX clone of the X6 spike, which is not in this repository; it was last run
-  before patches 0003 and 0004 existed.
+  before patches 0003 to 0005 existed.
 
-FEX's `AGENTS.md` says AI must not be used to generate code for contributions to FEX. All four patches are AI-written, so
+FEX's `AGENTS.md` says AI must not be used to generate code for contributions to FEX. All five patches are AI-written, so
 they stay a private fork and are rebased by us on every pin bump; an upstream Darwin port would have to be written by
 a person.
 

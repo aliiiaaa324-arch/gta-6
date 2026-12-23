@@ -312,14 +312,29 @@ namespace CPU {
     auto PrevCodeBuffer = CurrentCodeBuffer;
 
     // Resize the code buffer and reallocate our code size
-    CurrentCodeBuffer = SharedCodeBuffers.StartLargerCodeBuffer();
+    SetCurrentCodeBuffer(SharedCodeBuffers.StartLargerCodeBuffer(PrevCodeBuffer.get()));
 
     RegisterForSignalHandler(std::move(PrevCodeBuffer));
     return CurrentCodeBuffer.get();
   }
 
+  void CPUBackend::SetCurrentCodeBuffer(fextl::shared_ptr<CodeBuffer> NewCodeBuffer) {
+    ThreadState->CodeBufferGeneration = NewCodeBuffer->Generation;
+    CurrentCodeBuffer = std::move(NewCodeBuffer);
+    // The header of the block the thread was in is in the buffer it leaves.
+    ThreadState->CurrentFrame->State.InlineJITBlockHeader = 0;
+  }
+
+  void CPUBackend::MoveToLatestCodeBuffer() {
+    if (auto Prev = CheckCodeBufferUpdate()) {
+      Allocator::VirtualDontNeed(ThreadState->CallRetStackBase, FEXCore::Core::InternalThreadState::CALLRET_STACK_SIZE);
+      auto lk = ThreadState->LookupCache->AcquireWriteLock();
+      ThreadState->LookupCache->ChangeGuestToHostMapping(*Prev, *CurrentCodeBuffer->LookupCache, lk);
+    }
+  }
+
   void CPUBackend::RegisterForSignalHandler(fextl::shared_ptr<CodeBuffer> CodeBuffer) {
-    if (ThreadState->CurrentFrame->SignalHandlerRefCounter != 0) {
+    if (ThreadState->CurrentFrame->SignalHandlerRefCounter != 0 && !SharedCodeBuffers.ReleaseBuffersInCallbacks) {
       // We have signal handlers that have generated code
       // This means that we can not safely clear the code at this point in time
       // Keep a reference to the old code buffer to delay deallocation
@@ -332,8 +347,10 @@ namespace CPU {
   fextl::shared_ptr<CodeBuffer> CPUBackend::CheckCodeBufferUpdate() {
     auto NewCodeBuffer = SharedCodeBuffers.GetLatest();
     if (CurrentCodeBuffer != NewCodeBuffer) {
-      RegisterForSignalHandler(CurrentCodeBuffer);
-      return std::exchange(CurrentCodeBuffer, NewCodeBuffer);
+      auto Prev = CurrentCodeBuffer;
+      RegisterForSignalHandler(Prev);
+      SetCurrentCodeBuffer(std::move(NewCodeBuffer));
+      return Prev;
     }
     return nullptr;
   }

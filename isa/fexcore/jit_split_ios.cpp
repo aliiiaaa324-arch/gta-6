@@ -52,9 +52,10 @@ using namespace gta6rt::fex::jit;
 
 constexpr uint32_t kCsDebugged = 0x10000000;
 constexpr uint32_t kDefaultArenaMiB = 256;
-constexpr uint32_t kMinArenaMiB = 72;    // four buffers of FEXCore's smallest size (16 MiB) and the dispatcher
+constexpr uint32_t kMinArenaMiB = 72;
 constexpr uint32_t kMaxArenaMiB = 2048;
-constexpr unsigned kBuffersPerArena = 4;  // the current code buffer and up to three older ones that threads still hold
+constexpr unsigned kBuffersPerArena = 3;  // the current code buffer, the one that replaces it, and one that a thread has not left yet
+constexpr unsigned kRoomTimeoutMs = 10000;
 constexpr uint64_t kDebuggerAddressLimit = 1ull << 36;  // what StikDebug's universal.js can name (see map())
 
 // These live until the process ends and are never destroyed. FEXCore gives its code buffers back from the destructors of its own statics
@@ -169,7 +170,12 @@ void* arena_mmap(void* addr, size_t len, int prot, int flags, int fd, off_t off)
             errno = EINVAL;
             return MAP_FAILED;
         }
+        const uint64_t t0 = now_millis();
+        gta6rt::fex::code_handover().wait_for_room([&] { return g_arena.stats().largest_free >= len; }, kRoomTimeoutMs);
         void* p = g_arena.allocate(len);
+        const Arena::Stats st = g_arena.stats();
+        std::fprintf(stderr, "[isa] %s%zu KiB of code memory after %llu ms: %zu of %zu KiB in use, %zu pieces\n", p ? "" : "FATAL: no room for ",
+                     len >> 10, static_cast<unsigned long long>(now_millis() - t0), st.used >> 10, st.size >> 10, st.live);
         if (!p) {
             errno = ENOMEM;
             return MAP_FAILED;
