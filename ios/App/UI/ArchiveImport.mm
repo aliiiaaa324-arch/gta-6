@@ -451,7 +451,7 @@ uint64_t FreeBytes(NSString* path) {
     [VIaLog add:@"unpacked %llu files, %@, into %@ (%llu files were there from last time)", res.files_written, [VIaTheme formatBytes:res.bytes_written], rel, res.files_kept];
     if (_replace && _existingRel.length && ![_existingRel isEqualToString:rel]) {
         // The new game is complete: the old one can go. Tens of GB take a while to remove, so not on the main thread; the user
-        // is already looking at the new game (and the old folder is gone from the Library's point of view either way).
+        // is already looking at the new game (and the old folder is gone for the app either way).
         NSString* old = [_existingRel copy];
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ [VIaArchiveImporter deleteGameAtRelative:old]; });
     }

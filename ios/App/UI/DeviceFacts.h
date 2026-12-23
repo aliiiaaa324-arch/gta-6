@@ -1,6 +1,6 @@
 #pragma once
 
-// Readings of this phone and this install that the Device tab and the developer suite both need, so the two cannot disagree.
+// Readings of this phone and this install that the app's pages and the developer suite need, so the two cannot disagree.
 
 #import <Foundation/Foundation.h>
 

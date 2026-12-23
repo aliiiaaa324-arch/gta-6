@@ -18,10 +18,11 @@ NS_ASSUME_NONNULL_BEGIN
 + (instancetype)chip:(NSString*)text symbol:(nullable NSString*)symbol status:(VIaStatus)status;
 @end
 
-typedef NS_ENUM(NSInteger, VIaButtonStyle) { VIaButtonStylePrimary, VIaButtonStyleSecondary, VIaButtonStyleDestructive };
+typedef NS_ENUM(NSInteger, VIaButtonStyle) { VIaButtonStylePrimary, VIaButtonStyleSecondary, VIaButtonStyleDestructive, VIaButtonStylePlay };
 
 @interface VIaGradientButton : UIButton
 + (instancetype)buttonWithTitle:(NSString*)title symbol:(nullable NSString*)symbol style:(VIaButtonStyle)style;
++ (instancetype)buttonWithTitle:(NSString*)title symbol:(nullable NSString*)symbol style:(VIaButtonStyle)style tapped:(void (^)(UIView* button))tapped;
 @end
 
 @interface VIaRows : NSObject
@@ -31,6 +32,11 @@ typedef NS_ENUM(NSInteger, VIaButtonStyle) { VIaButtonStylePrimary, VIaButtonSty
 + (UIView*)key:(NSString*)key value:(NSString*)value;
 + (UILabel*)caption:(NSString*)text;
 + (UIView*)separator;
+// A small button with text only, for the end of a line.
++ (UIButton*)link:(NSString*)title tapped:(void (^)(UIView* button))tapped;
++ (UISegmentedControl*)choice:(NSArray<NSString*>*)names selected:(NSInteger)selected changed:(void (^)(NSInteger index))changed;
+// `title` with a switch at the end.
++ (UIView*)toggle:(NSString*)title on:(BOOL)on changed:(void (^)(BOOL on))changed;
 @end
 
 NS_ASSUME_NONNULL_END

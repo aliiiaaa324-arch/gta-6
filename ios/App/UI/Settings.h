@@ -1,22 +1,22 @@
 #pragma once
 
-// App settings, stored in NSUserDefaults. The game surface reads the render scale and frame rate; EngineBridge hands
-// the values to the engine as PORTBETA_* environment variables when it launches.
+// What the person chose, kept in NSUserDefaults: the settings of the engine (the table in Options.h) and those of the on-screen controls.
 
 #import <UIKit/UIKit.h>
 
+#include "Options.h"
+
 NS_ASSUME_NONNULL_BEGIN
 
-typedef NS_ENUM(NSInteger, VIaHudMode) { VIaHudOff = 0, VIaHudFPS = 1, VIaHudFull = 2 };
+extern NSNotificationName const VIaSettingsDidChange;  // one of the table
 
 @interface VIaSettings : NSObject
 + (instancetype)shared;
 
-@property(nonatomic) NSInteger targetFPS;       // 30, 60 or 0: no limit (the default)
-@property(nonatomic, readonly) NSString* targetFPSText;
-@property(nonatomic) double renderScale;        // 0.5 ... 1.0 of the screen's native resolution
-@property(nonatomic) VIaHudMode hudMode;
-@property(nonatomic) BOOL keepAwake;
+- (std::string)valueOf:(const std::string&)key;
+- (void)set:(const std::string&)value of:(const std::string&)key;  // a running game takes it at once when the option is a live one
+- (void)setUsual;                                                  // every one of the table
+- (std::vector<std::pair<std::string, std::string>>)engineEnvironment;
 
 @property(nonatomic) BOOL touchControlsEnabled;
 @property(nonatomic) BOOL haptics;
@@ -27,9 +27,6 @@ typedef NS_ENUM(NSInteger, VIaHudMode) { VIaHudOff = 0, VIaHudFPS = 1, VIaHudFul
 - (nullable NSValue*)padPositionFor:(NSString*)element;
 - (void)setPadPosition:(CGPoint)p for:(NSString*)element;
 - (void)resetPadLayout;
-
-// The environment the engine is started with.
-- (NSDictionary<NSString*, NSString*>*)engineEnvironment;
 @end
 
 NS_ASSUME_NONNULL_END

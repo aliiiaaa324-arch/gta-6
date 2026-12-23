@@ -2,8 +2,8 @@
 
 // The two phones this port is built for, and what this phone's memory means for each phase of the title.
 //
-// Targets: iPhone 17 Pro Max and iPhone 18 Pro Max. Nothing else is tuned or tested for; other phones are not blocked, the Device
-// tab just says so. classify_phone() names the phone from its machine identifier (hw.machine). The memory the title needs
+// Targets: iPhone 17 Pro Max and iPhone 18 Pro Max. Nothing else is tuned or tested for; other phones are not blocked, the
+// app just says so. classify_phone() names the phone from its machine identifier (hw.machine). The memory the title needs
 // was measured on a Mac under Rosetta (host/src/governor/STATUS.md); the phone's side is what iOS lets this app hold
 // (resident size + os_proc_available_memory), measured on the phone. Both phones are reported to have 12 GB of RAM, but
 // Apple does not publish it, so nothing here assumes it: evaluate_memory_fit() takes the measured figure.

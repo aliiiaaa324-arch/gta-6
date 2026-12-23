@@ -6,7 +6,7 @@
 //   --seh dispatch          guest exceptions run the title's own handlers (the host default only logs and aborts);
 //   --package/--exe/--run-dir   the game folder, the title's executable, and where the title writes what it keeps;
 //   --memory-report 30      a memory line in the kept run log every 30 s, as the Mac launcher asks for: what the run held before iOS ended it;
-//   --hud <mode>            the overlay setting of the Graphics tab (PORTBETA_HUD): off, fps (the host's "min") or full;
+//   --hud <mode>            the app's statistics setting (PORTBETA_HUD): off, fps (the host's "min") or full;
 //   --title-watchdog off    the title's own 30 s hang watchdog (the title ends itself with a "freeze for 30 seconds" crash) is kept
 //                           kicked. A first run on a phone does work that a Mac run has behind it (the title's code is translated as it
 //                           is first reached, pipelines are built the first time they are asked for); a stall of that length is slow

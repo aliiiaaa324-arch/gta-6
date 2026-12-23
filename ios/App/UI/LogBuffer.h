@@ -1,6 +1,6 @@
 #pragma once
 
-// The app's own log: shown on the Device tab, and in the developer build also in the console (Console.h).
+// The app's own log: shown on the details page, and in the developer build also in the console (Console.h).
 
 #import <Foundation/Foundation.h>
 

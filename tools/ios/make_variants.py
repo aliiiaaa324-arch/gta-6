@@ -3,10 +3,10 @@
 
 The two are the same binary. What tells them apart is one Info.plist key, VIADeveloperBuild (ios/App/UI/DeveloperMode.h):
 
-  normal     VIADeveloperBuild = false. No developer options at all: no seven taps, no question for a code, no developer card, and
-             the Simulator launch arguments are ignored. This is the app as the source tree has it.
-  developer  VIADeveloperBuild = true. The developer options behind the secret code, a "Developer build" chip on the Library page and
-             a developer card on the Device tab. The app is called "GTA VI Port Dev" on the home screen, so that the two can be told
+  normal     VIADeveloperBuild = false. No developer options at all: no seven taps, no question for a code, no Code page, no console,
+             and the Simulator launch arguments are ignored. This is the app as the source tree has it.
+  developer  VIADeveloperBuild = true. The Code page, the console and the developer options behind the secret code, and "Developer
+             build" under the title of the Play page. The app is called "GTA VI Port Dev" on the home screen, so that the two can be told
              apart on a phone. The bundle identifier is the same (a signing profile names one), so installing one replaces the other.
 
 The script copies the bundle twice, changes Info.plist in each copy (and nothing else), packs both as IPAs, then reads the two IPAs

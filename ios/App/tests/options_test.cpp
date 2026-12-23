@@ -1,0 +1,56 @@
+// Host test of Options.cpp: every option is one the engine can take, and a run starts with exactly what the rows say.
+#include "../Options.h"
+
+#include <cstdio>
+#include <map>
+#include <set>
+#include <string>
+
+using namespace via::app;
+
+static int g_failed = 0, g_checks = 0;
+#define CHECK(c) do { ++g_checks; if (!(c)) { ++g_failed; std::printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
+
+static std::map<std::string, std::string> environment(const std::map<std::string, std::string>& chosen) {
+    std::map<std::string, std::string> out;
+    for (const auto& [name, value] : engine_environment([&](const std::string& key) {
+             const auto it = chosen.find(key);
+             return it == chosen.end() ? option(key).usual : it->second;
+         }))
+        CHECK(out.emplace(name, value).second);
+    return out;
+}
+
+int main() {
+    std::set<std::string> keys;
+    for (const Option& o : options()) {
+        CHECK(keys.insert(o.key).second);
+        CHECK(!o.title.empty() && !o.group.empty() && !o.hint.empty());
+        CHECK(checked_value(o, o.usual) == o.usual);
+        CHECK((o.kind == Option::Kind::Choice) == (o.values.size() >= 2));
+        CHECK(!(o.quick && o.developer));
+        CHECK(checked_value(o, "\x01") == o.usual);
+    }
+
+    const auto fresh = environment({});
+    CHECK(fresh.at("LEONIDA_PRESENT_UNCAP") == "1" && fresh.at("PORTBETA_TARGET_FPS").empty());
+    CHECK(fresh.at("PORTBETA_HUD") == "fps" && fresh.at("GTA6RT_AUDIO") == "on" && fresh.at("GTA6RT_RUMBLE") == "1");
+    CHECK(fresh.at("GTA6RT_UPSCALER") == "metalfx-temporal" && fresh.at("LEONIDA_GAMERTAG") == "Player");
+    CHECK(fresh.at("PORTBETA_TITLE_ARGS").empty() && fresh.at("GTA6RT_LOG_LEVEL") == "info");
+
+    const auto chosen = environment({{"fps", "30"}, {"sound", "off"}, {"vibration", "off"}, {"name", "Ali 1"}, {"hud", "off"}, {"arguments", "-one -two"}});
+    CHECK(chosen.at("LEONIDA_PRESENT_UNCAP") == "0" && chosen.at("PORTBETA_TARGET_FPS") == "30");
+    CHECK(chosen.at("GTA6RT_AUDIO") == "off" && chosen.at("GTA6RT_RUMBLE") == "0" && chosen.at("PORTBETA_HUD") == "off");
+    CHECK(chosen.at("LEONIDA_GAMERTAG") == "Ali 1" && chosen.at("PORTBETA_TITLE_ARGS") == "-one -two");
+
+    // What an older version of the app stored, or a name the game cannot take, does not reach the engine.
+    const auto odd = environment({{"fps", "45"}, {"upscaler", "fsr4"}, {"name", "sixteen letters!"}, {"sound", ""}});
+    CHECK(odd.at("LEONIDA_PRESENT_UNCAP") == "1" && odd.at("GTA6RT_UPSCALER") == "metalfx-temporal" && odd.at("LEONIDA_GAMERTAG") == "Player");
+    CHECK(odd.at("GTA6RT_AUDIO") == "on");
+    CHECK(checked_value(option("name"), "\xd8\xb9\xd9\x84\xd9\x8a") == "Player" && checked_value(option("name"), "") == "Player");
+    CHECK(checked_value(option("name"), "fifteen letters") == "fifteen letters");
+
+    CHECK(label_of(option("fps"), "max") == "Max" && label_of(option("sound"), "off") == "Off" && label_of(option("name"), "Ali") == "Ali");
+    std::printf("options_test: %d checks, %d failed\n", g_checks, g_failed);
+    return g_failed ? 1 : 0;
+}

@@ -35,7 +35,7 @@ struct Scan {
 
 // Looks in `dir` and in its sub-folders down to `package_depth` levels, shallowest first (a user often picks the parent of the package
 // folder: depth 1, the default). A folder this app unpacked from an archive can hold the package deeper (Releases/2026/Build/...), so
-// the Library asks for more levels there. At most 3000 folders are looked at.
+// the app asks for more levels there. At most 3000 folders are looked at.
 Scan scan_game_folder(const std::string& dir, int package_depth = 1);
 
 // Below this the app says that storage is low. A run writes its caches, the title's saves and the log into the app's own storage; the game

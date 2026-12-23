@@ -28,7 +28,7 @@ In Finder, double-click the file; the first time right-click it and choose Open 
 spirv-tools spirv-cross` for job 1; the README's list for job 2); the launcher installs nothing. On a Mac older than macOS 26.4 it refuses job 2
 (the Mac binary's declared minimum; `GTA_MAC_FORCE=1` tries anyway); job 1 does not depend on the macOS version.
 
-After job 1, copy the whole `apple` folder into the game folder you import in the iPhone app; the Library tab then lists what it
+After job 1, copy the whole `apple` folder into the game folder you add in the iPhone app; its Setup page then says what it
 found of it. The tool does the same on any computer:
 
 ```sh

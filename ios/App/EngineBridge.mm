@@ -12,7 +12,17 @@
 
 static NSString* NS(const std::string& s) { return [NSString stringWithUTF8String:s.c_str()] ?: @""; }
 
+static BOOL gRunning = NO;
+
 @implementation VIaEngineBridge
+
++ (BOOL)running { return gRunning; }
+
++ (void)setting:(const std::string&)key changedTo:(const std::string&)value {
+    if (!gRunning) return;
+    if (key == "fps" && gta6rt_frame_limit_set) gta6rt_frame_limit_set(value == "max" ? 0 : atoi(value.c_str()));
+    if (key == "hud" && gta6rt_hud_set_mode) gta6rt_hud_set_mode(value == "off" ? 0 : value == "fps" ? 1 : 2);
+}
 
 + (VIaEngineState)state {
     return gta6rt_host_ios_main != nullptr ? VIaEngineStateLinked : VIaEngineStateNotLinked;
@@ -80,9 +90,8 @@ static NSString* NS(const std::string& s) { return [NSString stringWithUTF8Strin
                     [VIaDeviceInfo physicalMemory] / GiB, [VIaDeviceInfo residentMemory] / GiB, [VIaDeviceInfo availableMemory] / GiB];
     [h appendString:[VIaJit reportText]];
     [h appendFormat:@"package: %@\nexe: %@\nshaders: %@\n", pkg, exe, shaderDir.length ? shaderDir : @"none found (no pipeline that needs a shader can be built)"];
-    [[VIaSettings shared].engineEnvironment enumerateKeysAndObjectsUsingBlock:^(NSString* k, NSString* v, BOOL*) {
-        [h appendFormat:@"env: %@=%@\n", k, v];
-    }];
+    for (const auto& [name, value] : [VIaSettings.shared engineEnvironment])
+        if (!value.empty()) [h appendFormat:@"env: %@=%@\n", NS(name), NS(value)];
     return h;
 }
 
@@ -96,8 +105,7 @@ static NSString* NS(const std::string& s) { return [NSString stringWithUTF8Strin
                   metalLayer:(void*)layer
                   completion:(void (^)(NSString* error))completion {
     if ([self state] == VIaEngineStateNotLinked) {
-        completion(@"The engine is not part of this build yet: gta6rt_host_ios_main is missing (the host has not been "
-                   @"ported to iOS). Nothing was started.");
+        completion(@"This build of the app has no engine in it (it is the launcher alone), so nothing was started.");
         return;
     }
     if (![self jitAvailable]) {
@@ -105,10 +113,11 @@ static NSString* NS(const std::string& s) { return [NSString stringWithUTF8Strin
         completion([NSString stringWithFormat:@"JIT is not ready: %@. %@", NS(why.headline), NS(why.detail)]);
         return;
     }
-    // The engine reads its tunables from the environment (PORTBETA_TARGET_FPS, PORTBETA_RENDER_SCALE, PORTBETA_HUD).
-    [[VIaSettings shared].engineEnvironment enumerateKeysAndObjectsUsingBlock:^(NSString* k, NSString* v, BOOL*) {
-        setenv(k.UTF8String, v.UTF8String, 1);
-    }];
+    // The engine reads its settings from the environment.
+    for (const auto& [name, value] : [VIaSettings.shared engineEnvironment]) {
+        if (value.empty()) unsetenv(name.c_str());
+        else setenv(name.c_str(), value.c_str(), 1);
+    }
     NSString* pkg = [packageDir copy];
     NSString* path = [exe copy];
     // The translated shaders: the host and the Vulkan layer read the folder from LEONIDA_SHADERS (they find none by themselves on a phone).
@@ -120,14 +129,16 @@ static NSString* NS(const std::string& s) { return [NSString stringWithUTF8Strin
     std::string logError;
     const BOOL logging = via::app::run_log_begin([self runLogDirectory].fileSystemRepresentation, header.UTF8String, &logError);
     if (!logging) [VIaLog warn:@"The engine's output is not being kept: %@", [NSString stringWithUTF8String:logError.c_str()] ?: @"unknown reason"];
+    gRunning = YES;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         const int rc = gta6rt_host_ios_main(pkg.fileSystemRepresentation, path.fileSystemRepresentation, layer);
         if (logging) via::app::run_log_end(rc);
         dispatch_async(dispatch_get_main_queue(), ^{
+            gRunning = NO;
             if ([VIaDeveloperMode isDeveloperBuild]) VIaCodeDesk.shared.running = NO;
             completion(rc == 0 ? nil
                                : [NSString stringWithFormat:@"The engine stopped with status %d.%@", rc,
-                                                            logging ? @" Its output was saved: see Last engine run in the Device tab." : @""]);
+                                                            logging ? @" What it wrote is kept: Play page, Share log." : @""]);
         });
     });
 }

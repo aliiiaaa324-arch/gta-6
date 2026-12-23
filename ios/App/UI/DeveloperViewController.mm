@@ -1,6 +1,7 @@
 #import "DeveloperViewController.h"
 
 #import "Components.h"
+#import "DevTestCases.h"
 #import "DeveloperMode.h"
 #import "DeviceInfo.h"
 #import "DeviceFacts.h"
@@ -82,7 +83,6 @@ static const std::vector<DevProject>& DevProjects() {
 }
 
 @implementation VIaDeveloperViewController {
-    VIaGameFactsBlock _gameFacts;
     std::vector<dev::Case> _cases;                 // every check, in the order the screen shows them
     std::map<std::string, dev::Outcome> _results;  // the latest outcome of each check by id (main queue only)
     std::set<std::string> _waiting;                // checks of the run in progress that have not started
@@ -98,11 +98,10 @@ static const std::vector<DevProject>& DevProjects() {
     void (^_onFinished)(void);                     // called once when the run in progress ends
 }
 
-- (instancetype)initWithGameFacts:(VIaGameFactsBlock)gameFacts {
+- (instancetype)init {
     if ((self = [super initWithNibName:nil bundle:nil])) {
-        _gameFacts = [gameFacts copy];
         __weak VIaDeveloperViewController* weakSelf = self;
-        _cases = VIaDeviceCases(_gameFacts, ^UIWindow* { return weakSelf.view.window; });
+        _cases = VIaDeviceCases(^UIWindow* { return weakSelf.view.window; });
         NSAssert(dev::validate_cases(_cases).empty(), @"the developer checks are not a valid list: %@", ns_of(dev::validate_cases(_cases)));
     }
     return self;
@@ -110,36 +109,12 @@ static const std::vector<DevProject>& DevProjects() {
 
 - (std::string)stateDir { return std_of([VIaEngineBridge selfTestStateDir]); }
 
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    [VIaLog add:@"Developer page opened"];
-    // The page covers the tabs, so it has its own way out.
-    UIButton* close = [UIButton buttonWithType:UIButtonTypeSystem];
-    [close setImage:[UIImage systemImageNamed:@"xmark.circle.fill"
-                           withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:28 weight:UIImageSymbolWeightRegular]]
-           forState:UIControlStateNormal];
-    close.tintColor = VIaTheme.textSecondary;
-    close.accessibilityLabel = @"Close";
-    close.accessibilityIdentifier = @"developer-close";
-    close.translatesAutoresizingMaskIntoConstraints = NO;
-    [close addTarget:self action:@selector(closeTapped:) forControlEvents:UIControlEventTouchUpInside];
-    [self.view addSubview:close];
-    UILayoutGuide* g = self.view.safeAreaLayoutGuide;
-    [NSLayoutConstraint activateConstraints:@[
-        [close.topAnchor constraintEqualToAnchor:g.topAnchor constant:16],
-        [close.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-18],
-        [close.widthAnchor constraintEqualToConstant:40],
-        [close.heightAnchor constraintEqualToConstant:40],
-    ]];
-}
-
 - (void)viewWillAppear:(BOOL)animated {
-    [super viewWillAppear:animated];
     if (!_running && _results.empty()) {
         // The results of the last run of an earlier launch, so that a run the app did not survive still shows how far it got.
         for (const dev::Outcome& o : dev::load_partial([self stateDir])) _results[o.id] = o;
     }
-    [self rebuild];
+    [super viewWillAppear:animated];
 }
 
 #pragma mark - page
@@ -246,7 +221,7 @@ static const std::vector<DevProject>& DevProjects() {
 
     // ---- frame rate
     VIaCardView* fps = [[VIaCardView alloc] initWithTitle:@"Frame rate" symbol:@"speedometer"];
-    [fps.stack addArrangedSubview:[VIaRows key:@"Limit" value:VIaSettings.shared.targetFPSText]];
+    [fps.stack addArrangedSubview:[VIaRows key:@"Limit" value:ns_of(label_of(via::app::option("fps"), [VIaSettings.shared valueOf:"fps"]))]];
     [fps.stack addArrangedSubview:[VIaRows key:@"Screen" value:[VIaDeviceInfo screenDescription]]];
     [fps.stack addArrangedSubview:[VIaRows caption:@"The setting is handed to the engine, whose frame pacer reads it (tested on a manual clock, never with a title). With a limit the title still picks its own interval (33,333 microseconds, which is 30 fps, in the one measured run) and keeps a longer one; without one its waits return at once. The pacing checks measure whether this phone's display path holds 30 fps and its highest rate; they do not measure the game, which draws no frame yet because the translated shaders are missing."]];
     [c addArrangedSubview:fps];
@@ -259,7 +234,7 @@ static const std::vector<DevProject>& DevProjects() {
 
     // ---- the switch
     VIaCardView* opt = [[VIaCardView alloc] initWithTitle:@"Developer options" symbol:@"hammer"];
-    [opt.stack addArrangedSubview:[VIaRows caption:@"This page is hidden from players: only the developer code turns it on, with seven taps on the title of the Library page. The same seven taps turn it off, no code needed."]];
+    [opt.stack addArrangedSubview:[VIaRows caption:@"This page is hidden from players: only the developer code turns it on, on the Code page or with seven taps on the title of the Play page. The same seven taps turn it off, no code needed."]];
     VIaGradientButton* hide = [VIaGradientButton buttonWithTitle:@"Hide developer options" symbol:@"eye.slash" style:VIaButtonStyleSecondary];
     [hide addTarget:self action:@selector(hideTapped:) forControlEvents:UIControlEventTouchUpInside];
     [opt.stack addArrangedSubview:hide];
@@ -357,10 +332,6 @@ static const std::vector<DevProject>& DevProjects() {
     [self runAllTestsThen:nil];
 }
 
-- (void)closeTapped:(UIView*)sender {
-    [self dismissViewControllerAnimated:YES completion:nil];
-}
-
 - (void)stopTapped:(UIView*)sender {
     if (_cancel) _cancel->store(true);
     [VIaLog add:@"Developer tests: stop requested"];
@@ -408,13 +379,8 @@ static const std::vector<DevProject>& DevProjects() {
 - (void)shareReportTapped:(UIView*)sender {
     NSString* path = [NSTemporaryDirectory() stringByAppendingPathComponent:@"GTA-VI-Port-developer-report.txt"];
     NSError* error = nil;
-    if (![[self reportText] writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:&error]) {
-        [VIaLog error:@"Developer report could not be written: %@", error.localizedDescription];
-        return;
-    }
-    UIActivityViewController* a = [[UIActivityViewController alloc] initWithActivityItems:@[ [NSURL fileURLWithPath:path] ] applicationActivities:nil];
-    a.popoverPresentationController.sourceView = sender;
-    [self presentViewController:a animated:YES completion:nil];
+    if ([[self reportText] writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:&error]) [self share:[NSURL fileURLWithPath:path] from:sender];
+    else [VIaLog error:@"Developer report could not be written: %@", error.localizedDescription];
 }
 
 @end

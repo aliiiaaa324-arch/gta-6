@@ -60,14 +60,12 @@ static VIaGradientButton* SmallButton(NSString* title, NSString* symbol) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     [VIaPadHub.shared start];
-    [self rebuild];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(padsChanged) name:VIaPadHubDidChange object:nil];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
+    [VIaPadHub.shared setTesting:YES];  // gyro on, menu buttons handed to the app; read back by the page
     [super viewWillAppear:animated];
-    [VIaPadHub.shared setTesting:YES];  // gyro on, menu buttons handed to the app; read back by the section below
-    [self rebuildHardware];
     _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(poll)];
     _link.preferredFrameRateRange = CAFrameRateRangeMake(20, 60, 60);
     [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
@@ -156,7 +154,7 @@ static VIaGradientButton* SmallButton(NSString* title, NSString* symbol) {
     [set.stack addArrangedSubview:[self sliderRow:@"Opacity" min:0.2 max:1.0 value:s.controlOpacity action:@selector(opacityChanged:)]];
     [set.stack addArrangedSubview:[self sliderRow:@"Size" min:0.7 max:1.4 value:s.controlScale action:@selector(sizeChanged:)]];
     [c addArrangedSubview:set];
-
+    [self setEditingLayout:_editing];
 }
 
 - (UIView*)switchRow:(NSString*)title on:(BOOL)on action:(SEL)sel {

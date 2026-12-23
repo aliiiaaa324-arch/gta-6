@@ -108,7 +108,7 @@ extern "C" int gta6rt_host_ios_main(const char* package_dir, const char* exe_pat
     choose_renderer();
     for (const gta6rt_ios::EnvDefault& d : gta6rt_ios::kEnvDefaults) setenv(d.name, d.value, 0);
     Job job;
-    // The app's overlay setting (Graphics tab): off, fps (the host's "min") or full. The other PORTBETA_* values are not read here:
+    // The app's statistics setting: off, fps (the host's "min") or full. The other PORTBETA_* values are not read here:
     // the title picks its own frame interval and resolution. PORTBETA_TITLE_WATCHDOG=on leaves the title's own hang watchdog armed.
     job.args = gta6rt_ios::launch_args(package_dir, exe_path, run_dir(), std::getenv("PORTBETA_HUD"), std::getenv("PORTBETA_TITLE_WATCHDOG"),
                                        std::getenv("PORTBETA_TITLE_ARGS"));

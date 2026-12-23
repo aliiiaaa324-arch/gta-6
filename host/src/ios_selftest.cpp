@@ -446,7 +446,7 @@ void* run_on_thread(void* p) {
         out += "result: FEXCore was not started, it cannot translate code without executable memory\n";
         if (kDevice)
             out += "hint: iOS grants this only to a process that is being debugged; start the app through a JIT-enabling tool, and on a "
-                   "phone with TXM prepare the JIT first (Device tab, JIT card)\n";
+                   "phone with TXM prepare the JIT first (Setup page, JIT)\n";
         finish(2);
         return nullptr;
     }

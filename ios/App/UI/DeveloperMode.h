@@ -4,15 +4,14 @@
 //
 // There are two builds of the app (the same binary; tools/ios/make_variants.py writes the one Info.plist key that tells them apart):
 //   the NORMAL build   (VIADeveloperBuild false or missing): no developer options at all. Seven taps do nothing, no question for a
-//                      code is ever asked, the Device tab has no developer card, and the Simulator launch arguments are ignored.
-//   the DEVELOPER build (VIADeveloperBuild true): the options below, still behind the code. It says so on the Library page (a chip),
-//                      and the Device tab always has the developer card: the way in (a button that asks for the code) while the options
-//                      are off, and the way to the internal tests while they are on.
+//                      code is ever asked, there is no Code page and no console, and the Simulator launch arguments are ignored.
+//   the DEVELOPER build (VIADeveloperBuild true): it says so on the Play page, and has the Code page and the console (Console.h), which can
+//                      be hidden. The options below are still behind the code.
 //
-// In the developer build they are off in a fresh install. Seven taps in a row on the title of the first page (each within 1.5 seconds of the one before)
-// ask for the developer code, and only the right code turns them on; the same seven taps turn them off again, with no code. While
-// they are on, the Device tab has a card with the way to the internal tests (DeveloperViewController.h). The switch is kept in the
-// app's settings.
+// In the developer build they are off in a fresh install. A button on the Code page and seven taps in a row on the title of the first page
+// (each within 1.5 seconds of the one before) ask for the developer code, and only the right code turns them on; the same seven taps turn
+// them off again, with no code. While they are on, the Code page opens the internal tests (DeveloperViewController.h). The switch is kept
+// in the app's settings.
 //
 // The code is known to the person who built the app: the source holds only a salted, slow hash of it (DevCode.h, UI/DevCode.inc), so
 // it cannot be read from the repository or the app. Five wrong tries in a row make the app wait before it asks again, longer each

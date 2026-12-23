@@ -69,7 +69,7 @@ struct JitAdvice {
     std::string detail;
 };
 
-// The one decision the Device tab shows. Pure: the same facts give the same answer.
+// The one decision the app shows and follows. Pure: the same facts give the same answer.
 JitAdvice advise(const JitFacts& f);
 
 // The engine may start only when this is true: the code memory is in the state the engine's first translated block needs.

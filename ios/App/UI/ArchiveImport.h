@@ -1,6 +1,6 @@
 #pragma once
 
-// The Library's "Import archive" flow: the files the user picked in the Files app (one ZIP, one RAR, or the parts of a RAR) are
+// The import of an archive: the files the user picked in the Files app (one ZIP, one RAR, or the parts of a RAR) are
 // checked, the user confirms what will be unpacked, and the archive is unpacked into the app's own storage with a progress sheet
 // that can be cancelled. The unpacking itself is ArchiveExtract.cpp (plain C++, tested on a host); this file is the UIKit around it.
 //

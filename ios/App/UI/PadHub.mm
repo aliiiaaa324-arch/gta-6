@@ -224,7 +224,7 @@ namespace gi = rt::gameinput_mac;
     return s;
 }
 
-// ---- the Controls tab is on screen -----------------------------------------------------------------------------------
+// ---- the Controls page is on screen -----------------------------------------------------------------------------------
 
 - (void)setTesting:(BOOL)on {
     _testing = on;

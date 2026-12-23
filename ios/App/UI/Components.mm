@@ -97,26 +97,27 @@
 + (instancetype)buttonWithTitle:(NSString*)title symbol:(NSString*)symbol style:(VIaButtonStyle)style {
     VIaGradientButton* b = [VIaGradientButton buttonWithType:UIButtonTypeCustom];
     b->_style = style;
+    const BOOL play = style == VIaButtonStylePlay;
     UIButtonConfiguration* c = [UIButtonConfiguration plainButtonConfiguration];
     c.title = title;
-    c.contentInsets = NSDirectionalEdgeInsetsMake(14, 18, 14, 18);
-    c.imagePadding = 8;
+    c.contentInsets = play ? NSDirectionalEdgeInsetsMake(20, 18, 20, 18) : NSDirectionalEdgeInsetsMake(14, 18, 14, 18);
+    c.imagePadding = play ? 12 : 8;
     if (symbol)
         c.image = [UIImage systemImageNamed:symbol
-                          withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:16
+                          withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:play ? 22 : 16
                                                                                            weight:UIImageSymbolWeightBold]];
     UIColor* fg = style == VIaButtonStyleDestructive ? VIaTheme.bad : UIColor.whiteColor;
     c.baseForegroundColor = fg;
     c.titleTextAttributesTransformer = ^NSDictionary*(NSDictionary* in) {
         NSMutableDictionary* d = [in mutableCopy];
-        d[NSFontAttributeName] = [VIaTheme font:17 weight:UIFontWeightBold];
+        d[NSFontAttributeName] = play ? [VIaTheme font:24 weight:UIFontWeightHeavy] : [VIaTheme font:17 weight:UIFontWeightBold];
         return d;
     };
     b.configuration = c;
-    b.layer.cornerRadius = 16;
+    b.layer.cornerRadius = play ? 22 : 16;
     b.layer.cornerCurve = kCACornerCurveContinuous;
     b.clipsToBounds = YES;
-    if (style == VIaButtonStylePrimary) {
+    if (play || style == VIaButtonStylePrimary) {
         b->_gradient = [CAGradientLayer layer];
         b->_gradient.colors = @[ (id)VIaTheme.accentA.CGColor, (id)VIaTheme.accentB.CGColor ];
         b->_gradient.startPoint = CGPointMake(0, 0.2);
@@ -127,6 +128,11 @@
         b.layer.borderWidth = 1;
         b.layer.borderColor = VIaTheme.stroke.CGColor;
     }
+    return b;
+}
++ (instancetype)buttonWithTitle:(NSString*)title symbol:(NSString*)symbol style:(VIaButtonStyle)style tapped:(void (^)(UIView*))tapped {
+    VIaGradientButton* b = [self buttonWithTitle:title symbol:symbol style:style];
+    [b addAction:[UIAction actionWithHandler:^(UIAction* a) { tapped(a.sender); }] forControlEvents:UIControlEventTouchUpInside];
     return b;
 }
 - (void)layoutSubviews {
@@ -157,6 +163,48 @@
     v.backgroundColor = VIaTheme.stroke;
     [v.heightAnchor constraintEqualToConstant:1].active = YES;
     return v;
+}
++ (UIButton*)link:(NSString*)title tapped:(void (^)(UIView*))tapped {
+    UIButtonConfiguration* c = [UIButtonConfiguration plainButtonConfiguration];
+    c.title = title;
+    c.baseForegroundColor = VIaTheme.accentB;
+    c.contentInsets = NSDirectionalEdgeInsetsMake(8, 8, 8, 0);
+    c.titleTextAttributesTransformer = ^NSDictionary*(NSDictionary* in) {
+        NSMutableDictionary* d = [in mutableCopy];
+        d[NSFontAttributeName] = [VIaTheme font:15 weight:UIFontWeightSemibold];
+        return d;
+    };
+    UIButton* b = [UIButton buttonWithConfiguration:c primaryAction:[UIAction actionWithTitle:title image:nil identifier:nil handler:^(UIAction* a) { tapped(a.sender); }]];
+    [b setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [b setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    return b;
+}
++ (UISegmentedControl*)choice:(NSArray<NSString*>*)names selected:(NSInteger)selected changed:(void (^)(NSInteger))changed {
+    UISegmentedControl* s = [[UISegmentedControl alloc] initWithItems:names];
+    s.selectedSegmentIndex = selected;
+    s.selectedSegmentTintColor = VIaTheme.accentA;
+    [s setTitleTextAttributes:@{NSForegroundColorAttributeName : UIColor.whiteColor, NSFontAttributeName : [VIaTheme font:14 weight:UIFontWeightSemibold]}
+                     forState:UIControlStateNormal];
+    [s addAction:[UIAction actionWithHandler:^(UIAction* a) { changed(((UISegmentedControl*)a.sender).selectedSegmentIndex); }]
+        forControlEvents:UIControlEventValueChanged];
+    return s;
+}
++ (UIView*)toggle:(NSString*)title on:(BOOL)on changed:(void (^)(BOOL))changed {
+    UILabel* l = [UILabel new];
+    l.text = title;
+    l.numberOfLines = 0;
+    l.font = [VIaTheme font:16 weight:UIFontWeightSemibold];
+    l.textColor = VIaTheme.textPrimary;
+    UISwitch* w = [UISwitch new];
+    w.on = on;
+    w.onTintColor = VIaTheme.accentA;
+    w.accessibilityLabel = title;
+    [w addAction:[UIAction actionWithHandler:^(UIAction* a) { changed(((UISwitch*)a.sender).on); }] forControlEvents:UIControlEventValueChanged];
+    [w setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    UIStackView* row = [[UIStackView alloc] initWithArrangedSubviews:@[ l, w ]];
+    row.spacing = 12;
+    row.alignment = UIStackViewAlignmentCenter;
+    return row;
 }
 + (UIView*)status:(VIaStatus)state text:(NSString*)text detail:(NSString*)detail {
     UIImageView* icon = [[UIImageView alloc]

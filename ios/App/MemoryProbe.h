@@ -3,7 +3,7 @@
 // What this process may do with memory, found out by doing it.
 //
 // run_memory_probe() maps, protects and unmaps pages and never runs generated code, so it is safe to call whenever the
-// Device tab opens. run_execute_probe() does run two generated instructions (mov 42, ret) through several ways of getting
+// details page of the app opens. run_execute_probe() does run two generated instructions (mov 42, ret) through several ways of getting
 // executable memory. When the system refuses, it may end the process (a code-signing kill cannot be caught), so the UI
 // calls it only when the user asks. A marker file records the way being tried; the next launch reads it and reports
 // that way as "ended the app" instead of trying it again.

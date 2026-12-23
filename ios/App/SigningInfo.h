@@ -5,7 +5,7 @@
 // The port asks for three (ios/App/Entitlements.plist). A signing tool re-signs the IPA with the user's own certificate and profile,
 // and it can leave an entitlement out (a free account cannot grant the memory ones). The title then runs with iOS's default memory
 // limit, or a debugger cannot attach for JIT, and nothing in the app says why. This module turns two readings of each entitlement
-// into rows for the Device tab: the running app's own code signature (what iOS enforces), and the embedded provisioning profile (what
+// into rows for the app's pages: the running app's own code signature (what iOS enforces), and the embedded provisioning profile (what
 // the profile allows). The readings themselves are made by VIaDeviceInfo; everything else is here and tested on a host.
 //
 // Plain C++, no Foundation: tests/signing_info_test.cpp runs on Linux and macOS as well.

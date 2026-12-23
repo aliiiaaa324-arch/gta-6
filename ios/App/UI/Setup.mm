@@ -1,0 +1,196 @@
+#import "Setup.h"
+
+#import "DeviceFacts.h"
+#import "DeviceInfo.h"
+#import "EngineBridge.h"
+#import "Game.h"
+#import "JitBridge.h"
+#import "LogBuffer.h"
+
+NSNotificationName const VIaSetupDidChange = @"VIaSetupDidChange";
+
+using via::app::ArenaState;
+using via::app::Check;
+using via::app::EngineTest;
+using via::app::ns_of;
+using via::app::std_of;
+
+VIaStatus VIaStatusOf(Check::State state) {
+    switch (state) {
+        case Check::State::Fine: return VIaStatusOK;
+        case Check::State::ToDo: return VIaStatusWarn;
+        case Check::State::Problem: return VIaStatusBad;
+        case Check::State::Advice:
+        case Check::State::Working: break;
+    }
+    return VIaStatusInfo;
+}
+
+@implementation VIaSetup {
+    NSString* _jitNote;            // why the last press came to nothing
+    void (^_jitDone)(BOOL);        // of the newest press; the engine waits for the debugger once, however often it is pressed
+    NSDate* _jitWorkingSince;
+    NSString* _testEndedIn;        // the step in which a test ended the app
+    std::vector<via::app::SigningRow> _signing;
+    uint64_t _freeBytes;
+    NSUInteger _walk;              // names the present walk to the game, so that an answer to an earlier one is not taken for its own
+}
+
++ (instancetype)shared {
+    static VIaSetup* setup;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ setup = [VIaSetup new]; });
+    return setup;
+}
+
+- (instancetype)init {
+    if ((self = [super init])) {
+        _testReport = [VIaEngineBridge selfTestLastReport];
+        _testEndedIn = [VIaEngineBridge selfTestInterruptedStage];
+        _signing = via::app::evaluate_signing(via::app::signing_facts_of_this_install(), [VIaDeviceInfo isSimulator]);
+        _freeBytes = [VIaDeviceInfo freeDiskBytes];
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(changed) name:VIaGameDidChange object:nil];
+    }
+    return self;
+}
+
+- (void)changed { [NSNotificationCenter.defaultCenter postNotificationName:VIaSetupDidChange object:nil]; }
+
+- (void)readAgain {
+    _freeBytes = [VIaDeviceInfo freeDiskBytes];
+    [VIaGame.shared lookAgain];
+    [self changed];
+}
+
+- (std::vector<Check>)checks {
+    via::app::SetupFacts f;
+    VIaGame* game = VIaGame.shared;
+    f.have_game = game.name != nil;
+    f.unpack_unfinished = game.unpackUnfinished;
+    f.game = [game scan];
+    f.jit = [VIaJit facts];
+    f.jit_note = std_of(_jitNote);
+    if (f.jit.arena != ArenaState::Working) _jitWorkingSince = nil;
+    else if (!_jitWorkingSince) _jitWorkingSince = [NSDate date];
+    f.jit_seconds = -_jitWorkingSince.timeIntervalSinceNow;
+    if (_testing) f.test = EngineTest::Running;
+    else if (_testEndedIn) f.test = EngineTest::EndedTheApp, f.test_note = std_of(_testEndedIn);
+    else if (_testReport) {
+        f.test = via::app::self_test_passed(_testReport) ? EngineTest::Passed : EngineTest::Failed;
+        f.test_note = std_of(via::app::self_test_result_line(_testReport) ?: @"The report has no result line.");
+    }
+    f.signing = _signing;
+    f.may_hold_bytes = via::app::may_hold_bytes();
+    f.free_bytes = _freeBytes;
+    f.low_power = [VIaDeviceInfo lowPowerMode];
+    f.heat = static_cast<int>([VIaDeviceInfo thermalLevel]);
+    return via::app::setup_checks(f);
+}
+
+#pragma mark - fixes
+
+- (void)fix:(Check::Fix)fix from:(UIViewController*)page {
+    [self fix:fix from:page done:^(BOOL) {}];
+}
+
+- (void)fix:(Check::Fix)fix from:(UIViewController*)page done:(void (^)(BOOL ok))done {
+    switch (fix) {
+        case Check::Fix::None: return done(NO);
+        case Check::Fix::AddGame: return [VIaGame.shared addFrom:page done:done];
+        case Check::Fix::FinishUnpacking: return [VIaGame.shared addArchiveFrom:page done:done];
+        case Check::Fix::EnableJit: return [self enableJitThen:done];
+        case Check::Fix::TestEngine: return [self testEngineThen:done];
+    }
+}
+
+- (void)enableJitThen:(void (^)(BOOL))done {
+    const via::app::JitFacts f = [VIaJit facts];
+    _jitNote = nil;
+    _jitDone = [done copy];
+    if (![VIaJit busy]) [VIaJit prepare:^(NSString* error) { [self jitEnded:error]; }];
+    if (!f.simulator && !f.attached) [self openStikDebug];
+    [self changed];
+}
+
+- (void)jitEnded:(NSString*)error {
+    _jitNote = error;
+    void (^done)(BOOL) = _jitDone;
+    _jitDone = nil;
+    [self changed];
+    if (done) done(error == nil);
+}
+
+- (void)openStikDebug {
+    [VIaJit openStikDebug:^(BOOL opened) {
+        if (!opened) [self jitEnded:@"StikDebug did not open. Install it and set it up first (its pairing file and the loopback VPN), then try again."];
+    }];
+}
+
+- (void)testEngineThen:(void (^)(BOOL))done {
+    if (_testing) return;
+    _testing = YES;
+    _testEndedIn = nil;
+    [VIaLog add:@"Engine self-test started"];
+    [self changed];
+    [VIaEngineBridge runSelfTest:^(NSString* report, int status) {
+        NSString* result = via::app::self_test_result_line(report) ?: report;
+        if (status == 0) [VIaLog add:@"Engine self-test: %@", result];
+        else [VIaLog error:@"Engine self-test ended with status %d: %@", status, result];
+        self->_testing = NO;
+        self->_testReport = report;
+        [self changed];
+        done(status == 0);
+    }];
+}
+
+#pragma mark - to the game
+
+- (void)goFrom:(UIViewController*)page {
+    if (_going) [self stop];
+    else [self stepFrom:page after:Check::Fix::None];
+}
+
+- (void)stop {
+    ++_walk;
+    _going = NO;
+    [self changed];
+}
+
+- (void)stepFrom:(UIViewController*)page after:(Check::Fix)last {
+    const std::vector<Check> checks = [self checks];
+    const via::app::PlayStep step = via::app::play_step(checks);
+    if (step.starts_game) {
+        [self stop];
+        if (last == Check::Fix::None || step.detail.empty()) [VIaGame.shared playFrom:page];
+        return;
+    }
+    const Check* jit = via::app::find_check(checks, "jit");
+    const bool waits = step.fix == Check::Fix::None && jit && jit->state == Check::State::Working;
+    if ((step.fix == Check::Fix::None && !waits) || (step.fix == last && last != Check::Fix::None)) return [self stop];
+    _going = YES;
+    const NSUInteger walk = ++_walk;
+    __weak UIViewController* weakPage = page;
+    void (^next)(BOOL) = ^(BOOL ok) {
+        if (walk != self->_walk) return;
+        if (!ok) return [self stop];
+        [self whenActive:^{
+            if (walk == self->_walk && weakPage) [self stepFrom:weakPage after:waits ? Check::Fix::EnableJit : step.fix];
+        }];
+    };
+    if (waits) _jitDone = next;
+    else [self fix:step.fix from:page done:next];
+    [self changed];
+}
+
+// The code memory gets ready while StikDebug is still on the screen, and iOS lets no app draw in the background.
+- (void)whenActive:(dispatch_block_t)block {
+    if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) return block();
+    __block id seen = [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue
+                                                                  usingBlock:^(NSNotification*) {
+        [NSNotificationCenter.defaultCenter removeObserver:seen];
+        seen = nil;
+        block();
+    }];
+}
+
+@end

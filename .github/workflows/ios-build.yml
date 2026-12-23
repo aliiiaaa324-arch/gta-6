@@ -146,11 +146,17 @@ jobs:
         run: |
           clang++ -std=c++17 -Wall -Wextra -fsanitize=address,undefined ios/App/tests/pad_profile_test.cpp ios/App/PadProfile.cpp -o /tmp/pad_profile_test
           /tmp/pad_profile_test
-      - name: JIT setup test (which phones have TXM, what the Device tab says for each state of the engine's code memory, the StikDebug link)
+      - name: JIT setup test (which phones have TXM, what the app says for each state of the engine's code memory, the StikDebug link)
         run: |
           clang++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined ios/App/tests/jit_setup_test.cpp ios/App/JitSetup.cpp -o /tmp/jit_setup_test
           /tmp/jit_setup_test
-      - name: Memory probe test (the Device tab's memory and JIT checks; logic, guarded call, marker file)
+      - name: Setup checks and settings tests (what the Setup and Play pages say for each state of things, the settings table and what a run starts with)
+        run: |
+          clang++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined ios/App/tests/setup_checks_test.cpp ios/App/SetupChecks.cpp ios/App/JitSetup.cpp ios/App/SigningInfo.cpp ios/App/TargetPhones.cpp -o /tmp/setup_checks_test
+          /tmp/setup_checks_test
+          clang++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined ios/App/tests/options_test.cpp ios/App/Options.cpp -o /tmp/options_test
+          /tmp/options_test
+      - name: Memory probe test (the app's memory and JIT checks; logic, guarded call, marker file)
         run: |
           clang++ -std=c++17 -Wall -Wextra ios/App/tests/memory_probe_test.cpp ios/App/MemoryProbe.cpp -o /tmp/memory_probe_test
           /tmp/memory_probe_test
@@ -170,7 +176,7 @@ jobs:
         run: |
           clang++ -std=c++17 -Wall -Wextra -Werror host/tests/ios_launch_args_test.cpp -o /tmp/ios_launch_args_test
           /tmp/ios_launch_args_test host/src/main.cpp audio_out/src/audio_out.cpp
-      - name: GPU probe test (the Device tab's Vulkan checks on hand-made driver answers, and the loader's error path)
+      - name: GPU probe test (the app's Vulkan checks on hand-made driver answers, and the loader's error path)
         run: |
           clang++ -std=c++17 -Wall -Wextra -Ithird_party/Vulkan-Headers/include ios/App/tests/gpu_probe_test.cpp ios/App/GpuProbe.cpp -o /tmp/gpu_probe_test
           /tmp/gpu_probe_test
@@ -577,36 +583,23 @@ jobs:
           xcrun simctl install "$UDID" "$APP"
           mkdir -p shots-engine
           BID=com.portbeta.app; OFF="-via.console.state 2"
-          # -via-selftest 1 opens the Device tab and starts the self-test as if its button had been tapped.
-          xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
-          xcrun simctl launch "$UDID" "$BID" -via-tab 3 -via-selftest 1 $OFF || true
-          sleep 30
-          xcrun simctl io "$UDID" screenshot shots-engine/12-device-engine-linked.png || true
-          xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
-          xcrun simctl launch "$UDID" "$BID" -via-tab 3 -via-selftest 1 -via-scroll 520 $OFF || true
-          sleep 30
-          xcrun simctl io "$UDID" screenshot shots-engine/13-engine-self-test-card.png || true
-          # The JIT card as the app shows it before and after the code memory is prepared (the Simulator's stand-in: the two mappings of a
-          # phone with TXM, without the debugger), and the self-test run on that arena inside the app.
-          xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
-          xcrun simctl launch "$UDID" "$BID" -via-tab 3 -via-scroll-card "JIT (code memory)" $OFF || true
-          sleep 10
-          xcrun simctl io "$UDID" screenshot shots-engine/14-jit-card-before.png || true
-          xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
-          xcrun simctl launch "$UDID" "$BID" -via-tab 3 -via-jit-standin 1 -via-scroll-card "JIT (code memory)" $OFF || true
-          sleep 15
-          xcrun simctl io "$UDID" screenshot shots-engine/15-jit-card-arena-ready.png || true
-          xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
-          xcrun simctl launch "$UDID" "$BID" -via-tab 3 -via-jit-standin 1 -via-selftest 1 -via-scroll-card "Engine self-test" $OFF || true
-          sleep 40
-          xcrun simctl io "$UDID" screenshot shots-engine/16-self-test-on-split-arena.png || true
-          # The developer page with the engine linked: its checks include x86-64 code through FEXCore, on the Simulator's stand-in for
-          # the code memory (the same two mappings of the same pages a phone with TXM needs, without the debugger).
-          xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
-          xcrun simctl launch "$UDID" "$BID" -via-jit-standin 1 -via-developer 1 -via-devtests 1 $OFF || true
-          sleep 60
-          xcrun simctl io "$UDID" screenshot shots-engine/17-developer-tests-engine-linked.png || true
-          # Play: the test title's folder opened in the Library, the code memory prepared, and the real Play button tapped.
+          shot() {   # shot NAME SECONDS launch-arguments...
+            local name=$1 seconds=$2; shift 2
+            xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
+            xcrun simctl launch "$UDID" "$BID" "$@" $OFF || true
+            sleep "$seconds"
+            xcrun simctl io "$UDID" screenshot "shots-engine/$name.png" || true
+          }
+          # The Setup page before and after the code memory is prepared (the Simulator's stand-in: the two mappings of a phone with TXM,
+          # without the debugger), and the engine test run on an ordinary mapping and on that memory inside the app.
+          shot 12-setup-engine-linked 10 -via-tab 1
+          shot 13-setup-jit-ready 15 -via-tab 1 -via-jit-standin 1
+          shot 14-details-jit-ready 15 -via-page details -via-jit-standin 1 -via-scroll-card "JIT (code memory)"
+          shot 15-engine-self-test 30 -via-page details -via-selftest 1 -via-scroll-card "Engine self-test"
+          shot 16-self-test-on-split-arena 40 -via-page details -via-jit-standin 1 -via-selftest 1 -via-scroll-card "Engine self-test"
+          # The internal tests with the engine linked: they include x86-64 code through FEXCore, on the same stand-in.
+          shot 17-developer-tests-engine-linked 60 -via-jit-standin 1 -via-developer 1 -via-devtests 1
+          # Play: the test title's folder opened, the code memory prepared, and the real Play button pressed.
           PKG="$PWD/tools/ios/test_title/package"
           LOG="$(xcrun simctl get_app_container "$UDID" "$BID" data)/Library/Caches/PortBeta/engine-log/engine.log"
           play() {   # play NAME SECONDS launch-arguments...
@@ -635,7 +628,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           rm -rf /tmp/pub-engine && mkdir /tmp/pub-engine && cp shots-engine/*.png /tmp/pub-engine/
-          printf 'Screenshots of the GTA VI Port app built WITH the engine, running in the iOS Simulator, taken by CI for commit %s.\nThe Simulator has no debugger for the code memory: 15 and 16 use its stand-in (the same two mappings of the same pages a phone with TXM needs, no debugger steps).\ntitle-*, 18 and 19 show a small Windows program of ours (tools/ios/test_title), not the game: title-* are frames it presented without the app, 18 and 19 the app after Play. Nothing here ran on a phone.\n' "$GITHUB_SHA" > /tmp/pub-engine/README.txt
+          printf 'Screenshots of the GTA VI Port app built WITH the engine, running in the iOS Simulator, taken by CI for commit %s.\nThe Simulator has no debugger for the code memory: 13, 14, 16 and 17 use its stand-in (the same two mappings of the same pages a phone with TXM needs, no debugger steps).\ntitle-*, 18 and 19 show a small Windows program of ours (tools/ios/test_title), not the game: title-* are frames it presented without the app, 18 and 19 the app after Play. Nothing here ran on a phone.\n' "$GITHUB_SHA" > /tmp/pub-engine/README.txt
           git checkout --orphan ci-screenshots-engine-new
           git rm -rf . -q
           cp /tmp/pub-engine/* .
@@ -720,7 +713,7 @@ jobs:
       - name: The app's own GPU probe against the same driver, cross-checked with vk_caps
         continue-on-error: true
         run: |
-          # ios/App/GpuProbe.cpp is what the Device tab runs on the phone. Here it runs in the Simulator against MoltenVK and
+          # ios/App/GpuProbe.cpp is what the app runs on the phone. Here it runs in the Simulator against MoltenVK and
           # must report the same number of missing requirements as tools/ios/vk_caps.c.
           xcrun --sdk iphonesimulator clang++ -arch arm64 -mios-simulator-version-min=18.0 -std=c++17 -Wall -Wextra \
             -Ithird_party/Vulkan-Headers/include ios/App/tests/gpu_probe_test.cpp ios/App/GpuProbe.cpp -o out/sim/gpu_probe_test
@@ -907,64 +900,57 @@ jobs:
             sleep "${SHOT_WAIT:-6}"
             xcrun simctl io "$UDID" screenshot "shots/$name.png" || true
           }
-          shot 01-library-empty
-          shot 02-library-with-test-folder -via-fixture "$PWD/fixture"
-          shot 03-controls -via-tab 1
-          shot 04-controls-edit-layout -via-edit 1
-          shot 05-graphics -via-tab 2
-          shot 06-device -via-tab 3
-          shot 07-game-screen -via-game 1
-          shot 08-layers -via-tab 4
+          shot 01-play-first-start
+          shot 02-play-with-test-folder -via-fixture "$PWD/fixture"
+          shot 03-setup -via-tab 1 -via-fixture "$PWD/fixture"
+          shot 04-setup-lower-end -via-tab 1 -via-fixture "$PWD/fixture" -via-scroll 99999
+          shot 05-settings -via-tab 2
+          shot 06-quick-settings -via-page quick -via-fixture "$PWD/fixture"
+          shot 07-game-screen -via-page game
+          shot 08-menu-over-the-game-screen -via-page menu
+          shot 09-controls -via-tab 3
+          shot 10-controls-edit-layout -via-edit 1
           # The Simulator cannot attach a controller. -via-demo-pad 1 (Simulator builds only) adds a pad that is labelled
           # SIMULATED on screen and feeds a fixed pose, to show how the live test and the DualSense section are drawn.
-          shot 09-gamepad-simulated -via-tab 1 -via-demo-pad 1
-          shot 10-gamepad-mapping -via-tab 1 -via-demo-pad 1 -via-scroll 470
-          shot 11-gamepad-features -via-tab 1 -via-demo-pad 1 -via-scroll 1000
-          # The cards further down the Device tab, each scrolled to the top by its title (nothing guessed in points).
-          # In the Simulator they say what they cannot measure here: that is the honest picture of this build.
-          shot 12-device-target-phones -via-tab 3 -via-scroll-card "Target phones"
-          shot 13-device-signing -via-tab 3 -via-scroll-card "Signing of this install"
-          shot 14-device-last-run -via-tab 3 -via-scroll-card "Last engine run"
-          shot 15-device-bottom -via-tab 3 -via-scroll 99999
-          shot 16-device-jit -via-tab 3 -via-scroll-card "JIT (code memory)"
-          # The NORMAL build (what the shots above are) ignores every developer switch: asked for the options and the internal tests on the
-          # command line, it still shows the plain Device tab, with no developer card and no developer page.
-          shot 23-normal-build-ignores-developer -via-developer 1 -via-devtests 2
-          # The DEVELOPER build: the same bundle with VIADeveloperBuild true. A chip on the Library page, and on the Device tab a card
-          # whose button asks for the developer code.
+          shot 11-gamepad-simulated -via-tab 3 -via-demo-pad 1
+          shot 12-gamepad-mapping -via-tab 3 -via-demo-pad 1 -via-scroll 470
+          shot 13-gamepad-features -via-tab 3 -via-demo-pad 1 -via-scroll 1000
+          # The details page says in the Simulator what it cannot measure here.
+          shot 14-details -via-page details
+          shot 15-details-signing -via-page details -via-scroll-card "Signing of this install"
+          shot 16-details-lower-end -via-page details -via-scroll 99999
+          shot 17-parts-of-the-engine -via-page layers
+          # The NORMAL build (what the shots above are) ignores every developer switch.
+          shot 18-normal-build-ignores-developer -via-developer 1 -via-devtests 2 -via.console.state 0
+          # The DEVELOPER build: the same bundle with VIADeveloperBuild true. Its console (ios/App/UI/Console.h) opens with the app; the errors
+          # in it are real: a folder without the game's files, and an archive that is not one.
           xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
-          xcrun simctl install "$UDID" "$DEVAPP"
-          # Its console (ios/App/UI/Console.h) is hidden in the shots of other pages.
-          OFF="-via.console.state 2"
-          shot 24-developer-build-library $OFF
-          shot 25-developer-build-device-card -via-tab 3 $OFF
-          # The developer page (only the developer build has it; the options are switched on for one launch by -via-developer 1). 19 runs
-          # the whole suite and waits for it (the frame-pacing check alone takes 4 seconds when the Simulator has a GPU); 20 and 21 open the
-          # page without a run and show the results the first run stored.
-          SHOT_WAIT=40 shot 19-developer-tests -via-developer 1 -via-devtests 1 $OFF
-          shot 20-developer-frame-rate -via-developer 1 -via-devtests 2 -via-scroll-card "Frame rate" $OFF
-          shot 21-developer-projects -via-developer 1 -via-devtests 2 -via-scroll-card "Quality and speed projects" $OFF
-          # What seven taps on the Library title bring up when the options are off: the question for the developer code (CI has no code,
-          # so the shot ends at the question).
-          shot 22-developer-code-prompt -via-ask-developer-code 1 $OFF
-          # The console on a fresh install, as it opens with the app. The errors in it are real: a folder without the game's files, and an
-          # archive that is not one.
           xcrun simctl uninstall "$UDID" "$BID"
           xcrun simctl install "$UDID" "$DEVAPP"
           mkdir -p fixture_incomplete/NotTheGame
           printf 'MZ' > fixture_incomplete/NotTheGame/ExampleGame.exe
           head -c 4096 /dev/zero > NotAnArchive.zip
-          shot 28-console-open -via-fixture "$PWD/fixture_incomplete"
-          shot 29-console-errors-only -via-fixture "$PWD/fixture_incomplete" -via.console.filter 2
-          shot 30-console-as-button -via-fixture "$PWD/fixture_incomplete" -via.console.state 1
-          shot 31-console-over-game-screen -via-game 1
-          shot 32-console-under-alert -via-import-archive "$PWD/NotAnArchive.zip"
-          SHOT_WAIT=45 shot 33-console-after-internal-tests -via-developer 1 -via-devtests 1
+          BAD="$PWD/fixture_incomplete"; BUTTON="-via.console.state 1"; OFF="-via.console.state 2"
+          shot 20-console-open -via-fixture "$BAD"
+          shot 21-console-errors-only -via-fixture "$BAD" -via.console.filter 2
+          shot 22-console-over-game-screen -via-page game
+          shot 23-console-under-alert -via-import-archive "$PWD/NotAnArchive.zip"
+          shot 24-code-page -via-tab 4 -via-fixture "$BAD" $BUTTON
+          shot 25-code-page-lower-end -via-tab 4 -via-fixture "$BAD" $BUTTON -via-scroll 99999
+          shot 26-programming-menu-hidden -via-tab 2 -via-scroll 99999 $OFF
+          shot 27-developer-menu-over-the-game-screen -via-page menu $BUTTON
+          # The internal tests need the developer code; -via-developer 1 switches them on for one launch. 28 runs the whole suite and waits
+          # for it (the frame-pacing check alone takes 4 seconds when the Simulator has a GPU), 29 shows the results it stored.
+          SHOT_WAIT=40 shot 28-developer-tests -via-developer 1 -via-devtests 1 $OFF
+          shot 29-developer-tests-lower-end -via-developer 1 -via-devtests 2 -via-scroll 99999 $OFF
+          SHOT_WAIT=45 shot 30-console-after-internal-tests -via-developer 1 -via-devtests 1
+          # The question for the code, as seven taps on the Play page's title bring it up. CI has no code, so the shot ends there.
+          shot 31-developer-code-prompt -via-ask-developer-code 1 $OFF
           # Back to the normal build for the archive import shots.
           xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
           xcrun simctl install "$UDID" "$APP"
           # An unpack the app did not live to finish: the folder it leaves is staged (its first file, and the marker that names the
-          # archive), the Library of a fresh start shows it, and the same ZIP imported again continues in that folder.
+          # archive), the Play page of a fresh start shows it, and the same ZIP imported again continues in that folder.
           mkdir -p fixture_big/ExampleBig
           head -c 16777216 /dev/zero > fixture_big/ExampleBig/shaders.rpf
           printf 'MZ' > fixture_big/ExampleBig/ExampleGame.exe
@@ -973,19 +959,18 @@ jobs:
           mkdir -p "$GAMES/ExampleBig/ExampleBig"
           cp fixture_big/ExampleBig/shaders.rpf "$GAMES/ExampleBig/ExampleBig/"
           printf 'staged by CI\narchive\t%s\tExampleBig.zip\n' "$(stat -f %z ExampleBig.zip)" > "$GAMES/ExampleBig/.via-import-incomplete"
-          shot 26-library-unfinished-unpack
-          shot 27-library-unpack-continued -via-import-archive "$PWD/ExampleBig.zip"
+          shot 32-play-unfinished-unpack -via-scroll 99999
+          shot 33-play-unpack-continued -via-import-archive "$PWD/ExampleBig.zip"
           ls -A "$GAMES" "$GAMES/ExampleBig"
           [ "$(ls -A "$GAMES")" = "ExampleBig" ] && [ ! -e "$GAMES/ExampleBig/.via-import-incomplete" ] && [ -f "$GAMES/ExampleBig/ExampleBig/ExampleGame.exe" ]
           xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
           xcrun simctl uninstall "$UDID" "$BID"
           xcrun simctl install "$UDID" "$APP"
-          # A ZIP imported through the real Library flow (-via-import-archive skips only the confirmation question): the progress
-          # sheet, the unpacking into the app's own Documents/Games and the game card with its "Stored in the app" row. Then the
-          # app is started again without arguments: the unpacked game is remembered by its path inside Documents.
+          # A ZIP taken through the real import (-via-import-archive skips only the confirmation question), then the app started again
+          # without arguments: the unpacked game is remembered by its path inside Documents.
           # These must stay the last shots: the unpacked game is kept by the app from here on.
-          shot 17-library-zip-imported -via-import-archive "$PWD/ExamplePackage.zip"
-          shot 18-library-zip-remembered
+          shot 34-play-zip-imported -via-import-archive "$PWD/ExamplePackage.zip"
+          shot 35-play-zip-remembered
           ls -l shots
           xcrun simctl spawn "$UDID" log show --last 3m --predicate 'process == "PortBeta"' --style compact 2>/dev/null | tail -40 || true
 
@@ -999,7 +984,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           rm -rf /tmp/pub && mkdir /tmp/pub && cp shots/*.png /tmp/pub/
-          printf 'Screenshots of the GTA VI Port app running in the iOS Simulator (iPhone Pro Max), taken by CI for commit %s.\nThe game folder shown in 02 is a placeholder (1 MiB of zeros), not game data.\nShots 09-11 show a SIMULATED DualSense (the Simulator cannot attach a controller): a fixed pose, to show how the live test is drawn. Shot 03 shows the built-in virtual Gamepad of the Simulator (the Simulator has one even with nothing attached), not a physical controller.\nShots 12-15 are the lower cards of the Device tab (Target phones, Signing of this install, Last engine run) and the bottom of that page. A Simulator build has no engine and no phone, so those cards say what they cannot measure here.\nThe app has two builds, one binary with one Info.plist key (VIADeveloperBuild): the NORMAL build (every shot except 19 to 22, 24 and 25) has no developer options at all, and shot 23 shows it ignoring the developer switches; the DEVELOPER build has a chip on the Library page (24), a card on the Device tab that asks for the code (25), and the developer page (19 to 21: internal tests, switched on for one launch). Shot 22 is the question for the developer code that seven taps on the Library title bring up; the code is not in the repository or in CI. They ran in the Simulator on a CI Mac, not on a phone: a check that needs a phone says skip, a Simulator without a GPU skips the GPU checks, and the results are those of this machine.\nShots 17 and 18: the same placeholder files in a ZIP, imported through the real Library flow (unpacked into the app Documents/Games), then the app started again: the unpacked game is remembered. Still not game data.\nShots 26 and 27: a folder staged as an interrupted unpack would leave it (placeholder files), and the same ZIP imported again: it continues in that folder.\nShots 28 to 33: the console of the developer build. Its errors are real ones: a folder without the game files, a file that is no archive, what iOS logged about the app, and lines the internal tests print on purpose.\n' "$GITHUB_SHA" > /tmp/pub/README.txt
+          printf 'Screenshots of the GTA VI Port app running in the iOS Simulator (iPhone Pro Max) on a CI Mac, taken for commit %s. Nothing here ran on a phone.\nThis is the app without the engine, so its pages say that it cannot start a game. The files in the pictures are placeholders (zeros), not game data.\n01 to 18 and 32 to 35: the normal build. 11 to 13 show a SIMULATED DualSense in a fixed pose; 09 shows the virtual gamepad the Simulator always has.\n20 to 31: the developer build, with its console, Code page and internal tests. The errors in them are real ones: a folder without the game files, a file that is no archive, what iOS logged about the app, and lines the internal tests print on purpose.\n32 to 35: an interrupted unpack (staged), the same ZIP imported again, a new ZIP imported, and the app started again after that.\n' "$GITHUB_SHA" > /tmp/pub/README.txt
           git checkout --orphan ci-screenshots-new
           git rm -rf . -q
           cp /tmp/pub/* .

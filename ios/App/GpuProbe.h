@@ -4,7 +4,7 @@
 //
 // The layer (d3d12_vulkan) refuses a device that lacks some features and uses others when they are there. This module asks
 // the driver, nothing is assumed: query_vulkan_driver() loads the dylib, creates a Vulkan instance, reads the first physical
-// device and destroys the instance again; evaluate_gpu_caps() turns the answers into rows the Device tab shows and the
+// device and destroys the instance again; evaluate_gpu_caps() turns the answers into rows the details page shows and the
 // copied report contains. The two halves are separate so that evaluate_gpu_caps() can be tested with hand-made answers.
 //
 // The checks mirror create_vulkan_device_standalone in d3d12_vulkan/shims/d3d12_vulkan_device.cpp and tools/ios/vk_caps.c

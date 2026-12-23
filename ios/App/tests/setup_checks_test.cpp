@@ -1,0 +1,230 @@
+// Host test of SetupChecks.cpp: the list of the Setup page and the step the Play page offers, for the states a phone goes through from a
+// fresh install to a game that may start.
+#include "../SetupChecks.h"
+
+#include <cstdio>
+#include <string>
+
+using namespace via::app;
+using State = Check::State;
+using Fix = Check::Fix;
+
+static int g_failed = 0, g_checks = 0;
+#define CHECK(c) do { ++g_checks; if (!(c)) { ++g_failed; std::printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
+
+static bool has(const std::string& s, const char* part) { return s.find(part) != std::string::npos; }
+static constexpr uint64_t kGiB = 1ull << 30;
+
+static Scan game(bool shaders) {
+    Scan s;
+    s.layout = Layout::XboxPackage;
+    s.package_dir = "/games/Example";
+    s.executables = {"/games/Example/Example.exe"};
+    s.shaders_rpf_bytes = 3 * kGiB;
+    if (shaders) {
+        s.shader_dir = "/games/Example/apple/spirv";
+        s.shader_native_hashes = s.metal_texts = s.texture_profile = true;
+    }
+    return s;
+}
+
+// A target phone with a complete game, JIT ready and the engine test passed.
+static SetupFacts ready() {
+    SetupFacts f;
+    f.have_game = true;
+    f.game = game(true);
+    f.jit.engine_linked = true;
+    f.jit.txm = Txm::Present;
+    f.jit.arena = ArenaState::Ready;
+    f.jit.arena_bytes = 512ull << 20;
+    f.test = EngineTest::Passed;
+    f.test_note = "18 passed, 0 failed";
+    f.may_hold_bytes = 16 * kGiB;
+    f.free_bytes = 100 * kGiB;
+    return f;
+}
+
+static State state(const SetupFacts& f, const char* key) {
+    const std::vector<Check> all = setup_checks(f);
+    const Check* c = find_check(all, key);
+    if (!c) {
+        ++g_failed;
+        std::printf("FAIL: no check %s\n", key);
+        return State::Problem;
+    }
+    return c->state;
+}
+
+static void test_a_phone_that_is_ready() {
+    const std::vector<Check> all = setup_checks(ready());
+    CHECK(count_of(all, State::Fine) == all.size());
+    CHECK(next_fix(all) == nullptr);
+    const PlayStep s = play_step(all);
+    CHECK(s.starts_game && s.headline == "Ready" && s.button == "Play" && s.detail.empty());
+    CHECK(has(find_check(all, "game")->detail, "Example.exe") && has(find_check(all, "game")->detail, "3.0 GiB"));
+}
+
+static void test_the_way_from_a_fresh_install() {
+    SetupFacts f;  // nothing done, on a phone with TXM
+    f.jit.engine_linked = true;
+    f.jit.txm = Txm::Present;
+    f.free_bytes = 100 * kGiB;
+    PlayStep s = play_step(setup_checks(f));
+    CHECK(s.headline == "Welcome" && s.fix == Fix::AddGame && !s.starts_game && s.button == "Add your game");
+    CHECK(find_check(setup_checks(f), "shaders") == nullptr);  // nothing to say about them before there is a game
+
+    f.have_game = true;
+    f.game = game(true);
+    s = play_step(setup_checks(f));
+    CHECK(s.headline == "Almost ready" && s.fix == Fix::EnableJit && s.button == "Enable JIT");
+    CHECK(find_check(setup_checks(f), "test") == nullptr);  // the engine cannot be tested before it may run
+
+    f.jit.attached = f.jit.debugged = true;
+    CHECK(play_step(setup_checks(f)).button == "Prepare JIT");
+
+    f.jit.arena = ArenaState::WaitingForDebugger;
+    s = play_step(setup_checks(f));
+    CHECK(s.headline == "Almost ready" && s.fix == Fix::None && s.button == "Waiting for JIT" && !s.starts_game);
+
+    f.jit.arena = ArenaState::Ready;
+    s = play_step(setup_checks(f));
+    CHECK(s.starts_game && s.headline == "Ready");
+}
+
+static void test_the_game() {
+    SetupFacts f = ready();
+    f.unpack_unfinished = true;
+    PlayStep s = play_step(setup_checks(f));
+    CHECK(s.headline == "Not ready" && s.fix == Fix::FinishUnpacking && !s.starts_game);
+
+    f = ready();
+    f.game = Scan{};
+    f.game.problems = {"No shaders.rpf in this folder."};
+    s = play_step(setup_checks(f));
+    CHECK(s.headline == "Not ready" && s.detail == "No shaders.rpf in this folder." && s.fix == Fix::AddGame);
+    CHECK(find_check(setup_checks(f), "shaders") == nullptr);
+}
+
+static void test_shaders_never_stop_the_start_but_are_named() {
+    SetupFacts f = ready();
+    f.game = game(false);
+    CHECK(state(f, "shaders") == State::ToDo);
+    CHECK(find_check(setup_checks(f), "textures") == nullptr);
+    PlayStep s = play_step(setup_checks(f));
+    CHECK(s.starts_game && has(s.detail, "Shaders") && has(s.detail, "nothing is drawn"));
+
+    f.game = game(true);
+    f.game.metal_texts = false;
+    CHECK(state(f, "shaders") == State::Problem);
+    f.game.metal_texts = true;
+    f.game.shader_native_hashes = false;
+    CHECK(state(f, "shaders") == State::Problem);
+    f.game.shader_native_hashes = true;
+    f.game.texture_profile = false;
+    CHECK(state(f, "shaders") == State::Fine && state(f, "textures") == State::Problem);
+    CHECK(has(play_step(setup_checks(f)).detail, "Texture profile"));
+}
+
+static void test_jit() {
+    SetupFacts f = ready();
+    f.jit.arena = ArenaState::Failed;
+    f.jit.message = "The debugger went away.";
+    const std::vector<Check> all = setup_checks(f);
+    CHECK(find_check(all, "jit")->state == State::Problem && find_check(all, "jit")->fix == Fix::EnableJit);
+    CHECK(has(find_check(all, "jit")->detail, "The debugger went away."));
+    CHECK(play_step(all).headline == "Not ready");
+
+    f = ready();
+    f.jit.arena = ArenaState::Idle;
+    f.jit_note = "StikDebug is not installed.";
+    CHECK(find_check(setup_checks(f), "jit")->detail == "StikDebug is not installed." && state(f, "jit") == State::Problem);
+    f.jit.arena = ArenaState::WaitingForDebugger;  // the engine waits on, but nobody will attach
+    CHECK(state(f, "jit") == State::Problem && play_step(setup_checks(f)).fix == Fix::EnableJit);
+    f.jit.arena = ArenaState::Ready;  // what a press said earlier is over once the memory is there
+    CHECK(state(f, "jit") == State::Fine);
+
+    f = ready();
+    f.jit.arena = ArenaState::Working;
+    f.jit_seconds = 5;
+    CHECK(state(f, "jit") == State::Working && !has(find_check(setup_checks(f), "jit")->detail, "universal.js"));
+    f.jit_seconds = 90;
+    CHECK(state(f, "jit") == State::Working && has(find_check(setup_checks(f), "jit")->detail, "universal.js"));
+}
+
+static void test_a_build_without_the_engine() {
+    SetupFacts f = ready();
+    f.jit = JitFacts{};
+    const std::vector<Check> all = setup_checks(f);
+    CHECK(find_check(all, "engine")->state == State::Problem && find_check(all, "jit") == nullptr && find_check(all, "test") == nullptr);
+    const PlayStep s = play_step(all);
+    CHECK(!s.starts_game && s.fix == Fix::None && s.headline == "Not ready" && has(s.detail, "no engine"));
+}
+
+static void test_the_engine_test() {
+    SetupFacts f = ready();
+    f.test = EngineTest::NotRun;
+    CHECK(state(f, "test") == State::Advice);
+    CHECK(next_fix(setup_checks(f))->fix == Fix::TestEngine);
+    CHECK(play_step(setup_checks(f)).starts_game);
+    f.test = EngineTest::Running;
+    CHECK(state(f, "test") == State::Working && next_fix(setup_checks(f)) == nullptr);
+    f.test = EngineTest::Failed;
+    f.test_note = "2 cases failed";
+    CHECK(state(f, "test") == State::Problem && find_check(setup_checks(f), "test")->detail == "2 cases failed");
+    f.test = EngineTest::EndedTheApp;
+    f.test_note = "guest code";
+    CHECK(has(find_check(setup_checks(f), "test")->detail, "guest code"));
+}
+
+static void test_the_phone() {
+    SetupFacts f = ready();
+    f.may_hold_bytes = 11 * kGiB;
+    CHECK(state(f, "memory") == State::Advice && has(find_check(setup_checks(f), "memory")->detail, "11.0 GiB"));
+    f.may_hold_bytes = 3 * kGiB;
+    CHECK(state(f, "memory") == State::Problem);
+    f.may_hold_bytes = 0;  // the Simulator does not say
+    CHECK(find_check(setup_checks(f), "memory") == nullptr);
+
+    f = ready();
+    f.free_bytes = kLowFreeBytes - 1;
+    CHECK(state(f, "storage") == State::Advice);
+    f.low_power = true;
+    f.heat = 2;
+    CHECK(state(f, "battery") == State::Advice && state(f, "heat") == State::Advice);
+    CHECK(play_step(setup_checks(f)).starts_game);
+
+    f = ready();
+    f.signing = {{"a", "get-task-allow: yes", Level::Ok, "Good."}, {"b", "increased-memory-limit: no", Level::Warn, "Far below."}};
+    CHECK(state(f, "signing") == State::Problem && has(find_check(setup_checks(f), "signing")->detail, "increased-memory-limit: no. Far below."));
+    f.signing.pop_back();
+    CHECK(state(f, "signing") == State::Fine);
+    f.signing = {{"a", "get-task-allow: not readable", Level::Info, ""}};
+    CHECK(find_check(setup_checks(f), "signing") == nullptr);
+}
+
+static void test_what_the_game_needs_comes_before_advice() {
+    SetupFacts f = ready();
+    f.test = EngineTest::NotRun;
+    f.have_game = false;
+    CHECK(next_fix(setup_checks(f))->fix == Fix::AddGame);
+    f = ready();
+    f.jit.arena = ArenaState::Idle;
+    f.have_game = false;
+    CHECK(next_fix(setup_checks(f))->fix == Fix::AddGame);
+    f.have_game = true;
+    CHECK(next_fix(setup_checks(f))->fix == Fix::EnableJit);
+}
+
+int main() {
+    test_a_phone_that_is_ready();
+    test_the_way_from_a_fresh_install();
+    test_the_game();
+    test_shaders_never_stop_the_start_but_are_named();
+    test_jit();
+    test_a_build_without_the_engine();
+    test_the_engine_test();
+    test_the_phone();
+    test_what_the_game_needs_comes_before_advice();
+    std::printf("setup_checks_test: %d checks, %d failed\n", g_checks, g_failed);
+    return g_failed ? 1 : 0;
+}

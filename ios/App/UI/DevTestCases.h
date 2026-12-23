@@ -11,14 +11,9 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-// What the checks need that the system does not tell them: the game the Library holds (read on the main queue), and the window the
-// frame-pacing check shows its small preview in. Keys of the game facts: present, ready, incomplete (BOOL), package, executable,
-// shaders (the translated shader folder; missing when there is none), shaderHashes (BOOL), shaderIndexBytes (NSNumber) and problems
-// (NSArray<NSString*>).
-typedef NSDictionary<NSString*, id>* _Nonnull (^VIaGameFactsBlock)(void);
-typedef UIWindow* _Nullable (^VIaWindowBlock)(void);
+typedef UIWindow* _Nullable (^VIaWindowBlock)(void);  // the frame-pacing check shows its small preview in it
 
 // The checks in the order the screen shows them. Every check runs on a background queue (never the main one).
-std::vector<via::app::dev::Case> VIaDeviceCases(VIaGameFactsBlock gameFacts, VIaWindowBlock window);
+std::vector<via::app::dev::Case> VIaDeviceCases(VIaWindowBlock window);
 
 NS_ASSUME_NONNULL_END

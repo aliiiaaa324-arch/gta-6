@@ -69,7 +69,7 @@ endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
   # The engine self-test (src/ios_selftest.cpp) as a program of its own: x86-64 code through FEXCore, nothing else linked. CI runs it
   # inside the iOS Simulator (tools/ios/run_sim_tests.py runs every app bundle named *_selftest); the app calls the same function from
-  # the Device tab. Only the ISA and SEH layers are linked, so it stays small and does not need the title, a window or a GPU.
+  # its Setup page. Only the ISA and SEH layers are linked, so it stays small and does not need the title, a window or a GPU.
   add_executable(gta6rt_engine_selftest src/ios_selftest_cli.cpp src/ios_selftest.cpp)
   target_compile_features(gta6rt_engine_selftest PRIVATE cxx_std_20)
   target_compile_options(gta6rt_engine_selftest PRIVATE -Wall -Wextra)

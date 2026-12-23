@@ -1,6 +1,6 @@
 // Host test of PadProfile.cpp: which controller is which, what every button is called on it, and what the title
 // receives. It also drives the engine's own element mapping (pad_state_from_elements, the function the GameController
-// backend uses) with a DualSense pose, so the table the Controls tab shows is checked against the code that decides it.
+// backend uses) with a DualSense pose, so the table the Controls page shows is checked against the code that decides it.
 #include "../PadProfile.h"
 
 #include <cmath>
@@ -89,7 +89,7 @@ int main() {
         CHECK_EQ(labels_for(PadFamily::Xbox).left_trigger, "LT");
     }
 
-    // ---- the mapping table the Controls tab shows
+    // ---- the mapping table the Controls page shows
     {
         const auto rows = mapping_rows(PadFamily::DualSense);
         CHECK(rows.size() == 13);
@@ -129,7 +129,7 @@ int main() {
         CHECK(not_sent_to_title(PadFamily::Other).empty());
     }
 
-    // ---- the engine's mapping with a DualSense pose: what the Controls tab shows is what the title gets
+    // ---- the engine's mapping with a DualSense pose: what the Controls page shows is what the title gets
     {
         gi::PadElements e;
         e.a = true;                 // Cross

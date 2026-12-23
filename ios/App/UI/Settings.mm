@@ -1,9 +1,10 @@
 #import "Settings.h"
 
-static NSString* const kFPS = @"via.fps";
-static NSString* const kScale = @"via.renderScale";
-static NSString* const kHud = @"via.hud";
-static NSString* const kAwake = @"via.keepAwake";
+#import "DeviceFacts.h"
+#import "EngineBridge.h"
+
+NSNotificationName const VIaSettingsDidChange = @"VIaSettingsDidChange";
+
 static NSString* const kTouch = @"via.touchControls";
 static NSString* const kHaptics = @"via.haptics";
 static NSString* const kOpacity = @"via.controlOpacity";
@@ -22,22 +23,35 @@ static NSString* const kLayout = @"via.padLayout";
 - (instancetype)init {
     if ((self = [super init])) {
         _d = NSUserDefaults.standardUserDefaults;
-        [_d registerDefaults:@{
-            kFPS : @0, kScale : @1.0, kHud : @(VIaHudFPS), kAwake : @YES, kTouch : @YES, kHaptics : @YES,
-            kOpacity : @0.75, kPadScale : @1.0,
-        }];
+        [_d registerDefaults:@{kTouch : @YES, kHaptics : @YES, kOpacity : @0.75, kPadScale : @1.0}];
     }
     return self;
 }
-- (NSInteger)targetFPS { return [_d integerForKey:kFPS]; }
-- (void)setTargetFPS:(NSInteger)v { [_d setInteger:(v <= 0 ? 0 : v >= 60 ? 60 : 30) forKey:kFPS]; }
-- (NSString*)targetFPSText { return self.targetFPS ? [NSString stringWithFormat:@"%ld fps at most", (long)self.targetFPS] : @"no limit"; }
-- (double)renderScale { return [_d doubleForKey:kScale]; }
-- (void)setRenderScale:(double)v { [_d setDouble:MAX(0.5, MIN(1.0, v)) forKey:kScale]; }
-- (VIaHudMode)hudMode { return (VIaHudMode)[_d integerForKey:kHud]; }
-- (void)setHudMode:(VIaHudMode)v { [_d setInteger:v forKey:kHud]; }
-- (BOOL)keepAwake { return [_d boolForKey:kAwake]; }
-- (void)setKeepAwake:(BOOL)v { [_d setBool:v forKey:kAwake]; }
+
+static NSString* DefaultsKey(const std::string& key) { return [@"via." stringByAppendingString:via::app::ns_of(key)]; }
+
+- (std::string)valueOf:(const std::string&)key {
+    const via::app::Option& o = via::app::option(key);
+    NSString* value = [_d stringForKey:DefaultsKey(key)];
+    return value ? via::app::checked_value(o, via::app::std_of(value)) : o.usual;
+}
+
+- (void)set:(const std::string&)value of:(const std::string&)key {
+    const via::app::Option& o = via::app::option(key);
+    [_d setObject:via::app::ns_of(via::app::checked_value(o, value)) forKey:DefaultsKey(key)];
+    if (o.live) [VIaEngineBridge setting:key changedTo:[self valueOf:key]];
+    [NSNotificationCenter.defaultCenter postNotificationName:VIaSettingsDidChange object:nil];
+}
+
+- (void)setUsual {
+    for (const via::app::Option& o : via::app::options()) [_d removeObjectForKey:DefaultsKey(o.key)];
+    [NSNotificationCenter.defaultCenter postNotificationName:VIaSettingsDidChange object:nil];
+}
+
+- (std::vector<std::pair<std::string, std::string>>)engineEnvironment {
+    return via::app::engine_environment([self](const std::string& key) { return [self valueOf:key]; });
+}
+
 - (BOOL)touchControlsEnabled { return [_d boolForKey:kTouch]; }
 - (void)setTouchControlsEnabled:(BOOL)v { [_d setBool:v forKey:kTouch]; }
 - (BOOL)haptics { return [_d boolForKey:kHaptics]; }
@@ -59,13 +73,4 @@ static NSString* const kLayout = @"via.padLayout";
 }
 - (void)resetPadLayout { [_d removeObjectForKey:kLayout]; }
 
-- (NSDictionary<NSString*, NSString*>*)engineEnvironment {
-    // Without a limit the title's waits return at once (xbox_present.cpp); 120 is the display's own rate.
-    return @{
-        @"LEONIDA_PRESENT_UNCAP" : self.targetFPS ? @"0" : @"1",
-        @"PORTBETA_TARGET_FPS" : [NSString stringWithFormat:@"%ld", (long)(self.targetFPS ?: 120)],
-        @"PORTBETA_RENDER_SCALE" : [NSString stringWithFormat:@"%.2f", self.renderScale],
-        @"PORTBETA_HUD" : @[ @"off", @"fps", @"full" ][self.hudMode],
-    };
-}
 @end

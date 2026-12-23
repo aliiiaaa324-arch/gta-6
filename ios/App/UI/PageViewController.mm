@@ -8,10 +8,15 @@
 @implementation VIaPageViewController {
     UIScrollView* _scroll;
     UIStackView* _content;
+    UIButton* _close;
+    NSTimer* _watch;
+    NSString* _seen;
 }
 
 - (UIScrollView*)scroll { return _scroll; }
 - (UIStackView*)content { return _content; }
+- (void)rebuild {}
+- (NSString*)watched { return nil; }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -41,9 +46,59 @@
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(makeRoomForConsole) name:VIaConsoleDidChange object:nil];
 }
 
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    if (self.presentingViewController && !self.tabBarController) [self addCloseButton];
+    [self rebuild];
+    _seen = [self watched];
+    __weak VIaPageViewController* weak = self;
+    [_watch invalidate];
+    _watch = _seen ? [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer*) { [weak lookNow]; }] : nil;
+}
+
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
     [self makeRoomForConsole];
+}
+
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    [_watch invalidate];
+    _watch = nil;
+}
+
+- (void)lookNow {
+    if (!_watch) return;  // not on screen
+    NSString* now = [self watched];
+    if ([now isEqualToString:_seen]) return;
+    _seen = now;
+    [self rebuild];
+}
+
+- (void)addCloseButton {
+    if (_close) return;
+    __weak VIaPageViewController* weak = self;
+    _close = [UIButton buttonWithType:UIButtonTypeSystem primaryAction:[UIAction actionWithHandler:^(UIAction*) {
+        [weak dismissViewControllerAnimated:YES completion:nil];
+    }]];
+    [_close setImage:[UIImage systemImageNamed:@"xmark.circle.fill" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:28]] forState:UIControlStateNormal];
+    _close.tintColor = VIaTheme.textSecondary;
+    _close.accessibilityLabel = @"Close";
+    _close.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:_close];
+    UILayoutGuide* g = self.view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [_close.topAnchor constraintEqualToAnchor:g.topAnchor constant:14],
+        [_close.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-18],
+        [_close.widthAnchor constraintEqualToConstant:40],
+        [_close.heightAnchor constraintEqualToConstant:40],
+    ]];
+}
+
+- (void)share:(id)item from:(UIView*)sender {
+    UIActivityViewController* a = [[UIActivityViewController alloc] initWithActivityItems:@[ item ] applicationActivities:nil];
+    a.popoverPresentationController.sourceView = sender;
+    [self presentViewController:a animated:YES completion:nil];
 }
 
 // The page scrolls clear of the developer console while that stands over its lower end.

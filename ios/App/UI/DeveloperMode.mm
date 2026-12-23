@@ -148,7 +148,7 @@ static BOOL gAsking = NO;  // the question is on screen, or a code is being chec
                     [defaults removeObjectForKey:kFailuresKey];
                     [defaults removeObjectForKey:kLockedUntilKey];
                     [VIaDeveloperMode setEnabled:YES];
-                    Banner(@"Developer options on. Open the Device tab.", window);
+                    Banner(@"Developer options on. The internal tests are on the Code page.", window);
                     return;
                 }
                 const NSInteger failures = [defaults integerForKey:kFailuresKey] + 1;

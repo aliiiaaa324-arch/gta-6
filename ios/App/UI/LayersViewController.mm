@@ -9,11 +9,6 @@
 
 @implementation VIaLayersViewController
 
-- (void)viewWillAppear:(BOOL)animated {
-    [super viewWillAppear:animated];
-    [self rebuild];
-}
-
 // One row of the pipeline.
 static UIView* Layer(NSInteger n, VIaStatus st, NSString* name, NSString* detail) {
     return [VIaRows status:st text:[NSString stringWithFormat:@"%ld  %@", (long)n, name] detail:detail];

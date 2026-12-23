@@ -47,7 +47,7 @@
     <key>UILaunchScreen</key><dict/>
     <key>UIFileSharingEnabled</key><true/>
     <key>LSSupportsOpeningDocumentsInPlace</key><true/>
-    <!-- The Device tab asks whether StikDebug is installed (canOpenURL) before it offers to open it. -->
+    <!-- The app asks whether StikDebug is installed (canOpenURL) before it offers to open it. -->
     <key>LSApplicationQueriesSchemes</key><array><string>stikdebug</string></array>
 </dict>
 </plist>

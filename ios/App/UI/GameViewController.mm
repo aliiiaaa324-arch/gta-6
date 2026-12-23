@@ -2,11 +2,10 @@
 
 #import <GameController/GameController.h>
 
-#import "Components.h"
-#import "Console.h"
-#import "DeveloperMode.h"
+#import "DeviceFacts.h"
 #import "DeviceInfo.h"
 #import "EngineBridge.h"
+#import "GameMenu.h"
 #import "LogBuffer.h"
 #import "PadHub.h"
 #include "PadProfile.h"
@@ -17,11 +16,10 @@
     VIaMetalSurface* _surface;
     VIaTouchControlsView* _pad;
     UILabel* _hud;
-    UIButton* _pause;
+    UIButton* _menu;
     NSTimer* _timer;
     BOOL _engineRunning;
     BOOL _onScreen;
-    NSDate* _started;
 }
 
 // The on-screen controls' state as GameInput's gamepad (the mapping is PadProfile's, unit tested).
@@ -38,7 +36,6 @@ static void PushTouchState(VIaPadState s) {
 
 - (void)loadView {
     _surface = [[VIaMetalSurface alloc] initWithFrame:UIScreen.mainScreen.bounds];
-    _surface.renderScale = VIaSettings.shared.renderScale;
     self.view = _surface;
 }
 
@@ -50,15 +47,16 @@ static void PushTouchState(VIaPadState s) {
     [self.view addSubview:_pad];
 
     UIButtonConfiguration* c = [UIButtonConfiguration plainButtonConfiguration];
-    c.image = [UIImage systemImageNamed:@"pause.fill"
+    c.image = [UIImage systemImageNamed:@"line.3.horizontal"
                       withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightBold]];
     c.baseForegroundColor = UIColor.whiteColor;
-    _pause = [UIButton buttonWithConfiguration:c primaryAction:nil];
-    _pause.backgroundColor = [UIColor colorWithWhite:0 alpha:0.45];
-    _pause.layer.cornerRadius = 18;
-    _pause.translatesAutoresizingMaskIntoConstraints = NO;
-    [_pause addTarget:self action:@selector(pauseTapped) forControlEvents:UIControlEventTouchUpInside];
-    [self.view addSubview:_pause];
+    _menu = [UIButton buttonWithConfiguration:c primaryAction:nil];
+    _menu.accessibilityLabel = @"Menu";
+    _menu.backgroundColor = [UIColor colorWithWhite:0 alpha:0.45];
+    _menu.layer.cornerRadius = 18;
+    _menu.translatesAutoresizingMaskIntoConstraints = NO;
+    [_menu addTarget:self action:@selector(openMenu) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:_menu];
 
     _hud = [UILabel new];
     _hud.font = [VIaTheme mono:12];
@@ -74,13 +72,13 @@ static void PushTouchState(VIaPadState s) {
         [_pad.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-12],
         [_pad.topAnchor constraintEqualToAnchor:g.topAnchor constant:44],
         [_pad.bottomAnchor constraintEqualToAnchor:g.bottomAnchor constant:-8],
-        // Top right: the pause button, and this screen's own readout to its left. The top left belongs to the engine's overlay
+        // Top right: the menu button, and this screen's own readout to its left. The top left belongs to the engine's overlay
         // (hud/src/hud_ios.mm puts its label in this view at the safe area's top left).
-        [_pause.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-12],
-        [_pause.topAnchor constraintEqualToAnchor:g.topAnchor constant:8],
-        [_pause.widthAnchor constraintEqualToConstant:36],
-        [_pause.heightAnchor constraintEqualToConstant:36],
-        [_hud.trailingAnchor constraintEqualToAnchor:_pause.leadingAnchor constant:-10],
+        [_menu.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-12],
+        [_menu.topAnchor constraintEqualToAnchor:g.topAnchor constant:8],
+        [_menu.widthAnchor constraintEqualToConstant:36],
+        [_menu.heightAnchor constraintEqualToConstant:36],
+        [_hud.trailingAnchor constraintEqualToAnchor:_menu.leadingAnchor constant:-10],
         [_hud.topAnchor constraintEqualToAnchor:g.topAnchor constant:10],
     ]];
     [VIaPadHub.shared start];
@@ -93,8 +91,7 @@ static void PushTouchState(VIaPadState s) {
     [super viewWillAppear:animated];
     [self.view layoutIfNeeded];
     [_pad reloadFromSettings];
-    _started = NSDate.date;
-    UIApplication.sharedApplication.idleTimerDisabled = VIaSettings.shared.keepAwake;
+    UIApplication.sharedApplication.idleTimerDisabled = [VIaSettings.shared valueOf:"awake"] == "on";
     [self tick];
     _timer = [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(tick) userInfo:nil repeats:YES];
     // Landscape for the game.
@@ -143,47 +140,27 @@ static void PushTouchState(VIaPadState s) {
 }
 
 - (void)tick {
-    const VIaHudMode mode = VIaSettings.shared.hudMode;
+    const std::string mode = [VIaSettings.shared valueOf:"hud"];
     NSMutableString* t = [NSMutableString new];
     // With the engine running, the frame rate is the engine's overlay (top left of this screen, drawn by the host from the title's
     // own frames). This label does not claim one: it keeps what only the app knows, the phone's memory and heat.
-    if (!_engineRunning) [t appendString:@"fps: n/a (no title running)"];
-    if (mode == VIaHudFull) {
+    if (!_engineRunning) [t appendString:@"No game is running"];
+    if (mode == "full") {
         if (t.length) [t appendString:@"\n"];
         [t appendFormat:@"mem %.0f MB  ·  avail %.0f MB", [VIaDeviceInfo residentMemory] / 1e6, [VIaDeviceInfo availableMemory] / 1e6];
         [t appendFormat:@"\nthermal %@%@", [VIaDeviceInfo thermalStateName], [VIaDeviceInfo lowPowerMode] ? @"  ·  low power" : @""];
-        if (!_engineRunning)
-            [t appendFormat:@"\n%@  ·  scale %.0f%%", VIaSettings.shared.targetFPSText, VIaSettings.shared.renderScale * 100];
     }
-    _hud.hidden = mode == VIaHudOff || t.length == 0;
+    _hud.hidden = mode == "off" || t.length == 0;
     _hud.text = t;
 }
 
-- (void)pauseTapped {
-    UIAlertController* a = [UIAlertController alertControllerWithTitle:@"Paused" message:nil
-                                                        preferredStyle:UIAlertControllerStyleActionSheet];
-    [a addAction:[UIAlertAction actionWithTitle:@"Resume" style:UIAlertActionStyleDefault handler:nil]];
-    const BOOL on = VIaSettings.shared.touchControlsEnabled;
-    [a addAction:[UIAlertAction actionWithTitle:on ? @"Hide touch controls" : @"Show touch controls"
-                                          style:UIAlertActionStyleDefault
-                                        handler:^(UIAlertAction*) {
-        VIaSettings.shared.touchControlsEnabled = !on;
-        [self refreshPadVisibility];
-    }]];
-    if ([VIaDeveloperMode isDeveloperBuild]) {
-        const auto console = [a](NSString* title, VIaConsoleState state) {
-            if (state != VIaConsole.state)
-                [a addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction*) { VIaConsole.state = state; }]];
-        };
-        console(@"Show the console", VIaConsoleShown);
-        console(@"Only the console's button", VIaConsoleButton);
-        console(@"No console, no button", VIaConsoleOff);
-    }
-    if (!_engineRunning)
-        [a addAction:[UIAlertAction actionWithTitle:@"Close game screen" style:UIAlertActionStyleDestructive
-                                            handler:^(UIAlertAction*) { [self dismissViewControllerAnimated:YES completion:nil]; }]];
-    a.popoverPresentationController.sourceView = _pause;
-    [self presentViewController:a animated:YES completion:nil];
+- (void)openMenu {
+    VIaGameMenu* menu = [VIaGameMenu new];
+    menu.gameRuns = _engineRunning;
+    __weak VIaGameViewController* weak = self;
+    menu.controlsChanged = ^{ [weak refreshPadVisibility]; };
+    menu.leave = ^{ [weak dismissViewControllerAnimated:YES completion:nil]; };
+    [self presentViewController:menu animated:YES completion:nil];
 }
 
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskLandscape; }

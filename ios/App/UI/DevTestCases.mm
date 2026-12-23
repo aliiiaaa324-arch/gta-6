@@ -20,6 +20,7 @@
 #import "DeviceFacts.h"
 #import "DeviceInfo.h"
 #import "EngineBridge.h"
+#import "Game.h"
 #import "LogBuffer.h"
 #import "Theme.h"
 
@@ -191,7 +192,7 @@ static dev::Result CheckJit() {
         case via::app::JitHealth::Waiting:
         case via::app::JitHealth::Failed: break;
     }
-    return dev::fail(text + "\nThe Device tab has the steps (Enable JIT with StikDebug); run the tests again after it says the code memory is ready.");
+    return dev::fail(text + "\nThe Setup page has the button for it (Enable JIT); run the tests again once JIT is fine there.");
 }
 
 static dev::Result CheckEngineSelfTest() {
@@ -667,7 +668,7 @@ static NSData* ExpectedData() {
     return d;
 }
 
-// Unpacks the two tiny archives in the app through the system's libarchive, the code the Library uses for a player's ZIP or RAR.
+// Unpacks the two tiny archives in the app through the system's libarchive, the code that unpacks a player's ZIP or RAR.
 static dev::Result CheckArchive() {
     std::string library;
     if (!via::app::archive_library_ready(&library)) return dev::fail("The system's libarchive cannot be used: " + library);
@@ -762,37 +763,38 @@ static dev::Result CheckControllers() {
 
 // ---- the game --------------------------------------------------------------------------------------------------------------
 
-static NSDictionary<NSString*, id>* GameFacts(VIaGameFactsBlock facts) {
-    __block NSDictionary<NSString*, id>* f = nil;
-    OnMain(^{ f = facts(); });
+struct GameFacts {
+    bool present = false, unfinished = false;
+    via::app::Scan scan;
+};
+static GameFacts Game() {
+    __block GameFacts f;
+    OnMain(^{ f = {VIaGame.shared.name != nil, static_cast<bool>(VIaGame.shared.unpackUnfinished), [VIaGame.shared scan]}; });
     return f;
 }
 
-static dev::Result CheckGameFolder(VIaGameFactsBlock facts) {
-    NSDictionary<NSString*, id>* f = GameFacts(facts);
-    if (![f[@"present"] boolValue]) return dev::skip("No game is in the Library. Import an archive or pick a folder first.");
-    if ([f[@"incomplete"] boolValue]) return dev::fail("The unpacking of this game did not finish; import it again.");
-    if ([f[@"ready"] boolValue]) return dev::pass(F(@"package folder: %@\nexecutable: %@", f[@"package"] ?: @"", f[@"executable"] ?: @""));
+static dev::Result CheckGameFolder() {
+    const GameFacts f = Game();
+    if (!f.present) return dev::skip("There is no game in the app. Add one on the Play page first.");
+    if (f.unfinished) return dev::fail("The unpacking of this game did not finish; add its archive again.");
+    if (f.scan.ready()) return dev::pass("package folder: " + f.scan.package_dir + "\nexecutable: " + f.scan.executables.front());
     std::string text;
-    for (NSString* p in (NSArray<NSString*>*)f[@"problems"]) AddLine(text, std_of(p));
+    for (const std::string& p : f.scan.problems) AddLine(text, p);
     return dev::fail(text.empty() ? "The folder is not ready." : text);
 }
 
-static dev::Result CheckGameShaders(VIaGameFactsBlock facts) {
-    NSDictionary<NSString*, id>* f = GameFacts(facts);
-    if (![f[@"present"] boolValue]) return dev::skip("No game is in the Library.");
-    NSString* shaders = f[@"shaders"];
-    if (!shaders.length)
+static dev::Result CheckGameShaders() {
+    const GameFacts f = Game();
+    if (!f.present) return dev::skip("There is no game in the app.");
+    if (f.scan.shader_dir.empty())
         return dev::fail("The translated shaders are not in the game folder. They come from tools/ios/build_shader_corpus.py, which runs on a computer (hours; about 22 GiB of work files) and cannot run on the "
                          "phone. Without them the engine starts but no frame is drawn.");
-    return dev::pass(F(@"folder: %@\nindex.json %@  ·  native pipeline hashes %@", shaders, ns_of(Bytes([f[@"shaderIndexBytes"] unsignedLongLongValue])),
-                       [f[@"shaderHashes"] boolValue] ? @"present" : @"missing"));
+    return dev::pass(F(@"folder: %@\nindex.json %@  ·  native pipeline hashes %@", ns_of(f.scan.shader_dir), ns_of(Bytes(f.scan.shader_index_bytes)), f.scan.shader_native_hashes ? @"present" : @"missing"));
 }
 
 // ---- the list --------------------------------------------------------------------------------------------------------------
 
-std::vector<dev::Case> VIaDeviceCases(VIaGameFactsBlock gameFacts, VIaWindowBlock window) {
-    VIaGameFactsBlock facts = [gameFacts copy];
+std::vector<dev::Case> VIaDeviceCases(VIaWindowBlock window) {
     VIaWindowBlock window_of = [window copy];
     auto make = [](const char* id, const char* group, const char* title, std::function<dev::Result()> run) {
         dev::Case c;
@@ -829,7 +831,7 @@ std::vector<dev::Case> VIaDeviceCases(VIaGameFactsBlock gameFacts, VIaWindowBloc
         make("storage.speed", "Storage", "Write and read back 64 MiB", [] { return CheckStorageSpeed(); }),
         make("storage.archive", "Storage", "ZIP and RAR unpacked by the system's libarchive", [] { return CheckArchive(); }),
         make("input.controllers", "Input", "Game controllers", [] { return CheckControllers(); }),
-        make("game.folder", "Game", "Game folder in the Library", [facts] { return CheckGameFolder(facts); }),
-        make("game.shaders", "Game", "Translated shaders", [facts] { return CheckGameShaders(facts); }),
+        make("game.folder", "Game", "Game folder", [] { return CheckGameFolder(); }),
+        make("game.shaders", "Game", "Translated shaders", [] { return CheckGameShaders(); }),
     };
 }

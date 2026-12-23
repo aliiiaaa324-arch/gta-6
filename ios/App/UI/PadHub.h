@@ -1,6 +1,6 @@
 #pragma once
 
-// The hardware gamepads the Controls tab shows and tests: DualSense, DualShock 4, Xbox, MFi. It reads them the way the
+// The hardware gamepads the Controls page shows and tests: DualSense, DualShock 4, Xbox, MFi. It reads them the way the
 // engine's GameInput backend does (the same function, shims_gdk/src/gameinput_gc_read.h), so the live test is what the
 // title is given. The title itself reads them through that backend once it runs; nothing here feeds the engine.
 
@@ -52,7 +52,7 @@ typedef struct {
 
 - (VIaPadSample)sampleForPad:(VIaPad*)pad;
 
-// While the Controls tab is on screen: gyro and accelerometer on, and the menu buttons handed to the app (what the
+// While the Controls page is on screen: gyro and accelerometer on, and the menu buttons handed to the app (what the
 // engine backend asks for when the title runs). Off again when it disappears.
 - (void)setTesting:(BOOL)on;
 @property(nonatomic, readonly) NSArray<NSString*>* systemButtonReport;

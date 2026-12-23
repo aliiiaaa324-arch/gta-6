@@ -126,7 +126,7 @@ int main() {
         touch(d / "spirv" / "inner" / "index.json", 1);
         CHECK(scan_game_folder(d.string()).shader_dir == (d / "spirv").string());
     }
-    {  // a folder unpacked from an archive can hold the package deeper than one level: the Library asks for more levels there
+    {  // a folder unpacked from an archive can hold the package deeper than one level: the app asks for more levels there
         const fs::path d = root / "n";
         touch(d / "Releases" / "2026" / "Build" / "shaders.rpf", 8);
         touch(d / "Releases" / "2026" / "Build" / "game.exe");

@@ -25,23 +25,29 @@ on a phone, and the title itself. The largest missing piece is the folder of tra
 3. JIT: both target phones have TXM, where an attached debugger alone is not enough. The engine prepares one code arena
    through StikDebug's `universal.js` script, writes code through one mapping and runs it through another
    (`isa/fexcore/jit_arena.h`, `jit_split_ios.cpp`). StikDebug must be installed and paired, its loopback VPN on and Developer
-   Mode enabled; the Device tab shows the next step and starts the request. Designed from StikDebug's public source and run in
+   Mode enabled; the Setup page shows the next step and starts the request. Designed from StikDebug's public source and run in
    the Simulator with a stand-in; never on a phone.
 
 ## Use
 
-* **Library**: imports a game folder, or a ZIP or RAR archive of one, from the Files picker and remembers it. A folder is used
-  in place and only read; an archive is unpacked into the app's own storage, and an interrupted unpack continues when the same
-  archive is imported again. Nothing is downloaded, decrypted or unlocked, and a password-protected archive is refused.
-* **Shader folder**: `apple` in the game folder (the Library says what it finds of it). With its `metal` part the engine takes
-  the Metal renderer (`host/src/ios_metal_route.h`), the one that draws the world on a Mac; never run on a phone. Without it,
-  Vulkan. A computer makes them once with `tools/ios/build_shader_corpus.py` or the Mac launcher (`tools/mac/README.md`); a
-  phone cannot. The Vulkan route does not draw the world (`d3d12_vulkan/STATUS.md`).
+The app has the page layout of [Vodka](https://github.com/skuza-oss/vodka)'s launcher, arranged for a phone.
+
+* **Play**: one button for the next step: add your game, prepare the JIT, start. The game is a folder, or a ZIP or RAR archive of one,
+  from the Files picker. A folder is used in place and only read; an archive is unpacked into the app's own storage, and an interrupted
+  unpack continues when the same archive is imported again. Nothing is downloaded, decrypted or unlocked, and a password-protected
+  archive is refused.
+* **Setup**: every check with its state and the button that fixes it, and the details page with the facts measured on the phone (memory
+  limit, JIT, GPU layers, signing of this install, the last engine run). The engine's memory budget comes from the measured limit
+  (`host/src/governor/budget.h`); whether the title fits is unknown until it runs.
+* **Settings**: the table in `App/Options.h`. The frame limit (30, 60 or none, the default: the title never waits for the display, up to
+  its 120 Hz) and the statistics also change while a game runs, from the menu over it. The pacer is tested on a manual clock only.
 * **Controls**: touch layout and game controllers (GameController framework); DualSense mapping, battery, light bar and haptics.
-* **Graphics**: a limit of 30 or 60 fps, or none (the default: the title never waits for the display, up to its 120 Hz), tested on a
-  manual clock only, and the overlay. The title picks its own resolution, so the resolution setting is stored and passed on but changes nothing yet.
-* **Device**: facts measured on the phone (memory limit, JIT, GPU layers, signing of this install) and the last engine run. The
-  engine's memory budget comes from the measured limit (`host/src/governor/budget.h`); whether the title fits is unknown until it runs.
+* **Code** (developer build): the errors with the file and line they name, the code editor and the internal tests; it can be hidden.
+
+**Shader folder**: `apple` in the game folder (Setup says what it finds of it). With its `metal` part the engine takes the Metal
+renderer (`host/src/ios_metal_route.h`), the one that draws the world on a Mac; never run on a phone. Without it, Vulkan. A computer
+makes them once with `tools/ios/build_shader_corpus.py` or the Mac launcher (`tools/mac/README.md`); a phone cannot. The Vulkan route
+does not draw the world (`d3d12_vulkan/STATUS.md`).
 
 ## Development
 

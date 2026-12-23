@@ -1,21 +1,25 @@
 #pragma once
 
-// The app's only door into the engine. The engine (host/) is not linked into the iOS build yet, so the entry point is
-// weak-imported: while it is absent, launching reports that plainly instead of pretending to start.
+// The app's only door into the engine. The engine (host/) is not part of the launcher-only build, so its functions are weak-imported:
+// where they are absent, launching reports that plainly instead of pretending to start.
 
 #import <Foundation/Foundation.h>
 
 #include <stdint.h>
 
+#include <string>
+
 // The engine's JIT memory calls and their status record (include/gta6rt/ios_jit.h).
 #include <gta6rt/ios_jit.h>
+
+NS_ASSUME_NONNULL_BEGIN
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-// Implemented by the host once it is ported to iOS (arm64, FEXCore, Metal). Returns 0 when the title ran to a clean
-// exit, a negative gta6rt_status otherwise. `metal_layer` is the CAMetalLayer of the full-screen surface.
+// The host's entry (host/src/ios_entry.cpp). Returns 0 when the title ran to a clean exit, a negative gta6rt_status otherwise.
+// `metal_layer` is the CAMetalLayer of the full-screen surface.
 int gta6rt_host_ios_main(const char* package_dir, const char* exe_path, void* metal_layer) __attribute__((weak_import));
 
 // The engine self-test (host/src/ios_selftest.cpp): runs real x86-64 code through FEXCore in this process and writes a
@@ -39,13 +43,18 @@ void gta6rt_gameinput_touch_state(uint32_t buttons, float left_trigger, float ri
                                   float ry) __attribute__((weak_import));
 
 // The GPU programs the engine holds as text (metal/include/gta6rt_metal/own_programs.h). Weak like the entry point.
-const char* gta6rt_metal_own_program(int index, const char** name, const char** about, int* language, int* fast_math) __attribute__((weak_import));
+const char* _Nullable gta6rt_metal_own_program(int index, const char* _Nullable* _Nullable name, const char* _Nullable* _Nullable about, int* _Nullable language, int* _Nullable fast_math)
+    __attribute__((weak_import));
 
 // While the engine runs with the Metal renderer (d3d12_metal/shims/d3d12_metal_device.cpp). Weak like the entry point.
 // Reads the overlay of changed shaders again: the number of pipelines that are made again at their next use, or -1 with the reason.
-int gta6rt_d3d12_metal_reload_shaders(const char* overlay, int* shaders, char* error, size_t error_bytes) __attribute__((weak_import));
+int gta6rt_d3d12_metal_reload_shaders(const char* overlay, int* _Nullable shaders, char* error, size_t error_bytes) __attribute__((weak_import));
 // Prints a line for everything that was left out of the picture in the last 5 seconds and returns their number; -1: nothing runs.
 int gta6rt_d3d12_metal_left_out(void) __attribute__((weak_import));
+
+// Settings a running game takes (include/gta6rt/os.h, hud/include/gta6rt_hud.h). Weak like the entry point.
+void gta6rt_frame_limit_set(int fps) __attribute__((weak_import));  // 0: no limit
+void gta6rt_hud_set_mode(int mode) __attribute__((weak_import));    // 0 nothing, 1 the frame rate, 2 everything
 
 #ifdef __cplusplus
 }
@@ -58,6 +67,9 @@ typedef NS_ENUM(NSInteger, VIaEngineState) {
 
 @interface VIaEngineBridge : NSObject
 + (VIaEngineState)state;
+@property(class, nonatomic, readonly) BOOL running;  // from the start of a game to its end; main queue only
+// A live option of Options.h was changed: a running game takes it now, and the next one starts with it anyway.
++ (void)setting:(const std::string&)key changedTo:(const std::string&)value;
 // Whether the engine's code memory is in the state its first translated block needs (JitBridge.h has the reasons and the steps).
 // On a phone without TXM that is a debugger attached once; on a phone with TXM, which both target phones are, it is the arena the
 // debugger prepared. A process that is merely "being debugged" does not count there: starting the engine on it ends the app.
@@ -67,9 +79,9 @@ typedef NS_ENUM(NSInteger, VIaEngineState) {
 // Where the self-test keeps its marker and its last report (Caches/PortBeta, created on demand).
 + (NSString*)selfTestStateDir;
 // The last finished report, or nil when the test was never run to the end.
-+ (NSString*)selfTestLastReport;
++ (nullable NSString*)selfTestLastReport;
 // The stage a run was in when it ended the app, or nil when no run was cut short.
-+ (NSString*)selfTestInterruptedStage;
++ (nullable NSString*)selfTestInterruptedStage;
 // Runs the self-test on a background queue (it blocks for a few seconds on its own 8 MiB thread). `completion` is called on the
 // main queue with the report text and the exit status documented above.
 + (void)runSelfTest:(void (^)(NSString* report, int status))completion;
@@ -80,7 +92,9 @@ typedef NS_ENUM(NSInteger, VIaEngineState) {
 // `shaderDir` is the translated shader folder (Scan.shader_dir) or nil: the engine reads it through LEONIDA_SHADERS.
 + (void)launchWithPackageDir:(NSString*)packageDir
                   executable:(NSString*)exe
-                   shaderDir:(NSString*)shaderDir
+                   shaderDir:(nullable NSString*)shaderDir
                   metalLayer:(void*)layer
-                  completion:(void (^)(NSString* error))completion;
+                  completion:(void (^)(NSString* _Nullable error))completion;
 @end
+
+NS_ASSUME_NONNULL_END
