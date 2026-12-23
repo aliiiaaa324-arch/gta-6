@@ -360,10 +360,13 @@ gta6rt_status gta6rt_vm_release(void* base) {
     return GTA6RT_OK;
 }
 
+static const gta6rt_vm_outside* g_outside;
+
 gta6rt_status gta6rt_vm_query(const void* addr, gta6rt_vm_region* out) {
-    std::lock_guard lock(g_vm_mutex);
     const uintptr_t a = reinterpret_cast<uintptr_t>(addr);
     std::memset(out, 0, sizeof *out);
+    if (gta6rt_vm_outside_overlaps(a, a + 1) && g_outside->region(a, out)) return GTA6RT_OK;
+    std::lock_guard lock(g_vm_mutex);
     for (auto& [b, s] : g_regions)
         if (a >= b && a < b + s) {
             out->base = reinterpret_cast<void*>(a & ~uintptr_t{0xfff});
@@ -381,9 +384,12 @@ gta6rt_status gta6rt_vm_query(const void* addr, gta6rt_vm_region* out) {
     return GTA6RT_OK;
 }
 
-void gta6rt_vm_set_outside(const gta6rt_vm_outside*) {}
-int gta6rt_vm_outside_overlaps(uint64_t, uint64_t) { return 0; }
-void* gta6rt_vm_outside_host(const void*, uint64_t*) { return nullptr; }
+void gta6rt_vm_set_outside(const gta6rt_vm_outside* range) { g_outside = range; }
+int gta6rt_vm_outside_overlaps(uint64_t lo, uint64_t hi) { return g_outside && lo < g_outside->end && hi > g_outside->base; }
+void* gta6rt_vm_outside_host(const void* va, uint64_t* run) {
+    const uint64_t a = reinterpret_cast<uintptr_t>(va);
+    return gta6rt_vm_outside_overlaps(a, a + 1) ? g_outside->host(a, run) : nullptr;
+}
 
 gta6rt_status gta6rt_vm_alias(void* dst, const void* src, size_t size, uint32_t prot) {
     mach_vm_address_t target = reinterpret_cast<mach_vm_address_t>(dst);

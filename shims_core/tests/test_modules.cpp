@@ -182,7 +182,11 @@ TEST(xmem_gpu_only_window_is_host_readable) {
     CHECK(call<void*>(kX, "XMemMapPhysicalPages", cpu, uint64_t{1}, static_cast<const uint64_t*>(pages)) == cpu);
     CHECK(call<void*>(kX, "XMemMapPhysicalPages", gpu, uint64_t{1}, static_cast<const uint64_t*>(pages)) == gpu);
     static_cast<uint8_t*>(cpu)[123] = 0x7E;
-    CHECK_EQ(static_cast<volatile uint8_t*>(gpu)[123], 0x7E);
+    // On iOS the window is numbers outside the process's address space and the host reaches its pages in the pool.
+    const auto at = reinterpret_cast<uint64_t>(gpu);
+    void* host = gta6rt_vm_outside_overlaps(at, at + kPage) ? gta6rt_vm_outside_host(gpu, nullptr) : gpu;
+    CHECK(host != nullptr);
+    CHECK_EQ(static_cast<volatile uint8_t*>(host)[123], 0x7E);
     gta6rt_vm_region r{};
     CHECK_EQ(gta6rt_vm_query(gpu, &r), GTA6RT_OK);
     CHECK_EQ(r.state, GTA6RT_VM_STATE_COMMITTED);
