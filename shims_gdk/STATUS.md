@@ -57,7 +57,8 @@ generation counter, a callback may terminate its own timer).
   `GTA6RT_METAL_TITLE_WRITE_HOOKS=1` (d3d12_metal/shims/title_write_hooks.h); DirectStorage reports file, memory and
   page destinations (the pages through `xmem::physical_page_ranges`, tracked only under that switch).
 - Network, store, user, gamesave and the other xgameruntime classes keep leonida's offline behaviour (unchanged).
-- Not exercised: any call from real guest code. Everything below ran host-side only.
+- Calls from guest code on arm64: `gdk_xs_wall_test` (207 checks through FEXCore in the iOS Simulator job). Everything below ran
+  host-side only.
 
 ## Tests (leonida's, ported; list in CMakeLists.txt)
 
