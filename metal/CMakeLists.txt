@@ -41,7 +41,7 @@ set(_metal_mm
   src/mtl_present.mm)
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
   list(APPEND _metal_mm ../ios/MetalWindow.mm ../ios/MetalSurface.mm)
-  set(_window_framework "-framework UIKit")
+  set(_window_framework "-framework UIKit" "-framework CoreGraphics")  # UIKit does not bring CoreGraphics along, AppKit does
 else()
   list(APPEND _metal_mm src/mtl_window.mm)
   set(_window_framework "-framework AppKit")
