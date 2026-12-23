@@ -37,8 +37,8 @@ on a phone, and the title itself. The largest missing piece is the folder of tra
   them). A computer makes them once with `tools/ios/build_shader_corpus.py` or the Mac launcher (`tools/mac/README.md`); a
   phone cannot. Even with them the world is not drawn on this route yet (`d3d12_vulkan/STATUS.md`).
 * **Controls**: touch layout and game controllers (GameController framework); DualSense mapping, battery, light bar and haptics.
-* **Graphics**: a 30 or 60 fps limit (30 by default; a floor on the frame pacer's period, tested on a manual clock only) and the
-  overlay. The title picks its own resolution, so the resolution setting is stored and passed on but changes nothing yet.
+* **Graphics**: a limit of 30 or 60 fps, or none (the default: the title never waits for the display, up to its 120 Hz), tested on a
+  manual clock only, and the overlay. The title picks its own resolution, so the resolution setting is stored and passed on but changes nothing yet.
 * **Device**: facts measured on the phone (memory limit, JIT, GPU layers, signing of this install) and the last engine run. The
   engine's memory budget comes from the measured limit (`host/src/governor/budget.h`); whether the title fits is unknown until it runs.
 

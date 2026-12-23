@@ -153,7 +153,7 @@ static void PushTouchState(VIaPadState s) {
         [t appendFormat:@"mem %.0f MB  ·  avail %.0f MB", [VIaDeviceInfo residentMemory] / 1e6, [VIaDeviceInfo availableMemory] / 1e6];
         [t appendFormat:@"\nthermal %@%@", [VIaDeviceInfo thermalStateName], [VIaDeviceInfo lowPowerMode] ? @"  ·  low power" : @""];
         if (!_engineRunning)
-            [t appendFormat:@"\ntarget %ld fps  ·  scale %.0f%%", (long)VIaSettings.shared.targetFPS, VIaSettings.shared.renderScale * 100];
+            [t appendFormat:@"\n%@  ·  scale %.0f%%", VIaSettings.shared.targetFPSText, VIaSettings.shared.renderScale * 100];
     }
     _hud.hidden = mode == VIaHudOff || t.length == 0;
     _hud.text = t;

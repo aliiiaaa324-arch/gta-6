@@ -41,6 +41,8 @@
     <key>LSApplicationCategoryType</key><string>public.app-category.games</string>
     <key>GCSupportsGameMode</key><true/>
     <key>LSSupportsGameMode</key><true/>
+    <!-- Without this key iOS holds an iPhone app at 60 frames a second on a 120 Hz display. -->
+    <key>CADisableMinimumFrameDurationOnPhone</key><true/>
     <key>UIUserInterfaceStyle</key><string>Dark</string>
     <key>UILaunchScreen</key><dict/>
     <key>UIFileSharingEnabled</key><true/>

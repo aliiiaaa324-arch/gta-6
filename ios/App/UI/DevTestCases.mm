@@ -815,6 +815,16 @@ std::vector<dev::Case> VIaDeviceCases(VIaGameFactsBlock gameFacts, VIaWindowBloc
         make("gpu.metalfx", "Graphics", "MetalFX upscaling", [] { return CheckMetalFX(); }),
         make("gpu.vulkan_driver", "Graphics", "Vulkan on Metal: driver and the layer's requirements", [] { return CheckVulkanDriver(); }),
         make("perf.pacing30", "Performance", "Steady 30 fps on the display path", [window_of] { return CheckFramePacing(window_of, 30, 4.0); }),
+        make("perf.pacing_max", "Performance", "The display's highest frame rate", [window_of] {
+            __block NSInteger hz = 0;
+            __block bool low_power = false;
+            OnMain(^{
+                hz = UIScreen.mainScreen.maximumFramesPerSecond;
+                low_power = [VIaDeviceInfo lowPowerMode];
+            });
+            if (low_power) return dev::skip("Low Power Mode holds the display at 60 Hz: switch it off to measure.");
+            return CheckFramePacing(window_of, hz, 3.0);
+        }),
         make("storage.space", "Storage", "Free space", [] { return CheckStorageSpace(); }),
         make("storage.speed", "Storage", "Write and read back 64 MiB", [] { return CheckStorageSpeed(); }),
         make("storage.archive", "Storage", "ZIP and RAR unpacked by the system's libarchive", [] { return CheckArchive(); }),

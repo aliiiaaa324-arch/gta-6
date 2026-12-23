@@ -23,14 +23,15 @@ static NSString* const kLayout = @"via.padLayout";
     if ((self = [super init])) {
         _d = NSUserDefaults.standardUserDefaults;
         [_d registerDefaults:@{
-            kFPS : @30, kScale : @1.0, kHud : @(VIaHudFPS), kAwake : @YES, kTouch : @YES, kHaptics : @YES,
+            kFPS : @0, kScale : @1.0, kHud : @(VIaHudFPS), kAwake : @YES, kTouch : @YES, kHaptics : @YES,
             kOpacity : @0.75, kPadScale : @1.0,
         }];
     }
     return self;
 }
 - (NSInteger)targetFPS { return [_d integerForKey:kFPS]; }
-- (void)setTargetFPS:(NSInteger)v { [_d setInteger:(v >= 60 ? 60 : 30) forKey:kFPS]; }
+- (void)setTargetFPS:(NSInteger)v { [_d setInteger:(v <= 0 ? 0 : v >= 60 ? 60 : 30) forKey:kFPS]; }
+- (NSString*)targetFPSText { return self.targetFPS ? [NSString stringWithFormat:@"%ld fps at most", (long)self.targetFPS] : @"no limit"; }
 - (double)renderScale { return [_d doubleForKey:kScale]; }
 - (void)setRenderScale:(double)v { [_d setDouble:MAX(0.5, MIN(1.0, v)) forKey:kScale]; }
 - (VIaHudMode)hudMode { return (VIaHudMode)[_d integerForKey:kHud]; }
@@ -59,8 +60,10 @@ static NSString* const kLayout = @"via.padLayout";
 - (void)resetPadLayout { [_d removeObjectForKey:kLayout]; }
 
 - (NSDictionary<NSString*, NSString*>*)engineEnvironment {
+    // Without a limit the title's waits return at once (xbox_present.cpp); 120 is the display's own rate.
     return @{
-        @"PORTBETA_TARGET_FPS" : [NSString stringWithFormat:@"%ld", (long)self.targetFPS],
+        @"LEONIDA_PRESENT_UNCAP" : self.targetFPS ? @"0" : @"1",
+        @"PORTBETA_TARGET_FPS" : [NSString stringWithFormat:@"%ld", (long)(self.targetFPS ?: 120)],
         @"PORTBETA_RENDER_SCALE" : [NSString stringWithFormat:@"%.2f", self.renderScale],
         @"PORTBETA_HUD" : @[ @"off", @"fps", @"full" ][self.hudMode],
     };

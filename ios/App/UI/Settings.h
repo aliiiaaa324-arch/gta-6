@@ -12,7 +12,8 @@ typedef NS_ENUM(NSInteger, VIaHudMode) { VIaHudOff = 0, VIaHudFPS = 1, VIaHudFul
 @interface VIaSettings : NSObject
 + (instancetype)shared;
 
-@property(nonatomic) NSInteger targetFPS;       // 30 or 60
+@property(nonatomic) NSInteger targetFPS;       // 30, 60 or 0: no limit (the default)
+@property(nonatomic, readonly) NSString* targetFPSText;
 @property(nonatomic) double renderScale;        // 0.5 ... 1.0 of the screen's native resolution
 @property(nonatomic) VIaHudMode hudMode;
 @property(nonatomic) BOOL keepAwake;

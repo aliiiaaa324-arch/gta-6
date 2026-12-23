@@ -42,11 +42,11 @@ static UISegmentedControl* Segment(NSArray* items, NSInteger selected) {
     UIStackView* c = self.content;
     VIaSettings* s = VIaSettings.shared;
 
-    VIaCardView* fps = [[VIaCardView alloc] initWithTitle:@"Frame rate target" symbol:@"speedometer"];
-    UISegmentedControl* fs = Segment(@[ @"30 FPS", @"60 FPS" ], s.targetFPS >= 60 ? 1 : 0);
+    VIaCardView* fps = [[VIaCardView alloc] initWithTitle:@"Frame rate limit" symbol:@"speedometer"];
+    UISegmentedControl* fs = Segment(@[ @"30 FPS", @"60 FPS", @"Max" ], s.targetFPS == 0 ? 2 : s.targetFPS >= 60 ? 1 : 0);
     [fs addTarget:self action:@selector(fpsChanged:) forControlEvents:UIControlEventValueChanged];
     [fps.stack addArrangedSubview:fs];
-    [fps.stack addArrangedSubview:[VIaRows caption:[NSString stringWithFormat:@"This display runs up to %ld Hz. 30 FPS is the target for this port; 60 FPS needs a much faster engine than today's.",
+    [fps.stack addArrangedSubview:[VIaRows caption:[NSString stringWithFormat:@"Max shows every frame as soon as it is ready, up to this display's %ld Hz. 30 FPS spaces frames evenly and keeps the phone cooler. None of them makes a slow frame faster.",
                                                     (long)UIScreen.mainScreen.maximumFramesPerSecond]]];
     [c addArrangedSubview:fps];
 
@@ -94,7 +94,7 @@ static UISegmentedControl* Segment(NSArray* items, NSInteger selected) {
     [pow.stack addArrangedSubview:_thermal];
     [c addArrangedSubview:pow];
 
-    [c addArrangedSubview:[VIaRows caption:@"These values are stored on the device and passed to the engine as PORTBETA_TARGET_FPS, PORTBETA_RENDER_SCALE and PORTBETA_HUD when it starts. The engine reads the overlay setting and the frame rate: the frame rate is an upper limit (30 means the frame pacer never lets the title start more than 30 frames a second; a title that asks for fewer keeps its own rate), and it cannot make a slow frame faster. The title still picks its own resolution, so the resolution here changes nothing yet."]];
+    [c addArrangedSubview:[VIaRows caption:@"These values are stored on the device and passed to the engine as PORTBETA_TARGET_FPS, PORTBETA_RENDER_SCALE and PORTBETA_HUD when it starts. The engine reads the overlay setting and the frame rate: with 30 or 60 the frame pacer never lets the title start more frames a second than that, and a title that asks for fewer keeps its own rate; with Max (LEONIDA_PRESENT_UNCAP) the title never waits for the display. The title still picks its own resolution, so the resolution here changes nothing yet."]];
 }
 
 - (void)updateScaleLabels {
@@ -113,7 +113,7 @@ static UISegmentedControl* Segment(NSArray* items, NSInteger selected) {
     _thermal.textColor = lvl == 0 ? VIaTheme.ok : (lvl == 1 ? VIaTheme.warn : VIaTheme.bad);
 }
 
-- (void)fpsChanged:(UISegmentedControl*)s { VIaSettings.shared.targetFPS = s.selectedSegmentIndex == 1 ? 60 : 30; }
+- (void)fpsChanged:(UISegmentedControl*)s { VIaSettings.shared.targetFPS = s.selectedSegmentIndex == 2 ? 0 : s.selectedSegmentIndex == 1 ? 60 : 30; }
 - (void)scaleChanged:(UISlider*)s {
     VIaSettings.shared.renderScale = round(s.value * 20.0) / 20.0;
     [self updateScaleLabels];

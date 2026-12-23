@@ -94,7 +94,7 @@ static const std::vector<DevProject>& DevProjects() {
     BOOL _ranHere;                                 // a run was made in this launch (otherwise the results are those of an earlier launch)
     NSString* _finishedAt;                         // UTC time of the last run's end
     double _tookSeconds;
-    NSString* _runNote;                            // what the last run covered ("all 18 checks", "2 checks that ended the app earlier")
+    NSString* _runNote;                            // what the last run covered ("all 19 checks", "2 checks that ended the app earlier")
     void (^_onFinished)(void);                     // called once when the run in progress ends
 }
 
@@ -246,9 +246,9 @@ static const std::vector<DevProject>& DevProjects() {
 
     // ---- frame rate
     VIaCardView* fps = [[VIaCardView alloc] initWithTitle:@"Frame rate" symbol:@"speedometer"];
-    [fps.stack addArrangedSubview:[VIaRows key:@"Target" value:[NSString stringWithFormat:@"%ld fps", (long)VIaSettings.shared.targetFPS]]];
+    [fps.stack addArrangedSubview:[VIaRows key:@"Limit" value:VIaSettings.shared.targetFPSText]];
     [fps.stack addArrangedSubview:[VIaRows key:@"Screen" value:[VIaDeviceInfo screenDescription]]];
-    [fps.stack addArrangedSubview:[VIaRows caption:@"The setting is stored (30 by default) and handed to the engine as PORTBETA_TARGET_FPS, which the frame pacer reads as an upper limit (tested on a manual clock, never with a title): the title still picks its own interval (33,333 microseconds, which is 30 fps, in the one measured run) and keeps a longer one. The pacing check measures whether this phone's display path holds 30 fps; it does not measure the game, which draws no frame yet because the translated shaders are missing."]];
+    [fps.stack addArrangedSubview:[VIaRows caption:@"The setting is handed to the engine, whose frame pacer reads it (tested on a manual clock, never with a title). With a limit the title still picks its own interval (33,333 microseconds, which is 30 fps, in the one measured run) and keeps a longer one; without one its waits return at once. The pacing checks measure whether this phone's display path holds 30 fps and its highest rate; they do not measure the game, which draws no frame yet because the translated shaders are missing."]];
     [c addArrangedSubview:fps];
 
     // ---- the quality and speed projects
