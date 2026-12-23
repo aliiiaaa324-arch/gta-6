@@ -785,7 +785,7 @@ jobs:
         run: |
           APP=$(find build/ios-app -name PortBeta.app -type d | head -1)
           # The engine door is a weak, dynamic-lookup symbol here: this app is built without the engine.
-          python3 -I -B tools/ios/verify_binary.py "$APP/PortBeta" --allow-undefined _gta6rt_host_ios_main --allow-undefined _gta6rt_engine_selftest --allow-undefined _gta6rt_gameinput_touch_enable --allow-undefined _gta6rt_gameinput_touch_state --allow-undefined _gta6rt_ios_jit_set_state_dir --allow-undefined _gta6rt_ios_jit_debugger_attached --allow-undefined _gta6rt_ios_jit_acquire --allow-undefined _gta6rt_ios_jit_status_get --allow-undefined _gta6rt_metal_own_program --allow-undefined _gta6rt_metal_reload_shaders --allow-undefined _gta6rt_metal_left_out --summary "$GITHUB_STEP_SUMMARY"
+          python3 -I -B tools/ios/verify_binary.py "$APP/PortBeta" --allow-undefined _gta6rt_host_ios_main --allow-undefined _gta6rt_engine_selftest --allow-undefined _gta6rt_gameinput_touch_enable --allow-undefined _gta6rt_gameinput_touch_state --allow-undefined _gta6rt_ios_jit_set_state_dir --allow-undefined _gta6rt_ios_jit_debugger_attached --allow-undefined _gta6rt_ios_jit_acquire --allow-undefined _gta6rt_ios_jit_status_get --allow-undefined _gta6rt_metal_own_program --allow-undefined _gta6rt_d3d12_metal_reload_shaders --allow-undefined _gta6rt_d3d12_metal_left_out --summary "$GITHUB_STEP_SUMMARY"
       - name: Check the app name and icon inside the built bundle
         run: |
           APP=$(find build/ios-app -name PortBeta.app -type d | head -1)

@@ -43,9 +43,9 @@ const char* gta6rt_metal_own_program(int index, const char** name, const char** 
 
 // While the engine runs with the Metal renderer (d3d12_metal/shims/d3d12_metal_device.cpp). Weak like the entry point.
 // Reads the overlay of changed shaders again: the number of pipelines that are made again at their next use, or -1 with the reason.
-int gta6rt_metal_reload_shaders(const char* overlay, int* shaders, char* error, size_t error_bytes) __attribute__((weak_import));
+int gta6rt_d3d12_metal_reload_shaders(const char* overlay, int* shaders, char* error, size_t error_bytes) __attribute__((weak_import));
 // Prints a line for everything that was left out of the picture in the last 5 seconds and returns their number; -1: nothing runs.
-int gta6rt_metal_left_out(void) __attribute__((weak_import));
+int gta6rt_d3d12_metal_left_out(void) __attribute__((weak_import));
 
 #ifdef __cplusplus
 }

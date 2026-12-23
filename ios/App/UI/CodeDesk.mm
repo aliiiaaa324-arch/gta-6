@@ -353,7 +353,7 @@ static CodeKind KindOf(const CodeRef& ref) { return ref.kind == CodeRef::Kind::P
 // ---- a run
 
 - (NSString*)whenUsed:(CodeRef::Kind)kind {
-    if (_running && kind == CodeRef::Kind::Shader && gta6rt_metal_reload_shaders) return @"in the running game";
+    if (_running && kind == CodeRef::Kind::Shader && gta6rt_d3d12_metal_reload_shaders) return @"in the running game";
     return _ran ? @"after the app is closed and opened again" : @"from the next start of the game";
 }
 
@@ -363,7 +363,7 @@ static CodeKind KindOf(const CodeRef& ref) { return ref.kind == CodeRef::Kind::P
 }
 
 - (void)useShadersNow:(void (^)(NSString*, BOOL))done {
-    if (!_running || !_store || !gta6rt_metal_reload_shaders) return done(@"The game is not running", NO);
+    if (!_running || !_store || !gta6rt_d3d12_metal_reload_shaders) return done(@"The game is not running", NO);
     const CodeFolder folder = *_folder;
     const std::shared_ptr<const ShaderStore> store = _store;
     dispatch_async(_work, ^{
@@ -372,7 +372,7 @@ static CodeKind KindOf(const CodeRef& ref) { return ref.kind == CodeRef::Kind::P
         int shaders = 0, pipelines = -1;
         if (!overlay.empty()) {
             char why[512] = "";
-            pipelines = gta6rt_metal_reload_shaders(overlay.c_str(), &shaders, why, sizeof why);
+            pipelines = gta6rt_d3d12_metal_reload_shaders(overlay.c_str(), &shaders, why, sizeof why);
             if (pipelines < 0) error = why;
         }
         NSString* said = pipelines < 0   ? [@"The running game did not take it: " stringByAppendingString:ns_of(error)]
@@ -384,9 +384,9 @@ static CodeKind KindOf(const CodeRef& ref) { return ref.kind == CodeRef::Kind::P
 }
 
 - (void)listMissing {
-    if (!gta6rt_metal_left_out) return [VIaLog add:@"This build of the app has no engine, so nothing is drawn"];
+    if (!gta6rt_d3d12_metal_left_out) return [VIaLog add:@"This build of the app has no engine, so nothing is drawn"];
     dispatch_async(_work, ^{
-        const int n = gta6rt_metal_left_out();
+        const int n = gta6rt_d3d12_metal_left_out();
         if (n < 0) [VIaLog add:@"The game is not running with the Metal renderer"];
         else if (n == 0) [VIaLog add:@"Nothing was left out in the last 5 seconds. What is drawn wrongly without an error is not known here."];
         else [VIaLog warn:@"Left out in the last 5 seconds: %d. The engine lists them.", n];

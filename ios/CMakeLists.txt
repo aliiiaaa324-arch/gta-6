@@ -62,8 +62,8 @@ if(VIA_IOS_BUILD_APP)
                       "LINKER:-U,_gta6rt_gameinput_touch_enable" "LINKER:-U,_gta6rt_gameinput_touch_state"
                       "LINKER:-U,_gta6rt_ios_jit_set_state_dir" "LINKER:-U,_gta6rt_ios_jit_debugger_attached"
                       "LINKER:-U,_gta6rt_ios_jit_acquire" "LINKER:-U,_gta6rt_ios_jit_status_get"
-                      "LINKER:-U,_gta6rt_metal_own_program" "LINKER:-U,_gta6rt_metal_reload_shaders"
-                      "LINKER:-U,_gta6rt_metal_left_out")
+                      "LINKER:-U,_gta6rt_metal_own_program" "LINKER:-U,_gta6rt_d3d12_metal_reload_shaders"
+                      "LINKER:-U,_gta6rt_d3d12_metal_left_out")
   # The Ninja and Makefile generators copy Info.plist into the bundle when they generate, so an edit of it has to re-run CMake.
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/App/Info.plist)
   set_target_properties(PortBeta PROPERTIES

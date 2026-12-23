@@ -22817,7 +22817,7 @@ bool stop_pipeline_compiles(unsigned wait_ms) {
 // The iPhone app's code editor (ios/App/UI/CodeDesk.h), while the title runs: the shader overlay at `overlay` is read
 // again, and the pipelines made from the shaders whose text it changes are made again at their next use. Returns how many
 // those are, and in *shaders how many shaders changed; -1 with the reason in `error`.
-extern "C" __attribute__((visibility("default"))) int gta6rt_metal_reload_shaders(const char* overlay, int* shaders, char* error,
+extern "C" __attribute__((visibility("default"))) int gta6rt_d3d12_metal_reload_shaders(const char* overlay, int* shaders, char* error,
                                                                                   std::size_t error_bytes) {
     std::string why;
     std::size_t changed_shaders = 0, remade = 0;
@@ -22845,7 +22845,7 @@ extern "C" __attribute__((visibility("default"))) int gta6rt_metal_reload_shader
 
 // The iPhone app's console, command "missing": a line on stderr for everything that was left out of the picture in the last seconds.
 // Returns how many those are, or -1 while the engine has no Metal device or keeps no such lines (GTA6RT_METAL_LEFT_OUT).
-extern "C" __attribute__((visibility("default"))) int gta6rt_metal_left_out() {
+extern "C" __attribute__((visibility("default"))) int gta6rt_d3d12_metal_left_out() {
     std::lock_guard lock(live_devices_mutex);
     if (!leonida::LeftOut::on() || live_devices.empty()) return -1;
     int n = 0;
