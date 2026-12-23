@@ -48,14 +48,15 @@ on a phone, and the title itself. The largest missing piece is the folder of tra
 No local Xcode is needed. CI builds and tests on macOS runners (pushes to `claude/**` and `main`; `[skip ci]` in the head commit
 skips it). The jobs:
 
-* `libs`, `engine`, `sweep`: the app, the engine tree and a syntax sweep against the real iPhoneOS SDK.
+* `engine`: the iPhone app with the engine linked in, as two unsigned IPAs (`publish-draft` puts them in the draft release). It runs first;
+  the other jobs that need a Mac wait for it.
+* `libs`, `sweep`, `ipa`: the app's own libraries, a syntax sweep against the real iPhoneOS SDK, and the launcher without the engine.
 * `host-tests`: tests that need no GPU (adapters, vtables, game-folder scan, archive import, shader-folder tool, Mac launcher check).
 * `guest-native`: the engine self-test's x86-64 code on real x86-64 hardware, to check its expected values.
 * `fexcore-arm64`: the vendored FEXCore on an arm64 Linux machine, with its code memory used up several times over.
 * `sim-tests`: the engine's test programs inside the iOS Simulator (FEXCore runs x86-64 code there). A failing program fails the job.
 * `moltenvk`: MoltenVK for iOS from the pinned official source, and a Vulkan capability probe.
-* `ipa`, `ipa-vulkan`, `ipa-engine`, `publish-draft`: the IPAs and their draft release. `screenshots`: real Simulator screenshots on
-  the `ci-screenshots` branch.
+* `screenshots`: real Simulator screenshots on the `ci-screenshots` branch.
 
 On any machine with Python: `for t in tools/ios/test_*.py; do python3 -I -B "$t"; done`. A macOS runner that is not picked up within
 about 15 minutes cancels its job; re-run the failed jobs.

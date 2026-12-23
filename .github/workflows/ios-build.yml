@@ -9,10 +9,16 @@ on:
       - ".github/workflows/ios-probes.yml"
   workflow_dispatch:
 
+env:
+  MVK_TAG: v1.4.2
+  MVK_COMMIT: db66022459ffb663aa2b50f6b018bc2e124f5edf
+
 jobs:
   libs:
     name: iOS arm64 libraries (no signing, no game data)
     runs-on: macos-15
+    needs: engine
+    if: ${{ !cancelled() }}
     steps:
       - uses: actions/checkout@v4
 
@@ -45,6 +51,8 @@ jobs:
   host-tests:
     name: Host-only tests (adapters, vtable, game-folder scan)
     runs-on: macos-15
+    needs: engine
+    if: ${{ !cancelled() }}
     steps:
       - uses: actions/checkout@v4
       - name: Frame adapter test
@@ -256,6 +264,8 @@ jobs:
   sweep:
     name: iOS arm64 compile sweep (real iPhoneOS SDK, syntax only)
     runs-on: macos-15
+    needs: engine
+    if: ${{ !cancelled() }}
     continue-on-error: true   # informational while the port is incomplete; lists what still fails to compile for iOS
     steps:
       - uses: actions/checkout@v4
@@ -330,12 +340,11 @@ jobs:
           { echo "### FEXCore's code memory used up several times over (arm64 Linux runner)"; echo '```'; cat code-handover.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   engine:
-    name: Engine libraries for iOS arm64 (whole tree, informational)
-    runs-on: macos-15
-    needs: [libs, host-tests, sweep]   # heavy: starts after the three quick checks (the IPA and screenshot jobs run beside it)
-    if: ${{ !cancelled() }}
-    continue-on-error: true   # the engine is not ported yet: this job shows how far the real build gets
+    name: GTA VI Port for the iPhone, the engine linked in (two unsigned IPAs)
+    runs-on: macos-15   # no needs: Macs come one at a time, and this one makes what goes on the phone
     timeout-minutes: 90
+    outputs:
+      packed: ${{ steps.pack.outcome == 'success' }}
     steps:
       - uses: actions/checkout@v4
       - name: Tools
@@ -377,13 +386,37 @@ jobs:
           if [ -f "$ST" ]; then
             python3 -I -B tools/ios/verify_binary.py "$ST" --require-defined _gta6rt_engine_selftest --require-defined-contains FEXCore --summary "$GITHUB_STEP_SUMMARY"
           fi
-          ditto -c -k --keepParent "$APP" PortBeta-engine-app.zip
-          ls -l PortBeta-engine-app.zip
-      - uses: actions/upload-artifact@v4
-        if: steps.verify.conclusion == 'success'
+      - name: Restore the MoltenVK build
+        id: cache
+        uses: actions/cache/restore@v4
         with:
-          name: PortBeta-engine-app-bundle
-          path: PortBeta-engine-app.zip
+          path: out
+          key: moltenvk-ios-${{ env.MVK_COMMIT }}-v1
+      - name: Build MoltenVK (device and simulator)
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: tools/ios/build_moltenvk.sh out
+      - name: Keep the MoltenVK build for the next runs
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: out
+          key: moltenvk-ios-${{ env.MVK_COMMIT }}-v1
+      - name: The two unsigned IPAs (normal and developer) with libMoltenVK.dylib in the bundle root
+        id: pack
+        run: |
+          APP=build/engine-ios/ios/PortBeta.app
+          cp out/device/libMoltenVK.dylib "$APP/libMoltenVK.dylib"
+          mkdir -p "$APP/Licenses" && cp out/device/LICENSE "$APP/Licenses/MoltenVK-LICENSE.txt"
+          file "$APP/PortBeta" "$APP/libMoltenVK.dylib"
+          python3 -I -B tools/ios/make_variants.py "$APP" --normal-ipa GTA-VI-Port-engine-unsigned.ipa \
+            --developer-ipa GTA-VI-Port-engine-DEVELOPER-unsigned.ipa --summary "$GITHUB_STEP_SUMMARY"
+          ls -l GTA-VI-Port-engine-unsigned.ipa GTA-VI-Port-engine-DEVELOPER-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GTA-VI-Port-engine-unsigned-ipa
+          path: |
+            GTA-VI-Port-engine-unsigned.ipa
+            GTA-VI-Port-engine-DEVELOPER-unsigned.ipa
       - name: Summary of a failed configure
         if: failure() && steps.configure.conclusion == 'failure'
         run: |
@@ -652,9 +685,6 @@ jobs:
     needs: [libs, host-tests, sweep]   # heavy: starts after the three quick checks (the IPA and screenshot jobs run beside it)
     if: ${{ !cancelled() }}
     timeout-minutes: 90
-    env:
-      MVK_TAG: v1.4.2
-      MVK_COMMIT: db66022459ffb663aa2b50f6b018bc2e124f5edf
     steps:
       - uses: actions/checkout@v4
       - name: Restore the MoltenVK build (only the first run for a given commit compiles it)
@@ -663,59 +693,15 @@ jobs:
         with:
           path: out
           key: moltenvk-ios-${{ env.MVK_COMMIT }}-v1
-      - name: Fetch the MoltenVK source at the pinned tag
-        if: steps.cache.outputs.cache-hit != 'true'
-        run: |
-          git clone --depth 1 --branch "$MVK_TAG" https://github.com/KhronosGroup/MoltenVK.git mvk
-          test "$(git -C mvk rev-parse HEAD)" = "$MVK_COMMIT"
-          git -C mvk log -1 --format='%H %ci %s'
-      - name: Build MoltenVK's dependencies (device and simulator)
-        if: steps.cache.outputs.cache-hit != 'true'
-        working-directory: mvk
-        run: ./fetchDependencies --ios --iossim
       - name: Build MoltenVK (device and simulator)
         if: steps.cache.outputs.cache-hit != 'true'
-        working-directory: mvk
-        run: |
-          # The iOS packaging script produces a dynamic framework, not a naked dylib (App Store rule); its binary is a dylib.
-          for dest in "generic/platform=iOS" "generic/platform=iOS Simulator"; do
-            xcodebuild build -project MoltenVKPackaging.xcodeproj -scheme "MoltenVK Package (iOS only)" \
-              -destination "$dest" -configuration Release \
-              CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO -quiet
-          done
-          find Package -name MoltenVK -path '*MoltenVK.framework/*' -type f
-      - name: Pick the device and the simulator binaries
-        if: steps.cache.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p out/device out/sim
-          for f in $(find mvk/Package -path '*MoltenVK.framework/MoltenVK' -type f); do
-            plat=$(xcrun vtool -arch arm64 -show-build "$f" | awk '/platform/ {print $2; exit}')
-            echo "$f -> platform $plat"
-            case "$plat" in
-              IOS) cp "$f" out/device/libMoltenVK.dylib ;;
-              IOSSIMULATOR) cp "$f" out/sim/libMoltenVK.dylib ;;
-            esac
-          done
-          test -f out/device/libMoltenVK.dylib
-          for d in device sim; do
-            [ -f out/$d/libMoltenVK.dylib ] || continue
-            install_name_tool -id @rpath/libMoltenVK.dylib out/$d/libMoltenVK.dylib
-            cp mvk/LICENSE out/$d/LICENSE
-            echo "== $d"; file out/$d/libMoltenVK.dylib; xcrun lipo -info out/$d/libMoltenVK.dylib; ls -l out/$d/libMoltenVK.dylib
-            otool -L out/$d/libMoltenVK.dylib | head -30
-          done
+        run: tools/ios/build_moltenvk.sh out
       - name: Keep the build for the next runs
         if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: out
           key: moltenvk-ios-${{ env.MVK_COMMIT }}-v1
-      - uses: actions/upload-artifact@v4
-        with:
-          name: moltenvk-ios-device
-          path: |
-            out/device/libMoltenVK.dylib
-            out/device/LICENSE
       - name: Probe the driver in the iOS Simulator (what the GPU layer needs from Vulkan)
         continue-on-error: true
         run: |
@@ -761,9 +747,10 @@ jobs:
           if-no-files-found: ignore
 
   ipa:
-    name: GTA VI Port unsigned IPA (sign it yourself, e.g. with ESign)
+    name: The launcher alone, without the engine (links, bundle, two IPAs)
     runs-on: macos-15
     needs: libs
+    if: ${{ !cancelled() && needs.libs.result == 'success' }}
     steps:
       - uses: actions/checkout@v4
       - name: Use the custom icon if one was added (ios/App/Resources/custom-icon.png)
@@ -794,7 +781,6 @@ jobs:
           python3 -I -B tools/ios/make_variants.py "$APP" --normal-ipa GTA-VI-Port-unsigned.ipa \
             --developer-ipa GTA-VI-Port-DEVELOPER-unsigned.ipa --summary "$GITHUB_STEP_SUMMARY"
           ls -l GTA-VI-Port-unsigned.ipa GTA-VI-Port-DEVELOPER-unsigned.ipa
-          ditto -c -k --keepParent "$APP" PortBeta-app.zip
       - name: Verify the launcher binary (iOS platform, no macOS-only libraries, nothing unresolved)
         run: |
           APP=$(find build/ios-app -name PortBeta.app -type d | head -1)
@@ -810,86 +796,15 @@ jobs:
           path: |
             GTA-VI-Port-unsigned.ipa
             GTA-VI-Port-DEVELOPER-unsigned.ipa
-      - uses: actions/upload-artifact@v4
-        with:
-          name: PortBeta-app-bundle
-          path: PortBeta-app.zip
-
-  ipa-vulkan:
-    name: GTA VI Port unsigned IPA with MoltenVK (Vulkan driver) inside
-    runs-on: macos-15
-    needs: [ipa, moltenvk]
-    if: ${{ !cancelled() && needs.ipa.result == 'success' && needs.moltenvk.result == 'success' }}
-    steps:
-      - uses: actions/checkout@v4   # for tools/ios/make_variants.py
-      - uses: actions/download-artifact@v4
-        with:
-          name: PortBeta-app-bundle
-          path: bundle
-      - uses: actions/download-artifact@v4
-        with:
-          name: moltenvk-ios-device
-          path: moltenvk
-      - name: Put libMoltenVK.dylib in the bundle root and repack
-        run: |
-          ditto -x -k bundle/PortBeta-app.zip bundle/x
-          APP=bundle/x/PortBeta.app
-          test -d "$APP"
-          cp moltenvk/libMoltenVK.dylib "$APP/libMoltenVK.dylib"
-          mkdir -p "$APP/Licenses" && cp moltenvk/LICENSE "$APP/Licenses/MoltenVK-LICENSE.txt"
-          file "$APP/libMoltenVK.dylib"
-          python3 -I -B tools/ios/make_variants.py "$APP" --normal-ipa GTA-VI-Port-with-MoltenVK-unsigned.ipa \
-            --developer-ipa GTA-VI-Port-with-MoltenVK-DEVELOPER-unsigned.ipa --summary "$GITHUB_STEP_SUMMARY"
-          ls -l GTA-VI-Port-with-MoltenVK-unsigned.ipa GTA-VI-Port-with-MoltenVK-DEVELOPER-unsigned.ipa
-      - uses: actions/upload-artifact@v4
-        with:
-          name: GTA-VI-Port-with-MoltenVK-unsigned-ipa
-          path: |
-            GTA-VI-Port-with-MoltenVK-unsigned.ipa
-            GTA-VI-Port-with-MoltenVK-DEVELOPER-unsigned.ipa
-
-  ipa-engine:
-    name: GTA VI Port unsigned IPA with the engine linked in (experimental) and MoltenVK inside
-    runs-on: macos-15
-    needs: [engine, moltenvk]
-    if: ${{ !cancelled() && needs.moltenvk.result == 'success' }}
-    continue-on-error: true   # only exists when the engine linked; never blocks the launcher IPAs
-    steps:
-      - uses: actions/checkout@v4   # for tools/ios/make_variants.py
-      - uses: actions/download-artifact@v4
-        with:
-          name: PortBeta-engine-app-bundle
-          path: bundle
-      - uses: actions/download-artifact@v4
-        with:
-          name: moltenvk-ios-device
-          path: moltenvk
-      - name: Put libMoltenVK.dylib in the bundle root and repack
-        run: |
-          ditto -x -k bundle/PortBeta-engine-app.zip bundle/x
-          APP=bundle/x/PortBeta.app
-          test -d "$APP"
-          cp moltenvk/libMoltenVK.dylib "$APP/libMoltenVK.dylib"
-          mkdir -p "$APP/Licenses" && cp moltenvk/LICENSE "$APP/Licenses/MoltenVK-LICENSE.txt"
-          file "$APP/PortBeta" "$APP/libMoltenVK.dylib"
-          python3 -I -B tools/ios/make_variants.py "$APP" --normal-ipa GTA-VI-Port-engine-unsigned.ipa \
-            --developer-ipa GTA-VI-Port-engine-DEVELOPER-unsigned.ipa --summary "$GITHUB_STEP_SUMMARY"
-          ls -l GTA-VI-Port-engine-unsigned.ipa GTA-VI-Port-engine-DEVELOPER-unsigned.ipa
-      - uses: actions/upload-artifact@v4
-        with:
-          name: GTA-VI-Port-engine-unsigned-ipa
-          path: |
-            GTA-VI-Port-engine-unsigned.ipa
-            GTA-VI-Port-engine-DEVELOPER-unsigned.ipa
 
   publish-draft:
     name: Unsigned IPAs to a DRAFT release (only people with write access can see a draft), to sign them with your own certificate
     runs-on: ubuntu-latest
-    needs: [ipa, ipa-vulkan, ipa-engine]
+    needs: engine
     # A draft is not public: it has no tag yet and is listed only for people who can push. Signing happens outside GitHub with the
     # owner's own certificate, so no certificate, key or password is ever stored here. Only pushes of this repository's own
     # branches (a fork's pull request gets no write token).
-    if: ${{ !cancelled() && github.event_name == 'push' && needs.ipa.result == 'success' }}
+    if: ${{ !cancelled() && github.event_name == 'push' && needs.engine.outputs.packed == 'true' }}
     permissions:
       contents: write
     steps:
@@ -922,6 +837,8 @@ jobs:
   screenshots:
     name: GTA VI Port UI on the iOS Simulator (real screenshots of the real app)
     runs-on: macos-15
+    needs: engine
+    if: ${{ !cancelled() }}
     timeout-minutes: 45
     permissions:
       contents: write
