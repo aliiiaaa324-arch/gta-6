@@ -50,6 +50,8 @@ static const Case kCases[] = {
     {"The file \xE2\x80\x9Cx.zip\xE2\x80\x9D couldn\xE2\x80\x99t be opened because you don\xE2\x80\x99t have permission to view it.", E},
 
     {"[gov] WARNING memory about to run out (level 3): 11800 MiB; the title may lose its GPU device or be stopped by the OS", E},
+    {"[rt] error: not drawn: vs_hair,ps_hair (draw indexed): Metal refused the pipeline: program_source:12:5: error: no 'x'", E},
+    {"[rt] error: still not run: cs_light (dispatch): not implemented (120 times)", E},
 
     // ---- something is missing, ignored, or done another way
     {"[mvk-warn] VK_ERROR_FEATURE_NOT_PRESENT: something is unavailable", W},
@@ -65,6 +67,7 @@ static const Case kCases[] = {
     {"[rt] d3d12: vkMergePipelineCaches for the session snapshot returned -2", W},
     {"[audio_out] master: stream 1 float: written 480 consumed 480 (host clock 480) padding 0, dropped 0, underruns 2 (960 frames)", W},
     {"[rt] d3d12: mesh shader 41fd was translated before the graphics root window; translate the shaders again", W},
+    {"[rt] warning: not drawn yet: vs_hair,ps_hair (draw indexed): pipeline compiling", W},
 
     // ---- ordinary output, whatever words it uses
     {"", I},
@@ -76,6 +79,7 @@ static const Case kCases[] = {
     {"[rt] vk-counters: PSO calls graphics: 7 ok 0 failed", I},
     {"stats: monitors 7 waits 7 woken 7 at budget 7 unarmed 7 wait errors 0", I},
     {"[rt] gpu-memory t=30.0s (steady): layer 900 MiB in 12 allocations: x; failed allocations: none; driver budget: used 900", I},
+    {"[rt] note: drawn again: vs_hair,ps_hair, after 1.5 s, left out 42 times", I},
     {"errors: 0, warnings: none", I},
     {"finished without errors", I},
     {"finished without an error", I},

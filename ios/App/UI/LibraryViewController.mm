@@ -3,6 +3,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #import "ArchiveImport.h"
+#import "CodeDesk.h"
 #import "Components.h"
 #import "DeveloperMode.h"
 #import "DeviceInfo.h"
@@ -470,6 +471,7 @@ static const int kExtractedScanDepth = 4;
     [VIaLog add:@"%@ %@: %@", _extractedRel ? @"unpacked game" : @"folder", url.lastPathComponent,
                 _incomplete ? @"unpacking did not finish" : (_scan.ready() ? @"ready" : @"not ready")];
     for (const auto& p : _scan.problems) [VIaLog error:@"Game files: %@", [NSString stringWithUTF8String:p.c_str()] ?: @""];
+    if ([VIaDeveloperMode isDeveloperBuild]) [VIaCodeDesk.shared useShaderFolder:@(_scan.shader_dir.c_str())];
     if (_extractedRel) [self countStoredBytes];
     if (self.isViewLoaded) [self rebuild];
 }

@@ -28,15 +28,17 @@ target_link_libraries(via_ios_surface PUBLIC via_ios_shader)
 option(VIA_IOS_BUILD_APP "Build the PortBeta app bundle" ON)
 if(VIA_IOS_BUILD_APP)
   file(GLOB VIA_UI_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/App/UI/*.mm)
-  set(VIA_APP_SOURCES App/main.mm App/AppDelegate.mm App/EngineBridge.mm App/JitBridge.mm App/JitSetup.cpp App/GameFolder.cpp App/ArchiveExtract.cpp App/LibArchiveApi.cpp App/MemoryProbe.cpp App/GpuProbe.cpp App/TargetPhones.cpp App/RunLog.cpp App/LogLines.cpp App/SigningInfo.cpp App/PadProfile.cpp App/DevTests.cpp App/DevCode.cpp ${VIA_UI_SOURCES})
+  set(VIA_APP_SOURCES App/main.mm App/AppDelegate.mm App/EngineBridge.mm App/JitBridge.mm App/JitSetup.cpp App/GameFolder.cpp App/ArchiveExtract.cpp App/LibArchiveApi.cpp App/MemoryProbe.cpp App/GpuProbe.cpp App/TargetPhones.cpp App/RunLog.cpp App/LogLines.cpp App/SigningInfo.cpp App/PadProfile.cpp App/DevTests.cpp App/DevCode.cpp App/CodeEdits.cpp App/CodeText.cpp ${VIA_UI_SOURCES})
   add_executable(PortBeta MACOSX_BUNDLE ${VIA_APP_SOURCES})
   set_source_files_properties(App/main.mm App/AppDelegate.mm App/EngineBridge.mm App/JitBridge.mm ${VIA_UI_SOURCES}
                               PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
   target_compile_features(PortBeta PRIVATE cxx_std_20)
   # GpuProbe.cpp reads the Vulkan driver through function pointers only (dlopen): the headers are all it needs.
-  # ../include is only for gta6rt/ios_jit.h, the record the engine fills in about its code memory (App/EngineBridge.h).
+  # ../include is only for gta6rt/ios_jit.h, the record the engine fills in about its code memory (App/EngineBridge.h); ../portable/src
+  # for the hash, the inflate and the table names that the code editor reads shader files with (App/CodeEdits.cpp).
   target_include_directories(PortBeta PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/App ${CMAKE_CURRENT_SOURCE_DIR}/App/UI
-                             ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/Vulkan-Headers/include ${CMAKE_CURRENT_SOURCE_DIR}/../include)
+                             ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/Vulkan-Headers/include ${CMAKE_CURRENT_SOURCE_DIR}/../include
+                             ${CMAKE_CURRENT_SOURCE_DIR}/../portable/src)
   target_link_libraries(PortBeta PRIVATE via_ios_surface
     "-framework UIKit" "-framework Foundation" "-framework UniformTypeIdentifiers" "-framework Metal" "-framework QuartzCore"
     "-framework GameController" "-framework CoreHaptics" "-framework OSLog"
@@ -59,7 +61,9 @@ if(VIA_IOS_BUILD_APP)
   target_link_options(PortBeta PRIVATE "LINKER:-U,_gta6rt_host_ios_main" "LINKER:-U,_gta6rt_engine_selftest"
                       "LINKER:-U,_gta6rt_gameinput_touch_enable" "LINKER:-U,_gta6rt_gameinput_touch_state"
                       "LINKER:-U,_gta6rt_ios_jit_set_state_dir" "LINKER:-U,_gta6rt_ios_jit_debugger_attached"
-                      "LINKER:-U,_gta6rt_ios_jit_acquire" "LINKER:-U,_gta6rt_ios_jit_status_get")
+                      "LINKER:-U,_gta6rt_ios_jit_acquire" "LINKER:-U,_gta6rt_ios_jit_status_get"
+                      "LINKER:-U,_gta6rt_metal_own_program" "LINKER:-U,_gta6rt_metal_reload_shaders"
+                      "LINKER:-U,_gta6rt_metal_left_out")
   # The Ninja and Makefile generators copy Info.plist into the bundle when they generate, so an edit of it has to re-run CMake.
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/App/Info.plist)
   set_target_properties(PortBeta PROPERTIES
@@ -89,12 +93,17 @@ if(VIA_IOS_BUILD_APP)
   add_executable(portbeta_dev_tests_test App/tests/dev_tests_test.cpp App/DevTests.cpp)
   # The hash behind the developer code (App/DevCode.h): SHA-256, HMAC and PBKDF2 against the published test vectors.
   add_executable(portbeta_dev_code_test App/tests/dev_code_test.cpp App/DevCode.cpp)
+  # The code editor's core (App/CodeEdits.h, App/CodeText.h). The first also reads its overlay back with the engine's own manifest reader.
+  add_executable(portbeta_code_edits_test App/tests/code_edits_test.cpp App/CodeEdits.cpp ../shaderc_msl/src/catalog.cpp)
+  target_include_directories(portbeta_code_edits_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../portable/src
+                             ${CMAKE_CURRENT_SOURCE_DIR}/../shaderc_msl/include)
+  add_executable(portbeta_code_text_test App/tests/code_text_test.cpp App/CodeText.cpp)
   # ZIP/RAR unpacking through the system libarchive (loaded with dlopen, so no link dependency). It reads the fixtures that
   # tools/ios/make_archive_fixtures.py writes (the Simulator job makes them in /tmp/via-archive-fixtures before it runs the tests).
   add_executable(portbeta_archive_extract_test App/tests/archive_extract_test.cpp App/ArchiveExtract.cpp App/LibArchiveApi.cpp)
   target_include_directories(portbeta_archive_extract_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/App)
   target_include_directories(portbeta_gpu_probe_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/Vulkan-Headers/include)
-  foreach(t portbeta_pad_profile_test portbeta_memory_probe_test portbeta_gpu_probe_test portbeta_target_phones_test portbeta_run_log_test portbeta_log_lines_test portbeta_signing_info_test portbeta_jit_setup_test portbeta_archive_extract_test portbeta_dev_tests_test portbeta_dev_code_test)
+  foreach(t portbeta_pad_profile_test portbeta_memory_probe_test portbeta_gpu_probe_test portbeta_target_phones_test portbeta_run_log_test portbeta_log_lines_test portbeta_signing_info_test portbeta_jit_setup_test portbeta_archive_extract_test portbeta_dev_tests_test portbeta_dev_code_test portbeta_code_edits_test portbeta_code_text_test)
     target_compile_features(${t} PRIVATE cxx_std_20)
   endforeach()
   # The engine's window shim (d3d12_vulkan/platform/ios_window.mm) on its own: windows made on the title's thread, the layer the app

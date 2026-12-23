@@ -4,6 +4,9 @@
 // included. Developer build only, and there it opens with the app, without the developer code. It is shown, shrunk to a round button that
 // carries the number of errors, or off; the header of the list, the button, the game's pause menu and the Device tab switch it, and the
 // choice is remembered.
+//
+// A line about code that can be changed on the phone has a link to it (CodeViewController.h), and the field at the lower end of the list
+// takes commands (CodeEdits.h, parse_command; "help" lists them).
 
 #import <UIKit/UIKit.h>
 
@@ -15,7 +18,11 @@ extern NSNotificationName const VIaConsoleDidChange;  // on the main queue: the 
 
 @interface VIaConsole : NSObject
 @property(class, nonatomic) VIaConsoleState state;  // always VIaConsoleOff in the normal build
+@property(class, nonatomic) BOOL small;             // the list waits behind its button, until that is tapped or this ends
 + (CGFloat)coveredBottomOf:(UIView*)view;           // how much of the lower end of `view` the list covers
+#if TARGET_OS_SIMULATOR
++ (void)runCommand:(NSString*)typed;                // for the screenshot run
+#endif
 @end
 
 // The app's window in the developer build. It keeps the console above the app's own screens and below the dialogs of iOS (alerts, file

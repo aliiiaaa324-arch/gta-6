@@ -3,7 +3,10 @@
 #include <algorithm>
 #include <cmath>
 
+#import "CodeDesk.h"
+#import "CodeViewController.h"
 #import "DeveloperMode.h"
+#import "DeviceFacts.h"
 #import "LogBuffer.h"
 #import "Theme.h"
 
@@ -15,16 +18,20 @@ static NSString* const kStateKey = @"via.console.state";
 static NSString* const kFilterKey = @"via.console.filter";  // 0 all, 1 warnings and errors, 2 errors
 static const size_t kLinesOnScreen = 250;
 static const size_t kLinesCopied = 3000;
+static NSString* const kCodeScheme = @"via-code";  // of the links in the list: the rest is a place in _links
 
-@interface VIaConsoleView : UIView <UITextViewDelegate>
+@interface VIaConsoleView : UIView <UITextViewDelegate, UITextFieldDelegate>
 - (void)stateChanged;
+- (void)run:(NSString*)typed;
 @property(nonatomic, readonly) UIView* panel;
 @property(nonatomic, readonly) BOOL docked;  // the list stands at the lower end of the screen
 @end
 
 static __weak VIaConsoleView* gView;
 static VIaConsoleState gState = VIaConsoleOff;
+static BOOL gSmall;
 
+static VIaConsoleState Seen() { return gState == VIaConsoleShown && gSmall ? VIaConsoleButton : gState; }
 static void PostChange() { [NSNotificationCenter.defaultCenter postNotificationName:VIaConsoleDidChange object:nil]; }
 
 @implementation VIaConsole
@@ -36,11 +43,21 @@ static void PostChange() { [NSNotificationCenter.defaultCenter postNotificationN
     [gView stateChanged];
     PostChange();
 }
++ (BOOL)small { return gSmall; }
++ (void)setSmall:(BOOL)small {
+    if (small == gSmall) return;
+    gSmall = small;
+    [gView stateChanged];
+    PostChange();
+}
 + (CGFloat)coveredBottomOf:(UIView*)view {
     VIaConsoleView* v = gView;
-    if (!v || gState != VIaConsoleShown || !v.docked || !view.window) return 0;
+    if (!v || Seen() != VIaConsoleShown || !v.docked || !view.window) return 0;
     return MAX(0, CGRectGetMaxY(view.bounds) - CGRectGetMinY([v.panel convertRect:v.panel.bounds toView:view]));
 }
+#if TARGET_OS_SIMULATOR
++ (void)runCommand:(NSString*)typed { [gView run:typed]; }
+#endif
 @end
 
 @implementation VIaConsoleView {
@@ -48,6 +65,9 @@ static void PostChange() { [NSNotificationCenter.defaultCenter postNotificationN
     UIView* _header;
     UISegmentedControl* _filter;
     UITextView* _text;
+    UITextField* _command;
+    UIScrollView* _suggestions;
+    NSLayoutConstraint* _suggestionsHeight;
     UIButton* _copy;
     UIButton* _newer;
     UIButton* _bubble;
@@ -58,7 +78,9 @@ static void PostChange() { [NSNotificationCenter.defaultCenter postNotificationN
     CGFloat _height;       // of the docked list, as a part of the screen
     CGPoint _moved;        // of the floating list, by dragging its header
     CGPoint _bubbleAt[2];  // portrait, landscape, as parts of the screen; negative: the usual place
+    CGFloat _keyboardTop;
     CGRect _placed;
+    std::vector<CodeRef> _links;
 }
 
 - (UIView*)panel { return _panel; }
@@ -79,6 +101,7 @@ static UIButton* IconButton(NSString* symbol, NSString* label, id target, SEL ac
 - (instancetype)initWithFrame:(CGRect)frame {
     if (!(self = [super initWithFrame:frame])) return nil;
     _height = 0.42;
+    _keyboardTop = CGFLOAT_MAX;
     _following = YES;
     _bubbleAt[0] = _bubbleAt[1] = CGPointMake(-1, -1);
     self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
@@ -98,7 +121,7 @@ static UIButton* IconButton(NSString* symbol, NSString* label, id target, SEL ac
     title.textColor = VIaTheme.textPrimary;
     _copy = IconButton(@"doc.on.doc", @"Copy", self, @selector(copyTapped));
     UIStackView* top = [[UIStackView alloc] initWithArrangedSubviews:@[
-        title, [UIView new], _copy, IconButton(@"trash", @"Clear", self, @selector(clearTapped)),
+        title, [UIView new], IconButton(@"curlybraces", @"Code", self, @selector(codeTapped)), _copy, IconButton(@"trash", @"Clear", self, @selector(clearTapped)),
         IconButton(@"chevron.down.circle.fill", @"Hide", self, @selector(hideTapped))
     ]];
     top.alignment = UIStackViewAlignmentCenter;
@@ -117,9 +140,38 @@ static UIButton* IconButton(NSString* symbol, NSString* label, id target, SEL ac
     _text.indicatorStyle = UIScrollViewIndicatorStyleWhite;
     _text.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
     _text.delegate = self;
+    _text.linkTextAttributes = @{NSForegroundColorAttributeName : VIaTheme.accentB, NSUnderlineStyleAttributeName : @(NSUnderlineStyleSingle)};
     _text.accessibilityIdentifier = @"console-text";
 
-    for (UIView* v in @[ top, _filter, _text ]) {
+    _command = [UITextField new];
+    _command.font = [VIaTheme mono:13];
+    _command.textColor = VIaTheme.textPrimary;
+    _command.tintColor = VIaTheme.accentB;
+    _command.backgroundColor = [UIColor colorWithWhite:1 alpha:0.07];
+    _command.attributedPlaceholder = [[NSAttributedString alloc] initWithString:@"Command: help, code, set NAME value" attributes:@{NSForegroundColorAttributeName : [UIColor colorWithWhite:1 alpha:0.35]}];
+    _command.keyboardType = UIKeyboardTypeASCIICapable;
+    _command.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    _command.autocorrectionType = UITextAutocorrectionTypeNo;
+    _command.spellCheckingType = UITextSpellCheckingTypeNo;
+    _command.smartQuotesType = UITextSmartQuotesTypeNo;
+    _command.smartDashesType = UITextSmartDashesTypeNo;
+    _command.inlinePredictionType = UITextInlinePredictionTypeNo;
+    _command.returnKeyType = UIReturnKeyGo;
+    _command.clearButtonMode = UITextFieldViewModeWhileEditing;
+    _command.accessibilityIdentifier = @"console-command";
+    _command.delegate = self;
+    [_command addTarget:self action:@selector(suggest) forControlEvents:UIControlEventEditingChanged | UIControlEventEditingDidBegin | UIControlEventEditingDidEnd];
+    UILabel* prompt = [UILabel new];
+    prompt.text = @"  > ";
+    prompt.font = [VIaTheme mono:13];
+    prompt.textColor = VIaTheme.accentB;
+    _command.leftView = prompt;
+    _command.leftViewMode = UITextFieldViewModeAlways;
+    _suggestions = [UIScrollView new];
+    _suggestions.showsHorizontalScrollIndicator = NO;
+    _suggestionsHeight = [_suggestions.heightAnchor constraintEqualToConstant:0];
+
+    for (UIView* v in @[ top, _filter, _text, _suggestions, _command ]) {
         v.translatesAutoresizingMaskIntoConstraints = NO;
         [_panel addSubview:v];
     }
@@ -144,9 +196,17 @@ static UIButton* IconButton(NSString* symbol, NSString* label, id target, SEL ac
         [_text.topAnchor constraintEqualToAnchor:_filter.bottomAnchor constant:4],
         [_text.leadingAnchor constraintEqualToAnchor:_panel.leadingAnchor],
         [_text.trailingAnchor constraintEqualToAnchor:_panel.trailingAnchor],
-        [_text.bottomAnchor constraintEqualToAnchor:_panel.bottomAnchor],
+        [_text.bottomAnchor constraintEqualToAnchor:_suggestions.topAnchor],
+        [_suggestions.leadingAnchor constraintEqualToAnchor:_panel.leadingAnchor],
+        [_suggestions.trailingAnchor constraintEqualToAnchor:_panel.trailingAnchor],
+        _suggestionsHeight,
+        [_command.topAnchor constraintEqualToAnchor:_suggestions.bottomAnchor],
+        [_command.leadingAnchor constraintEqualToAnchor:_panel.leadingAnchor],
+        [_command.trailingAnchor constraintEqualToAnchor:_panel.trailingAnchor],
+        [_command.bottomAnchor constraintEqualToAnchor:_panel.bottomAnchor],
+        [_command.heightAnchor constraintEqualToConstant:36],
         [_newer.centerXAnchor constraintEqualToAnchor:_panel.centerXAnchor],
-        [_newer.bottomAnchor constraintEqualToAnchor:_panel.bottomAnchor constant:-10],
+        [_newer.bottomAnchor constraintEqualToAnchor:_text.bottomAnchor constant:-10],
         [_newer.heightAnchor constraintEqualToConstant:28],
     ]];
 
@@ -170,6 +230,8 @@ static UIButton* IconButton(NSString* symbol, NSString* label, id target, SEL ac
     _badge.layer.cornerRadius = 9;
     _badge.clipsToBounds = YES;
     [_bubble addSubview:_badge];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(keyboardMoves:) name:UIKeyboardWillChangeFrameNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(codeChanged) name:VIaCodeDeskDidChange object:nil];
     [self stateChanged];
     return self;
 }
@@ -182,8 +244,9 @@ static UIButton* IconButton(NSString* symbol, NSString* label, id target, SEL ac
 }
 
 - (void)stateChanged {
-    _panel.hidden = gState != VIaConsoleShown;
-    _bubble.hidden = gState != VIaConsoleButton;
+    _panel.hidden = Seen() != VIaConsoleShown;
+    _bubble.hidden = Seen() != VIaConsoleButton;
+    if (_panel.hidden) [_command resignFirstResponder];
     [_timer invalidate];
     _timer = nil;
     if (gState == VIaConsoleOff) return;
@@ -199,7 +262,15 @@ static UIButton* IconButton(NSString* symbol, NSString* label, id target, SEL ac
 
 // ---- places
 
+- (void)keyboardMoves:(NSNotification*)n {
+    const CGRect k = [self convertRect:[n.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue] fromView:nil];
+    _keyboardTop = CGRectGetHeight(k) > 0 && CGRectGetMinY(k) < CGRectGetMaxY(self.bounds) ? CGRectGetMinY(k) : CGFLOAT_MAX;
+    [self setNeedsLayout];
+    [UIView animateWithDuration:[n.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue] animations:^{ [self layoutIfNeeded]; }];
+}
+
 - (CGFloat)lowerEdge {
+    if (_keyboardTop < CGFLOAT_MAX) return _keyboardTop;
     UIViewController* root = self.window.rootViewController;
     if ([root isKindOfClass:UITabBarController.class] && !root.presentedViewController) {
         UITabBar* bar = ((UITabBarController*)root).tabBar;
@@ -219,15 +290,16 @@ static UIButton* IconButton(NSString* symbol, NSString* label, id target, SEL ac
         p = CGRectMake(8, bottom - h, s.width - 16, h);
     } else {
         // Over the game: between the touch controls, which keep to the sides and the lower end.
-        const CGFloat w = MIN(s.width * 0.58, 560), h = s.height * 0.5;
+        const BOOL typing = _keyboardTop < CGFLOAT_MAX;
+        const CGFloat w = MIN(s.width * 0.58, 560), h = typing ? MIN(s.height * 0.5, _keyboardTop - 6) : s.height * 0.5;
         p = CGRectMake((s.width - w) / 2 + _moved.x, 60 + _moved.y, w, h);
         p.origin.x = std::clamp<CGFloat>(p.origin.x, 0, MAX(0, s.width - w));
-        p.origin.y = std::clamp<CGFloat>(p.origin.y, 0, MAX(0, s.height - 80));
+        p.origin.y = std::clamp<CGFloat>(p.origin.y, 0, MAX(0, typing ? _keyboardTop - h : s.height - 80));
     }
     _panel.frame = p;
     CGPoint at = _bubbleAt[self.docked ? 0 : 1];
     if (at.x < 0) at = self.docked ? CGPointMake((s.width - 40) / s.width, ([self lowerEdge] - 40) / s.height) : CGPointMake(0.5, 28 / s.height);
-    _bubble.center = CGPointMake(std::clamp<CGFloat>(at.x * s.width, 28, s.width - 28), std::clamp<CGFloat>(at.y * s.height, 28, s.height - 28));
+    _bubble.center = CGPointMake(std::clamp<CGFloat>(at.x * s.width, 28, s.width - 28), std::clamp<CGFloat>(at.y * s.height, 28, MIN(s.height, _keyboardTop) - 28));
     if (!CGRectEqualToRect(p, _placed)) {
         _placed = p;
         dispatch_async(dispatch_get_main_queue(), ^{ PostChange(); });
@@ -261,7 +333,7 @@ static NSString* Count(uint64_t n) { return n > 9999 ? @"9999+" : [NSString stri
     const uint64_t version = VIaLogStore().version();
     if (version == _shownVersion) return;
     const LogStore::Counts c = VIaLogStore().counts();
-    if (gState == VIaConsoleButton) {
+    if (Seen() == VIaConsoleButton) {
         _shownVersion = version;
         const uint64_t n = c.errors ? c.errors : c.warnings;
         _badge.hidden = n == 0;
@@ -297,13 +369,24 @@ static NSString* Count(uint64_t n) { return n > 9999 ? @"9999+" : [NSString stri
     static NSString* const marks[3] = {@"  ", @"! ", @"X "};
     NSMutableAttributedString* out = [NSMutableAttributedString new];
     const auto lines = VIaLogStore().newest([self wanted], kLinesOnScreen);
+    const KnownCode known = [VIaCodeDesk.shared known];
+    _links.clear();
     for (const LogEntry& e : lines) {
         const int level = static_cast<int>(e.level);
         [out appendAttributedString:[[NSAttributedString alloc] initWithString:marks[level] attributes:styles[level]]];
         [out appendAttributedString:[[NSAttributedString alloc] initWithString:@((clock_text(e.time_ms) + " " + log_source_tag(e.source)).c_str()) attributes:dim]];
         NSString* text = @(e.text.c_str()) ?: @"(not text)";
         if (e.repeats > 1) text = [text stringByAppendingFormat:@"  (x%u)", e.repeats];
-        [out appendAttributedString:[[NSAttributedString alloc] initWithString:[text stringByAppendingString:@"\n"] attributes:styles[level]]];
+        [out appendAttributedString:[[NSAttributedString alloc] initWithString:text attributes:styles[level]]];
+        if (const CodeRef ref = e.level >= LogLevel::Warning ? code_ref(e.text, known) : CodeRef(); ref.kind != CodeRef::Kind::None) {
+            NSMutableDictionary* link = [styles[level] mutableCopy];
+            link[NSLinkAttributeName] = [NSURL URLWithString:[NSString stringWithFormat:@"%@:%zu", kCodeScheme, _links.size()]];
+            NSString* where = ref.line ? [NSString stringWithFormat:@", line %zu", ref.line] : @"";
+            [out appendAttributedString:[[NSAttributedString alloc] initWithString:@"  " attributes:styles[level]]];
+            [out appendAttributedString:[[NSAttributedString alloc] initWithString:[NSString stringWithFormat:@"Open %@%@", ns_of(ref.name), where] attributes:link]];
+            _links.push_back(ref);
+        }
+        [out appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n" attributes:styles[level]]];
     }
     if (lines.empty()) {
         NSString* none = [self wanted] == LogLevel::Error ? @"No errors so far" : [self wanted] == LogLevel::Warning ? @"No warnings or errors so far" : @"Nothing yet";
@@ -328,6 +411,131 @@ static NSString* Count(uint64_t n) { return n > 9999 ? @"9999+" : [NSString stri
     _newer.hidden = _following;
 }
 
+- (UIAction*)textView:(UITextView*)t primaryActionForTextItem:(UITextItem*)item defaultAction:(UIAction*)usual {
+    if (![item.link.scheme isEqualToString:kCodeScheme]) return usual;
+    const size_t i = static_cast<size_t>(item.link.resourceSpecifier.integerValue);
+    if (i >= _links.size()) return nil;
+    const CodeRef ref = _links[i];
+    return [UIAction actionWithHandler:^(UIAction*) { [VIaCodeScreens openCode:ref]; }];
+}
+- (UITextItemMenuConfiguration*)textView:(UITextView*)t menuConfigurationForTextItem:(UITextItem*)item defaultMenu:(UIMenu*)menu {
+    return [item.link.scheme isEqualToString:kCodeScheme] ? nil : [UITextItemMenuConfiguration configurationWithMenu:menu];
+}
+
+// ---- commands
+
+- (void)codeTapped { [VIaCodeScreens openList:nil]; }
+- (void)codeChanged {
+    if (Seen() == VIaConsoleShown) _shownVersion = ~0ull;  // other lines have links now
+}
+
+- (void)suggest {
+    for (UIView* v in _suggestions.subviews) [v removeFromSuperview];
+    std::vector<std::string> may;
+    VIaCodeDesk* desk = VIaCodeDesk.shared;
+    if (_command.editing) may = completions(std_of(_command.text), [desk settingNames], [desk codeNames], 12);
+    CGFloat x = 6;
+    for (const std::string& line : may) {
+        UIButton* b = [UIButton buttonWithType:UIButtonTypeSystem];
+        [b setTitle:ns_of(line) forState:UIControlStateNormal];
+        b.titleLabel.font = [VIaTheme mono:12];
+        b.tintColor = VIaTheme.textPrimary;
+        b.backgroundColor = [UIColor colorWithWhite:1 alpha:0.12];
+        b.layer.cornerRadius = 6;
+        __weak VIaConsoleView* weak = self;
+        [b addAction:[UIAction actionWithHandler:^(UIAction*) { [weak take:ns_of(line)]; }] forControlEvents:UIControlEventTouchUpInside];
+        const CGFloat w = std::ceil([b sizeThatFits:CGSizeMake(CGFLOAT_MAX, 28)].width) + 16;
+        b.frame = CGRectMake(x, 3, w, 28);
+        x += w + 6;
+        [_suggestions addSubview:b];
+    }
+    _suggestions.contentSize = CGSizeMake(x, 34);
+    _suggestions.contentOffset = CGPointZero;
+    _suggestionsHeight.constant = may.empty() ? 0 : 34;
+}
+
+- (void)take:(NSString*)line {
+    _command.text = line;
+    [self suggest];
+}
+
+- (BOOL)textFieldShouldReturn:(UITextField*)f {
+    NSString* typed = f.text;
+    f.text = @"";
+    [self suggest];
+    [self run:typed];
+    return NO;
+}
+
+- (void)run:(NSString*)typed {
+    using Command = ConsoleCommand::Kind;
+    VIaCodeDesk* desk = VIaCodeDesk.shared;
+    const ConsoleCommand c = parse_command(std_of(typed));
+    if (c.kind == Command::Nothing) return;
+    if (c.kind == Command::Clear) return [self clearTapped];
+    if (c.kind == Command::Copy) return [self copyTapped];
+    if (c.kind != Command::Code && _filter.selectedSegmentIndex != 0) {  // the answers are ordinary lines
+        _filter.selectedSegmentIndex = 0;
+        [self filterChanged];
+    }
+    [VIaLog add:@"> %@", typed];
+    switch (c.kind) {
+        case Command::Set:
+        case Command::Unset: [self change:c]; break;
+        case Command::Settings: {
+            const std::vector<Setting> set = desk.settings;
+            for (const Setting& s : set) [VIaLog add:@"%@ = %@", ns_of(s.name), ns_of(s.value)];
+            if (set.empty()) [VIaLog add:@"No setting is set: the engine uses its own values"];
+            break;
+        }
+        case Command::Names: {
+            const std::vector<std::string> found = matching([desk settingNames], c.name, 60);
+            for (const std::string& n : found) [VIaLog add:@"%@", ns_of(n)];
+            if (found.empty()) [VIaLog add:@"The engine in this app reads no setting with \"%@\" in its name", ns_of(c.name)];
+            break;
+        }
+        case Command::Code: [self openCode:c.name]; break;
+        case Command::Check: [desk checkChanged]; break;
+        case Command::Missing: [desk listMissing]; break;
+        case Command::Unknown: [VIaLog warn:@"\"%@\" is not a command: help lists them", ns_of(c.name)]; break;
+        default:
+            for (NSString* line in @[
+                     @"code NAME: open a shader or a program to change it; code alone opens the list", @"set NAME value: set one of the engine's settings (NAME = value does the same)",
+                     @"unset NAME: leave it to the engine again", @"settings: the settings that are set", @"names TEXT: the settings the engine reads with TEXT in their name",
+                     @"check: ask the Metal compiler about everything you changed", @"missing: what the running game leaves out of the picture right now", @"clear, copy: empty or copy this list"
+                 ])
+                [VIaLog add:@"%@", line];
+    }
+    [self redraw];
+}
+
+- (void)change:(const ConsoleCommand&)c {
+    VIaCodeDesk* desk = VIaCodeDesk.shared;
+    const CodeRef settings{CodeRef::Kind::Setting, "", 0};
+    std::string text, error;
+    const bool set = c.kind == ConsoleCommand::Kind::Set;
+    bool ok = [desk readCurrent:settings text:&text error:&error];
+    if (set)
+        for (const CodeNote& n : parse_settings(c.name + " = " + c.value, [desk settingNames]).notes) {
+            if (n.error) return [VIaLog error:@"%@", ns_of(n.text)];
+            [VIaLog warn:@"%@", ns_of(n.text)];
+        }
+    const std::string changed = set ? with_setting(text, c.name, c.value) : without_setting(text, c.name);
+    if (changed == text) return [VIaLog add:set ? @"%@ has that value already" : @"%@ is not set", ns_of(c.name)];
+    ok = ok && [desk save:settings text:changed compiles:YES error:&error];
+    if (!ok) [VIaLog error:@"The settings were not saved: %@", ns_of(error)];
+    else if (set) [VIaLog add:@"%@ = %@, %@", ns_of(c.name), ns_of(c.value), [desk whenUsed:settings.kind]];
+    else [VIaLog add:@"%@ is left to the engine, %@", ns_of(c.name), [desk whenUsed:settings.kind]];
+}
+
+- (void)openCode:(const std::string&)name {
+    const KnownCode known = [VIaCodeDesk.shared known];
+    [_command resignFirstResponder];
+    if (known.program(name)) [VIaCodeScreens openCode:{CodeRef::Kind::Program, name, 0}];
+    else if (known.shader(name)) [VIaCodeScreens openCode:{CodeRef::Kind::Shader, name, 0}];
+    else [VIaCodeScreens openList:ns_of(name)];
+}
+
 // ---- controls
 
 - (void)redraw {
@@ -346,7 +554,10 @@ static NSString* Count(uint64_t n) { return n > 9999 ? @"9999+" : [NSString stri
     [self redraw];
 }
 - (void)hideTapped { VIaConsole.state = VIaConsoleButton; }
-- (void)bubbleTapped { VIaConsole.state = VIaConsoleShown; }
+- (void)bubbleTapped {
+    VIaConsole.small = NO;
+    VIaConsole.state = VIaConsoleShown;
+}
 - (void)copyTapped {
     UIPasteboard.generalPasteboard.string = @(format_entries(VIaLogStore().newest([self wanted], kLinesCopied)).c_str()) ?: @"";
     UIImage* before = [_copy imageForState:UIControlStateNormal];

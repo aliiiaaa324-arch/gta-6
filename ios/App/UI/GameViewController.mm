@@ -171,9 +171,13 @@ static void PushTouchState(VIaPadState s) {
         [self refreshPadVisibility];
     }]];
     if ([VIaDeveloperMode isDeveloperBuild]) {
-        const BOOL shown = VIaConsole.state == VIaConsoleShown;
-        [a addAction:[UIAlertAction actionWithTitle:shown ? @"Hide the console" : @"Show the console" style:UIAlertActionStyleDefault
-                                            handler:^(UIAlertAction*) { VIaConsole.state = shown ? VIaConsoleButton : VIaConsoleShown; }]];
+        const auto console = [a](NSString* title, VIaConsoleState state) {
+            if (state != VIaConsole.state)
+                [a addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction*) { VIaConsole.state = state; }]];
+        };
+        console(@"Show the console", VIaConsoleShown);
+        console(@"Only the console's button", VIaConsoleButton);
+        console(@"No console, no button", VIaConsoleOff);
     }
     if (!_engineRunning)
         [a addAction:[UIAlertAction actionWithTitle:@"Close game screen" style:UIAlertActionStyleDestructive

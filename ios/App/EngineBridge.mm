@@ -2,6 +2,8 @@
 
 #import "JitBridge.h"
 #import "RunLog.h"
+#import "UI/CodeDesk.h"
+#import "UI/DeveloperMode.h"
 #import "UI/DeviceInfo.h"
 #import "UI/LogBuffer.h"
 #import "UI/Settings.h"
@@ -111,15 +113,18 @@ static NSString* NS(const std::string& s) { return [NSString stringWithUTF8Strin
     NSString* path = [exe copy];
     // The translated shaders: the host and the Vulkan layer read the folder from LEONIDA_SHADERS (they find none by themselves on a phone).
     if (shaderDir.length) setenv("LEONIDA_SHADERS", shaderDir.fileSystemRepresentation, 1);
+    NSString* header = [self runLogHeaderForPackage:pkg executable:path shaderDir:shaderDir];
+    // Last, so that what the developer set wins.
+    if ([VIaDeveloperMode isDeveloperBuild]) header = [header stringByAppendingString:[VIaCodeDesk.shared prepareRunWithShaderFolder:shaderDir]];
     // The engine's output goes to a file from here on, so that a run that ends the app can still be read at the next launch.
     std::string logError;
-    const BOOL logging = via::app::run_log_begin([self runLogDirectory].fileSystemRepresentation,
-                                                [self runLogHeaderForPackage:pkg executable:path shaderDir:shaderDir].UTF8String, &logError);
+    const BOOL logging = via::app::run_log_begin([self runLogDirectory].fileSystemRepresentation, header.UTF8String, &logError);
     if (!logging) [VIaLog warn:@"The engine's output is not being kept: %@", [NSString stringWithUTF8String:logError.c_str()] ?: @"unknown reason"];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         const int rc = gta6rt_host_ios_main(pkg.fileSystemRepresentation, path.fileSystemRepresentation, layer);
         if (logging) via::app::run_log_end(rc);
         dispatch_async(dispatch_get_main_queue(), ^{
+            if ([VIaDeveloperMode isDeveloperBuild]) VIaCodeDesk.shared.running = NO;
             completion(rc == 0 ? nil
                                : [NSString stringWithFormat:@"The engine stopped with status %d.%@", rc,
                                                             logging ? @" Its output was saved: see Last engine run in the Device tab." : @""]);

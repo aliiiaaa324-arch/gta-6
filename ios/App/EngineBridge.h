@@ -38,6 +38,15 @@ void gta6rt_gameinput_touch_enable(int on) __attribute__((weak_import));
 void gta6rt_gameinput_touch_state(uint32_t buttons, float left_trigger, float right_trigger, float lx, float ly, float rx,
                                   float ry) __attribute__((weak_import));
 
+// The GPU programs the engine holds as text (metal/include/gta6rt_metal/own_programs.h). Weak like the entry point.
+const char* gta6rt_metal_own_program(int index, const char** name, const char** about, int* language, int* fast_math) __attribute__((weak_import));
+
+// While the engine runs with the Metal renderer (d3d12_metal/shims/d3d12_metal_device.cpp). Weak like the entry point.
+// Reads the overlay of changed shaders again: the number of pipelines that are made again at their next use, or -1 with the reason.
+int gta6rt_metal_reload_shaders(const char* overlay, int* shaders, char* error, size_t error_bytes) __attribute__((weak_import));
+// Prints a line for everything that was left out of the picture in the last 5 seconds and returns their number; -1: nothing runs.
+int gta6rt_metal_left_out(void) __attribute__((weak_import));
+
 #ifdef __cplusplus
 }
 #endif

@@ -66,6 +66,10 @@ jobs:
           clang++ -std=c++20 -O1 -Id3d12_metal/src d3d12_metal/tests/frame_pacer_console_test.cpp -o /tmp/frame_pacer_console_test
           env -u GTA6RT_FRAME_STATS /tmp/frame_pacer_console_test
           GTA6RT_FRAME_STATS=console /tmp/frame_pacer_console_test
+      - name: Left-out draws test (what the renderer leaves out is said once, with the reason, and said again when it is back)
+        run: |
+          clang++ -std=c++20 -Wall -Wextra -Werror -pthread -fsanitize=address,undefined -Id3d12_metal/src d3d12_metal/tests/left_out_test.cpp -o /tmp/left_out_test
+          /tmp/left_out_test
       - name: COM proxy test
         run: |
           clang++ -std=c++17 -Wall -Wextra -Wno-unused-parameter -Iinclude shims_core/tests/com_proxy_test.cpp -o /tmp/com_proxy_test
@@ -170,6 +174,12 @@ jobs:
         run: |
           clang++ -std=c++20 -Wall -Wextra -Werror -pthread -fsanitize=address,undefined ios/App/tests/log_lines_test.cpp ios/App/LogLines.cpp -o /tmp/log_lines_test
           /tmp/log_lines_test
+      - name: Code editor test (drafts, the overlay the engine reads, notes of the Metal compiler, the console's commands)
+        run: |
+          clang++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -Iportable/src -Ishaderc_msl/include ios/App/tests/code_edits_test.cpp ios/App/CodeEdits.cpp shaderc_msl/src/catalog.cpp -o /tmp/code_edits_test
+          /tmp/code_edits_test
+          clang++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined ios/App/tests/code_text_test.cpp ios/App/CodeText.cpp -o /tmp/code_text_test
+          /tmp/code_text_test
       - name: Archive import test (ZIP and RAR through the system libarchive; hostile names, links, encryption, multi-part sets, cancel)
         run: |
           python3 -I -B tools/ios/make_archive_fixtures.py "$RUNNER_TEMP/archive-fixtures"
