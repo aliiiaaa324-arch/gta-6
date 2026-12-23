@@ -57,6 +57,23 @@ void print_stats(const DeviceStats& s) {
                 (unsigned long long)s.command_buffer_victims, (unsigned long long)s.event_signals_repaired);
 }
 
+// GTA6RT_TEST_DUMP_DIR=dir: the pictures the tests read back, as <n>-<program>.ppm.
+static void dump(const TextureDesc& d, const std::vector<std::uint8_t>& px) {
+    static const char* const dir = std::getenv("GTA6RT_TEST_DUMP_DIR");
+    static int n = 0;
+    const bool bgra = d.format == format::b8g8r8a8_unorm;
+    if (!dir || n >= 8 || d.width < 64 || d.height < 64 || (!bgra && d.format != format::r8g8b8a8_unorm)) return;
+    const std::string path = std::string(dir) + "/" + getprogname() + "-" + std::to_string(n++) + ".ppm";
+    std::FILE* f = std::fopen(path.c_str(), "wb");
+    if (!f) return;
+    std::fprintf(f, "P6\n%u %u\n255\n", d.width, d.height);
+    for (std::size_t i = 0; i + 3 < px.size(); i += 4) {
+        const std::uint8_t rgb[3] = {px[i + (bgra ? 2 : 0)], px[i + 1], px[i + (bgra ? 0 : 2)]};
+        std::fwrite(rgb, 1, 3, f);
+    }
+    std::fclose(f);
+}
+
 bool read_texture(Device& device, Queue& queue, Texture& texture, std::uint32_t bpp, std::vector<std::uint8_t>& out,
                   Status* status) {
     out.clear();
@@ -86,6 +103,7 @@ bool read_texture(Device& device, Queue& queue, Texture& texture, std::uint32_t 
     if ((s = queue.wait_idle(10'000'000'000ull)) != Status::ok) return false;
     const auto* p = static_cast<const std::uint8_t*>(rb->cpu_pointer());
     out.assign(p, p + bd.size);
+    if (bpp == 4) dump(d, out);
     return true;
 }
 
