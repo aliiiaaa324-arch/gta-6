@@ -22,9 +22,11 @@ cmake --build "$build" --target FEXCore FEXCore_Base JemallocDummy fmt xxhash so
     -isystem "$fex/FEXCore/include" -isystem "$build/include" -isystem "$fex/External/fmt/include" \
     -isystem "$fex/External/unordered_dense/include" -isystem "$fex/FEXHeaderUtils" \
     "$isa/tests/code_handover_test.cpp" -o "$build/code_handover_test" \
+    -Wl,--start-group \
     "$build/FEXCore/Source/libFEXCore.a" "$build/FEXCore/Source/libFEXCore_Base.a" "$build/FEXCore/Source/libJemallocDummy.a" \
     "$build/External/fmt/libfmt.a" "$build/External/xxhash/cmake_unofficial/libxxhash.a" \
-    "$build/External/SoftFloat-3e/libsoftfloat_3e.a" "$build/External/cephes/libcephes_128bit.a" -lpthread -ldl
+    "$build/External/SoftFloat-3e/libsoftfloat_3e.a" "$build/External/cephes/libcephes_128bit.a" \
+    -Wl,--end-group -lpthread -ldl
 
 # buffer KiB, buffers, compiling threads, sleeping threads, buffers to use up
 for config in "1024 3 4 12 20" "512 2 2 20 20" "2048 3 8 30 10"; do
