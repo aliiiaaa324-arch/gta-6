@@ -14,6 +14,7 @@ on:
 jobs:
   split-probe:
     name: Which split write and run layouts of JIT memory the iOS Simulator kernel accepts
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     timeout-minutes: 20
     steps:
@@ -42,7 +43,11 @@ jobs:
 
   gpu-probe:
     name: What the runner's Apple GPU can run (decides which shader timings can be taken in CI)
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - name: Ask the device, then run a compute kernel and a mesh shader that use what the translated shaders use
@@ -65,10 +70,13 @@ jobs:
               return l;
           }
 
-          int main() {
+          int main(int argc, char** argv) {
+              std::setvbuf(stdout, nullptr, _IONBF, 0);
+              const char mode = argc > 1 ? argv[1][0] : 'd';    // d device, k kernel, m mesh, a atomics: each in its own process
               @autoreleasepool {
                   id<MTLDevice> d = MTLCreateSystemDefaultDevice();
-                  if (!d) { std::printf("no Metal device\n"); return 1; }
+                  if (!d) { std::printf("no Metal device (%lu listed)\n", (unsigned long)MTLCopyAllDevices().count); return 1; }
+                  if (mode == 'd') {
                   std::printf("device: %s\n", d.name.UTF8String);
                   struct { const char* n; MTLGPUFamily f; } fam[] = {
                       {"Apple5", MTLGPUFamilyApple5}, {"Apple6", MTLGPUFamilyApple6}, {"Apple7", MTLGPUFamilyApple7}, {"Apple8", MTLGPUFamilyApple8},
@@ -79,10 +87,11 @@ jobs:
                               (unsigned long)d.maxThreadgroupMemoryLength);
                   std::printf("working set %.1f GiB, max buffer %.1f GiB, stage timestamps %d\n", d.recommendedMaxWorkingSetSize / 1073741824.0,
                               d.maxBufferLength / 1073741824.0, int([d supportsCounterSampling:MTLCounterSamplingPointAtStageBoundary]));
+                  }
                   id<MTLCommandQueue> q = [d newCommandQueue];
                   NSError* e = nil;
 
-                  id<MTLLibrary> l = lib(d, @R"(
+                  id<MTLLibrary> l = mode != 'k' ? nil : lib(d, @R"(
           #include <metal_stdlib>
           using namespace metal;
           static inline __attribute__((always_inline)) float mul(float a, float b) {
@@ -137,7 +146,7 @@ jobs:
                                   o[0], o[4], o[1], o[2], f, (cb.GPUEndTime - cb.GPUStartTime) * 1e6, cb.error ? cb.error.localizedDescription.UTF8String : "");
                   }
 
-                  l = lib(d, @R"(
+                  l = mode != 'm' ? nil : lib(d, @R"(
           #include <metal_stdlib>
           using namespace metal;
           struct V { float4 p [[position]]; float4 c [[user(locn0)]]; };
@@ -180,12 +189,14 @@ jobs:
                                       cb.error ? cb.error.localizedDescription.UTF8String : "");
                       }
                   }
+                  if (mode == 'a') {
                   lib(d, @"#include <metal_stdlib>\nusing namespace metal;\nkernel void a(device atomic_ulong* x [[buffer(0)]]) { atomic_max_explicit(x, 3ul, memory_order_relaxed); }", "64-bit atomics");
                   lib(d, @"#include <metal_stdlib>\nusing namespace metal;\nkernel void a(texture2d<uint, access::read_write> x [[texture(0)]]) { x.atomic_fetch_add(uint2(0), uint4(1)); }", "texture atomics");
+                  }
               }
               return 0;
           }
           EOF_PROBE
           clang++ -std=c++20 -fobjc-arc -mmacosx-version-min=14.0 probe.mm -framework Foundation -framework Metal -o probe
-          ./probe | tee probe.txt
+          for m in device kernel mesh atomics; do echo "== $m"; ./probe $m && r=0 || r=$?; echo "exit $r"; done 2>&1 | tee probe.txt
           { echo "### The runner's Apple GPU (a virtual one on a Mac, not a phone's)"; echo '```'; cat probe.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
