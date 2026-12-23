@@ -1,6 +1,6 @@
 #include "internal.h"
 
-#include "ios_wait_compat.h"
+#include <os/os_sync_wait_on_address.h>
 
 #include <tlhelp32.h>
 #include <cerrno>

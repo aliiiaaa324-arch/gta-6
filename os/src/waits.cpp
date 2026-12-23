@@ -1,7 +1,7 @@
 #include "internal.h"
 
 #include <os/lock.h>
-#include "ios_wait_compat.h"
+#include <os/os_sync_wait_on_address.h>
 
 #include <cerrno>
 #include <map>
