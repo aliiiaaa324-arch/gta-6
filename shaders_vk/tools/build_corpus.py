@@ -11,6 +11,10 @@ ShaderLibrary reads it (<out>/index.json, <out>/<part>/index.json).
 --names translates only the listed programs (one per line, "exe/container_00" for a sub-part) and merges them into
 the existing index of <out>. --seed hard-links an older corpus into an empty <out> first, so a partial
 re-translation is still a complete folder; <out>/shaders_vk.json records which entries this translator made.
+
+--lanes (with --names, wave64 mesh shaders) translates with translator-fork/ in the form that keeps two console lanes in
+each thread, for the Metal text store (shaderc_msl/tools/batch.py --lanes-dir). A program the form refuses gets no module
+and is listed under "refused" in shaders_vk.json.
 """
 import argparse
 import hashlib
@@ -25,6 +29,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TRANSLATOR = os.path.join(os.path.dirname(HERE), "translator", "tools", "rdna2spirv.py")
 BASE_FLAGS = ["--wave64-emulate", "--f16-interp-fallback"]
 APPLE_FLAGS = ["--apple-float-controls", "--vs-lane-from-ballot"]
+LANES_TRANSLATOR = os.path.join(os.path.dirname(HERE), "translator-fork", "tools", "rdna2spirv.py")
+LANES_FLAGS = ["--lanes-in-thread", "--lanes-keep-threads"]
 PARTS = {
     "main": ("shaders/dxbc/disasm", "", []),
     "exe": ("shaders/exe/disasm", "exe", []),
@@ -132,9 +138,15 @@ def main():
     ap.add_argument("--no-apple", action="store_true", help="translate with make_game's flags only")
     ap.add_argument("--descriptor-hash", choices=("fnv1a", "fnv1a_fmix32"), default="fnv1a",
                     help="bindless descriptor table hash the modules probe with (the runtime reads it from the index)")
+    ap.add_argument("--lanes", action="store_true", help="two console lanes a thread, for the wave64 mesh shaders in --names")
     a = ap.parse_args()
     if a.jobs > 3:
         ap.error("at most 3 jobs on this machine")
+    if a.lanes:
+        if not a.names:
+            ap.error("--lanes needs --names")
+        global TRANSLATOR
+        TRANSLATOR = LANES_TRANSLATOR
     out = os.path.abspath(a.out)
     os.makedirs(out, exist_ok=True)
     logf = open(os.path.join(out, "build_corpus.log"), "a")
@@ -145,7 +157,7 @@ def main():
         logf.write(line + "\n")
         logf.flush()
 
-    flags_extra = ([] if a.no_apple else list(APPLE_FLAGS)) + \
+    flags_extra = (LANES_FLAGS if a.lanes else [] if a.no_apple else list(APPLE_FLAGS)) + \
         ([] if a.descriptor_hash == "fnv1a" else ["--descriptor-hash", a.descriptor_hash])
     digest = translator_digest()
     manifest_path = os.path.join(out, "shaders_vk.json")
@@ -158,6 +170,7 @@ def main():
         log("translator or flags differ from the manifest: entries made before are listed under 'stale'")
         manifest.setdefault("stale", {}).update(manifest.get("parts", {}))
         manifest.update({"translator": digest, "flags": BASE_FLAGS + flags_extra, "parts": {}})
+        manifest.pop("refused", None)
     if a.seed:
         seed(os.path.abspath(a.seed), out, log)
         manifest["seed"] = os.path.abspath(a.seed)
@@ -184,7 +197,8 @@ def main():
         t0 = time.time()
         done = manifest["parts"].setdefault(part, [])
         if wanted is not None:
-            names = sorted(set(wanted.get(part, [])) - set(done))
+            refused = manifest.setdefault("refused", {}).setdefault(part, []) if a.lanes else []
+            names = sorted(set(wanted.get(part, [])) - set(done) - set(refused))
             if not names:
                 continue
             stage = os.path.join(out, ".stage", part)
@@ -196,6 +210,8 @@ def main():
             ok = run_shards(disasm, staged, min(a.jobs, max(1, len(names) // 8)), flags, log)
             n = merge_into(out_part, staged, done) if os.path.isfile(os.path.join(staged, "index.json")) else 0
             shutil.rmtree(stage, ignore_errors=True)
+            if a.lanes and ok:
+                refused += sorted(set(names) - set(done) - set(missing))
         else:
             log(f"{part}: translating {src} with {' '.join(flags)}")
             staged = os.path.join(out, ".stage", part + "-all")

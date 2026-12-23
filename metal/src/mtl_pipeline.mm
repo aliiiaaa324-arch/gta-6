@@ -1419,6 +1419,10 @@ void MetalMeshPipeline::build() {
         }
         return;
     }
+    // The wave64 mesh shaders exchange lane values between SIMD groups of 32 threads (shaderc_msl/tools/text_speed.py).
+    if (pso.meshThreadExecutionWidth != 32)
+        std::fprintf(stderr, "[metal] error: mesh pipeline with SIMD groups of %lu threads, its shader was made for 32\n",
+                     (unsigned long)pso.meshThreadExecutionWidth);
     from_archive_ = hit;
     reflection_ = {};
     reflection_.object = convert_bindings(refl.objectBindings);

@@ -35,7 +35,7 @@ RECIPE = {
     "metal_timeout": 600,
     "o0_fallback": True,
 }
-TEXT_VERSION = 1  # of what opts["text"] does after SPIRV-Cross; in those outputs' keys only
+TEXT_VERSION = 2  # of what opts["text"] does after SPIRV-Cross; in those outputs' keys only
 SPIRV_CROSS = os.environ.get("SHADERC_SPIRV_CROSS", "/opt/homebrew/bin/spirv-cross")
 _TOOLS = {}
 
@@ -218,6 +218,22 @@ def apply_split(w, passes, opts):
     if not any(p["pass"] == "pack_mesh_struct" for p in passes):
         passes.append({"pass": "pack_mesh_struct", "level": "msl"})
     return mesh, task
+
+
+def apply_split_lanes(w, passes, opts):
+    """apply_split for a program with two console lanes a thread (opts["lanes"], tools/mesh_split_lanes.py): returns
+    (mesh words, task words or None, lane map: true without a split)."""
+    passes.append({"pass": "lanes_in_thread"})
+    sp = opts.get("split_mesh")
+    if not sp:
+        return w, None, True
+    import mesh_split_lanes
+    sizes = {k: int(sp[k]) for k in ("chunks", "vmax", "pmax")}
+    mesh, task, rep = mesh_split_lanes.split_mesh_lanes(w, **sizes)
+    passes.append({"pass": "split_mesh_lanes", **sizes, "version": mesh_split_lanes.VERSION})
+    if not any(p["pass"] == "pack_mesh_struct" for p in passes):
+        passes.append({"pass": "pack_mesh_struct", "level": "msl"})
+    return mesh, task, rep["lane_map"]
 
 
 def pack_text(msl):
@@ -687,7 +703,11 @@ def compile_one(spv_path, stage, cas, translator, opts=None, tmp=None, keep_msl=
     words = list(spv.struct.unpack("<%dI" % (len(raw) // 4), raw))
     t0 = time.monotonic()
     w, passes, extra = prepare(words, stage, opts)
-    w, task_w = apply_split(w, passes, opts)
+    if opts.get("lanes"):
+        w, task_w, lane_map = apply_split_lanes(w, passes, opts)
+    else:
+        w, task_w = apply_split(w, passes, opts)
+        lane_map = None
     pre_s = time.monotonic() - t0
     blob = spv.to_bytes(w)
     as_text = bool(opts.get("text"))
@@ -743,7 +763,7 @@ def compile_one(spv_path, stage, cas, translator, opts=None, tmp=None, keep_msl=
                 raise RuntimeError("x_buf_device: cannot find the exchange buffer parameter")
             pl["x_buf_buffer"] = ob[0]["index"]
     if as_text:
-        return _finish(finish_text(r, text, w, passes, extra, base, os.path.join(d, key + ".mslz")), meta_path, base,
+        return _finish(finish_text(r, text, w, passes, extra, base, os.path.join(d, key + ".mslz"), lane_map), meta_path, base,
                        t_start)
     if keep_msl:
         with gzip.open(os.path.join(d, key + ".metal.gz"), "wb", compresslevel=1) as g:
@@ -796,38 +816,24 @@ def compile_one(spv_path, stage, cas, translator, opts=None, tmp=None, keep_msl=
     return _finish(r, meta_path, base, t_start)
 
 
-def fit_mesh_threadgroup(text, split):
-    """Metal's limits on threadgroup memory, alone and with the mesh size (19.75 bytes a primitive in it, STATUS.md): when `text`
-    is over one, and always for a split variant, whose vmax fills the mesh size, the staged outputs go to thread variables
-    (mesh_out_private.py), or are packed (mesh_tg_pack.py) where one is used in another way. Returns (text, pass name or None,
-    bytes before, bytes after)."""
-    sys.path.insert(1, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "d3d12_metal", "tools"))
-    import mesh_out_private
-    import mesh_tg_pack
-    before, arrays = mesh_tg_pack.tg_bytes(text)
-    if before is None or not (split or mesh_tg_pack.over(before, mesh_tg_pack.mesh_bytes(text) + 20 * 128)):
-        return text, None, before, before
-    new, _private, _why = mesh_out_private.privatize(text, split)
-    if new is not None:
-        return new, mesh_out_private.PASS, before, mesh_tg_pack.tg_bytes(new)[0]
-    new, n = mesh_tg_pack.pack(text, arrays)
-    return new, ("pack_threadgroup_vec3" if n else None), before, mesh_tg_pack.tg_bytes(new)[0]
-
-
 def in_namespace(text, name):
-    """`text` as part of another module: its declarations in a namespace, without the lines that module starts with."""
-    lines = [l for l in text.split("\n") if not l.startswith(("#include", "#pragma", "using namespace "))]
+    """`text` as part of another module: its declarations in a namespace, without the lines that module starts with (a
+    "#pragma clang fp" stands in a function body and stays)."""
+    lines = [l for l in text.split("\n") if not l.startswith(("#include", "#pragma clang diagnostic", "using namespace "))]
     return "\nnamespace %s\n{\n%s\n}\n" % (name, "\n".join(lines).strip("\n"))
 
 
-def finish_text(r, text, w, passes, extra, base, path):
-    """The packed text of opts["text"]: the entry point and, for a pixel shader with output variants, each variant's module
-    after it in the namespace o<code> (metal/src/mtl_pipeline.mm fragment_of looks there)."""
+def finish_text(r, text, w, passes, extra, base, path, lane_map=None):
+    """The packed text of opts["text"], in its fastest form (text_speed.py): the entry point and, for a pixel shader with output
+    variants, each variant's module after it in the namespace o<code> (metal/src/mtl_pipeline.mm fragment_of looks there)."""
+    import text_speed
+    names = []
     if r["stage"] == "ms":
-        text, name, before, after = fit_mesh_threadgroup(text, "split_chunks" in r)
-        r["threadgroup_bytes"] = after
-        if name:
-            r["passes"] = passes + [{"pass": name, "level": "msl", "before": before}]
+        text, names = text_speed.mesh(text, "split_chunks" in r, lane_map)
+        r["threadgroup_bytes"] = text_speed.mesh_tg_pack.tg_bytes(text)[0]
+    elif r["stage"] in ("ps", "vs"):
+        text, names = text_speed.shading(text)
+    r["passes"] = passes + [{"pass": n, "level": "msl"} for n in names]
     for ov in (p for p in passes if p["pass"] == "output_variants"):
         r["output_variants"] = {}
         for c in ov["codes"]:
@@ -837,7 +843,7 @@ def finish_text(r, text, w, passes, extra, base, path):
                 r["status"] = "variant_fail"
                 r["error"] = "output variant %s: %s" % (c, vr.get("error", ""))
                 return r
-            text += in_namespace(vr.pop("text"), "o" + c)
+            text += in_namespace(text_speed.shading(vr.pop("text"), vr["entry"])[0], "o" + c)
     msl = text.encode()
     r["text_bytes"] = len(msl)
     r["packed_bytes"] = write_text(path, msl)

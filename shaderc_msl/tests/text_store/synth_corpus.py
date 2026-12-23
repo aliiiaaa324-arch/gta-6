@@ -3,13 +3,18 @@ SHADERS/dxbc/NAME.dxbc where a tool reads one, and a pipeline list. The modules 
 bindless arrays and descriptor hash table at set 0, the push constants, one lane per mesh vertex and primitive.
 
   write(shaders_dir)           -> {name: stage}
+  write_wave64(shaders_dir)    adds wave64 mesh shaders made by the real translator
   pairs()                      -> the pairs.json of tools/pipelines.py for it
 """
 import json
 import os
+import shutil
 import struct
 import subprocess
+import sys
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 GLSLANG = os.environ.get("SHADERC_GLSLANG", "glslangValidator")
 SPIRV_AS = os.environ.get("SHADERC_SPIRV_AS", "spirv-as")
 
@@ -73,7 +78,7 @@ PS_IDS = HEAD + """
 layout(location = 0) in vec4 i_uv;
 layout(location = 0) out vec4 o_color;
 layout(location = 1) out vec4 o_id;
-void main() { o_color = i_uv; o_id = uintBitsToFloat(uvec4(user_data.s[3], uint(gl_FragCoord.x), 7u, 0u)); }
+void main() { precise vec4 c = i_uv * i_uv + i_uv; o_color = c; o_id = uintBitsToFloat(uvec4(user_data.s[3], uint(gl_FragCoord.x), 7u, 0u)); }
 """
 
 CS = HEAD + BINDLESS + """
@@ -226,7 +231,7 @@ def write(shaders_dir, names=None):
         with open(src, "w") as f:
             f.write(text)
         cmd = [SPIRV_AS, "--target-env", "spv1.5", src, "-o", out] if stage == "asm" else \
-            [GLSLANG, "-V", "--target-env", "vulkan1.2", "-S", stage, src, "-o", out]
+            [GLSLANG, "-V", "-g0", "--target-env", "vulkan1.2", "-S", stage, src, "-o", out]
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode:
             raise SystemExit("%s refuses %s:\n%s" % (cmd[0], name, r.stdout + r.stderr))
@@ -241,7 +246,51 @@ def write(shaders_dir, names=None):
     return {n: v["stage"] for n, v in index.items()}
 
 
+# The end a wave64 mesh shader takes: hand-written console programs (wave64/*.s, disassembled as the game's are) through the real
+# translators. "count" reads a lane mask as data, which the form with two console lanes a thread refuses; "many" is over Metal's
+# mesh size. name: (vertices and primitives, threads)
+WAVE64 = {"wave64_ms_leaf": (64, 64), "wave64_ms_count": (64, 64), "wave64_ms_many": (126, 128)}
+
+
+def mesh_container(size, threads):
+    """A DXBC container with only the PSV0 part of a triangle mesh shader."""
+    info = bytearray(52)
+    struct.pack_into("<IIIHHII", info, 0, 0, 0, 0, size, size, 0, 0xFFFFFFFF)
+    info[24], info[27] = 13, 2
+    struct.pack_into("<3I", info, 36, threads, 1, 1)
+    psv = struct.pack("<I", len(info)) + bytes(info)
+    part = b"PSV0" + struct.pack("<I", len(psv)) + psv
+    return b"DXBC" + b"\0" * 16 + struct.pack("<3I", 1, 36 + len(part), 1) + struct.pack("<I", 36) + part
+
+
+def write_wave64(shaders_dir):
+    """Adds the WAVE64 shaders to a corpus write() made: their listings and containers, and their base modules."""
+    spirv, dxbc = os.path.join(shaders_dir, "spirv"), os.path.join(shaders_dir, "dxbc")
+    disasm = os.path.join(dxbc, "disasm")
+    os.makedirs(disasm, exist_ok=True)
+    for name, (size, threads) in WAVE64.items():
+        shutil.copy(os.path.join(HERE, "wave64", name + ".s"), disasm)
+        with open(os.path.join(dxbc, name + ".dxbc"), "wb") as f:
+            f.write(mesh_container(size, threads))
+    with open(os.path.join(dxbc, "index.json"), "w") as f:
+        json.dump([{"file": n + ".dxbc", "stage": "ms"} for n in WAVE64], f)
+    base = os.path.join(shaders_dir, "wave64")
+    r = subprocess.run([sys.executable, "-I", "-B", os.path.join(ROOT, "shaders_vk", "translator", "tools", "rdna2spirv.py"), disasm,
+                        "--out", base, "--no-asm", "--wave64-emulate", "--f16-interp-fallback"], capture_output=True, text=True)
+    with open(os.path.join(base, "index.json")) as f:
+        new = json.load(f)
+    if r.returncode or set(new) != set(WAVE64):
+        raise SystemExit("the translator refuses a synthetic program:\n" + r.stdout + r.stderr)
+    with open(os.path.join(spirv, "index.json")) as f:
+        index = json.load(f)
+    for name in new:
+        os.replace(os.path.join(base, name + ".spv"), os.path.join(spirv, name + ".spv"))
+    with open(os.path.join(spirv, "index.json"), "w") as f:
+        json.dump(dict(index, **new), f, indent=1)
+
+
 def pairs():
     draws = [{"ms": "synth_ms_" + s, "ps": "synth_ps_" + s} for s in ("small", "full", "dead", "wide", "block")]
+    draws += [{"ms": n, "ps": "synth_ps_wide" if n.endswith("many") else "synth_ps_small"} for n in WAVE64]
     return {"graphics": [{"vs": "synth_vs", "ps": "synth_ps_texture"}, {"vs": "synth_vs", "ps": "synth_ps_ids"}] + draws,
             "compute": [{"cs": "synth_cs"}], "digest_aliases": {}}

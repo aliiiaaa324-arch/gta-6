@@ -18,7 +18,8 @@ Mesh shaders get their dead-output and component-trim lists from <build>/mesh/me
 --text makes the store of a device that compiles MSL text itself (the iPhone): every library is a packed text (.mslz), no
 Apple tool and no GPU is used, so it runs on any computer. Its libraries look descriptors up with the fnv1a_fmix32 hash (the
 manifest's first line says so: the smaller descriptor table), and the shaders over Metal's mesh size get their split variant
-from the size model instead of a trial pipeline.
+from the size model instead of a trial pipeline. --lanes-dir names modules of the same mesh shaders with two console lanes a thread
+(shaders_vk/tools/build_corpus.py --lanes), the faster form: a shader with one there is built from it when that works.
 """
 import argparse, collections, concurrent.futures as cf, json, os, re, sys, time
 
@@ -65,10 +66,15 @@ def runtime_order(pattern, index):
     return seq
 
 
-def load_index(spirv_dir, extra):
-    index = json.load(open(os.path.join(spirv_dir, "index.json")))
+def load_index(spirv_dir, extra, partial=False):
+    """name -> entry of the main part and the `extra` ones; `partial`: a part may be missing."""
+    def part(d):
+        path = os.path.join(spirv_dir, d, "index.json")
+        return {} if partial and not os.path.exists(path) else json.load(open(path))
+
+    index = part("")
     for d in [x for x in extra.split(",") if x]:
-        sub = json.load(open(os.path.join(spirv_dir, d, "index.json")))
+        sub = part(d)
         for k, v in sub.items():
             index[d + "/" + k] = dict(v, corpus=d)
     return index
@@ -157,20 +163,29 @@ def shader_opts(index, k, mo, dxbc_dir, vs_route="lane"):
 _W = {}
 
 
-def init_worker(spirv_dir, cas, translator, tmp_root):
-    _W.update(spirv_dir=spirv_dir, cas=cas, translator=translator, tmp=os.path.join(tmp_root, str(os.getpid())))
+def init_worker(spirv_dir, cas, translator, tmp_root, lanes=None):
+    _W.update(spirv_dir=spirv_dir, cas=cas, translator=translator, tmp=os.path.join(tmp_root, str(os.getpid())), lanes=lanes)
     os.makedirs(_W["tmp"], exist_ok=True)
+
+
+def compile_from(folder, stem, stage, opts):
+    try:
+        return S.compile_one(os.path.join(folder, stem + ".spv"), stage, _W["cas"], _W["translator"], opts, tmp=_W["tmp"])
+    except Exception as e:  # noqa: BLE001
+        return {"status": "driver_error", "error": repr(e)[:400], "key": None}
 
 
 def work(item):
     stem, stage, opts = item
     t0 = time.monotonic()
-    try:
-        r = S.compile_one(os.path.join(_W["spirv_dir"], stem + ".spv"), stage, _W["cas"], _W["translator"], opts,
-                          tmp=_W["tmp"])
-    except Exception as e:  # noqa: BLE001
-        r = {"status": "driver_error", "error": repr(e)[:400], "key": None}
-    r = dict(r)
+    r = why = None
+    if opts.get("lanes"):
+        r = compile_from(_W["lanes"], stem, stage, opts)
+        if r["status"] != "ok":
+            why, r = r.get("error") or r["status"], None
+    r = dict(r or compile_from(_W["spirv_dir"], stem, stage, {k: v for k, v in opts.items() if k != "lanes"}))
+    if why:
+        r["lanes_refused"] = why[:200]
     r["stem"] = stem
     r["wall_s"] = round(time.monotonic() - t0, 3)
     r["peak_child_rss_mb"] = round(S.PEAK["rss"] / 2**20, 1)
@@ -213,6 +228,7 @@ def main():
                     "(above); give it a build folder of its own")
     ap.add_argument("--fast-resume", action="store_true", help="skip shaders already in this run's results by name "
                     "(default: recompute each key and let the content-addressed cache skip unchanged ones)")
+    ap.add_argument("--lanes-dir", default="", help="with --text: a folder of mesh modules with two console lanes a thread")
     a = ap.parse_args()
     jobs = max(1, a.jobs if a.text else min(a.jobs, 3))  # `metal` can take gigabytes, SPIRV-Cross does not
     index = load_index(a.spirv_dir, a.extra_dirs)
@@ -251,6 +267,7 @@ def main():
                 done[r["stem"]] = r
             except (ValueError, KeyError):
                 pass
+    lanes = load_index(a.lanes_dir, a.extra_dirs, True) if a.text and a.lanes_dir else {}
     todo = []
     dxbc_dir = os.path.join(os.path.dirname(os.path.abspath(a.spirv_dir)), "dxbc")
     if a.redo:
@@ -261,7 +278,8 @@ def main():
             continue
         st = index[k]["stage"]
         o = shader_opts(index, k, mo, dxbc_dir, a.vs_route)
-        todo.append((k, st, text_opts(o, st, fit.get(k)) if a.text else o))
+        o = text_opts(o, st, fit.get(k)) if a.text else o
+        todo.append((k, st, dict(o, lanes=True) if st == "ms" and lanes.get(k, {}).get("lanes_in_thread") else o))
     tr = S.translator_id(a.spirv_dir)
     S.tool_versions(a.text)
     cas = os.path.join(a.build, "cas")
@@ -270,7 +288,7 @@ def main():
     n = new = cached = 0
     stop = False
     with open(res_p, "a") as fo, cf.ProcessPoolExecutor(jobs, initializer=init_worker,
-                                                        initargs=(a.spirv_dir, cas, tr, os.path.join(a.build, "tmp"))) as ex:
+                                                        initargs=(a.spirv_dir, cas, tr, os.path.join(a.build, "tmp"), a.lanes_dir)) as ex:
         huge_b = int(a.huge_mb * 2**20)
         normal, huge = [], []
         for item in todo:
@@ -468,7 +486,7 @@ MANIFEST_COLUMNS = (
 def text_mesh_info(r, step):
     """The mesh_route.json row a --text result stands for: its split variant, or that no variant fits Metal's limits."""
     if r.get("object_key"):
-        sp = next(p for p in r["passes"] if p["pass"] == "split_mesh")
+        sp = next(p for p in r["passes"] if p["pass"] in ("split_mesh", "split_mesh_lanes"))
         return {"route": "split64", "key": r["key"], "object_key": r["object_key"], "chunks": sp["chunks"], "vmax": sp["vmax"],
                 "pmax": sp["pmax"], "plan": r.get("plan"), "ext": ".mslz"}
     return {"route": "unresolved"} if step in (2, 3, 4) else None

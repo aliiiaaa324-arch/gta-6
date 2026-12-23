@@ -26,6 +26,7 @@ for var, name in (("SPIRV_CROSS", "spirv-cross"), ("SPIRV_AS", "spirv-as"), ("SP
 sys.path[:0] = [HERE, TOOLS, os.path.join(ROOT, "d3d12_metal", "tools")]
 import mesh_tg_pack  # noqa: E402
 import synth_corpus  # noqa: E402
+import text_speed  # noqa: E402
 
 checks = failed = 0
 
@@ -37,16 +38,29 @@ def check(ok, what):
     print("%s %s" % ("ok  " if ok else "FAIL", what))
 
 
-def tool(name, *args):
-    r = subprocess.run([sys.executable, "-I", "-B", os.path.join(TOOLS, name), *args], capture_output=True, text=True)
+def run(cmd):
+    r = subprocess.run([sys.executable, "-I", "-B", *cmd], capture_output=True, text=True)
     if r.returncode:
-        raise SystemExit("%s failed:\n%s" % (name, (r.stdout + r.stderr)[-3000:]))
+        raise SystemExit("%s failed:\n%s" % (cmd[0], (r.stdout + r.stderr)[-3000:]))
     return r.stdout
+
+
+def tool(name, *args):
+    return run([os.path.join(TOOLS, name), *args])
 
 
 def build(work):
     spirv, store = os.path.join(work, "shaders", "spirv"), os.path.join(work, "store")
     synth_corpus.write(os.path.join(work, "shaders"))
+    synth_corpus.write_wave64(os.path.join(work, "shaders"))
+    names = os.path.join(work, "names.txt")
+    with open(names, "w") as f:
+        f.write("\n".join(synth_corpus.WAVE64) + "\n")
+    lanes = os.path.join(work, "lanes")
+    run([os.path.join(ROOT, "shaders_vk", "tools", "build_corpus.py"), "--work", work, "--out", lanes, "--names", names, "--lanes"])
+    made = json.load(open(os.path.join(lanes, "shaders_vk.json")))
+    check(made["parts"]["main"] == ["wave64_ms_leaf", "wave64_ms_many"] and made["refused"]["main"] == ["wave64_ms_count"],
+          "the translator makes the two-lanes form of two wave64 mesh shaders and refuses the third")
     os.makedirs(os.path.join(store, "pipelines"), exist_ok=True)
     pairs = os.path.join(store, "pipelines", "pairs.json")
     json.dump(synth_corpus.pairs(), open(pairs, "w"))
@@ -55,7 +69,8 @@ def build(work):
 
 
 def batch(spirv, store):
-    tool("batch.py", "--spirv-dir", spirv, "--build", store, "--jobs", "4", "--extra-dirs", "", "--runtime-logs", "", "--text")
+    tool("batch.py", "--spirv-dir", spirv, "--build", store, "--jobs", "4", "--extra-dirs", "", "--runtime-logs", "", "--text",
+         "--lanes-dir", os.path.join(os.path.dirname(store), "lanes"))
     return store
 
 
@@ -74,7 +89,7 @@ def text(store, path):
 def check_store(store):
     head, man = rows(store)
     check(head == "# shaderc_msl manifest v3 hash=fnv1a_fmix32 root=../..", "the manifest's first line names the descriptor hash")
-    check(set(man) == set(synth_corpus.SHADERS), "a row for every shader (%d)" % len(man))
+    check(set(man) == set(synth_corpus.SHADERS) | set(synth_corpus.WAVE64), "a row for every shader (%d)" % len(man))
     check(all(len(f) == 29 for f in man.values()), "29 columns in every row")
     t = {n: text(store, f[4]) for n, f in man.items()}
     check(all("main0(" in x for x in t.values()), "every text unpacks and has the entry main0")
@@ -88,7 +103,7 @@ def check_store(store):
           "the integer-output entry of a pixel shader is in its text, in a namespace of its own")
     check(ids.count("#include <metal_stdlib>") == 1, "and does not repeat the module's head")
 
-    route = {n[9:]: f[10] for n, f in man.items() if f[2] == "ms"}
+    route = {n[9:]: f[10] for n, f in man.items() if f[2] == "ms" and n.startswith("synth")}
     check(route == {"small": "hw", "full": "hw", "dead": "hw", "wide": "split64", "block": "split64"},
           "mesh routes from the size model: %s" % route)
     left = mesh_tg_pack.tg_bytes(t["synth_ms_full"])[0]
@@ -107,7 +122,29 @@ def check_store(store):
                                                 "spvMesh.set_vertex(spvVI, spvV);", "spvMesh.set_primitive(spvPI, spvP);")),
               "each lane copies its own vertex and primitive to their slots")
         check("[[object" in text(store, f[12]), "its object stage is a text too")
+    check_speed(store, man, t)
     return {f[i] for f in man.values() for i in (4, 11, 12) if f[i] != "-"}
+
+
+def check_speed(store, man, t):
+    """The fast forms (text_speed.py) are in the store, and every mesh text is inside Metal's limits with them."""
+    passes = {n: f[8].split(",") for n, f in man.items()}
+    check("hash_memo" in passes["wave64_ms_leaf"], "a program that looks descriptors up often remembers the last ones")
+    check("lanes_in_thread" in passes["wave64_ms_leaf"] and "lanes_in_thread" in passes["wave64_ms_many"],
+          "wave64 mesh shaders are stored with two console lanes a thread")
+    check("lanes_in_thread" not in passes["wave64_ms_count"] and "simd_votes" in passes["wave64_ms_count"],
+          "the one that form refuses keeps the usual one, with its faster exchanges")
+    f = man["wave64_ms_many"]
+    check(f[10] == "split64" and "split_mesh_lanes" in passes["wave64_ms_many"] and "[[object" in text(store, f[12]),
+          "and the one over Metal's mesh size is split in that form")
+    for n, f in man.items():
+        if f[2] == "ms":
+            check(text_speed.fits(text(store, f[11]) if f[11] != "-" else t[n]), "%s is inside Metal's limits" % n)
+    ids = t["synth_ps_ids"]
+    fp = "#pragma clang fp contract(off) reassociate(off)"
+    check("fp_inline" in passes["synth_ps_ids"] and fp in ids[:ids.find("namespace ofu")] and fp in ids[ids.find("namespace ofu"):],
+          "a pixel shader's exact arithmetic is inlined, in its output variant too")
+    check(not any(p in ("fp_inline", "hash_memo") for p in passes["synth_cs"]), "compute shaders are left as they are")
 
 
 def main():

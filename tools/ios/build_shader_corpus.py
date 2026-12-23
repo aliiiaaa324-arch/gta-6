@@ -35,7 +35,7 @@ finishes, copy OUT/apple into the game folder you import on the phone.
 Status: written on Linux and tested there on synthetic folders (tools/ios/test_build_shader_corpus.py) and on a macOS CI
 runner; the translation itself has not been run on real game data by this wrapper. Windows is untested (links need Developer
 Mode or an NTFS volume). Python 3.12 or newer, llvm-mc 21+ with the AMDGPU target, SPIRV-Tools (spirv-as, spirv-dis,
-spirv-val), a SPIRV-Cross that writes Metal mesh shaders and a C++20 compiler are needed; --check looks for each.
+spirv-opt, spirv-val), a SPIRV-Cross that writes Metal mesh shaders and a C++20 compiler are needed; --check looks for each.
 """
 from __future__ import annotations
 
@@ -249,7 +249,7 @@ def preflight(args, steps=STEPS, say=print):
     need_translate = "translate" in steps
     need_metal = "metal" in steps
     spirv_tools = (["spirv-as", "spirv-val"] if need_translate or "retranslate" in steps or need_metal else []) + \
-        (["spirv-dis"] if need_metal else [])
+        (["spirv-dis", "spirv-opt"] if need_metal else [])
 
     def ok(text):
         say("  ok       " + text)
@@ -395,18 +395,26 @@ def load_json(path):
         return json.load(f)
 
 
-def vs_names(spirv):
-    """Every vertex shader of make_game's corpus `spirv`: bare names for the main part, "part/name" for the sub-parts.
-    The order is sorted so two runs write the same list."""
+def stage_names(spirv, wanted):
+    """The shaders of make_game's corpus `spirv` whose index entry is `wanted`: bare names for the main part, "part/name" for the
+    sub-parts. The order is sorted so two runs write the same list."""
     main_index = os.path.join(spirv, "index.json")
     if not os.path.isfile(main_index):
         raise Problem("%s is missing: the base corpus has not been made (step translate)" % main_index)
-    names = sorted(n for n, m in load_json(main_index).items() if m.get("stage") == "vs")
+    names = sorted(n for n, m in load_json(main_index).items() if wanted(m))
     for part in SUBPARTS:
         p = os.path.join(spirv, part, "index.json")
         if os.path.isfile(p):
-            names += sorted("%s/%s" % (part, n) for n, m in load_json(p).items() if m.get("stage") == "vs")
+            names += sorted("%s/%s" % (part, n) for n, m in load_json(p).items() if wanted(m))
     return names
+
+
+def vs_names(spirv):
+    return stage_names(spirv, lambda m: m.get("stage") == "vs")
+
+
+def wave64_mesh_names(spirv):
+    return stage_names(spirv, lambda m: m.get("stage") == "ms" and m.get("wave64_emulated"))
 
 
 def write_lines(path, lines):
@@ -425,6 +433,8 @@ class Paths:
         self.make_out = os.path.join(self.out, "make_game-out")
         self.retrans = os.path.join(self.out, "retrans")
         self.names = os.path.join(self.out, "vs_names.txt")
+        self.lanes = os.path.join(self.out, "lanes")
+        self.lanes_names = os.path.join(self.out, "ms_names.txt")
         self.apple = os.path.join(self.out, "apple")
         self.spirv = os.path.join(self.apple, "spirv")
         self.dxbc = os.path.join(self.apple, "dxbc")
@@ -454,8 +464,11 @@ def commands(paths, py, jobs, package=None):
                   "--dxbc-dir", os.path.join(paths.work, "shaders", "dxbc"), "--out", os.path.dirname(paths.pairs)],
         "mesh sizes": [py, "-I", os.path.join(MSL_TOOLS, "mesh_fit.py"), "--spirv-dir", paths.base, "--pairs", paths.pairs,
                        "--out", os.path.join(paths.metal_work, "mesh"), "--jobs", str(jobs)],
+        "mesh lanes": [py, "-I", BUILD_CORPUS, "--work", paths.work, "--out", paths.lanes, "--parts", "main," + ",".join(SUBPARTS),
+                       "--names", paths.lanes_names, "--jobs", str(min(jobs, 3)), "--lanes"],
         "metal": [py, "-I", os.path.join(MSL_TOOLS, "batch.py"), "--spirv-dir", paths.base, "--build", paths.metal_work,
-                  "--jobs", str(jobs), "--extra-dirs", ",".join(parts), "--runtime-logs", "", "--text", "--fast-resume"],
+                  "--jobs", str(jobs), "--extra-dirs", ",".join(parts), "--runtime-logs", "", "--text", "--fast-resume",
+                  "--lanes-dir", paths.lanes],
     }
 
 
@@ -635,7 +648,8 @@ Plan:
   3. retranslate  build_corpus.py --names vs_names.txt     only those, with --apple-float-controls --vs-lane-from-ballot
   4. assemble     assemble_corpus.py                       OUT/apple/spirv and OUT/apple/dxbc
   5. textures     build_dstorage_history.py                OUT/apple/bcpack/history.bcph (about 2 min on that M4 Pro)
-  6. metal        pipelines.py, mesh_fit.py, batch.py --text   OUT/apple/metal (about 29,000 shaders, not timed yet)
+  6. metal        pipelines.py, mesh_fit.py, build_corpus.py --lanes (the mesh shaders in their faster form), batch.py --text
+                  OUT/apple/metal (about 29,000 shaders, not timed yet)
   7. verify       every index, the SPIR-V magic of every module, spirv-val on a sample, every Metal text
 The game folder is only read. Needs about %d GiB free (make_game's minimum; %d is comfortable)."""
 
@@ -771,9 +785,14 @@ def main(argv=None):
         if "metal" in only:
             if a.redo:
                 shutil.rmtree(paths.metal_work, ignore_errors=True)
+                shutil.rmtree(paths.lanes, ignore_errors=True)
             if not os.path.isfile(paths.pairs):
                 step_run("pairs")
             step_run("mesh sizes")
+            names = wave64_mesh_names(paths.base)
+            if names:
+                write_lines(paths.lanes_names, names)
+                step_run("mesh lanes")
             cmds["metal"] = commands(paths, py, jobs, package)["metal"]    # the sub-parts exist only after translate
             step_run("metal")
             print("\n== metal: %d shaders in %d texts -> %s ==" % (*install_store(paths), paths.metal))
@@ -793,7 +812,7 @@ def main(argv=None):
         return 1
 
     if a.clean and paths.own_work and "assemble" in only and os.path.isfile(os.path.join(paths.spirv, "index.json")):
-        for d in (paths.work, paths.game, paths.make_out, paths.retrans, paths.metal_work):
+        for d in (paths.work, paths.game, paths.make_out, paths.retrans, paths.metal_work, paths.lanes):
             if os.path.isdir(d) and inside(d, paths.out) and os.path.abspath(d) != paths.out:
                 shutil.rmtree(d, ignore_errors=True)
         print("\ncleaned: the work folders are removed; %s keeps its own (hard-linked) files" % paths.apple)

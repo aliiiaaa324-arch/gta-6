@@ -420,16 +420,19 @@ class Metal(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             work, out = os.path.join(t, "work"), os.path.join(t, "out dir")
             synth_corpus.write(os.path.join(work, "shaders"))
+            synth_corpus.write_wave64(os.path.join(work, "shaders"))
+            total = len(synth_corpus.SHADERS) + len(synth_corpus.WAVE64)
             paths = bsc.Paths(out, work)
             write(os.path.join(out, bsc.MARKER), "x")
             dump(paths.pairs, synth_corpus.pairs())
             args = ["--work", work, "--out", out, "--only", "metal", "--jobs", "2"]
             rc, so, err = run_main(args)
             self.assertEqual(rc, 0, so + err)
-            self.assertIn("== metal: %d shaders in " % len(synth_corpus.SHADERS), so)
+            self.assertIn("== metal: %d shaders in " % total, so)
+            self.assertIn("== mesh lanes done", so)
             problems, counts = bsc.verify_metal(paths)
             self.assertEqual(problems, [])
-            self.assertEqual((counts["metal rows"], counts["metal: no row"]), (len(synth_corpus.SHADERS), 0))
+            self.assertEqual((counts["metal rows"], counts["metal: no row"]), (total, 0))
             found = [f for _, _, fs in os.walk(paths.metal) for f in fs]
             self.assertEqual(len(found), counts["metal texts"] + 2, "only the manifests and the texts they name")
             manifest = os.path.join(paths.metal, "runs", "main", "manifest.tsv")
@@ -437,7 +440,7 @@ class Metal(unittest.TestCase):
             write(os.path.join(paths.metal, "stale"), "x")
             rc, so, err = run_main(args)              # again: nothing is translated twice, the folder is replaced
             self.assertEqual(rc, 0, so + err)
-            self.assertIn("%d already in this run, 0 to do" % len(synth_corpus.SHADERS), so)
+            self.assertIn("%d already in this run, 0 to do" % total, so)
             self.assertEqual(rd(manifest), first)
             self.assertFalse(os.path.exists(os.path.join(paths.metal, "stale")))
             text = os.path.join(paths.metal, *bsc.store_files(manifest)[0][0].split("/"))

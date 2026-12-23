@@ -10,7 +10,7 @@ the staged mesh outputs and compared word by word with the first variant.
   w64sl.py rows OUT NAME... [--outputs staged|private]
                                        OUT/overlay.tsv (mspeed overlay layout, route split64), OUT/w64sl.jsonl, OUT/cas;
                                        staged: SPIRV-Cross's threadgroup staging (+ pack_threadgroup_vec3 when over the
-                                       limits, as the shipped split rows); private: privatize_split
+                                       limits, as the shipped split rows); private: w64p_msl.privatize_split
   w64sl.py ab WORK NAME --var KEY=SPEC [--var ...] [--inputs zero|INPUT,...] [--groups G] [--reps R] [--max-ms MS]
            [--owners OWNERS.tsv] [--input-dir DIR]
            [--keep-attrs KEY,...]   those variants' capture keeps every mesh attribute live and the probe fragment reads all
@@ -44,7 +44,6 @@ import mesh_split as MS  # noqa: E402
 import mesh_split_lanes as MSL  # noqa: E402
 import mspeed  # noqa: E402
 import mspeed_passes as MP  # noqa: E402
-import mesh_out_private as MOP  # noqa: E402
 import w64p_msl as W  # noqa: E402
 import tmem  # noqa: E402
 import spv  # noqa: E402
@@ -105,7 +104,7 @@ def build(out, spv_dir, name, row, outputs="staged", mutate=None):
         raise RuntimeError("object library of the row (%s) is not this recipe's (%s)" % (row[12], okey))
     tg, arrays = P.tg_bytes(msl)
     if outputs == "private":
-        msl, why = privatize_split(msl, rep["lane_map"])
+        msl, why = W.privatize_split(msl, rep["lane_map"])
         if msl is None:
             raise RuntimeError("private outputs: " + why)
         names.append("private_mesh_outputs_split")
@@ -250,80 +249,6 @@ def variant(name, spec):
 
 WIDTH = {"float4": 4, "float3": 3, "packed_float3": 3, "float2": 2, "float": 1, "uint4": 4, "uint3": 3, "uint2": 2,
          "uint": 1, "int4": 4, "int3": 3, "int2": 2, "int": 1}
-
-
-def privatize_split(msl, lane_map):
-    """Private mesh outputs for a lanes split row: each staged output array (written in the epilogue at two index
-    variables, slot 0's then slot 1's) becomes two thread variables, and the copy section runs once per slot: slot k of
-    thread t emits its vertex at vt[L_k] >> 8 & 127 when that tag's emit bit is set, its primitive at pn[L_k] >> 24
-    when not 255 (L_k = w64p_msl.LANE0 + 32 k, checked against the split's lane map). No staged vertex array is left
-    (threadgroup memory: the tags and the counts)."""
-    want = [[((t >> 5) << 6) + (t & 31) + 32 * k for t in range(128)] for k in (0, 1)]
-    if lane_map != want:
-        return None, "lane map is not LANE0 / LANE0 + 32"
-    arrays = MOP.staged_arrays(msl)
-    if not arrays:
-        return None, "no staged outputs"
-    s0, lp0, rp0, bs0, be0 = mspeed.functions(msl)["main0"]
-    body = msl[bs0:be0]
-    if not re.search(r"threadgroup spvUnsafeArray<uint, 128> split_vt;", body) or \
-            not re.search(r"threadgroup spvUnsafeArray<uint, 128> split_pn;", body):
-        return None, "no split_vt / split_pn in main0"
-    ca, cz = W._copy_section(body)
-    copy = body[ca:cz]
-    out = msl[:bs0] + body[:ca]
-    pairs = {}
-    for name, t, n in arrays:
-        e = re.escape(name)
-        idx = []
-        for m in re.finditer(r"(?<![.\w])" + e + r"\[(\w+)\]", out):
-            if m.group(1) not in idx:
-                idx.append(m.group(1))
-        kind = "p" if re.search(r"(?<![.\w])" + e + r"\[spvPI\]", copy) else "v"
-        if len(idx) != 2 or any(not re.fullmatch(r"_\d+", i) for i in idx) or pairs.setdefault(kind, idx) != idx:
-            return None, "%s: index variables %s" % (name, idx[:6])
-        i0, i1 = idx
-        decl = "threadgroup spvUnsafeArray<%s, %d> %s;" % (t, n, name)
-        param = "threadgroup spvUnsafeArray<%s, %d>& %s" % (t, n, name)
-        uses = len(re.findall(r"(?<![.\w])" + e + r"\b", out))
-        n_decl = out.count(decl)
-        n_param = len(re.findall(re.escape(param) + r"(?=[,)])", out))
-        n_sub = len(re.findall(r"(?<![.\w])" + e + r"\[(?:%s|%s)\]" % (i0, i1), out))
-        n_arg = len(re.findall(r"(?<=[(,] )" + e + r"(?=[,)])|(?<=\()" + e + r"(?=[,)])", out))
-        member = len(re.findall(r"^\s*\w+ " + e + r"(?: \[\[[^\]]*\]\])?;", out, re.M))
-        if n_decl != 1 or n_decl + n_param + n_sub + n_arg + member != uses:
-            return None, "%s: %d uses, %d explained" % (name, uses, n_decl + n_param + n_sub + n_arg + member)
-        out = out.replace(decl, "%s %s_0 = {};\n    %s %s_1 = {};" % (t, name, t, name))
-        out = re.sub(re.escape(param) + r"(?=[,)])", "thread %s& %s_0, thread %s& %s_1" % (t, name, t, name), out)
-        out = re.sub(r"(?<![.\w])" + e + r"\[" + i0 + r"\]", name + "_0", out)
-        out = re.sub(r"(?<![.\w])" + e + r"\[" + i1 + r"\]", name + "_1", out)
-        out = re.sub(r"(?<=[(,] )" + e + r"(?=[,)])|(?<=\()" + e + r"(?=[,)])", "%s_0, %s_1" % (name, name), out)
-    if set(pairs) != {"v", "p"} or pairs["v"] == pairs["p"]:
-        return None, "vertex / primitive index variables %s" % pairs
-    names = [nm for nm, _, _ in arrays]
-    va, pa = "    const uint spvVI = gl_LocalInvocationIndex;\n", "    const uint spvPI = gl_LocalInvocationIndex;\n"
-    vc, pc = "    if (gl_LocalInvocationIndex < spvMeshSizes.x)\n", "    if (gl_LocalInvocationIndex < spvMeshSizes.y)\n"
-    if any(copy.count(x) != 1 for x in (va, pa, vc, pc)):
-        return None, "copy section"
-    head_end = copy.index(va)
-    head, per = copy[:head_end], copy[head_end:]
-    slots = []
-    for k in (0, 1):
-        lane = W.LANE0 if k == 0 else "(%s + 32u)" % W.LANE0
-        p = per.replace(va, "    const uint spvL = %s;\n    const uint spvVT = split_vt[spvL & 127u];\n"
-                            "    const uint spvVI = (spvVT >> 8u) & 127u;\n" % lane)
-        p = p.replace(vc, "    if (spvL < 128u && (spvVT & 32768u) != 0u && spvVI < spvMeshSizes.x)\n")
-        p = p.replace(pa, "    const uint spvPI = split_pn[spvL & 127u] >> 24u;\n")
-        p = p.replace(pc, "    if (spvL < 128u && spvPI != 255u && spvPI < spvMeshSizes.y)\n")
-        for nm in names:
-            p = re.sub(r"(?<![.\w])" + re.escape(nm) + r"\[(?:spvVI|spvPI)\]", "%s_%d" % (nm, k), p)
-        for nm in names:
-            if re.search(r"(?<![.\w])" + re.escape(nm) + r"\b(?!_[01])", p):
-                return None, "copy section: other use of " + nm
-        if "gl_LocalInvocationIndex" in p.replace(lane, ""):
-            return None, "copy section reads the thread index"
-        slots.append("    {\n" + p + "    }\n")
-    return out + head + "".join(slots) + body[cz:] + msl[be0:], None
 
 
 def capture_split(msl, chunks, vmax, pmax, keep_attrs=False):

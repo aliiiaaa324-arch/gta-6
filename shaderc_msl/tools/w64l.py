@@ -74,22 +74,6 @@ def capture_staged(msl):
     return msl, {"record_words": rec, "attributes": [int(l) for _, l in attrs]}
 
 
-def copy_loops_as_slots(msl):
-    """SPIRV-Cross copies staged outputs in loops (`for (uint spvVI = gl_LocalInvocationIndex; ...; spvVI +=
-    spvThreadCount)`) when the workgroup is smaller than the output count; privatize_pairs takes the one-element form
-    (`const uint spvVI = gl_LocalInvocationIndex; if (gl_LocalInvocationIndex < spvMeshSizes.x)`) and rewrites it per
-    slot, so the loops are put in that form first (each thread then copies exactly its two lanes)."""
-    for v, n in (("spvVI", "x"), ("spvPI", "y")):
-        a = "    for (uint %s = gl_LocalInvocationIndex; %s < spvMeshSizes.%s; %s += spvThreadCount)\n" % (v, v, n, v)
-        if msl.count(a) == 0 and msl.count("    const uint %s = gl_LocalInvocationIndex;\n" % v) == 1:
-            continue
-        if msl.count(a) != 1:
-            raise ValueError("copy loop of %s" % v)
-        msl = msl.replace(a, "    const uint %s = gl_LocalInvocationIndex;\n    if (gl_LocalInvocationIndex < spvMeshSizes.%s)\n"
-                          % (v, n))
-    return msl
-
-
 def build(work, spv_dir, name, passes=None, outputs="auto"):
     passes = PASSES if passes is None else passes
     head, rows = P.manifest_rows()
@@ -108,7 +92,7 @@ def build(work, spv_dir, name, passes=None, outputs="auto"):
     names = [p["pass"] for p in rpasses]
     tg = P.tg_bytes(msl)[0]
     if outputs == "private" or (outputs == "auto" and (tg is None or P.over(tg, P.mesh_bytes(msl)))):
-        new, why = W.privatize_pairs(copy_loops_as_slots(msl))
+        new, why = W.privatize_pairs(W.copy_loops_as_slots(msl))
         if new is None:
             r.update(status="privatize_fail", error=why, tg_bytes=tg)
             return r
