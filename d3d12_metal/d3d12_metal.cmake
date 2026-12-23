@@ -130,21 +130,27 @@ endforeach()
 set(_exports "${D3D12MTL_BIN}/d3d12_metal_exports.txt")
 file(CONFIGURE OUTPUT "${_exports}" CONTENT "${_export_text}")
 set(_prelinked "${D3D12MTL_BIN}/gta6rt_d3d12_metal_prelinked.o")
+set(_list_exports "")
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  set(_defined_exports "${D3D12MTL_BIN}/d3d12_metal_defined_exports.txt")
+  set(_list_exports COMMAND "${D3D12MTL_DIR}/tools/defined_exports.sh" "${_exports}" "${_defined_exports}"
+                            "$<TARGET_OBJECTS:gta6rt_d3d12_metal_objs>")
   # Through the compiler driver, which tells the linker the platform: the phone's and the Simulator's objects differ in it.
   set(_prelink_target "${GTA6RT_ARCH}-apple-ios${CMAKE_OSX_DEPLOYMENT_TARGET}")
   if(_d3d12mtl_simulator)
     string(APPEND _prelink_target "-simulator")
   endif()
   set(_prelink "${CMAKE_CXX_COMPILER}" -target "${_prelink_target}" -isysroot "${CMAKE_OSX_SYSROOT}" -nostdlib -r
-               "-Wl,-exported_symbols_list,${_exports}")
+               "-Wl,-exported_symbols_list,${_defined_exports}")
 else()
   set(_prelink "${CMAKE_LINKER}" -r -arch "${GTA6RT_ARCH}" -exported_symbols_list "${_exports}")
 endif()
 add_custom_command(OUTPUT "${_prelinked}"
+  ${_list_exports}
   COMMAND ${_prelink} -o "${_prelinked}" "$<TARGET_OBJECTS:gta6rt_d3d12_metal_objs>"
   COMMAND "${D3D12MTL_DIR}/tools/check_prelink.sh" "${_prelinked}"
   DEPENDS gta6rt_d3d12_metal_objs $<TARGET_OBJECTS:gta6rt_d3d12_metal_objs> "${_exports}"
+          "${D3D12MTL_DIR}/tools/defined_exports.sh"
   COMMAND_EXPAND_LISTS
   COMMENT "Prelinking gta6rt_d3d12_metal (exports gta6rt_d3d12_metal_* only)"
   VERBATIM)
