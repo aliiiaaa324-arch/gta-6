@@ -430,7 +430,7 @@ static void record(u32 scene, u64 frame, u32 slot, f32 seconds) {
         if (g_quad) {
             CALL(void, g_list, kListPipeline, void*)(g_list, g_quad);
             CALL(void, g_list, kListTable, u32, u64)(g_list, 1, g_view_gpu);
-            if (scene & kTexture) draw_quad(&c, -0.96f, 0.3f, 0.04f, 0.92f, kSrvText);
+            if (scene & kTexture) draw_quad(&c, -0.9625f, 0.4f, 0.2375f, 0.933333f, kSrvText);
             if (scene & kCompute) draw_quad(&c, 0.5f, -0.92f, 0.95f, -0.12f, kSrvWaves);
         }
     }
