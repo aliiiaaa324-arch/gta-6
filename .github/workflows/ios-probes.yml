@@ -39,3 +39,153 @@ jobs:
             echo "$out"
           done | tee -a probe.txt
           { echo "### Split write and run layouts of JIT memory in the iOS Simulator (a Mac kernel, not a phone)"; echo '```'; cat probe.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  gpu-probe:
+    name: What the runner's Apple GPU can run (decides which shader timings can be taken in CI)
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - name: Ask the device, then run a compute kernel and a mesh shader that use what the translated shaders use
+        run: |
+          cat > probe.mm <<'EOF_PROBE'
+          #import <Foundation/Foundation.h>
+          #import <Metal/Metal.h>
+          #include <cstdio>
+          #include <cstring>
+          #include <vector>
+
+          static id<MTLLibrary> lib(id<MTLDevice> d, NSString* s, const char* what) {
+              MTLCompileOptions* o = [MTLCompileOptions new];
+              o.languageVersion = MTLLanguageVersion3_1;
+              NSError* e = nil;
+              double t = [NSDate timeIntervalSinceReferenceDate];
+              id<MTLLibrary> l = [d newLibraryWithSource:s options:o error:&e];
+              std::printf("%-34s %s %.0f ms %s\n", what, l ? "compiles" : "REFUSED", ([NSDate timeIntervalSinceReferenceDate] - t) * 1e3,
+                          l ? "" : e.localizedDescription.UTF8String);
+              return l;
+          }
+
+          int main() {
+              @autoreleasepool {
+                  id<MTLDevice> d = MTLCreateSystemDefaultDevice();
+                  if (!d) { std::printf("no Metal device\n"); return 1; }
+                  std::printf("device: %s\n", d.name.UTF8String);
+                  struct { const char* n; MTLGPUFamily f; } fam[] = {
+                      {"Apple5", MTLGPUFamilyApple5}, {"Apple6", MTLGPUFamilyApple6}, {"Apple7", MTLGPUFamilyApple7}, {"Apple8", MTLGPUFamilyApple8},
+                      {"Apple9", MTLGPUFamilyApple9}, {"Mac2", MTLGPUFamilyMac2}, {"Metal3", MTLGPUFamilyMetal3}};
+                  for (auto& f : fam) std::printf("  %s %d\n", f.n, int([d supportsFamily:f.f]));
+                  std::printf("argument buffers tier %d, read-write textures tier %d, raytracing %d, max threadgroup memory %lu\n",
+                              int(d.argumentBuffersSupport) + 1, int(d.readWriteTextureSupport), int(d.supportsRaytracing),
+                              (unsigned long)d.maxThreadgroupMemoryLength);
+                  std::printf("working set %.1f GiB, max buffer %.1f GiB, stage timestamps %d\n", d.recommendedMaxWorkingSetSize / 1073741824.0,
+                              d.maxBufferLength / 1073741824.0, int([d supportsCounterSampling:MTLCounterSamplingPointAtStageBoundary]));
+                  id<MTLCommandQueue> q = [d newCommandQueue];
+                  NSError* e = nil;
+
+                  id<MTLLibrary> l = lib(d, @R"(
+          #include <metal_stdlib>
+          using namespace metal;
+          static inline __attribute__((always_inline)) float mul(float a, float b) {
+          #pragma clang fp contract(off) reassociate(off)
+              return fma(a, b, 0.0f);
+          }
+          struct Tex { array<texture2d<float>, 8> t [[id(0)]]; };
+          kernel void k(constant ulong& va [[buffer(0)]], device uint* out [[buffer(1)]], const device Tex& x [[buffer(2)]],
+                        uint t [[thread_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]], uint w [[threads_per_simdgroup]],
+                        uint sg [[simdgroup_index_in_threadgroup]]) {
+              const device uint* p = reinterpret_cast<const device uint*>(va);
+              simd_vote::vote_t b = (simd_vote::vote_t)simd_ballot((t & 3u) == 1u);
+              uint4 c = as_type<uint4>(x.t[p[1]].read(uint2(1, 1)));
+              if (t < 64u) { out[t * 4] = p[t & 1u]; out[t * 4 + 1] = uint(b); out[t * 4 + 2] = w; out[t * 4 + 3] = as_type<uint>(mul(as_type<float>(c.x), 2.0f)) ^ (sg * 0u); }
+          }
+          )", "kernel, raw address, bindless");
+                  if (l) {
+                      id<MTLComputePipelineState> p = [d newComputePipelineStateWithFunction:[l newFunctionWithName:@"k"] error:&e];
+                      std::printf("compute pipeline: %s, simd width %lu, max threads %lu\n", p ? "made" : e.localizedDescription.UTF8String,
+                                  (unsigned long)p.threadExecutionWidth, (unsigned long)p.maxTotalThreadsPerThreadgroup);
+                      id<MTLBuffer> heap = [d newBufferWithLength:4096 options:MTLResourceStorageModeShared];
+                      ((uint32_t*)heap.contents)[0] = 77; ((uint32_t*)heap.contents)[1] = 5;
+                      id<MTLBuffer> out = [d newBufferWithLength:4096 options:MTLResourceStorageModeShared];
+                      id<MTLBuffer> tab = [d newBufferWithLength:64 options:MTLResourceStorageModeShared];
+                      MTLTextureDescriptor* td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float width:4 height:4 mipmapped:NO];
+                      td.storageMode = MTLStorageModeShared;
+                      NSMutableArray* tx = [NSMutableArray array];
+                      for (int i = 0; i < 8; ++i) {
+                          id<MTLTexture> t = [d newTextureWithDescriptor:td];
+                          std::vector<float> px(64, float(i) + 0.5f);
+                          [t replaceRegion:MTLRegionMake2D(0, 0, 4, 4) mipmapLevel:0 withBytes:px.data() bytesPerRow:64];
+                          [tx addObject:t];
+                          MTLResourceID r = t.gpuResourceID;
+                          std::memcpy((char*)tab.contents + 8 * i, &r, 8);
+                      }
+                      uint64_t va = heap.gpuAddress;
+                      id<MTLCommandBuffer> cb = [q commandBuffer];
+                      id<MTLComputeCommandEncoder> en = [cb computeCommandEncoder];
+                      [en setComputePipelineState:p];
+                      [en setBytes:&va length:8 atIndex:0];
+                      [en setBuffer:out offset:0 atIndex:1];
+                      [en setBuffer:tab offset:0 atIndex:2];
+                      [en useResource:heap usage:MTLResourceUsageRead];
+                      for (id<MTLTexture> t in tx) [en useResource:t usage:MTLResourceUsageRead];
+                      [en dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+                      [en endEncoding];
+                      [cb commit];
+                      [cb waitUntilCompleted];
+                      const uint32_t* o = (const uint32_t*)out.contents;
+                      float f; std::memcpy(&f, &o[3], 4);
+                      std::printf("dispatch: status %d, raw address reads %u and %u, ballot 0x%x, simd %u, bindless texel x 2 = %g, gpu %.1f us %s\n", int(cb.status),
+                                  o[0], o[4], o[1], o[2], f, (cb.GPUEndTime - cb.GPUStartTime) * 1e6, cb.error ? cb.error.localizedDescription.UTF8String : "");
+                  }
+
+                  l = lib(d, @R"(
+          #include <metal_stdlib>
+          using namespace metal;
+          struct V { float4 p [[position]]; float4 c [[user(locn0)]]; };
+          using M = mesh<V, void, 64, 64, topology::triangle>;
+          [[mesh]] void m(M o, uint t [[thread_index_in_threadgroup]], uint g [[threadgroup_position_in_grid]]) {
+              if (t == 0) o.set_primitive_count(1);
+              if (t < 3) { V v; v.p = float4(t == 1 ? 3.0 : -1.0, t == 2 ? 3.0 : -1.0, 0, 1); v.c = float4(0.25, 0.5, 0.75, 1); o.set_vertex(t, v); o.set_index(t, t); }
+          }
+          fragment float4 f(V v [[stage_in]]) { return v.c; }
+          )", "mesh shader");
+                  if (l) {
+                      MTLMeshRenderPipelineDescriptor* md = [MTLMeshRenderPipelineDescriptor new];
+                      md.meshFunction = [l newFunctionWithName:@"m"];
+                      md.fragmentFunction = [l newFunctionWithName:@"f"];
+                      md.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA8Unorm;
+                      md.maxTotalThreadsPerMeshThreadgroup = 128;
+                      id<MTLRenderPipelineState> p = nil;
+                      @try { p = [d newRenderPipelineStateWithMeshDescriptor:md options:MTLPipelineOptionNone reflection:nil error:&e]; }
+                      @catch (NSException* x) { std::printf("mesh pipeline: exception %s\n", x.reason.UTF8String); }
+                      std::printf("mesh pipeline: %s\n", p ? "made" : e.localizedDescription.UTF8String);
+                      if (p) {
+                          MTLTextureDescriptor* td = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm width:16 height:16 mipmapped:NO];
+                          td.usage = MTLTextureUsageRenderTarget;
+                          td.storageMode = MTLStorageModeShared;
+                          id<MTLTexture> rt = [d newTextureWithDescriptor:td];
+                          MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
+                          rp.colorAttachments[0].texture = rt;
+                          rp.colorAttachments[0].loadAction = MTLLoadActionClear;
+                          rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+                          id<MTLCommandBuffer> cb = [q commandBuffer];
+                          id<MTLRenderCommandEncoder> en = [cb renderCommandEncoderWithDescriptor:rp];
+                          [en setRenderPipelineState:p];
+                          [en drawMeshThreadgroups:MTLSizeMake(1, 1, 1) threadsPerObjectThreadgroup:MTLSizeMake(1, 1, 1) threadsPerMeshThreadgroup:MTLSizeMake(128, 1, 1)];
+                          [en endEncoding];
+                          [cb commit];
+                          [cb waitUntilCompleted];
+                          uint8_t px[16 * 16 * 4] = {};
+                          [rt getBytes:px bytesPerRow:64 fromRegion:MTLRegionMake2D(0, 0, 16, 16) mipmapLevel:0];
+                          std::printf("mesh draw: status %d, pixel %u %u %u %u %s\n", int(cb.status), px[0], px[1], px[2], px[3],
+                                      cb.error ? cb.error.localizedDescription.UTF8String : "");
+                      }
+                  }
+                  lib(d, @"#include <metal_stdlib>\nusing namespace metal;\nkernel void a(device atomic_ulong* x [[buffer(0)]]) { atomic_max_explicit(x, 3ul, memory_order_relaxed); }", "64-bit atomics");
+                  lib(d, @"#include <metal_stdlib>\nusing namespace metal;\nkernel void a(texture2d<uint, access::read_write> x [[texture(0)]]) { x.atomic_fetch_add(uint2(0), uint4(1)); }", "texture atomics");
+              }
+              return 0;
+          }
+          EOF_PROBE
+          clang++ -std=c++20 -fobjc-arc -mmacosx-version-min=14.0 probe.mm -framework Foundation -framework Metal -o probe
+          ./probe | tee probe.txt
+          { echo "### The runner's Apple GPU (a virtual one on a Mac, not a phone's)"; echo '```'; cat probe.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
