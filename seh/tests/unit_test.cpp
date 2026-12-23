@@ -494,7 +494,7 @@ void test_tables_backtrace(image& im) {
     CHECK(fe && fe->unwind_info_rva == ua && fe->begin_rva == b);
     CHECK(gta6rt_seh_lookup(im.at(leaf), &base) == nullptr && base == 0);
     CHECK(gta6rt_seh_image_base_of(im.at(leaf)) == im.base);
-    CHECK(gta6rt_seh_lookup(im.at(a) - 0x100000, nullptr) == nullptr);
+    CHECK(gta6rt_seh_lookup(reinterpret_cast<uint64_t>(&g_fail), nullptr) == nullptr);  // in no image (the earlier tests' stay registered)
     PVOID hdr = nullptr;
     CHECK(RtlPcToFileHeader(reinterpret_cast<PVOID>(im.at(a + 3)), &hdr) == reinterpret_cast<PVOID>(im.base));
 
