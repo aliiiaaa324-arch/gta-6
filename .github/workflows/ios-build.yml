@@ -133,6 +133,8 @@ jobs:
           python3 -I -B tools/ios/test_title/test_check_frames.py
       - name: App name and icon checker tests (including the real sources of the app)
         run: python3 -I -B tools/ios/test_check_bundle.py
+      - name: Tests of the script that puts Python into the app
+        run: python3 -I -B tools/ios/test_bundle_python.py
       - name: Normal and developer IPA packer tests (one binary, one Info.plist key, everything else identical)
         run: python3 -I -B tools/ios/test_make_variants.py
       - name: UI string lint tests (no percent-s in NSString formats, which garbled the arrows on screen)
@@ -331,6 +333,22 @@ jobs:
             -isystem $F -isystem $F/FEXHeaderUtils isa/fexcore/tests/emitter_split_test.cpp -o emitter_split_test
           ./emitter_split_test | tee emitter-split-test.txt
           { echo "### FEXCore emitter on a double mapping (Linux runner)"; echo '```'; tail -n 12 emitter-split-test.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+  shader-maker:
+    name: The phone's shader maker makes what the computer's tools make (Linux)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Tools
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends llvm-18 spirv-tools glslang-tools
+      - name: Build it as the app has it, embedded Python included, and compare
+        run: |
+          set -o pipefail
+          LLVM_MC=llvm-mc-18 PYTHON=python3 ios/ShaderMaker/tests/run.sh "$RUNNER_TEMP/maker" 2>&1 | tee shader-maker.txt
+          { echo "### The phone's shader maker against the computer's tools"; echo '```'; tail -n 40 shader-maker.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   fexcore-arm64:
     name: FEXCore's code memory used up several times over, on real arm64 hardware (Linux)

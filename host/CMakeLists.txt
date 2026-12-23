@@ -96,7 +96,7 @@ target_link_libraries(gta6rt ${_gta6rt_hud_scope} gta6rt_hud)
 
 # iOS integration dependencies; host platform adaptation is still required.
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
-  target_link_libraries(gta6rt PRIVATE via_ios_surface via_ios_shader via_ios_streaming via_ios_bcdec)
+  target_link_libraries(gta6rt PRIVATE via_ios_surface via_ios_streaming via_ios_bcdec)
   if(TARGET gta6rt_metal)
     target_link_libraries(gta6rt PRIVATE gta6rt_metal)
   endif()

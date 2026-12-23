@@ -60,6 +60,8 @@ skips it). The jobs:
 * `host-tests`: tests that need no GPU (adapters, vtables, game-folder scan, archive import, shader-folder tool, Mac launcher check).
 * `guest-native`: the engine self-test's x86-64 code on real x86-64 hardware, to check its expected values.
 * `fexcore-arm64`: the vendored FEXCore on an arm64 Linux machine, with its code memory used up several times over.
+* `shader-maker`: the shader maker as the app has it, on Linux: it has to make what the computer's tools make
+  (`ShaderMaker/tests/run.sh BUILD_FOLDER` runs the same here).
 * `sim-tests`: the engine's test programs inside the iOS Simulator (FEXCore runs x86-64 code there). A failing program fails the job.
 * `moltenvk`: MoltenVK for iOS from the pinned official source, and a Vulkan capability probe.
 * `screenshots`: real Simulator screenshots on the `ci-screenshots` branch.
@@ -68,7 +70,8 @@ On any machine with Python: `for t in tools/ios/test_*.py; do python3 -I -B "$t"
 about 15 minutes cancels its job; re-run the failed jobs.
 
 Layout: `App/` (UIKit, Objective-C++: engine bridge, JIT setup, game-folder scan, archive import, run log), `App/UI/` (screens,
-developer options in `DeveloperMode.mm` and their tests in `DevTestCases.mm`), `third_party/` (bcdec, SPIRV-Cross), `compat_gta5/`
-(memory-budget code from the GTA V port, MIT), `../tools/ios/` (CI scripts).
+developer options in `DeveloperMode.mm` and their tests in `DevTestCases.mm`), `ShaderMaker/` (makes the game's shaders on the phone:
+`maker.py` and the translator's scripts in an embedded Python that the build downloads), `third_party/` (bcdec, SPIRV-Cross),
+`compat_gta5/` (memory-budget code from the GTA V port, MIT), `../tools/ios/` (CI scripts).
 
 Tests use synthetic data only; game files and certificates are never committed.

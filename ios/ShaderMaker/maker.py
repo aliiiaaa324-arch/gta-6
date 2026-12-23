@@ -101,7 +101,10 @@ def tools_digest():
 
 
 def write(path, text):
-    """Writes a whole file or leaves the old one."""
+    """Writes a whole file or leaves the old one. One that has this text already is not written."""
+    with contextlib.suppress(OSError), open(path, "rb") as f:
+        if f.read() == text.encode():
+            return
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path + ".part", "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
@@ -366,6 +369,13 @@ def prepare(package, exe, folder, progress=None, stop=None):
     return {"shaders": len(index), "made": count(store.manifest), "refused": count(store.unsupported), "new": new}
 
 
+def remaining(folder):
+    """The shaders that wait to be made, in the order of order.txt."""
+    store = Store(folder)
+    settled = {line.split("\t")[0] for path in (store.manifest, store.unsupported) for line in lines(path)}
+    return [name for name in (line.rstrip("\n") for line in lines(store.order)) if name not in settled]
+
+
 # ---- one shader
 
 class Reads(dict):
@@ -479,8 +489,8 @@ class Maker:
         return mesh_fit.fit_row(name, outs, count, 0, self.pairs.get(name), self.reads)
 
     def make(self, name):
-        """Makes one shader and adds it to the store: {"name", "stage", "status": "ok" and the manifest's "row" and the index's
-        "entry", or another status and the "error"}. After "stopped" (no room, no memory) the shader can be tried again."""
+        """Makes one shader and adds it to the store: {"name", "stage", "status": "ok" and the manifest's "row", the index's "entry" and
+        the "line" of made.jsonl, or another status and the "error"}. After "stopped" (no room, no memory) it can be tried again."""
         stage, entry = "?", None
         try:
             stage = self.stage(name)
@@ -502,9 +512,10 @@ class Maker:
             info = batch.text_mesh_info(r, fit["step"]) if fit else None
             route = ((info or {}).get("route") or batch.MESH_ROUTES.get(fit["step"])) if fit else None
             row = "\t".join(batch.manifest_fields(name, batch.manifest_entry(r, stage, route, info)))
+            line = json.dumps({"name": name, "entry": entry})
             append(self.store.manifest, row + "\n")
-            append(self.store.made, json.dumps({"name": name, "entry": entry}) + "\n")
-            return {"name": name, "stage": stage, "status": "ok", "row": row, "entry": entry}
+            append(self.store.made, line + "\n")
+            return {"name": name, "stage": stage, "status": "ok", "row": row, "line": line, "entry": entry}
         except (OSError, MemoryError) as e:
             return {"name": name, "stage": stage, "status": "stopped", "error": "%s: %s" % (type(e).__name__, e)}
         except UNTRANSLATED + (RuntimeError,) as e:
@@ -527,8 +538,7 @@ def main():
     ap.add_argument("--make", nargs="*", default=[], help="shaders to make, or all")
     a = ap.parse_args()
     print(prepare(a.package, a.exe, a.store, lambda *p: print("%s: %d of %d" % p)))
-    store = Store(a.store)
-    names = [n.rstrip("\n") for n in lines(store.order)] if a.make == ["all"] else a.make
+    names = remaining(a.store) if a.make == ["all"] else a.make
     maker = Maker(a.store)
     for name in names:
         r = maker.make(name)

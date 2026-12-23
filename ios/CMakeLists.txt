@@ -18,11 +18,31 @@ target_sources(via_ios_surface PRIVATE MetalWindow.mm)
 target_include_directories(via_ios_surface PRIVATE ../metal/include ../include)
 target_compile_features(via_ios_surface PRIVATE cxx_std_20)
 set_target_properties(via_ios_surface PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED YES)
+
+# ---- The shader maker: ShaderMaker/maker.py in an embedded Python, with SPIRV-Cross as a function of the app. ----------------------------
 set(SPVC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/spirv-cross)
-add_library(via_ios_shader STATIC ShaderBridge.cpp ${SPVC}/spirv_cross.cpp ${SPVC}/spirv_parser.cpp ${SPVC}/spirv_cross_parsed_ir.cpp ${SPVC}/spirv_cfg.cpp ${SPVC}/spirv_glsl.cpp ${SPVC}/spirv_msl.cpp)
-target_include_directories(via_ios_shader PRIVATE ${SPVC})
-target_compile_features(via_ios_shader PRIVATE cxx_std_17)
-target_link_libraries(via_ios_surface PUBLIC via_ios_shader)
+add_library(via_ios_spirv_cross STATIC ShaderMaker/SpirvCross.cpp ${SPVC}/spirv_cross.cpp ${SPVC}/spirv_parser.cpp ${SPVC}/spirv_cross_parsed_ir.cpp
+            ${SPVC}/spirv_cfg.cpp ${SPVC}/spirv_glsl.cpp ${SPVC}/spirv_msl.cpp ${SPVC}/spirv_cpp.cpp ${SPVC}/spirv_hlsl.cpp ${SPVC}/spirv_reflect.cpp
+            ${SPVC}/spirv_cross_util.cpp)
+target_include_directories(via_ios_spirv_cross PRIVATE ${SPVC})
+set_target_properties(via_ios_spirv_cross PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES)
+include(FetchContent)
+FetchContent_Declare(via_python
+  URL https://github.com/beeware/Python-Apple-support/releases/download/3.13-b20/Python-3.13-iOS-support.b20.tar.gz
+  URL_HASH SHA256=817b564fc4cc89be39ae1b165c8e1840efcbbfa3dfdd4e66dc2937319ce229a5)
+FetchContent_MakeAvailable(via_python)
+set(VIA_PYTHON ${via_python_SOURCE_DIR}/Python.xcframework)
+string(TOLOWER "${CMAKE_OSX_SYSROOT}" _via_sysroot_lower)
+if(_via_sysroot_lower MATCHES "simulator")
+  set(VIA_PYTHON_PART ${VIA_PYTHON}/ios-arm64_x86_64-simulator)
+  set(VIA_PYTHON_SIMULATOR --simulator)
+else()
+  set(VIA_PYTHON_PART ${VIA_PYTHON}/ios-arm64)
+endif()
+add_library(via_ios_shader_maker STATIC ShaderMaker/PythonHost.cpp ShaderMaker/ShaderMaker.cpp)
+target_include_directories(via_ios_shader_maker PUBLIC ShaderMaker PRIVATE ${VIA_PYTHON_PART}/Python.framework/Headers)
+target_compile_features(via_ios_shader_maker PRIVATE cxx_std_20)
+target_link_libraries(via_ios_shader_maker PUBLIC via_ios_spirv_cross)
 
 # ---- The app: GTA VI Port (launcher + game surface). The engine is linked here once the host builds for iOS. -----------
 option(VIA_IOS_BUILD_APP "Build the PortBeta app bundle" ON)
@@ -39,7 +59,7 @@ if(VIA_IOS_BUILD_APP)
   target_include_directories(PortBeta PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/App ${CMAKE_CURRENT_SOURCE_DIR}/App/UI
                              ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/Vulkan-Headers/include ${CMAKE_CURRENT_SOURCE_DIR}/../include
                              ${CMAKE_CURRENT_SOURCE_DIR}/../portable/src)
-  target_link_libraries(PortBeta PRIVATE via_ios_surface
+  target_link_libraries(PortBeta PRIVATE via_ios_surface via_ios_shader_maker
     "-framework UIKit" "-framework Foundation" "-framework UniformTypeIdentifiers" "-framework Metal" "-framework QuartzCore"
     "-framework GameController" "-framework CoreHaptics" "-framework OSLog"
     # CGAffineTransform*/CGRect* (UIKit no longer re-exports CoreGraphics at link time: the first CI link of the UI failed on these)
@@ -49,11 +69,17 @@ if(VIA_IOS_BUILD_APP)
   # (the first CI build of the screenshots job failed on '#import <MetalFX/MetalFX.h>'): a Simulator build leaves the check as a skip.
   # The same for the frame-pacing check: the Simulator SDK declares neither addPresentedHandler:, presentedTime nor
   # presentDrawable:afterMinimumDuration:, which it reads the display times back with (the second failure of that job).
-  string(TOLOWER "${CMAKE_OSX_SYSROOT}" _via_sysroot_lower)
   if(NOT _via_sysroot_lower MATCHES "simulator")
     target_link_options(PortBeta PRIVATE "LINKER:-weak_framework,MetalFX")
     target_compile_definitions(PortBeta PRIVATE VIA_HAVE_METALFX=1 VIA_HAVE_PRESENT_TIMING=1)
   endif()
+  # Python is linked weakly: an app whose frameworks a signing tool dropped still opens and says so.
+  target_link_options(PortBeta PRIVATE "-F${VIA_PYTHON_PART}" "LINKER:-weak_framework,Python" "LINKER:-rpath,@executable_path/Frameworks")
+  find_package(Python3 COMPONENTS Interpreter REQUIRED)
+  add_custom_command(TARGET PortBeta POST_BUILD
+    COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/../tools/ios/bundle_python.py "$<TARGET_BUNDLE_DIR:PortBeta>"
+            ${VIA_PYTHON} ${VIA_PYTHON_SIMULATOR}
+    COMMENT "Putting Python and the shader maker into the bundle" VERBATIM)
   # Inside the whole-tree build the engine (host/, a static library on iOS) is linked into the app; the standalone
   # `cmake -S ios` build has no gta6rt target and produces the launcher only.
   target_link_libraries(PortBeta PRIVATE $<TARGET_NAME_IF_EXISTS:gta6rt>)

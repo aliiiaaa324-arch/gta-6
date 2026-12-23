@@ -3,8 +3,9 @@
 folder of our own programs (synth_game.py): the same shaders, the same index entries, the same Metal texts. Then what a phone does to
 it: stops in the middle, damaged last lines, another version of the game, several workers.
 
-  LLVM_MC=llvm-mc-18 SHADERC_SPIRV_CROSS=/path/to/spirv-cross python3 -B ios/ShaderMaker/tests/maker_test.py [FOLDER TO KEEP]
-Needs llvm-mc and llvm-objcopy, SPIRV-Tools and a SPIRV-Cross that writes Metal mesh shaders."""
+  LLVM_MC=llvm-mc-18 SHADERC_SPIRV_CROSS=/path/to/spirv-cross python3 -B ios/ShaderMaker/tests/maker_test.py [--app PROGRAM] [--keep FOLDER]
+Needs llvm-mc and llvm-objcopy, SPIRV-Tools and a SPIRV-Cross that writes Metal mesh shaders. PROGRAM is shader_maker_test.cpp built."""
+import argparse
 import concurrent.futures
 import contextlib
 import json
@@ -62,6 +63,10 @@ def entries_of(spirv):
     return found
 
 
+def entries_made(store):
+    return {row["name"]: row["entry"] for row in map(json.loads, maker.lines(store.made))}
+
+
 def rows_of(metal, run=os.path.join("runs", "main")):
     """name: (the columns that say how a shader is used, its texts) and the names without a row."""
     rows, columns = {}, batch.MANIFEST_COLUMNS[2:].split()
@@ -106,7 +111,7 @@ def compare(work):
     result = maker.prepare(game, os.path.join(game, synth_game.EXE), store.folder)
     results = make_all(store)
     computer, listed = entries_of(spirv), store.entries()
-    made = {row["name"]: row["entry"] for row in map(json.loads, open(store.made))}
+    made = entries_made(store)
     check(result["new"] and result["shaders"] == len(listed), "the list is new", result)
     check(all(listed.get(n, {}).get("stage") == s and not listed[n]["made"] for n, s in expected.items()), "every shader of the archive is in it")
     check(set(made) == set(computer) and set(expected) <= set(made), "both ways translate the same shaders", set(made) ^ set(computer),
@@ -194,12 +199,29 @@ def several_workers(work, done):
     check(rows_of(store.metal) == rows_of(done.metal), "three workers make the same store")
 
 
+def in_the_app(work, done, program):
+    """tests/shader_maker_test.cpp: the same maker inside a program, as the app has it."""
+    game, store = os.path.join(work, "game"), maker.Store(os.path.join(work, "app"))
+    paths = [p for p in sys.path if p.endswith("lib-dynload") or os.path.isfile(os.path.join(p, "os.py"))] + [os.path.dirname(HERE)]
+    r = subprocess.run([program, ":".join(paths), os.path.join(work, "app-cache"), game, os.path.join(game, synth_game.EXE), store.folder, "3"],
+                       capture_output=True, text=True, timeout=300)
+    print("".join("      " + line + "\n" for line in (r.stdout + r.stderr).splitlines()), end="")
+    check(r.returncode == 0, "the maker works inside a program", r.returncode)
+    check(rows_of(store.metal) == rows_of(done.metal) and entries_made(store) == entries_made(done), "and makes the same store")
+
+
 def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--app")
+    ap.add_argument("--keep")
+    a = ap.parse_args()
     with contextlib.ExitStack() as stack:
-        work = sys.argv[1] if len(sys.argv) > 1 else stack.enter_context(tempfile.TemporaryDirectory())
+        work = a.keep or stack.enter_context(tempfile.TemporaryDirectory())
         shutil.rmtree(work, ignore_errors=True)
         store = compare(work)
         several_workers(work, store)
+        if a.app:
+            in_the_app(work, store, os.path.abspath(a.app))
         after_a_stop(os.path.join(work, "game"), store)
         another_version(work, store)
     print("%d checks failed" % failures if failures else "all checks pass")
