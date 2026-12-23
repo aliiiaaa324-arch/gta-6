@@ -48,7 +48,7 @@ struct ShaderEntry {
     std::string key;
     std::string stage;
     Entry entry = Entry::unknown;
-    std::string metallib;
+    std::string metallib;  // or an MSL text file (.msl, .mslz) in a store built with batch.py --text
     int push_buffer = -1;
     std::vector<std::pair<int, int>> tables;
     std::vector<std::pair<int, int>> descriptor_arrays;
@@ -71,6 +71,9 @@ public:
     const ShaderEntry *find(const std::string &name) const;
     size_t size() const { return entries_.size(); }
     const std::string &root() const { return root_; }
+    // "hash=" of the manifest's header line: the descriptor hash every library of the store probes with; empty in a manifest that
+    // does not say (its libraries hash with bare FNV-1a, or an overlay replaces them).
+    static std::string descriptor_hash(const std::string &manifest_tsv);
     std::string library_path(const ShaderEntry &e) const;
     std::string path(const std::string &relative) const { return root_ + "/" + relative; }
 

@@ -13598,6 +13598,9 @@ public:
             config.tool = env("GTA6RT_METAL_SHADER_TOOL", (root + "/shaderc_msl/tools/shaderc_msl.py").c_str());
             const char* builders = std::getenv("GTA6RT_METAL_SHADER_BUILDERS");
             config.builders = builders ? unsigned(std::strtoul(builders, nullptr, 10)) : 2u;
+#if TARGET_OS_IPHONE
+            config.tool.clear();  // an app cannot start Python: what the store lacks is refused, not queued
+#endif
             // GTA6RT_METAL_SHADER_DEBUG_OVERLAY (only with GTA6RT_METAL_GPU_DEBUG: its shaders write the debug buffer)
             // first, then GTA6RT_METAL_SHADER_OVERLAY (':'-separated, the first listed winning; "off": none; default
             // the "overlay" lines of the defaults manifest, GTA6RT_METAL_DEFAULTS or d3d12_metal/tools/default_overlays.txt,
@@ -13612,8 +13615,10 @@ public:
             std::string overlays = overlays_set ? std::string(std::getenv("GTA6RT_METAL_SHADER_OVERLAY")) : std::string();
             if (!overlays_set) {
                 const std::string manifest = env("GTA6RT_METAL_DEFAULTS", (root + "/d3d12_metal/tools/default_overlays.txt").c_str());
+                // A store that says it probes with fnv1a_fmix32 itself needs no rebuild overlay.
                 const bool fmix = state_.bindless &&
-                                  state_.bindless->table().hash_kind() == leonida::DescriptorHashKind::fnv1a_fmix32;
+                                  state_.bindless->table().hash_kind() == leonida::DescriptorHashKind::fnv1a_fmix32 &&
+                                  gta6rt::shaderc_msl::Catalog::descriptor_hash(config.manifest) != "fnv1a_fmix32";
                 std::vector<std::string> listed;
                 std::string fmix_overlay;
                 std::ifstream in(manifest == "off" ? std::string() : manifest);
@@ -13674,7 +13679,14 @@ public:
                                                     "/pipeline-archive";
             if (archive == "off") archive.clear();
             if (!archive.empty()) {
-                std::filesystem::create_directories(archive);
+                std::error_code ec;
+                std::filesystem::create_directories(archive, ec);
+                if (ec) {
+                    std::fprintf(stderr, "[rt] d3d12-metal: no pipeline archive: %s: %s\n", archive.c_str(), ec.message().c_str());
+                    archive.clear();
+                }
+            }
+            if (!archive.empty()) {
                 const std::string root = std::getenv("GTA6RT_SOURCE_ROOT") ? std::getenv("GTA6RT_SOURCE_ROOT")
                                                                            : GTA6RT_D3D12_METAL_PORT_ROOT;
                 const char* store = std::getenv("GTA6RT_METAL_SHADER_MANIFEST");

@@ -150,6 +150,15 @@ bool Catalog::load(const std::string &path, std::string *error) {
     return true;
 }
 
+std::string Catalog::descriptor_hash(const std::string &path) {
+    std::ifstream f(path);
+    std::string line;
+    if (!f || !std::getline(f, line) || line.rfind("# shaderc_msl manifest", 0) != 0) return {};
+    for (auto &word : split(line, ' '))
+        if (word.rfind("hash=", 0) == 0) return word.substr(5);
+    return {};
+}
+
 const ShaderEntry *Catalog::find(const std::string &name) const {
     auto it = by_name_.find(name);
     return it == by_name_.end() ? nullptr : &entries_[it->second];

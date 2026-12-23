@@ -31,7 +31,7 @@ public:
         std::string spirv_root;   // the corpus the store was built from (spike/s2-make-game/work/shaders/spirv)
         std::string spirv_fallback;  // a shader missing there is built from here (the layer's LEONIDA_SHADERS corpus)
         std::string store;        // where on-demand builds go (<store>/cas)
-        std::string tool;         // port/shaderc_msl/tools/shaderc_msl.py
+        std::string tool;         // port/shaderc_msl/tools/shaderc_msl.py; empty: no on-demand builds (the iPhone)
         unsigned builders = 2;
         // Manifests (same root as `manifest`) whose rows replace the store's by name, the first listed winning:
         // d3d12_metal/tools/msl_overlay.py and msl_instrument.py write them.
@@ -54,7 +54,8 @@ public:
     // A shader the store lacks is queued for a build and `ready` runs on a builder thread when it ends (with or
     // without a library); null library then, with `pending` set. `error` says why there is none otherwise.
     // `variant` "dual": a pixel shader built with the recipe's --dual-source pass (blend source 1 written at Location
-    // 0 Index 1, for dual-source-blend PSOs); always an on-demand build, kept apart from the store's library.
+    // 0 Index 1, for dual-source-blend PSOs); an on-demand build, kept apart from the store's library, or, when the
+    // store's row is MSL text (msl_text.h), that text with the output moved.
     Library find(const std::string& name, const std::string& stage, std::function<void()> ready, bool* pending,
                  std::string* error, const std::string& variant = {});
     // A library the manifest names by its store-relative path (the split64 route's mesh and object libraries).
@@ -82,7 +83,8 @@ private:
         std::string name, stage, variant;
         std::vector<std::function<void()>> waiters;
     };
-    Library load_locked(const std::string& path, std::string* error);
+    Library load_locked(const std::string& path, std::string* error, const std::string& variant = {});
+    Library load_text_locked(const std::string& path, const std::string& variant, std::string* error);
     void check_hash_locked(const std::string& name, const gta6rt::shaderc_msl::ShaderEntry& e);
     void builder();
     bool build(const std::string& name, const std::string& stage, const std::string& variant, std::string& metallib,

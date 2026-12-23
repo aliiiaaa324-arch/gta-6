@@ -1,6 +1,8 @@
 #include "metal_bindless.h"
 #include "metal_ledger.h"
 
+#include <gta6rt_shaderc_msl/catalog.h>
+
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
@@ -66,14 +68,26 @@ std::string defaults_fmix32_overlay() {
     return {};
 }
 
-// GTA6RT_METAL_TABLE_HASH=fnv1a | fnv1a_fmix32: the hash the table places keys with. Unset: fnv1a_fmix32 when the
-// defaults manifest's fmix32 rebuild is in use (defaults_fmix32_overlay), else fnv1a. Every module the store and its
-// overlays hand out must probe with the same kind (shaderc_msl `--hash-kind`, d3d12_metal/tools/rehash_world.sh), so
-// with fnv1a_fmix32 the store's on-demand builds get SHADERC_HASH_KIND too.
+// The shader store's manifest, as shims/d3d12_metal_device.cpp names it.
+std::string store_manifest() {
+    if (const char* m = std::getenv("GTA6RT_METAL_SHADER_MANIFEST"); m && *m) return m;
+    const char* r = std::getenv("GTA6RT_SOURCE_ROOT");
+    return std::string(r && *r ? r : GTA6RT_D3D12_METAL_PORT_ROOT) + "/build/shaderc_msl/runs/main/manifest.tsv";
+}
+
+// GTA6RT_METAL_TABLE_HASH=fnv1a | fnv1a_fmix32: the hash the table places keys with. Unset: the kind the store's own
+// manifest names ("hash=", the iPhone's store), else fnv1a_fmix32 when the defaults manifest's fmix32 rebuild is in use
+// (defaults_fmix32_overlay), else fnv1a. Every module the store and its overlays hand out must probe with the same kind
+// (shaderc_msl `--hash-kind`, d3d12_metal/tools/rehash_world.sh), so with fnv1a_fmix32 the store's on-demand builds get
+// SHADERC_HASH_KIND too.
 DescriptorHashKind table_hash_kind() {
     const char* v = std::getenv("GTA6RT_METAL_TABLE_HASH");
     std::string k = v ? v : "";
     std::string why = "GTA6RT_METAL_TABLE_HASH";
+    if (k.empty()) {
+        why = store_manifest();
+        k = gta6rt::shaderc_msl::Catalog::descriptor_hash(why);
+    }
     if (k.empty()) {
         why = defaults_fmix32_overlay();
         k = why.empty() ? "fnv1a" : "fnv1a_fmix32";
@@ -84,7 +98,8 @@ DescriptorHashKind table_hash_kind() {
         std::fprintf(stderr, "[rt] d3d12-metal: descriptor hash table: fnv1a_fmix32 (%s)\n", why.c_str());
         return DescriptorHashKind::fnv1a_fmix32;
     }
-    std::fprintf(stderr, "[rt] d3d12-metal: GTA6RT_METAL_TABLE_HASH=%s is not a hash kind (fnv1a, fnv1a_fmix32)\n", v);
+    std::fprintf(stderr, "[rt] d3d12-metal: descriptor hash %s (%s) is not a hash kind (fnv1a, fnv1a_fmix32)\n", k.c_str(),
+                 why.c_str());
     std::abort();
 }
 

@@ -275,13 +275,14 @@ public:
     MetalLibrary(MetalDevice* device, id<MTLLibrary> library, std::string source, double seconds, MslOptions options);
     std::vector<std::string> function_names() const override;
     const std::string& source() const override { return source_; }
+    std::string read_source() const override;
     double compile_seconds() const override { return seconds_; }
     // Compiles a deferred library (once, on whichever thread asks first); nil and an error if it fails.
     id<MTLLibrary> mtl(std::string* error = nullptr);
     bool deferred_pending() const { return !library_ && error_.empty(); }
     // Size of what the device compiler is given (metallib bytes, else MSL text): the compile queue's cost estimate.
     void set_bytes(std::size_t n) { bytes_ = n; }
-    std::size_t bytes() const { return bytes_ ? bytes_ : source_.size(); }
+    std::size_t bytes() const { return bytes_ ? bytes_ : options_.read ? options_.text_bytes : source_.size(); }
 
 private:
     std::size_t bytes_ = 0;

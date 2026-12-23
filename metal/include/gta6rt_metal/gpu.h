@@ -17,7 +17,7 @@
 
 namespace gta6rt::gpu {
 
-inline constexpr std::uint32_t api_version = 6;  // 3: texture views; 4: texture copies, 32-bit fills; 5: deferred releases; 6: depth-stencil plane copies
+inline constexpr std::uint32_t api_version = 7;  // 3: texture views; 4: texture copies, 32-bit fills; 5: deferred releases; 6: depth-stencil plane copies; 7: MSL text read on demand
 
 enum class Status : std::int32_t {
     ok = 0,
@@ -403,13 +403,18 @@ struct MslOptions {
     bool fast_math = false;
     const char* label = nullptr;
     bool deferred = false;  // v2: compile when the first pipeline using it compiles (on a compile thread)
+    // v7: the text is read here when the library compiles (deferred is implied, the create call's source is ignored) and is
+    // not kept, so thousands of waiting libraries hold no text. False and `error`: the library fails to compile.
+    std::function<bool(std::string& text, std::string* error)> read;
+    std::size_t text_bytes = 0;  // with `read`: the text's size, the compile queue's cost estimate
 };
 
 class ShaderLibrary {
 public:
     virtual ~ShaderLibrary() = default;
     virtual std::vector<std::string> function_names() const = 0;
-    virtual const std::string& source() const = 0;  // empty for a metallib
+    virtual const std::string& source() const = 0;  // the text kept in memory; empty for a metallib and with MslOptions::read
+    virtual std::string read_source() const = 0;    // v7: the text, read again when it is not kept; empty for a metallib
     virtual double compile_seconds() const = 0;
 };
 

@@ -843,6 +843,7 @@ std::unique_ptr<gpu::RootLayout> MetalDevice::create_root_layout(const RootLayou
 
 std::unique_ptr<gpu::ShaderLibrary> MetalDevice::create_library_msl(std::string_view source, const MslOptions& options,
                                                                     std::string* error) {
+    if (options.read) return std::make_unique<MetalLibrary>(this, nil, std::string(), 0.0, options);
     std::string text(source);
     if (options.deferred) return std::make_unique<MetalLibrary>(this, nil, std::move(text), 0.0, options);
     double secs = 0;

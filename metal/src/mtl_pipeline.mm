@@ -374,13 +374,25 @@ id<MTLLibrary> MetalLibrary::mtl(std::string* error) {
     std::lock_guard lock(mutex_);
     if (!library_ && error_.empty()) {
         double secs = 0;
-        library_ = device_->compile_msl(source_, options_.language_major, options_.language_minor, options_.fast_math,
-                                        &error_, &secs);
+        std::string text;
+        if (!options_.read || options_.read(text, &error_))
+            library_ = device_->compile_msl(options_.read ? text : source_, options_.language_major, options_.language_minor,
+                                            options_.fast_math, &error_, &secs);
+        else if (error_.empty())
+            error_ = "the MSL text could not be read";
         seconds_ = secs;
         if (!library_ && error_.empty()) error_ = "MSL compile failed";
     }
     if (!library_ && error) *error = error_;
     return library_;
+}
+
+std::string MetalLibrary::read_source() const {
+    if (!options_.read) return source_;
+    std::string text, error;
+    if (options_.read(text, &error)) return text;
+    log("MSL text not read again: %s", error.c_str());
+    return {};
 }
 
 std::vector<std::string> MetalLibrary::function_names() const {
@@ -408,7 +420,8 @@ static id<MTLFunction> function_of(ShaderLibrary* library, const std::string& en
 }
 
 // Metal needs a fragment output's type class to match its attachment's; port/shaderc_msl's pixel libraries carry
-// `<entry>_o<code>` entries for that (one char per colour location: f float, u uint, i sint; trailing f dropped).
+// `<entry>_o<code>` entries for that (one char per colour location: f float, u uint, i sint; trailing f dropped). Its text
+// rows hold each such entry in a namespace of its own, `o<code>`.
 static id<MTLFunction> fragment_of(ShaderLibrary* library, const std::string& entry,
                                    const std::array<std::uint32_t, 8>& formats, std::uint32_t count, std::string& err) {
     std::string code;
@@ -430,7 +443,9 @@ static id<MTLFunction> fragment_of(ShaderLibrary* library, const std::string& en
     while (!code.empty() && code.back() == 'f') code.pop_back();
     if (!code.empty()) {
         std::string verr;
-        if (id<MTLFunction> f = function_of(library, entry + "_o" + code, verr)) return f;
+        const std::string variant = entry + "_o" + code;
+        if (id<MTLFunction> f = function_of(library, variant, verr)) return f;
+        if (id<MTLFunction> f = function_of(library, "o" + code + "::" + variant, verr)) return f;
         static std::atomic<std::uint64_t> missing{0};
         const std::uint64_t n = ++missing;
         if (n <= 8 || (n & (n - 1)) == 0)
@@ -1020,11 +1035,12 @@ void MetalRenderPipeline::build_d24() {
     if (desc_.depth_format == format::unknown || !native_format(desc_.depth_format, nf) || !nf.info.emulated) return;
     if (desc_.d24 != D24Mode::fragment) return;
     auto* ps_lib = static_cast<MetalLibrary*>(desc_.ps.library);
-    if (ps_lib && ps_lib->source().empty()) {
+    const std::string ps_text = ps_lib ? ps_lib->read_source() : std::string();
+    if (ps_lib && ps_text.empty()) {
         log("D24 fragment depth: pixel library has no MSL source (metallib); using the rasterizer bias");
         return;
     }
-    d24_wrapper_ = msl::d24_fragment_wrapper(ps_lib ? ps_lib->source() : std::string(), desc_.ps.entry);
+    d24_wrapper_ = msl::d24_fragment_wrapper(ps_text, desc_.ps.entry);
     if (!d24_wrapper_.ok) {
         log("D24 fragment depth refused (%s); using the rasterizer bias", d24_wrapper_.error.c_str());
         return;
@@ -1114,7 +1130,8 @@ void MetalRenderPipeline::build_rect() {
     rect_mode_ = desc_.rect;
     if (rect_mode_ != RectMode::vertex_expand) return;
     auto* vs_lib = static_cast<MetalLibrary*>(desc_.vs.library);
-    if (!vs_lib || vs_lib->source().empty()) {
+    const std::string vs_text = vs_lib ? vs_lib->read_source() : std::string();
+    if (vs_text.empty()) {
         rect_wrapper_.error = "vertex library has no MSL source";
         rect_mode_ = RectMode::cpu_rewrite;
         static std::atomic<int> told{0};
@@ -1134,7 +1151,7 @@ void MetalRenderPipeline::build_rect() {
         }
         inputs.push_back({e.location, e.format, e.slot, e.offset});
     }
-    rect_wrapper_ = rect::generate_rect_wrapper(vs_lib->source(), desc_.vs.entry, inputs);
+    rect_wrapper_ = rect::generate_rect_wrapper(vs_text, desc_.vs.entry, inputs);
     if (!rect_wrapper_.ok) {
         log("rect wrapper refused (%s), falling back to cpu_rewrite", rect_wrapper_.error.c_str());
         rect_mode_ = RectMode::cpu_rewrite;
@@ -1230,7 +1247,7 @@ MetalComputePipeline::MetalComputePipeline(MetalDevice* device, const ComputePip
     threads_ = desc.threads;
     if (!threads_[0] || !threads_[1] || !threads_[2]) {
         auto* lib = static_cast<MetalLibrary*>(desc.cs.library);
-        auto wg = lib ? msl::workgroup_size(lib->source()) : std::nullopt;
+        auto wg = lib ? msl::workgroup_size(lib->read_source()) : std::nullopt;
         if (wg) {
             threads_ = *wg;
         } else {
@@ -1309,7 +1326,7 @@ void MetalMeshPipeline::prepare() {
     auto threads_of = [](ShaderLibrary* l, std::array<std::uint32_t, 3> given) {
         if (given[0] && given[1] && given[2]) return given;
         auto* lib = static_cast<MetalLibrary*>(l);
-        auto wg = lib ? msl::workgroup_size(lib->source()) : std::nullopt;
+        auto wg = lib ? msl::workgroup_size(lib->read_source()) : std::nullopt;
         return wg ? *wg : std::array<std::uint32_t, 3>{1, 1, 1};
     };
     mesh_threads_ = threads_of(desc_.mesh.library, desc_.mesh_threads);
@@ -1319,7 +1336,7 @@ void MetalMeshPipeline::prepare() {
         finish_fail(Status::invalid_argument, "no mesh library", 0);
         return;
     }
-    if (ml->source().empty()) return;
+    if (ml->source().empty()) return;  // a metallib, or text read on demand: Metal says so when it is over a limit
     estimate_ = msl::estimate_mesh(ml->source(), desc_.mesh.entry);
     if (!desc_.precheck || !estimate_.parsed) return;
     const DeviceCaps& caps = device_->caps();

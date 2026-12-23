@@ -1,5 +1,7 @@
 #include "metal_shaders.h"
 
+#include "msl_text.h"
+
 #include <atomic>
 #include <chrono>
 #include <climits>
@@ -34,11 +36,13 @@ MetalShaders::MetalShaders(gpu::Device& device, Config config) : device_(device)
     std::string error;
     catalog_loaded_ = !config_.manifest.empty() && catalog_.load(config_.manifest, &error);
     if (catalog_loaded_)
-        std::fprintf(stderr, "[rt] d3d12-metal: shader store: %zu metallibs from %s\n", catalog_.size(),
+        std::fprintf(stderr, "[rt] d3d12-metal: shader store: %zu libraries from %s\n", catalog_.size(),
                      config_.manifest.c_str());
     else
-        std::fprintf(stderr, "[rt] d3d12-metal: shader store not loaded (%s): every shader is built on demand\n",
-                     error.empty() ? config_.manifest.c_str() : error.c_str());
+        std::fprintf(stderr, "[rt] d3d12-metal: shader store not loaded (%s): %s\n",
+                     error.empty() ? config_.manifest.c_str() : error.c_str(),
+                     config_.tool.empty() ? "no shader can be built, every pipeline is refused"
+                                          : "every shader is built on demand");
     for (const std::string& path : config_.overlays) {
         gta6rt::shaderc_msl::Catalog o;
         std::string why;
@@ -66,6 +70,7 @@ MetalShaders::MetalShaders(gpu::Device& device, Config config) : device_(device)
                              "named below (their lookups hash with bare FNV-1a)%s\n",
                      config_.fmix32_overlay.c_str(), fmix32_index_ < 0 ? "; that overlay is NOT loaded" : "");
     }
+    if (config_.tool.empty()) return;
     if (!config_.store.empty()) ::mkdir(config_.store.c_str(), 0755);
     for (unsigned i = 0; i < std::max(1u, config_.builders); ++i) threads_.emplace_back([this] { builder(); });
 }
@@ -83,7 +88,33 @@ void MetalShaders::stop(unsigned) {
         if (t.joinable()) t.join();
 }
 
-MetalShaders::Library MetalShaders::load_locked(const std::string& path, std::string* error) {
+MetalShaders::Library MetalShaders::load_text_locked(const std::string& path, const std::string& variant,
+                                                     std::string* error) {
+    const std::string key = variant.empty() ? path : path + "|" + variant;
+    if (auto it = by_path_.find(key); it != by_path_.end()) return it->second;
+    gpu::MslOptions o;
+    o.language_major = 3;
+    o.language_minor = 1;
+    o.fast_math = true;  // `metal -c`'s default, which the metallib stores are built with
+    o.text_bytes = msl_text::text_bytes(path, error);
+    if (!o.text_bytes) return {};
+    o.read = [path, dual = variant == "dual"](std::string& text, std::string* why) {
+        if (!msl_text::read(path, text, why)) return false;
+        if (!dual || msl_text::dual_source(text)) return true;
+        if (why) *why = "no fragment output struct for a dual-source variant: " + path;
+        return false;
+    };
+    Library out;
+    out.library = std::shared_ptr<gpu::ShaderLibrary>(device_.create_library_msl({}, o, error));
+    if (!out.library) return {};
+    out.entry = "main0";
+    by_path_[key] = out;
+    ++stats_.libraries;
+    return out;
+}
+
+MetalShaders::Library MetalShaders::load_locked(const std::string& path, std::string* error, const std::string& variant) {
+    if (msl_text::is_text(path)) return load_text_locked(path, variant, error);
     if (auto it = by_path_.find(path); it != by_path_.end()) return it->second;
     const auto start = std::chrono::steady_clock::now();
     std::ifstream in(path, std::ios::binary);
@@ -195,11 +226,11 @@ MetalShaders::Library MetalShaders::find(const std::string& name, const std::str
     if (pending) *pending = false;
     const std::string job_key = variant.empty() ? name : name + "|" + variant;
     std::lock_guard lock(mutex_);
-    if (catalog_loaded_ && variant.empty())
-        if (const auto* e = manifest_entry(name)) {
+    if (catalog_loaded_)
+        if (const auto* e = manifest_entry(name); e && (variant.empty() || msl_text::is_text(e->metallib))) {
             ++stats_.store_hits;
             if (stats_.fmix32_check) check_hash_locked(name, *e);
-            return load_locked(catalog_.library_path(*e), error);
+            return load_locked(catalog_.library_path(*e), error, variant);
         }
     if (auto it = built_.find(job_key); it != built_.end()) return load_locked(it->second, error);
     if (auto it = failed_.find(job_key); it != failed_.end()) {
