@@ -14,8 +14,18 @@ parameters), so a re-run skips everything already built for the same inputs. Eac
 <build>/runs/<run>/results.jsonl and writes summary.json; manifest.json maps every shader name to its key, stage,
 entry and binding plan for the backend.
 Mesh shaders get their dead-output and component-trim lists from <build>/mesh/mesh_fit.jsonl (tools/mesh_fit.py).
+
+--text makes the store of a device that compiles MSL text itself (the iPhone): every library is a packed text (.mslz), no
+Apple tool and no GPU is used, so it runs on any computer. Its libraries look descriptors up with the fnv1a_fmix32 hash (the
+manifest's first line says so: the smaller descriptor table), and the shaders over Metal's mesh size get their split variant
+from the size model instead of a trial pipeline.
 """
-import argparse, collections, concurrent.futures as cf, json, os, re, resource, sys, time
+import argparse, collections, concurrent.futures as cf, json, os, re, sys, time
+
+try:
+    import resource
+except ImportError:  # Windows
+    resource = None
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import shaderc_msl as S  # noqa: E402
@@ -109,6 +119,22 @@ def mesh_opts(path):
     return out
 
 
+def mesh_rows(path):
+    return {r["stem"]: r for r in map(json.loads, open(path))} if os.path.exists(path) else {}
+
+
+def text_opts(o, stage, fit):
+    """The options of one shader of a --text store: its recipe options `o` and, for a mesh shader over Metal's mesh size, the
+    split variant that replaces its own library (the route the GPU-built store takes for all but 38 of the 122 trimmed ones)."""
+    o = dict(o, text=True, hash_kind="fnv1a_fmix32")
+    if stage == "ms" and fit and fit["step"] in (2, 3):
+        import mesh_route
+        split = mesh_route.model_split(fit)
+        if split:
+            o["split_mesh"] = split
+    return o
+
+
 def shader_opts(index, k, mo, dxbc_dir, vs_route="lane"):
     """Per-shader recipe options: mesh dead-output/trim lists, and the LDS shrink for compute shaders over 32 KiB
     whose RSRC2 allocation plus the wave64 exchange buffer fits."""
@@ -183,10 +209,12 @@ def main():
                     "re-read after every shader")
     ap.add_argument("--huge-mb", type=float, default=6.0, help="SPIR-V size from which a shader runs alone in its "
                     "class: at most one such shader is in flight (the other slots take normal shaders)")
+    ap.add_argument("--text", action="store_true", help="a store of packed MSL texts for a device that compiles them itself "
+                    "(above); give it a build folder of its own")
     ap.add_argument("--fast-resume", action="store_true", help="skip shaders already in this run's results by name "
                     "(default: recompute each key and let the content-addressed cache skip unchanged ones)")
     a = ap.parse_args()
-    jobs = max(1, min(a.jobs, 3))
+    jobs = max(1, a.jobs if a.text else min(a.jobs, 3))  # `metal` can take gigabytes, SPIRV-Cross does not
     index = load_index(a.spirv_dir, a.extra_dirs)
     pairs_p = os.path.join(a.build, "pipelines", "pairs.json")
     pairs = json.load(open(pairs_p)) if os.path.exists(pairs_p) else None
@@ -211,6 +239,7 @@ def main():
     if a.limit:
         seq = seq[:a.limit]
     mo = mesh_opts(os.path.join(a.build, "mesh", "mesh_fit.jsonl"))
+    fit = mesh_rows(os.path.join(a.build, "mesh", "mesh_fit.jsonl")) if a.text else {}
     run_dir = os.path.join(a.build, "runs", a.run)
     os.makedirs(run_dir, exist_ok=True)
     res_p = os.path.join(run_dir, "results.jsonl")
@@ -231,9 +260,10 @@ def main():
                 and not (a.redo and any(x in k for x in a.redo.split(",")))):
             continue
         st = index[k]["stage"]
-        todo.append((k, st, shader_opts(index, k, mo, dxbc_dir, a.vs_route)))
+        o = shader_opts(index, k, mo, dxbc_dir, a.vs_route)
+        todo.append((k, st, text_opts(o, st, fit.get(k)) if a.text else o))
     tr = S.translator_id(a.spirv_dir)
-    S.tool_versions()
+    S.tool_versions(a.text)
     cas = os.path.join(a.build, "cas")
     print(f"batch: {len(seq)} selected ({firsts}), {len(done)} already in this run, {len(todo)} to do, jobs {jobs}", flush=True)
     t0 = time.monotonic()
@@ -377,7 +407,7 @@ def summarize(a, index, done, run_dir, wall, new, cached, jobs):
                           "seconds_per_spirv_MB_by_stage": {k: round(v * 2**20, 3) for k, v in per_byte.items() if v},
                           "method": "measured step_s (tool time) of compiled rows + unbuilt rows x SPIR-V bytes x the "
                                     "stage's measured seconds per byte; / 4 jobs, ideal scaling"},
-           "self_rusage_maxrss_mb": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**20, 1),
+           "self_rusage_maxrss_mb": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2**20, 1) if resource else None,
            "cas_bytes": cas_bytes(os.path.join(a.build, "cas"))}
     json.dump(res, open(os.path.join(run_dir, "summary.json"), "w"), indent=1)
     mesh_step = {}
@@ -400,13 +430,15 @@ def summarize(a, index, done, run_dir, wall, new, cached, jobs):
     for r in rows:
         if r.get("key"):
             ms = index[r["stem"]]["stage"] == "ms"
+            info = mesh_route.get(r["stem"]) if ms else None
+            if ms and a.text:
+                info = text_mesh_info(r, mesh_step.get(r["stem"]))
             man[r["stem"]] = manifest_entry(
                 r, index[r["stem"]]["stage"],
-                (mesh_route.get(r["stem"], {}).get("route") or route_of.get(mesh_step.get(r["stem"]))) if ms else None,
-                mesh_route.get(r["stem"]) if ms else None)
+                ((info or {}).get("route") or route_of.get(mesh_step.get(r["stem"]))) if ms else None, info)
     json.dump(man, open(os.path.join(run_dir, "manifest.json"), "w"))
-    with open(os.path.join(run_dir, "manifest.tsv"), "w") as f:
-        f.write("# shaderc_msl manifest v3 root=../..\n")
+    with open(os.path.join(run_dir, "manifest.tsv"), "w", newline="\n") as f:
+        f.write("# shaderc_msl manifest v3 %sroot=../..\n" % ("hash=fnv1a_fmix32 " if a.text else ""))
         f.write(MANIFEST_COLUMNS)
         for name in sorted(man):
             m = man[name]
@@ -433,11 +465,20 @@ MANIFEST_COLUMNS = (
     "address_dword,push_bytes,local_x) msc_params(loc:offset;...) cs_route(x_buf_device|-) x_buf_words\n")
 
 
+def text_mesh_info(r, step):
+    """The mesh_route.json row a --text result stands for: its split variant, or that no variant fits Metal's limits."""
+    if r.get("object_key"):
+        sp = next(p for p in r["passes"] if p["pass"] == "split_mesh")
+        return {"route": "split64", "key": r["key"], "object_key": r["object_key"], "chunks": sp["chunks"], "vmax": sp["vmax"],
+                "pmax": sp["pmax"], "plan": r.get("plan"), "ext": ".mslz"}
+    return {"route": "unresolved"} if step in (2, 3, 4) else None
+
+
 def manifest_entry(r, stage, mesh_route=None, mesh_info=None):
     """manifest.json entry of one result row (compile_one); mesh_route / mesh_info: the mesh_route.json decision."""
     plan = r.get("plan") or {}
     return {"key": r["key"], "stage": stage, "status": r["status"],
-            "metallib": f"cas/{r['key'][:2]}/{r['key']}.metallib" if r["status"] == "ok" else None,
+            "metallib": f"cas/{r['key'][:2]}/{r.get('library') or r['key'] + '.metallib'}" if r["status"] == "ok" else None,
             "entry": plan.get("entry"), "sets": plan.get("sets"), "push": plan.get("push"),
             "passes": [p["pass"] for p in r.get("passes", [])], "passes_full": r.get("passes", []),
             "x_buf_buffer": xbuf_buffer(plan), "descriptor_arrays": discrete_of(plan),
@@ -454,8 +495,8 @@ def manifest_fields(name, m):
             m["mesh_route"] or "-"] + mesh_cols(m.get("mesh_info")) + cs_cols(m)
 
 
-def lib_path(key):
-    return f"cas/{key[:2]}/{key}.metallib" if key else "-"
+def lib_path(key, ext=".metallib"):
+    return f"cas/{key[:2]}/{key}{ext}" if key else "-"
 
 
 def tables_of(sets):
@@ -471,7 +512,8 @@ def mesh_cols(info):
     if info["route"] == "split64":
         p = info.get("plan") or {}
         sets = {k: v for k, v in (p.get("sets") or {}).items() if int(k) < 30}
-        return [lib_path(info["key"]), lib_path(info["object_key"]), str(info["chunks"]), str(info["vmax"]), str(info["pmax"]),
+        ext = info.get("ext", ".metallib")
+        return [lib_path(info["key"], ext), lib_path(info["object_key"], ext), str(info["chunks"]), str(info["vmax"]), str(info["pmax"]),
                 str(p["push"]) if p.get("push") is not None else "-", tables_of(sets)] + ["-"] * 8
     if info["route"] == "mesh_as_compute":
         l = info["layout"]
@@ -505,7 +547,7 @@ def cas_bytes(cas):
         p = os.path.join(cas, d)
         if os.path.isdir(p):
             for f in os.listdir(p):
-                if f.endswith(".metallib"):
+                if f.endswith((".metallib", ".mslz")):
                     tot += os.path.getsize(os.path.join(p, f))
                     n += 1
     return {"metallibs": n, "bytes": tot}

@@ -5,6 +5,8 @@ translated title shaders each staged output is written only at the writing threa
 same thread (X[gl_LocalInvocationIndex] in the body, X[spvVI] / X[spvPI] in the copy), so no thread reads another's
 element. This pass makes each such array one thread variable; only the shared state (mesh sizes, the LDS emulation)
 stays in threadgroup memory. A shader with any other use of a staged array is left alone and reported.
+A split variant (mesh_split.py) writes a lane's vertex and primitive at a slot of its chunk instead: privatize(msl, True)
+has the lane keep the two slots and copy to them (own_slots), which leaves nothing for another lane to read either.
 
   mesh_out_private.py OUT NAME...       these shaders (store rows), rebuilt with the store's recipe plus this pass
   mesh_out_private.py OUT --scan        every hw-route mesh shader of the store over the limits
@@ -47,13 +49,53 @@ def staged_arrays(msl):
     return out
 
 
-def privatize(msl):
+def own_slots(msl):
+    """A split variant's text in which every lane keeps the slots it writes its vertex and its primitive at (spvVS, spvPS; ~0:
+    none) and main0 copies from and to them. Returns (text, the names the slots have in the body) or (None, reason)."""
+    start, main = P.entry_body(msl)
+    body, names = msl[:start], []
+    copy = main[main.find("spvMesh.set_primitive_count"):]
+    for own, keep, count in (("spvVI", "spvVS", "x"), ("spvPI", "spvPS", "y")):
+        arrays = "|".join(sorted(set(re.findall(r"\b(\w+)\[%s\]" % own, copy)))) or "$"
+        writes = list(re.finditer(r"^( *)(%s)\[(\w+)\]" % arrays, body, re.M))
+        slot = {m.group(3) for m in writes}
+        if len(slot) != 1:
+            return None, "%s arrays written at %d indices" % (own, len(slot))
+        slot, first = slot.pop(), writes[0]
+        if len(re.findall(r"\b%s\s*[-+*/|&^]?=(?!=)" % slot, body)) != 1 or " uint %s = " % slot not in body:
+            return None, slot + " is not one constant"
+        depth = 0
+        for c in re.findall(r"[{}]", body[first.start():writes[-1].start()]):
+            depth += 1 if c == "{" else -1
+            if depth < 0:
+                return None, own + " arrays are written in more than one block"
+        head = "const uint %s = gl_LocalInvocationIndex;\n    if (gl_LocalInvocationIndex < spvMeshSizes.%s)\n" % (own, count)
+        name = first.group(2)
+        param = re.compile(r"(threadgroup spvUnsafeArray<[^&()]*& %s)(?=[,)])" % name)
+        arg, decl = re.compile(r"(?<=[(,] )%s(?=[,)])" % name), re.compile(r"^( *)(threadgroup [^&\n]* %s;)$" % name, re.M)
+        if main.count(head) != 1 or [len(param.findall(body)), len(arg.findall(main)), len(decl.findall(main))] != [1, 1, 1]:
+            return None, name + " is not passed once"
+        body = "%s%s%s = %s;\n%s" % (body[: first.start()], first.group(1), keep, slot, body[first.start():])
+        body = param.sub(r"thread uint& %s, \1" % keep, body)
+        main = main.replace(head, "const uint %s = %s;\n    if (%s < spvMeshSizes.%s)\n" % (own, keep, own, count))
+        main = decl.sub(r"\1uint %s = ~0u;\n\1\2" % keep, arg.sub("%s, %s" % (keep, name), main))
+        names.append(slot)
+    return body + main, names
+
+
+def privatize(msl, split=False):
     """(new MSL, arrays made private, reason when nothing was done)."""
     if re.search(r"\bgl_LocalInvocationIndex\s*(?:[-+*/|&^]?=(?!=)|\+\+|--)", msl):
         return None, [], "gl_LocalInvocationIndex is written"
     for v in ("spvVI", "spvPI"):
         if msl.count("const uint %s = gl_LocalInvocationIndex;" % v) != 1:
             return None, [], v + " is not the thread index"
+    own = OWN_INDEX
+    if split:
+        msl, own = own_slots(msl)
+        if msl is None:
+            return None, [], own
+        own = ("spvVI", "spvPI", *own)
     arrays = staged_arrays(msl)
     if not arrays:
         return None, [], "no staged outputs"
@@ -71,14 +113,14 @@ def privatize(msl):
         uses = re.findall(r"(?<![.\w])" + e + r"\b", out)
         n_decl = out.count(decl)
         n_param = len(re.findall(re.escape(param) + r"(?=[,)])", out))
-        n_sub = len(re.findall(r"(?<![.\w])" + e + r"\[(?:%s)\]" % "|".join(OWN_INDEX), out))
+        n_sub = len(re.findall(r"(?<![.\w])" + e + r"\[(?:%s)\]" % "|".join(own), out))
         n_arg = len(re.findall(r"(?<=[(,] )" + e + r"(?=[,)])|(?<=\()" + e + r"(?=[,)])", out))
         member = len(re.findall(r"^\s*\w+ " + e + r"(?: \[\[[^\]]*\]\])?;", out, re.M))
         if n_decl != 1 or n_decl + n_param + n_sub + n_arg + member != len(uses):
             return None, [], "%s: %d uses, %d explained" % (name, len(uses), n_decl + n_param + n_sub + n_arg + member)
         out = out.replace(decl, "%s %s = {};" % (t, name))
         out = re.sub(re.escape(param) + r"(?=[,)])", "thread %s& %s" % (t, name), out)
-        out = re.sub(r"(?<![.\w])" + e + r"\[(?:%s)\]" % "|".join(OWN_INDEX), name, out)
+        out = re.sub(r"(?<![.\w])" + e + r"\[(?:%s)\]" % "|".join(own), name, out)
     return out, [n for n, _, _ in arrays], None
 
 

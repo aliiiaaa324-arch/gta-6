@@ -13,8 +13,12 @@ Recipe (version in RECIPE["version"]):
 Output: <cas>/<key[:2]>/<key>.metallib and <key>.json (the result row). The key hashes the SPIR-V bytes, the
 translator fingerprint, the recipe, the tool versions and the pre-pass parameters, so any change gives a new key
 and old outputs stay valid for their own inputs.
+
+opts["text"] (--text): step 3 is left to the device that runs the shader (the iPhone, whose Metal compiles source text): the
+output is <key>.mslz, the MSL packed as d3d12_metal/src/msl_text.h reads it, and no Apple tool is started, so any computer
+with spirv-cross can build such a store.
 """
-import gzip, hashlib, json, os, re, shutil, subprocess, sys, threading, time
+import gzip, hashlib, json, os, re, shutil, subprocess, sys, threading, time, zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import spv  # noqa: E402
@@ -31,6 +35,7 @@ RECIPE = {
     "metal_timeout": 600,
     "o0_fallback": True,
 }
+TEXT_VERSION = 1  # of what opts["text"] does after SPIRV-Cross; in those outputs' keys only
 SPIRV_CROSS = os.environ.get("SHADERC_SPIRV_CROSS", "/opt/homebrew/bin/spirv-cross")
 _TOOLS = {}
 
@@ -41,7 +46,12 @@ def tool(name):
     return _TOOLS[name]
 
 
-def tool_versions():
+def tool_versions(text=False):
+    if text:
+        if "text_versions" not in _TOOLS:
+            r = subprocess.run([SPIRV_CROSS, "--revision"], capture_output=True, text=True)
+            _TOOLS["text_versions"] = {"spirv_cross": (r.stdout + r.stderr).strip()}
+        return _TOOLS["text_versions"]
     if "versions" not in _TOOLS:
         sc = subprocess.run([SPIRV_CROSS, "--revision"], capture_output=True, text=True).stdout.strip()
         mv = subprocess.run([tool("metal"), "--version"], capture_output=True, text=True).stdout.splitlines()[0]
@@ -60,13 +70,19 @@ def translator_id(spirv_dir):
         return {"translator": None}
 
 
-PEAK = {"rss": 0}
+PEAK = {"rss": 0, "last": 0}
 
 
 def run(cmd, timeout):
     """Run cmd; returns (rc or None on timeout, stdout, stderr, seconds). Child peak RSS goes to PEAK["last"]."""
     import tempfile
     t0 = time.monotonic()
+    if not hasattr(os, "wait4"):  # Windows: no peak RSS
+        try:
+            p = subprocess.run(cmd, capture_output=True, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return None, b"", b"TIMEOUT", time.monotonic() - t0
+        return p.returncode, p.stdout, p.stderr, time.monotonic() - t0
     with tempfile.TemporaryFile() as fo, tempfile.TemporaryFile() as fe:
         p = subprocess.Popen(cmd, stdout=fo, stderr=fe, start_new_session=True)
         rc, ru = None, None
@@ -204,14 +220,29 @@ def apply_split(w, passes, opts):
     return mesh, task
 
 
-def compile_task(task_words, cas, tmp):
+def pack_text(msl):
+    return b"MSLZ" + spv.struct.pack("<I", len(msl)) + zlib.compress(msl, 9)
+
+
+def write_text(path, msl):
+    """Writes the packed text and returns its size."""
+    part = "%s.%d.%d.part" % (path, os.getpid(), threading.get_ident())
+    with open(part, "wb") as f:
+        f.write(pack_text(msl))
+    os.replace(part, path)
+    return os.path.getsize(path)
+
+
+def compile_task(task_words, cas, tmp, text=False):
     """Object-stage library of a split mesh shader; one library per chunk count, shared by every shader."""
     blob = spv.to_bytes(task_words)
-    key = hashlib.sha256(json.dumps({"spv": hashlib.sha256(blob).hexdigest(), "recipe": RECIPE,
-                                     "tools": tool_versions()}, sort_keys=True).encode()).hexdigest()
+    k = {"spv": hashlib.sha256(blob).hexdigest(), "recipe": RECIPE, "tools": tool_versions(text)}
+    if text:
+        k["text"] = TEXT_VERSION
+    key = hashlib.sha256(json.dumps(k, sort_keys=True).encode()).hexdigest()
     d = os.path.join(cas, key[:2])
     os.makedirs(d, exist_ok=True)
-    lib = os.path.join(d, key + ".metallib")
+    lib = os.path.join(d, key + (".mslz" if text else ".metallib"))
     if os.path.exists(lib):
         return key
     base = os.path.join(tmp, "task_" + key)
@@ -220,15 +251,18 @@ def compile_task(task_words, cas, tmp):
                             "--output", base + ".metal"], RECIPE["cross_timeout"])
     if rc != 0:
         raise RuntimeError("task spirv-cross: " + err.decode("utf-8", "replace")[:300])
-    rc, out, err, dt = run([tool("metal"), "-std=" + RECIPE["std"], *RECIPE["metal"], base + ".metal", "-o", base + ".air"],
-                           RECIPE["metal_timeout"])
-    if rc != 0:
-        raise RuntimeError("task metal: " + err.decode("utf-8", "replace")[:300])
-    part = "%s.%d.part" % (lib, os.getpid())
-    rc, out, err, dt = run([tool("metallib"), base + ".air", "-o", part], RECIPE["metal_timeout"])
-    if rc != 0:
-        raise RuntimeError("task metallib: " + err.decode("utf-8", "replace")[:300])
-    os.replace(part, lib)
+    if text:
+        write_text(lib, open(base + ".metal", "rb").read())
+    else:
+        rc, out, err, dt = run([tool("metal"), "-std=" + RECIPE["std"], *RECIPE["metal"], base + ".metal", "-o",
+                                base + ".air"], RECIPE["metal_timeout"])
+        if rc != 0:
+            raise RuntimeError("task metal: " + err.decode("utf-8", "replace")[:300])
+        part = "%s.%d.part" % (lib, os.getpid())
+        rc, out, err, dt = run([tool("metallib"), base + ".air", "-o", part], RECIPE["metal_timeout"])
+        if rc != 0:
+            raise RuntimeError("task metallib: " + err.decode("utf-8", "replace")[:300])
+        os.replace(part, lib)
     for ext in (".spv", ".metal", ".air"):
         try:
             os.remove(base + ext)
@@ -289,9 +323,11 @@ def lds_allocation(dxbc_path):
     return ((rsrc2 >> 15) & 0x1FF) * 512
 
 
-def cache_key(spv_bytes, translator, passes, extra):
+def cache_key(spv_bytes, translator, passes, extra, text=False):
     k = {"spv": hashlib.sha256(spv_bytes).hexdigest(), "translator": translator, "recipe": RECIPE,
-         "tools": tool_versions(), "passes": passes, "extra": extra}
+         "tools": tool_versions(text), "passes": passes, "extra": extra}
+    if text:
+        k["text"] = TEXT_VERSION
     return hashlib.sha256(json.dumps(k, sort_keys=True).encode()).hexdigest()
 
 
@@ -654,14 +690,15 @@ def compile_one(spv_path, stage, cas, translator, opts=None, tmp=None, keep_msl=
     w, task_w = apply_split(w, passes, opts)
     pre_s = time.monotonic() - t0
     blob = spv.to_bytes(w)
-    key = cache_key(raw, translator, passes, extra)
+    as_text = bool(opts.get("text"))
+    key = cache_key(raw, translator, passes, extra, as_text)
     d = os.path.join(cas, key[:2])
     os.makedirs(d, exist_ok=True)
     meta_path = os.path.join(d, key + ".json")
     if task_w is not None:
         tmp0 = tmp or os.path.join(cas, "..", "tmp", str(os.getpid()))
         os.makedirs(tmp0, exist_ok=True)
-        object_key = compile_task(task_w, cas, tmp0)
+        object_key = compile_task(task_w, cas, tmp0, as_text)
     else:
         object_key = None
     if os.path.exists(meta_path) and not opts.get("force"):
@@ -705,6 +742,9 @@ def compile_one(spv_path, stage, cas, translator, opts=None, tmp=None, keep_msl=
             if len(ob) != 1:
                 raise RuntimeError("x_buf_device: cannot find the exchange buffer parameter")
             pl["x_buf_buffer"] = ob[0]["index"]
+    if as_text:
+        return _finish(finish_text(r, text, w, passes, extra, base, os.path.join(d, key + ".mslz")), meta_path, base,
+                       t_start)
     if keep_msl:
         with gzip.open(os.path.join(d, key + ".metal.gz"), "wb", compresslevel=1) as g:
             g.write(msl)
@@ -756,9 +796,59 @@ def compile_one(spv_path, stage, cas, translator, opts=None, tmp=None, keep_msl=
     return _finish(r, meta_path, base, t_start)
 
 
-def output_variant_air(w, code, base, passes, extra, plan):
-    """One output-type variant (tools/out_types.py) of the prepared pixel shader `w`, compiled to AIR with the entry
-    main0_o<code>; its binding plan must equal the base entry's."""
+def fit_mesh_threadgroup(text, split):
+    """Metal's limits on threadgroup memory, alone and with the mesh size (19.75 bytes a primitive in it, STATUS.md): when `text`
+    is over one, and always for a split variant, whose vmax fills the mesh size, the staged outputs go to thread variables
+    (mesh_out_private.py), or are packed (mesh_tg_pack.py) where one is used in another way. Returns (text, pass name or None,
+    bytes before, bytes after)."""
+    sys.path.insert(1, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "d3d12_metal", "tools"))
+    import mesh_out_private
+    import mesh_tg_pack
+    before, arrays = mesh_tg_pack.tg_bytes(text)
+    if before is None or not (split or mesh_tg_pack.over(before, mesh_tg_pack.mesh_bytes(text) + 20 * 128)):
+        return text, None, before, before
+    new, _private, _why = mesh_out_private.privatize(text, split)
+    if new is not None:
+        return new, mesh_out_private.PASS, before, mesh_tg_pack.tg_bytes(new)[0]
+    new, n = mesh_tg_pack.pack(text, arrays)
+    return new, ("pack_threadgroup_vec3" if n else None), before, mesh_tg_pack.tg_bytes(new)[0]
+
+
+def in_namespace(text, name):
+    """`text` as part of another module: its declarations in a namespace, without the lines that module starts with."""
+    lines = [l for l in text.split("\n") if not l.startswith(("#include", "#pragma", "using namespace "))]
+    return "\nnamespace %s\n{\n%s\n}\n" % (name, "\n".join(lines).strip("\n"))
+
+
+def finish_text(r, text, w, passes, extra, base, path):
+    """The packed text of opts["text"]: the entry point and, for a pixel shader with output variants, each variant's module
+    after it in the namespace o<code> (metal/src/mtl_pipeline.mm fragment_of looks there)."""
+    if r["stage"] == "ms":
+        text, name, before, after = fit_mesh_threadgroup(text, "split_chunks" in r)
+        r["threadgroup_bytes"] = after
+        if name:
+            r["passes"] = passes + [{"pass": name, "level": "msl", "before": before}]
+    for ov in (p for p in passes if p["pass"] == "output_variants"):
+        r["output_variants"] = {}
+        for c in ov["codes"]:
+            vr = output_variant_msl(w, c, base, passes, extra, r["plan"])
+            r["output_variants"][c] = vr
+            if vr["status"] != "ok":
+                r["status"] = "variant_fail"
+                r["error"] = "output variant %s: %s" % (c, vr.get("error", ""))
+                return r
+            text += in_namespace(vr.pop("text"), "o" + c)
+    msl = text.encode()
+    r["text_bytes"] = len(msl)
+    r["packed_bytes"] = write_text(path, msl)
+    r["library"] = os.path.basename(path)
+    r["status"] = "ok"
+    return r
+
+
+def output_variant_msl(w, code, base, passes, extra, plan):
+    """One output-type variant (tools/out_types.py) of the prepared pixel shader `w` as MSL with the entry main0_o<code>
+    (row key "text", and in <base>_o<code>.metal); its binding plan must equal the base entry's."""
     import out_types
     entry = "main0_o" + code
     vw, rep = out_types.output_types(w, code)
@@ -783,6 +873,16 @@ def output_variant_air(w, code, base, passes, extra, plan):
             vr.update(status="plan_mismatch", error="binding plan differs from main0 in %s" % k)
             return vr
     vr["colors"] = vplan.get("features", {}).get("colors")
+    vr.update(status="ok", text=text)
+    return vr
+
+
+def output_variant_air(w, code, base, passes, extra, plan):
+    """output_variant_msl compiled to AIR."""
+    vr = output_variant_msl(w, code, base, passes, extra, plan)
+    if vr.pop("text", None) is None:
+        return vr
+    vb = base + "_o" + code
     rc, out, err, dt = run([tool("metal"), "-std=" + RECIPE["std"], *RECIPE["metal"], vb + ".metal", "-o", vb + ".air"],
                            RECIPE["metal_timeout"])
     vr["metal_s"] = round(dt, 3)
@@ -825,6 +925,7 @@ def main():
     ap.add_argument("--vs-route", default="lane", choices=["lane", "kernel"])
     ap.add_argument("--drop", default="")
     ap.add_argument("--keep-msl", action="store_true")
+    ap.add_argument("--text", action="store_true", help="write the packed MSL text (<key>.mslz) instead of a metallib")
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--dual-source", action="store_true",
                     help="ps: blend source 1 from Location 1 to Location 0 Index 1 (dual-source-blend PSOs)")
@@ -847,7 +948,7 @@ def main():
     a = ap.parse_args()
     opts = {"vs_route": a.vs_route, "force": a.force, "dual_source": a.dual_source,
             "merge_typed_reads": a.merge_typed_reads, "loop_cap": a.loop_cap, "hash_kind": a.hash_kind,
-            "desc_stamp": a.desc_stamp, "table_kind": a.table_kind}
+            "desc_stamp": a.desc_stamp, "table_kind": a.table_kind, "text": a.text}
     if a.output_variants:
         import out_types
         opts["output_variants"] = [c for c in a.output_variants.split(",") if c]

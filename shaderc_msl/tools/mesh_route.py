@@ -69,6 +69,18 @@ def pick_chunks(vmax):
     return 1 if vmax >= 128 else 2 if vmax >= 90 else 3
 
 
+def model_split(fit):
+    """chunks, vmax and pmax of a split variant from its mesh_fit row alone, where no Metal pipeline can be tried (batch.py
+    --text): build_one's first guess, which 1,106 of the 1,135 took, on the larger of the two size models and with 64
+    primitives where 128 leave no room for 64 vertices. None: over the limit at 64 of both."""
+    b = max(16 * -(-(fit.get("s2") or fit.get("s1") or fit.get("s0") or 124) // 4), fit.get("b2") or 0)
+    for p in (128, 64):
+        v = min(127, (32768 - 20 * p) // b)
+        if v >= 64:
+            return {"chunks": pick_chunks(v), "vmax": v, "pmax": p}
+    return None
+
+
 _PROBE = Probe()
 
 
