@@ -22110,7 +22110,14 @@ public:
     }
 
 private:
-    IUnknown* identity() { return outer_ ? outer_ : static_cast<ID3D12Device*>(this); }
+    // The device this one's children keep. On arm64 the proxy's methods are entries for the title's translated code, which host code
+    // cannot call, so they keep the device itself; the title gets the proxy from GetDevice all the same (d3d12_xs.cpp, set_object_mapper).
+    IUnknown* identity() {
+#if defined(__x86_64__)
+        if (outer_) return outer_;
+#endif
+        return static_cast<ID3D12Device*>(this);
+    }
 
     static constexpr D3D12_RESOURCE_ALLOCATION_INFO kInvalidAllocation{UINT64_MAX,
                                                                        D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT};
