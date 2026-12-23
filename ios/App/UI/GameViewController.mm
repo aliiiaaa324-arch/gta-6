@@ -91,7 +91,7 @@ static void PushTouchState(VIaPadState s) {
     [super viewWillAppear:animated];
     [self.view layoutIfNeeded];
     [_pad reloadFromSettings];
-    UIApplication.sharedApplication.idleTimerDisabled = [VIaSettings.shared valueOf:"awake"] == "on";
+    [VIaDeviceInfo keepAwake:[VIaSettings.shared valueOf:"awake"] == "on" for:@"game"];
     [self tick];
     _timer = [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(tick) userInfo:nil repeats:YES];
     // Landscape for the game.
@@ -105,6 +105,7 @@ static void PushTouchState(VIaPadState s) {
     [super viewDidDisappear:animated];
     _onScreen = NO;
     [self routeTouch];
+    [VIaDeviceInfo keepAwake:NO for:@"game"];
     [_timer invalidate];
     _timer = nil;
     UIWindowScene* scene = self.view.window.windowScene ?: (UIWindowScene*)UIApplication.sharedApplication.connectedScenes.anyObject;
@@ -145,12 +146,15 @@ static void PushTouchState(VIaPadState s) {
     // With the engine running, the frame rate is the engine's overlay (top left of this screen, drawn by the host from the title's
     // own frames). This label does not claim one: it keeps what only the app knows, the phone's memory and heat.
     if (!_engineRunning) [t appendString:@"No game is running"];
+    // What is missing in the picture, or why it stands still.
+    const int waiting = _engineRunning && gta6rt_d3d12_metal_shaders_waiting ? gta6rt_d3d12_metal_shaders_waiting() : 0;
+    if (waiting) [t appendFormat:@"Preparing %d shader%@", waiting, waiting == 1 ? @"" : @"s"];
     if (mode == "full") {
         if (t.length) [t appendString:@"\n"];
         [t appendFormat:@"mem %.0f MB  ·  avail %.0f MB", [VIaDeviceInfo residentMemory] / 1e6, [VIaDeviceInfo availableMemory] / 1e6];
         [t appendFormat:@"\nthermal %@%@", [VIaDeviceInfo thermalStateName], [VIaDeviceInfo lowPowerMode] ? @"  ·  low power" : @""];
     }
-    _hud.hidden = mode == "off" || t.length == 0;
+    _hud.hidden = t.length == 0 || (mode == "off" && !waiting);
     _hud.text = t;
 }
 

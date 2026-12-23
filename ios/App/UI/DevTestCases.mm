@@ -22,6 +22,8 @@
 #import "EngineBridge.h"
 #import "Game.h"
 #import "LogBuffer.h"
+#import "Setup.h"
+#import "Shaders.h"
 #import "Theme.h"
 
 #include "ArchiveExtract.h"
@@ -784,12 +786,18 @@ static dev::Result CheckGameFolder() {
 }
 
 static dev::Result CheckGameShaders() {
-    const GameFacts f = Game();
-    if (!f.present) return dev::skip("There is no game in the app.");
-    if (f.scan.shader_dir.empty())
-        return dev::fail("The translated shaders are not in the game folder. They come from tools/ios/build_shader_corpus.py, which runs on a computer (hours; about 22 GiB of work files) and cannot run on the "
-                         "phone. Without them the engine starts but no frame is drawn.");
-    return dev::pass(F(@"folder: %@\nindex.json %@  ·  native pipeline hashes %@", ns_of(f.scan.shader_dir), ns_of(Bytes(f.scan.shader_index_bytes)), f.scan.shader_native_hashes ? @"present" : @"missing"));
+    using via::app::Check;
+    if (!Game().scan.ready()) return dev::skip("There is no complete game in the app.");
+    __block std::vector<Check> checks;
+    __block NSString* folder = nil;
+    OnMain(^{
+        checks = [VIaSetup.shared checks];
+        folder = [VIaShaders.shared folderFor:[VIaGame.shared scan]];
+    });
+    const Check& shaders = *via::app::find_check(checks, "shaders");
+    std::string text = shaders.detail;
+    if (folder) AddLine(text, "folder: " + std_of(folder));
+    return shaders.state == Check::State::Fine ? dev::pass(text) : shaders.state == Check::State::Working ? dev::info(text) : dev::fail(text);
 }
 
 // ---- the list --------------------------------------------------------------------------------------------------------------

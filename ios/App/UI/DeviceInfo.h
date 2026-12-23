@@ -18,6 +18,7 @@ NS_ASSUME_NONNULL_BEGIN
 + (NSInteger)thermalLevel;          // 0 nominal ... 3 critical
 + (BOOL)lowPowerMode;
 + (uint64_t)freeDiskBytes;          // free space for important usage on the app's volume
++ (void)keepAwake:(BOOL)on for:(NSString*)reason;  // the screen does not lock while there is a reason; main queue
 + (NSString*)screenDescription;     // "1320x2868 @3x, up to 120 Hz"
 + (CGSize)nativePixelSize;
 

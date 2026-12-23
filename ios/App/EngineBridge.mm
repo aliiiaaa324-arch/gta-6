@@ -7,6 +7,7 @@
 #import "UI/DeviceInfo.h"
 #import "UI/LogBuffer.h"
 #import "UI/Settings.h"
+#import "UI/Shaders.h"
 
 #include <vector>
 
@@ -120,8 +121,9 @@ static BOOL gRunning = NO;
     }
     NSString* pkg = [packageDir copy];
     NSString* path = [exe copy];
-    // The translated shaders: the host and the Vulkan layer read the folder from LEONIDA_SHADERS (they find none by themselves on a phone).
+    // The translated shaders: the engine reads the folder from LEONIDA_SHADERS (it finds none by itself on a phone).
     if (shaderDir.length) setenv("LEONIDA_SHADERS", shaderDir.fileSystemRepresentation, 1);
+    else unsetenv("LEONIDA_SHADERS");
     NSString* header = [self runLogHeaderForPackage:pkg executable:path shaderDir:shaderDir];
     // Last, so that what the developer set wins.
     if ([VIaDeveloperMode isDeveloperBuild]) header = [header stringByAppendingString:[VIaCodeDesk.shared prepareRunWithShaderFolder:shaderDir]];
@@ -130,11 +132,13 @@ static BOOL gRunning = NO;
     const BOOL logging = via::app::run_log_begin([self runLogDirectory].fileSystemRepresentation, header.UTF8String, &logError);
     if (!logging) [VIaLog warn:@"The engine's output is not being kept: %@", [NSString stringWithUTF8String:logError.c_str()] ?: @"unknown reason"];
     gRunning = YES;
+    [VIaShaders.shared gameStarts];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         const int rc = gta6rt_host_ios_main(pkg.fileSystemRepresentation, path.fileSystemRepresentation, layer);
         if (logging) via::app::run_log_end(rc);
         dispatch_async(dispatch_get_main_queue(), ^{
             gRunning = NO;
+            [VIaShaders.shared gameEnded];
             if ([VIaDeveloperMode isDeveloperBuild]) VIaCodeDesk.shared.running = NO;
             completion(rc == 0 ? nil
                                : [NSString stringWithFormat:@"The engine stopped with status %d.%@", rc,

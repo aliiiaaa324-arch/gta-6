@@ -37,9 +37,10 @@ extern NSNotificationName const VIaCodeDeskDidChange;  // on the main queue: a c
 @interface VIaCodeDesk : NSObject
 + (instancetype)shared;
 
-// The folder of the translated shaders in the game folder (Scan.shader_dir), or nil. Its list of Metal texts is read in the background.
+// The folder of the translated shaders (VIaShaders folderFor:), or nil. Its list of Metal texts is read in the background, and again with
+// every call.
 - (void)useShaderFolder:(nullable NSString*)shaderDir;
-@property(nonatomic, readonly) NSString* shaderNote;  // "8123 shaders", or why there are none to show
+@property(nonatomic, readonly) NSString* shaderNote;  // "8123 are ready", or why there are none to show
 
 // A code is named by a CodeRef: Setting (all settings are one text), Program or Shader. These list the names.
 - (const std::vector<std::string>&)settingNames;  // those the engine in this app reads; empty until they were found

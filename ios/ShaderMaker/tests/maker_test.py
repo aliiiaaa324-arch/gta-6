@@ -179,13 +179,13 @@ def another_version(work, store):
     check([r["status"] for r in results.values()] == ["ok", "untranslated", "cross_fail"], "the changed one is made, the broken one is not", results)
     check(rows_of(store.metal)[0]["BackgroundPs"][1] == before["TrianglePs"][1], "from its new program")
     again = maker.prepare(game, os.path.join(game, synth_game.EXE), store.folder)
-    check(sorted(rows_of(store.metal)[1]) == ["AnyGs", "BrokenPs"] and again["refused"] == 2, "each refused shader is written down once", again)
+    check(sorted(rows_of(store.metal)[1]) == ["AnyGs", "BrokenPs"] and again["refused"] == 1, "each refused shader is written down once", again)
 
     with open(store.state) as f:
         state = json.load(f)
     maker.write(store.state, json.dumps({**state, "tools": "older"}))
     result = maker.prepare(game, os.path.join(game, synth_game.EXE), store.folder)
-    check(result["made"] == 0 and result["refused"] == 1, "a newer app makes every shader again", result)
+    check(result["made"] == 0 and result["refused"] == 0, "a newer app makes every shader again", result)
 
 
 def several_workers(work, done):
@@ -203,7 +203,9 @@ def in_the_app(work, done, program):
     """tests/shader_maker_test.cpp: the same maker inside a program, as the app has it."""
     game, store = os.path.join(work, "game"), maker.Store(os.path.join(work, "app"))
     paths = [p for p in sys.path if p.endswith("lib-dynload") or os.path.isfile(os.path.join(p, "os.py"))] + [os.path.dirname(HERE)]
-    r = subprocess.run([program, ":".join(paths), os.path.join(work, "app-cache"), game, os.path.join(game, synth_game.EXE), store.folder, "3"],
+    broken = os.path.join(work, "broken")
+    synth_game.write(broken, broken=True)
+    r = subprocess.run([program, ":".join(paths), os.path.join(work, "app-cache"), game, os.path.join(game, synth_game.EXE), store.folder, "3", broken],
                        capture_output=True, text=True, timeout=300)
     print("".join("      " + line + "\n" for line in (r.stdout + r.stderr).splitlines()), end="")
     check(r.returncode == 0, "the maker works inside a program", r.returncode)

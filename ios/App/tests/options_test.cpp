@@ -36,12 +36,12 @@ int main() {
     CHECK(fresh.at("LEONIDA_PRESENT_UNCAP") == "1" && fresh.at("PORTBETA_TARGET_FPS").empty());
     CHECK(fresh.at("PORTBETA_HUD") == "fps" && fresh.at("GTA6RT_AUDIO") == "on" && fresh.at("GTA6RT_RUMBLE") == "1");
     CHECK(fresh.at("GTA6RT_UPSCALER") == "metalfx-temporal" && fresh.at("LEONIDA_GAMERTAG") == "Player");
-    CHECK(fresh.at("PORTBETA_TITLE_ARGS").empty() && fresh.at("GTA6RT_LOG_LEVEL") == "info");
+    CHECK(fresh.at("PORTBETA_TITLE_ARGS").empty() && fresh.at("GTA6RT_LOG_LEVEL") == "info" && fresh.at("GTA6RT_METAL_SHADER_WAIT") == "compute");
 
-    const auto chosen = environment({{"fps", "30"}, {"sound", "off"}, {"vibration", "off"}, {"name", "Ali 1"}, {"hud", "off"}, {"arguments", "-one -two"}});
+    const auto chosen = environment({{"fps", "30"}, {"sound", "off"}, {"vibration", "off"}, {"name", "Ali 1"}, {"hud", "off"}, {"arguments", "-one -two"}, {"unready", "all"}});
     CHECK(chosen.at("LEONIDA_PRESENT_UNCAP") == "0" && chosen.at("PORTBETA_TARGET_FPS") == "30");
     CHECK(chosen.at("GTA6RT_AUDIO") == "off" && chosen.at("GTA6RT_RUMBLE") == "0" && chosen.at("PORTBETA_HUD") == "off");
-    CHECK(chosen.at("LEONIDA_GAMERTAG") == "Ali 1" && chosen.at("PORTBETA_TITLE_ARGS") == "-one -two");
+    CHECK(chosen.at("LEONIDA_GAMERTAG") == "Ali 1" && chosen.at("PORTBETA_TITLE_ARGS") == "-one -two" && chosen.at("GTA6RT_METAL_SHADER_WAIT") == "all");
 
     // What an older version of the app stored, or a name the game cannot take, does not reach the engine.
     const auto odd = environment({{"fps", "45"}, {"upscaler", "fsr4"}, {"name", "sixteen letters!"}, {"sound", ""}});

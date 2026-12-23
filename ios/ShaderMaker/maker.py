@@ -318,7 +318,8 @@ def keep_made(store, index, new):
 
 def prepare(package, exe, folder, progress=None, stop=None):
     """Lists the shaders of the game in `package` with the program file `exe`. What was made before and still fits stays. Returns
-    {"shaders", "made", "refused", "new"}. progress(step, done, total) hears how far it is; stop() ends it with Stopped."""
+    {"shaders", "made", "refused", "new"}, not counting geometry shaders, which Metal does not have. progress(step, done, total) hears
+    how far it is; stop() ends it with Stopped."""
     store, files = Store(folder), game_files(package, exe)
     os.makedirs(store.own, exist_ok=True)
     state = {"files": stamps(files), "tools": tools_digest()}
@@ -367,7 +368,8 @@ def prepare(package, exe, folder, progress=None, stop=None):
     if new:
         write(store.state, json.dumps(state))
     count = lambda path: sum(not line.startswith("#") for line in lines(path))
-    return {"shaders": len(index), "made": count(store.manifest), "refused": count(store.unsupported), "new": new}
+    geometry = sum(entry["stage"] == "gs" for entry in index.values())
+    return {"shaders": len(index) - geometry, "made": count(store.manifest), "refused": count(store.unsupported) - geometry, "new": new}
 
 
 def remaining(folder):

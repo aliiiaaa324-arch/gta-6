@@ -21,9 +21,9 @@ struct Scan {
     std::vector<std::string> executables;   // *.exe files found in package_dir or beside it
     uint64_t shaders_rpf_bytes = 0;
     std::vector<std::string> problems;      // human-readable reasons the folder is not ready
-    // The translated shaders (what tools/ios/build_shader_corpus.py writes to OUT/apple/spirv, or tools/setup.sh to build/shaders_vk/apple/spirv on a Mac: the folder that holds the
-    // translator's index.json), found anywhere up to four levels under the picked folder. Empty when there is none. Not part of
-    // ready(): without it the engine starts, but no pipeline that needs a shader can be built, so no frame appears.
+    // Translated shaders that a computer made (tools/ios/build_shader_corpus.py writes them to OUT/apple/spirv: the folder with the
+    // translator's index.json), found anywhere up to four levels under the picked folder. Empty when there are none, as in every game as
+    // it is: the app makes its own then (UI/Shaders.h).
     std::string shader_dir;
     bool shader_native_hashes = false;      // native_hashes.txt beside index.json (the native pipeline states need it)
     uint64_t shader_index_bytes = 0;        // size of index.json
@@ -31,6 +31,7 @@ struct Scan {
     bool metal_texts = false;               // ../metal/runs/main/manifest.tsv: the run uses the Metal renderer, the one that draws the world on a Mac
     bool texture_profile = false;           // ../bcpack/history.bcph: without it the BC7 and BC6H textures cannot be unpacked
     bool ready() const { return layout == Layout::XboxPackage && !executables.empty() && problems.empty(); }
+    bool brings_shaders() const { return metal_texts && shader_native_hashes; }  // all that the Metal renderer needs
 };
 
 // Looks in `dir` and in its sub-folders down to `package_depth` levels, shallowest first (a user often picks the parent of the package
@@ -38,8 +39,8 @@ struct Scan {
 // the app asks for more levels there. At most 3000 folders are looked at.
 Scan scan_game_folder(const std::string& dir, int package_depth = 1);
 
-// Below this the app says that storage is low. A run writes its caches, the title's saves and the log into the app's own storage; the game
-// folder is only read, and the translated shaders are made on a computer (that is where the 40 GiB of README.md's setup are needed).
+// Below this the app says that storage is low. The translated shaders, the caches of a run, the title's saves and the log are written into
+// the app's own storage; the game folder is only read.
 constexpr uint64_t kLowFreeBytes = 5ull << 30;
 
 }  // namespace via::app

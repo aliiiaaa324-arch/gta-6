@@ -11,6 +11,8 @@
 #import "Settings.h"
 #import "SettingsViewController.h"
 #import "Setup.h"
+#import "ShaderCard.h"
+#import "Shaders.h"
 
 #include "RunLog.h"
 
@@ -63,7 +65,7 @@ static NSString* ValueOf(const via::app::Option& o) { return ns_of(label_of(o, [
     NSMutableString* s = [NSMutableString new];
     [s appendFormat:@"%@|%@|%@|%d|%d", ns_of(step.headline), ns_of(step.detail), ns_of(step.button), VIaSetup.shared.going, VIaGame.shared.playing];
     for (const Check& c : checks) [s appendFormat:@"|%@%d", ns_of(c.key), static_cast<int>(c.state)];
-    [s appendFormat:@"|%@|%llu|%@", VIaGame.shared.name, VIaGame.shared.storedBytes, ns_of(BadEnd().started)];
+    [s appendFormat:@"|%@|%llu|%@|%d", VIaGame.shared.name, VIaGame.shared.storedBytes, ns_of(BadEnd().started), [VIaShaderCard needed] ? 1 + VIaShaders.shared.paused : 0];
     for (const via::app::Option& o : via::app::options())
         if (o.quick) [s appendFormat:@"|%@", ValueOf(o)];
     for (NSDictionary<NSString*, NSString*>* u in [VIaGame.shared unfinishedUnpacks]) [s appendFormat:@"|%@", u[@"folder"]];
@@ -91,12 +93,13 @@ static NSString* ValueOf(const via::app::Option& o) { return ns_of(label_of(o, [
         [c addArrangedSubview:detail];
     }
     [c addArrangedSubview:[self stepsFrom:checks]];
-    [c addArrangedSubview:[self buttonFor:step checks:checks]];
+    [c addArrangedSubview:[self buttonFor:step]];
     if ([VIaJit busy] && [VIaJit stikDebugInstalled])
         [c addArrangedSubview:[VIaGradientButton buttonWithTitle:@"Open StikDebug" symbol:@"arrow.up.forward.app" style:VIaButtonStyleSecondary tapped:^(UIView*) {
             [VIaSetup.shared openStikDebug];
         }]];
 
+    if ([VIaShaderCard needed]) [c addArrangedSubview:[VIaShaderCard new]];
     [c addArrangedSubview:[self quickOptions]];
 
     const RunLogState run = BadEnd();
@@ -120,17 +123,17 @@ static NSString* ValueOf(const via::app::Option& o) { return ns_of(label_of(o, [
     return row;
 }
 
-- (UIView*)buttonFor:(const via::app::PlayStep&)step checks:(const std::vector<Check>&)checks {
+- (UIView*)buttonFor:(const via::app::PlayStep&)step {
     NSString* symbol = @"play.fill";
     switch (step.fix) {
         case Check::Fix::None: break;
         case Check::Fix::AddGame: symbol = @"folder.badge.plus"; break;
         case Check::Fix::FinishUnpacking: symbol = @"archivebox"; break;
+        case Check::Fix::PrepareShaders: symbol = @"cube.transparent"; break;
         case Check::Fix::EnableJit: symbol = @"bolt.fill"; break;
         case Check::Fix::TestEngine: symbol = @"cpu"; break;
     }
-    const Check* jit = via::app::find_check(checks, "jit");
-    const BOOL waiting = !step.starts_game && step.fix == Check::Fix::None && jit && jit->state == Check::State::Working;
+    const BOOL waiting = !step.waits_for.empty();
     const BOOL going = VIaSetup.shared.going;
     __weak VIaPlayViewController* weak = self;
     VIaGradientButton* b = [VIaGradientButton buttonWithTitle:ns_of(step.button) symbol:waiting ? nil : symbol style:VIaButtonStylePlay tapped:^(UIView*) {

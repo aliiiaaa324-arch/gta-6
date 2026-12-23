@@ -1,6 +1,7 @@
 #import "ArchiveImport.h"
 
 #import "Components.h"
+#import "DeviceInfo.h"
 #import "LogBuffer.h"
 #import "Theme.h"
 
@@ -298,7 +299,7 @@ uint64_t FreeBytes(NSString* path) {
         self->_afterSheetUp = nil;
         if (later) later();
     }];
-    UIApplication.sharedApplication.idleTimerDisabled = YES;  // a long unpack must not be interrupted by the screen locking
+    [VIaDeviceInfo keepAwake:YES for:@"unpacking"];  // the lock screen stops the app
     if (_bg == UIBackgroundTaskInvalid) {
         _bg = [UIApplication.sharedApplication beginBackgroundTaskWithName:@"Unpacking game archive" expirationHandler:^{
             if (self->_bg != UIBackgroundTaskInvalid) [UIApplication.sharedApplication endBackgroundTask:self->_bg];
@@ -483,7 +484,7 @@ uint64_t FreeBytes(NSString* path) {
     --g_running;
     for (NSURL* u in _scoped) [u stopAccessingSecurityScopedResource];
     _scoped = nil;
-    UIApplication.sharedApplication.idleTimerDisabled = NO;
+    [VIaDeviceInfo keepAwake:NO for:@"unpacking"];
     if (_bg != UIBackgroundTaskInvalid) {
         [UIApplication.sharedApplication endBackgroundTask:_bg];
         _bg = UIBackgroundTaskInvalid;

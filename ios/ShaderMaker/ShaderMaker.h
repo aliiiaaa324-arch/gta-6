@@ -3,6 +3,7 @@
 #pragma once
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace via {
 
@@ -41,6 +42,7 @@ public:
     void stop();
     void limit(int workers);
     MakerStatus status() const;
+    std::vector<std::string> refusals();  // "NAME: why", those since the last call
 
 private:
     struct State;

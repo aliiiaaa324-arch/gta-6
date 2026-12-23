@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the shader maker as the app has it (embedded Python, SPIRV-Cross as a function) for this computer and compares what it makes
-# with what the computer's tools make: ios/ShaderMaker/tests/run.sh BUILD_FOLDER
+# with what the computer's tools make: ios/ShaderMaker/tests/run.sh BUILD_FOLDER   (the stores stay in BUILD_FOLDER/stores)
 # Needs g++, Python 3.13 with its shared library, llvm-mc (LLVM_MC), glslangValidator and SPIRV-Tools. PYTHON names the Python.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -19,4 +19,4 @@ cd "$build"
 } | xargs -P "$(getconf _NPROCESSORS_ONLN)" -I{} sh -c 'g++ -O1 -g -c {} -o "$(basename "$(echo "{}" | sed "s/.* //")" .cpp).o"'
 g++ main.o spirv_*.o -o spirv-cross
 g++ shader_maker_test.o catalog.o ShaderMaker.o PythonHost.o SpirvCross.o spirv_*.o -L"$lib" "-lpython$version" -lpthread "-Wl,-rpath,$lib" -o shader_maker_test
-SHADERC_SPIRV_CROSS=$build/spirv-cross PATH=$build:$PATH "$python" -B "$maker/tests/maker_test.py" --app "$build/shader_maker_test"
+SHADERC_SPIRV_CROSS=$build/spirv-cross PATH=$build:$PATH "$python" -B "$maker/tests/maker_test.py" --app "$build/shader_maker_test" --keep "$build/stores"

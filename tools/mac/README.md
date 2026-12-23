@@ -5,7 +5,7 @@
 | | **iphone**: the shader folder for the iPhone | **mac**: play on this Mac |
 |---|---|---|
 | What it makes | the folder `apple`: `spirv` and `dxbc` (both renderers), `metal` (shader texts for the Metal renderer), `bcpack` (the profile the game's BC7 and BC6H textures need) | the repository's own Metal route (`tools/setup.sh`, then `tools/play.sh`) |
-| Why | without them the phone has nothing to draw with; the phone cannot make them | the only route that has reached gameplay, on one machine |
+| Why | the phone then starts with every shader ready; it makes its own otherwise, but not the texture profile yet | the only route that has reached gameplay, on one machine |
 | Time and disk | about 3 h and 22 GiB for the base translation on an M4 Pro, plus the vertex shaders again and the Metal texts (not timed) | about 16 h and 36 GiB on an M4 Pro; 40 GiB free required |
 | Mac needed | any Mac with Python 3.12+, llvm 21+, spirv-tools, spirv-cross | the root README's requirements (Apple silicon, 24 GB, macOS 26.4, Rosetta 2, Xcode) |
 | What you get | the phone's engine has its shaders; neither renderer has drawn a game frame on a phone | the Mac route in the root README: about 2 frames/s in the world, far from playable |

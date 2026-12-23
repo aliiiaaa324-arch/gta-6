@@ -6,6 +6,7 @@
 #import "Game.h"
 #import "JitBridge.h"
 #import "LogBuffer.h"
+#import "Shaders.h"
 
 NSNotificationName const VIaSetupDidChange = @"VIaSetupDidChange";
 
@@ -49,7 +50,8 @@ VIaStatus VIaStatusOf(Check::State state) {
         _testEndedIn = [VIaEngineBridge selfTestInterruptedStage];
         _signing = via::app::evaluate_signing(via::app::signing_facts_of_this_install(), [VIaDeviceInfo isSimulator]);
         _freeBytes = [VIaDeviceInfo freeDiskBytes];
-        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(changed) name:VIaGameDidChange object:nil];
+        for (NSNotificationName name in @[ VIaGameDidChange, VIaShadersDidChange ])
+            [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(changed) name:name object:nil];
     }
     return self;
 }
@@ -68,6 +70,7 @@ VIaStatus VIaStatusOf(Check::State state) {
     f.have_game = game.name != nil;
     f.unpack_unfinished = game.unpackUnfinished;
     f.game = [game scan];
+    f.shaders = [VIaShaders.shared state];
     f.jit = [VIaJit facts];
     f.jit_note = std_of(_jitNote);
     if (f.jit.arena != ArenaState::Working) _jitWorkingSince = nil;
@@ -98,6 +101,7 @@ VIaStatus VIaStatusOf(Check::State state) {
         case Check::Fix::None: return done(NO);
         case Check::Fix::AddGame: return [VIaGame.shared addFrom:page done:done];
         case Check::Fix::FinishUnpacking: return [VIaGame.shared addArchiveFrom:page done:done];
+        case Check::Fix::PrepareShaders: return [VIaShaders.shared prepareThen:done];
         case Check::Fix::EnableJit: return [self enableJitThen:done];
         case Check::Fix::TestEngine: return [self testEngineThen:done];
     }
@@ -164,9 +168,8 @@ VIaStatus VIaStatusOf(Check::State state) {
         if (last == Check::Fix::None || step.detail.empty()) [VIaGame.shared playFrom:page];
         return;
     }
-    const Check* jit = via::app::find_check(checks, "jit");
-    const bool waits = step.fix == Check::Fix::None && jit && jit->state == Check::State::Working;
-    if ((step.fix == Check::Fix::None && !waits) || (step.fix == last && last != Check::Fix::None)) return [self stop];
+    const Check::Fix what = step.waits_for == "jit" ? Check::Fix::EnableJit : step.waits_for == "shaders" ? Check::Fix::PrepareShaders : step.fix;
+    if (what == Check::Fix::None || what == last) return [self stop];
     _going = YES;
     const NSUInteger walk = ++_walk;
     __weak UIViewController* weakPage = page;
@@ -174,11 +177,11 @@ VIaStatus VIaStatusOf(Check::State state) {
         if (walk != self->_walk) return;
         if (!ok) return [self stop];
         [self whenActive:^{
-            if (walk == self->_walk && weakPage) [self stepFrom:weakPage after:waits ? Check::Fix::EnableJit : step.fix];
+            if (walk == self->_walk && weakPage) [self stepFrom:weakPage after:what];
         }];
     };
-    if (waits) _jitDone = next;
-    else [self fix:step.fix from:page done:next];
+    if (step.waits_for == "jit") _jitDone = next;
+    else [self fix:what from:page done:next];
     [self changed];
 }
 

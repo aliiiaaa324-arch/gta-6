@@ -43,22 +43,44 @@ Check game_check(const SetupFacts& f) {
     return c;
 }
 
-// The engine cannot give the title's own shaders to the phone's GPU: it reads the Metal texts made of them.
-Check shader_check(const Scan& game) {
+// The game's shaders are machine code for the console's GPU. The engine gives this phone's GPU the Metal texts made of them: those the
+// game's folder brings along, or else the app's own.
+Check shader_check(const Scan& game, const OwnShaders& own) {
     Check c{"shaders", "Shaders", "", State::Fine, false, Fix::None, ""};
-    if (game.shader_dir.empty()) {
-        c.state = State::ToDo;
-        c.detail = "Not prepared. Make them once on a computer from your game files with tools/ios/build_shader_corpus.py and copy the apple folder it "
-                   "writes into the game folder. Without them the game starts, but nothing is drawn.";
-    } else if (!game.metal_texts) {
-        c.state = State::Problem;
-        c.detail = "The Metal part is missing (apple/metal), and the engine does not draw the game's world without it. Run tools/ios/build_shader_corpus.py "
-                   "again and copy the whole apple folder.";
-    } else if (!game.shader_native_hashes) {
-        c.state = State::Problem;
-        c.detail = "native_hashes.txt is missing beside index.json, so many pipelines cannot be built. The shader tool writes it: copy the whole apple folder.";
-    } else {
-        c.detail = "Found. The phone's GPU compiles each one the first time the game uses it, so a first run is slow.";
+    if (game.brings_shaders()) {
+        c.detail = "Found in the game's folder. The phone's GPU compiles each one the first time the game uses it, so a first run is slow.";
+        return c;
+    }
+    switch (own.state) {
+        case OwnShaders::State::CannotMake:
+            c.state = State::Problem;
+            c.detail = "This install of the app cannot prepare them: " + own.error + ". The game starts without them, but nothing is drawn.";
+            break;
+        case OwnShaders::State::NotListed:
+            c.state = State::ToDo;
+            c.detail = "The app has to translate the game's shaders for this phone.";
+            break;
+        case OwnShaders::State::Listing:
+            c.state = State::Working;
+            c.detail = "Reading them from the game's files, " + std::to_string(static_cast<int>(own.part * 100)) + "% done.";
+            c.button = "Preparing shaders";
+            break;
+        case OwnShaders::State::Failed:
+            c.state = State::Problem;
+            c.detail = "They cannot be read from the game's files: " + own.error;
+            break;
+        case OwnShaders::State::Listed: {
+            const std::string refused = own.refused ? " " + count_text(own.refused) + " cannot be translated, and what uses them is not drawn." : "";
+            c.detail = own.made + own.refused >= own.all
+                ? count_text(own.made) + " are ready." + refused
+                : count_text(own.made) + " of " + count_text(own.all) + " are ready. You can play: the app makes the ones the game asks for first." + refused;
+            break;
+        }
+    }
+    c.needed = c.state != State::Problem || own.state == OwnShaders::State::Failed;
+    if (c.state == State::ToDo || own.state == OwnShaders::State::Failed) {
+        c.fix = Fix::PrepareShaders;
+        c.button = own.state == OwnShaders::State::Failed ? "Try again" : "Prepare shaders";
     }
     return c;
 }
@@ -74,6 +96,7 @@ Check jit_check(const SetupFacts& f) {
         case JitHealth::Ready: c.detail = a.headline; return c;
         case JitHealth::Waiting:
             c.state = State::Working;
+            c.button = "Waiting for JIT";
             if (f.jit.arena == ArenaState::Working && f.jit_seconds > kSlowJitSeconds)
                 c.detail = "The debugger is taking very long, so StikDebug is probably running another script. Close this app, open it again and let StikDebug use universal.js.";
             if (f.jit_note.empty()) return c;
@@ -118,10 +141,13 @@ std::vector<Check> setup_checks(const SetupFacts& f) {
         out.push_back({"engine", "Engine", "This build of the app has no engine in it, so it cannot start a game.", State::Problem, true, Fix::None, ""});
     out.push_back(game_check(f));
     if (out.back().state == State::Fine) {
-        out.push_back(shader_check(f.game));
-        if (!f.game.shader_dir.empty() && !f.game.texture_profile)
+        out.push_back(shader_check(f.game, f.shaders));
+        if (f.game.brings_shaders() && !f.game.texture_profile)
             out.push_back({"textures", "Texture profile", "apple/bcpack/history.bcph is missing, so many textures cannot be unpacked. The shader tool writes it (step textures).",
                            State::Problem, false, Fix::None, ""});
+        else if (!f.game.texture_profile)
+            out.push_back({"textures", "Texture profile", "The app cannot make it yet, and without it many textures cannot be unpacked. A shader folder made on a computer has it.",
+                           State::Advice, false, Fix::None, ""});
     }
     if (f.jit.engine_linked) {
         out.push_back(jit_check(f));
@@ -175,23 +201,34 @@ const Check* next_fix(const std::vector<Check>& checks) {
     return nullptr;
 }
 
+std::string count_text(int n) {
+    std::string s = std::to_string(n);
+    for (size_t at = s.size(); at > 3; at -= 3) s.insert(at - 3, ",");
+    return s;
+}
+
 size_t count_of(const std::vector<Check>& checks, State state) {
     return static_cast<size_t>(std::count_if(checks.begin(), checks.end(), [&](const Check& c) { return c.state == state; }));
 }
 
 PlayStep play_step(const std::vector<Check>& checks) {
+    // The first thing for a button; while there is one, nothing that only takes time holds it up.
+    const Check* open = nullptr;
     for (const Check& c : checks) {
         if (!c.needed || c.state == State::Fine) continue;
-        PlayStep s{"Not ready", c.detail, c.button, false, c.fix};
-        if (c.key == "game" && c.state == State::ToDo) s.headline = "Welcome";
-        else if (c.key == "jit" && c.state != State::Problem) s.headline = "Almost ready";
-        if (c.state == State::Working) s.button = "Waiting for " + c.title;
-        else if (c.fix == Fix::None) s.button = "Play";
+        if (!open || (open->state == State::Working && c.state != State::Working)) open = &c;
+    }
+    if (open) {
+        PlayStep s{"Not ready", open->detail, open->button, false, open->fix, ""};
+        if (open->key == "game" && open->state == State::ToDo) s.headline = "Welcome";
+        else if (open->key != "game" && open->state != State::Problem) s.headline = "Almost ready";
+        if (open->state == State::Working) s.waits_for = open->key;
+        else if (open->fix == Fix::None) s.button = "Play";
         return s;
     }
-    PlayStep s{"Ready", "", "Play", true, Fix::None};
+    PlayStep s{"Ready", "", "Play", true, Fix::None, ""};
     for (const char* key : {"shaders", "textures"})
-        if (const Check* c = find_check(checks, key); c && c->state != State::Fine) {
+        if (const Check* c = find_check(checks, key); c && c->state == State::Problem) {
             s.detail = c->title + ": " + c->detail;
             break;
         }

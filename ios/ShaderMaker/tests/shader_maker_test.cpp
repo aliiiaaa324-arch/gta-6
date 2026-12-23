@@ -1,6 +1,7 @@
 // The shader maker as the app runs it: Python in this process, SPIRV-Cross as a function, several workers. What it makes is read as the
 // engine reads it.
-// shader_maker_test PATHS CACHE PACKAGE EXE STORE WORKERS   (PATHS: sys.path, with colons). maker_test.py compares the store it makes.
+// shader_maker_test PATHS CACHE PACKAGE EXE STORE WORKERS BROKEN   (PATHS: sys.path, with colons; BROKEN: a package with a shader that
+// cannot be made, BrokenPs). maker_test.py compares the store it makes.
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -66,7 +67,7 @@ void read_store(const std::string& store, int made) {
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 7) return 2;
+    if (argc != 8) return 2;
     const std::string package = argv[3], exe = argv[4], store = argv[5];
     std::string error;
     check(via::python_start({split(argv[1], ':'), argv[0], argv[2]}, error) && via::python_start({}, error), "Python starts, once", error);
@@ -109,6 +110,7 @@ int main(int argc, char** argv) {
     const auto end = maker.status();
     check(end.made + end.refused == end.shaders && end.error.empty(), "every shader is made or refused",
           std::to_string(end.made) + " + " + std::to_string(end.refused) + " of " + std::to_string(end.shaders) + " " + end.error);
+    check(maker.refusals().empty(), "and none is refused");
     read_store(store, end.made);
 
     {
@@ -122,6 +124,13 @@ int main(int argc, char** argv) {
         check(other.prepare(package, exe, error), "and can be made again", error);
         other.make_rest(true);
     }  // ends in the middle of the work
+    {
+        via::ShaderMaker other(store + "-broken", 1);
+        check(other.prepare(argv[7], exe, error), "a game with a broken shader is listed", error);
+        check(!other.make("BrokenPs").ok() && other.make("BackgroundPs").ok() && other.status().refused == 1, "only that one is refused");
+        const auto told = other.refusals();
+        check(told.size() == 1 && told[0].rfind("BrokenPs: ", 0) == 0 && other.refusals().empty(), "and told once", told.empty() ? "" : told[0]);
+    }
     std::printf("%s\n", failed ? "FAILED" : "all checks pass");
     return failed != 0;
 }

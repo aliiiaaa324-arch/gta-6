@@ -28,7 +28,14 @@ static Scan game(bool shaders) {
     return s;
 }
 
-// A target phone with a complete game, JIT ready and the engine test passed.
+static OwnShaders listed(int all, int made, int refused = 0) {
+    OwnShaders s;
+    s.state = OwnShaders::State::Listed;
+    s.all = all, s.made = made, s.refused = refused;
+    return s;
+}
+
+// A target phone with a complete game that brings its shaders, JIT ready and the engine test passed.
 static SetupFacts ready() {
     SetupFacts f;
     f.have_game = true;
@@ -74,8 +81,9 @@ static void test_the_way_from_a_fresh_install() {
     CHECK(find_check(setup_checks(f), "shaders") == nullptr);  // nothing to say about them before there is a game
 
     f.have_game = true;
-    f.game = game(true);
-    s = play_step(setup_checks(f));
+    f.game = game(false);
+    f.shaders.state = OwnShaders::State::Listing;
+    s = play_step(setup_checks(f));  // reading the shaders does not hold up what a button can do
     CHECK(s.headline == "Almost ready" && s.fix == Fix::EnableJit && s.button == "Enable JIT");
     CHECK(find_check(setup_checks(f), "test") == nullptr);  // the engine cannot be tested before it may run
 
@@ -84,11 +92,14 @@ static void test_the_way_from_a_fresh_install() {
 
     f.jit.arena = ArenaState::WaitingForDebugger;
     s = play_step(setup_checks(f));
-    CHECK(s.headline == "Almost ready" && s.fix == Fix::None && s.button == "Waiting for JIT" && !s.starts_game);
+    CHECK(s.headline == "Almost ready" && s.waits_for == "shaders" && !s.starts_game);
+    f.shaders = listed(29277, 12);
+    s = play_step(setup_checks(f));
+    CHECK(s.headline == "Almost ready" && s.fix == Fix::None && s.waits_for == "jit" && s.button == "Waiting for JIT" && !s.starts_game);
 
     f.jit.arena = ArenaState::Ready;
     s = play_step(setup_checks(f));
-    CHECK(s.starts_game && s.headline == "Ready");
+    CHECK(s.starts_game && s.headline == "Ready" && s.waits_for.empty());
 }
 
 static void test_the_game() {
@@ -105,24 +116,54 @@ static void test_the_game() {
     CHECK(find_check(setup_checks(f), "shaders") == nullptr);
 }
 
-static void test_shaders_never_stop_the_start_but_are_named() {
+static void test_the_shaders_the_app_makes() {
+    using Own = OwnShaders::State;
     SetupFacts f = ready();
     f.game = game(false);
-    CHECK(state(f, "shaders") == State::ToDo);
-    CHECK(find_check(setup_checks(f), "textures") == nullptr);
     PlayStep s = play_step(setup_checks(f));
-    CHECK(s.starts_game && has(s.detail, "Shaders") && has(s.detail, "nothing is drawn"));
+    CHECK(s.headline == "Almost ready" && s.fix == Fix::PrepareShaders && s.button == "Prepare shaders" && s.waits_for.empty());
+    CHECK(next_fix(setup_checks(f))->fix == Fix::PrepareShaders);
 
-    f.game = game(true);
-    f.game.metal_texts = false;
-    CHECK(state(f, "shaders") == State::Problem);
+    f.shaders.state = Own::Listing;
+    f.shaders.part = 0.43;
+    s = play_step(setup_checks(f));
+    CHECK(state(f, "shaders") == State::Working && !s.starts_game && s.waits_for == "shaders" && s.button == "Preparing shaders");
+    CHECK(has(s.detail, "43%") && next_fix(setup_checks(f)) == nullptr);
+
+    f.shaders.state = Own::Failed;
+    f.shaders.error = "No space left on device";
+    s = play_step(setup_checks(f));
+    CHECK(s.headline == "Not ready" && s.fix == Fix::PrepareShaders && s.button == "Try again" && has(s.detail, "No space left"));
+
+    f.shaders = listed(29277, 1204, 3);  // not all of them are needed to start
+    s = play_step(setup_checks(f));
+    CHECK(state(f, "shaders") == State::Fine && s.starts_game && s.detail.empty() && state(f, "textures") == State::Advice);
+    CHECK(has(find_check(setup_checks(f), "shaders")->detail, "1,204 of 29,277 are ready.") && has(find_check(setup_checks(f), "shaders")->detail, " 3 cannot"));
+    f.shaders = listed(1000, 1000);
+    CHECK(find_check(setup_checks(f), "shaders")->detail == "1,000 are ready.");
+    f.shaders = listed(999, 990, 9);
+    CHECK(has(find_check(setup_checks(f), "shaders")->detail, "990 are ready. 9 cannot"));
+
+    f.shaders = {};
+    f.shaders.state = Own::CannotMake;
+    f.shaders.error = "Python is missing";
+    s = play_step(setup_checks(f));  // the start is not refused, but it says what will be missing
+    CHECK(state(f, "shaders") == State::Problem && s.starts_game && has(s.detail, "Shaders") && has(s.detail, "nothing is drawn"));
+}
+
+static void test_the_shaders_a_game_folder_brings() {
+    SetupFacts f = ready();
+    f.shaders.state = OwnShaders::State::CannotMake;  // nobody asks for the app's own
+    CHECK(state(f, "shaders") == State::Fine && play_step(setup_checks(f)).detail.empty());
+    f.game.texture_profile = false;
+    CHECK(state(f, "textures") == State::Problem && has(play_step(setup_checks(f)).detail, "Texture profile"));
+
+    f = ready();
+    f.game.metal_texts = false;  // only a part of them: the app makes its own
+    CHECK(state(f, "shaders") == State::ToDo);
     f.game.metal_texts = true;
     f.game.shader_native_hashes = false;
-    CHECK(state(f, "shaders") == State::Problem);
-    f.game.shader_native_hashes = true;
-    f.game.texture_profile = false;
-    CHECK(state(f, "shaders") == State::Fine && state(f, "textures") == State::Problem);
-    CHECK(has(play_step(setup_checks(f)).detail, "Texture profile"));
+    CHECK(state(f, "shaders") == State::ToDo);
 }
 
 static void test_jit() {
@@ -219,7 +260,8 @@ int main() {
     test_a_phone_that_is_ready();
     test_the_way_from_a_fresh_install();
     test_the_game();
-    test_shaders_never_stop_the_start_but_are_named();
+    test_the_shaders_the_app_makes();
+    test_the_shaders_a_game_folder_brings();
     test_jit();
     test_a_build_without_the_engine();
     test_the_engine_test();

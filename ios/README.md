@@ -8,7 +8,7 @@ a Metal layer. Target phones: iPhone 17 Pro Max and iPhone 18 Pro Max. The MacBo
 CI covers what a Mac runner and the iOS Simulator can: the app and the engine build for iOS arm64, FEXCore runs x86-64 test
 code, the engine's test programs pass, and `d3d12_vulkan/tests/xs_wall_test.cpp` calls the console's D3D12 objects as guest
 code over fake host objects. Not covered: `D3D12XboxCreateDevice` on a real Vulkan device (no test enters it), the first JIT setup
-on a phone, and the title itself. The largest missing piece is the folder of translated shaders, which a computer has to make (below).
+on a phone, and the title itself.
 
 ## Install
 
@@ -32,7 +32,7 @@ on a phone, and the title itself. The largest missing piece is the folder of tra
 
 The app has the page layout of [Vodka](https://github.com/skuza-oss/vodka)'s launcher, arranged for a phone.
 
-* **Play**: one button for the next step: add your game, prepare the JIT, start. The game is a folder, or a ZIP or RAR archive of one,
+* **Play**: one button for the next step: add your game, prepare the shaders and the JIT, start. The game is a folder, or a ZIP or RAR archive of one,
   from the Files picker. A folder is used in place and only read; an archive is unpacked into the app's own storage, and an interrupted
   unpack continues when the same archive is imported again. Nothing is downloaded, decrypted or unlocked, and a password-protected
   archive is refused.
@@ -44,10 +44,11 @@ The app has the page layout of [Vodka](https://github.com/skuza-oss/vodka)'s lau
 * **Controls**: touch layout and game controllers (GameController framework); DualSense mapping, battery, light bar and haptics.
 * **Code** (developer build): the errors with the file and line they name, the code editor and the internal tests; it can be hidden.
 
-**Shader folder**: `apple` in the game folder (Setup says what it finds of it). With its `metal` part the engine takes the Metal
-renderer (`host/src/ios_metal_route.h`), the one that draws the world on a Mac; never run on a phone. Without it, Vulkan. A computer
-makes them once with `tools/ios/build_shader_corpus.py` or the Mac launcher (`tools/mac/README.md`); a phone cannot. The Vulkan route
-does not draw the world (`d3d12_vulkan/STATUS.md`).
+**Shaders**: the app lists the shaders in the game's files when the game is added, and translates them to Metal texts while it is open,
+those a running game asks for before all others (`App/UI/Shaders.h`, `ShaderMaker/`). They are kept in the app's storage and used by the
+Metal renderer (`host/src/ios_metal_route.h`), the one that draws the world on a Mac; never run on a phone. Not made there yet: the
+profile that unpacks the BC7 and BC6H textures (`history.bcph`). A folder `apple` in the game folder, made on a computer with
+`tools/ios/build_shader_corpus.py` or the Mac launcher (`tools/mac/README.md`), is used instead and has it.
 
 ## Development
 

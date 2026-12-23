@@ -12,6 +12,7 @@
 #include <mutex>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace via {
@@ -66,6 +67,7 @@ struct ShaderMaker::State {
     std::vector<bool> numbers;                                   // of the workers alive
     bool quit = false, stopping = false;
     MakerStatus status;
+    std::vector<std::string> refusals;
 
     State(std::string folder, int workers) : store(std::move(folder)), limit(std::max(1, workers)) {}
 
@@ -104,8 +106,10 @@ struct ShaderMaker::State {
 
     void finish(const std::shared_ptr<Job>& job, MadeShader result) {
         if (result.ok()) ++status.made;
-        else if (result.status != "stopped") ++status.refused;
-        else {
+        else if (result.status != "stopped") {
+            ++status.refused;
+            refusals.push_back(job->name + ": " + result.error);
+        } else {
             status.error = result.error;
             status.making = false;
         }
@@ -364,6 +368,11 @@ MakerStatus ShaderMaker::status() const {
     MakerStatus now = state_->status;
     now.workers = state_->alive;
     return now;
+}
+
+std::vector<std::string> ShaderMaker::refusals() {
+    const std::lock_guard lock(state_->mutex);
+    return std::exchange(state_->refusals, {});
 }
 
 }  // namespace via

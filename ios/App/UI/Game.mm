@@ -3,12 +3,11 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #import "ArchiveImport.h"
-#import "CodeDesk.h"
-#import "DeveloperMode.h"
 #import "DeviceFacts.h"
 #import "EngineBridge.h"
 #import "GameViewController.h"
 #import "LogBuffer.h"
+#import "Shaders.h"
 #import "Theme.h"
 
 #include "ArchiveExtract.h"
@@ -86,7 +85,6 @@ static const int kUnpackedScanDepth = 4;
     [VIaLog add:@"%@ %@: %@", _rel ? @"Unpacked game" : @"Game folder", url.lastPathComponent,
                 _unpackUnfinished ? @"unpacking did not finish" : _scan.ready() ? @"ready" : @"not ready"];
     for (const std::string& p : _scan.problems) [VIaLog error:@"Game files: %@", ns_of(p)];
-    if ([VIaDeveloperMode isDeveloperBuild]) [VIaCodeDesk.shared useShaderFolder:ns_of(_scan.shader_dir)];
     if (_rel) [self countStoredBytes];
     [self changed];
 }
@@ -98,9 +96,7 @@ static const int kUnpackedScanDepth = 4;
 
 - (void)lookAgain {
     if (!_folder || _playing || [VIaArchiveImporter isRunning]) return;
-    const std::string shaders = _scan.shader_dir;
     [self look];
-    if (shaders != _scan.shader_dir && [VIaDeveloperMode isDeveloperBuild]) [VIaCodeDesk.shared useShaderFolder:ns_of(_scan.shader_dir)];
     [self changed];
 }
 
@@ -230,9 +226,10 @@ static const int kUnpackedScanDepth = 4;
     [d removeObjectForKey:kBookmarkKey];
     [d removeObjectForKey:kUnpackedKey];
     [VIaLog add:@"Game removed%@", deleting ? @", deleting its unpacked files" : @""];
-    if ([VIaDeveloperMode isDeveloperBuild]) [VIaCodeDesk.shared useShaderFolder:nil];
     [self changed];
-    if (deleting && rel) [self deleteUnpacked:@[ rel ] from:page];
+    if (!deleting || !rel) return;
+    [VIaShaders.shared deleteAll];
+    [self deleteUnpacked:@[ rel ] from:page];
 }
 
 - (void)deleteUnpacked:(NSArray<NSString*>*)rels from:(UIViewController*)page {
@@ -286,7 +283,7 @@ static const int kUnpackedScanDepth = 4;
     if (_playing || !_scan.ready()) return;
     NSString* package = ns_of(_scan.package_dir);
     NSString* program = ns_of(_scan.executables.front());
-    NSString* shaders = _scan.shader_dir.empty() ? nil : ns_of(_scan.shader_dir);
+    NSString* shaders = [VIaShaders.shared folderFor:_scan];
     UIViewController* below = page.tabBarController ?: page;
     if (below.presentedViewController) return [below dismissViewControllerAnimated:YES completion:^{ [self playFrom:page]; }];
     VIaGameViewController* screen = [VIaGameViewController new];

@@ -5,6 +5,7 @@
 #import "Components.h"
 #import "DeviceInfo.h"
 #import "EngineBridge.h"
+#import "Shaders.h"
 #import "Theme.h"
 
 @implementation VIaLayersViewController
@@ -41,8 +42,8 @@ static UIView* Layer(NSInteger n, VIaStatus st, NSString* name, NSString* detail
     [rows addObject:Layer(4, engineSt, @"Graphics: Direct3D 12 to Vulkan",
                           linked ? @"The D3D12 and DXGI objects of the title are backed by Vulkan." : notLinked)];
     [rows addObject:Layer(5, vkOK ? VIaStatusOK : VIaStatusWarn, @"Graphics: Vulkan to Metal (MoltenVK)", vk)];
-    [rows addObject:Layer(6, VIaStatusInfo, @"Shaders: DXIL to SPIR-V to Metal",
-                          @"Translated ahead of time on a computer with tools/ios/build_shader_corpus.py (hours of work); the phone only imports the result.")];
+    [rows addObject:Layer(6, [VIaShaders.shared state].state == via::app::OwnShaders::State::CannotMake ? VIaStatusBad : VIaStatusOK, @"Shaders: console GPU code to SPIR-V to Metal",
+                          @"Made on this phone from the game's own files, by the translator's Python scripts and SPIRV-Cross.")];
     [rows addObject:Layer(7, linked ? VIaStatusOK : VIaStatusWarn, @"Audio: XAudio2 to Core Audio",
                           linked ? @"Plays through a Remote I/O unit." : @"The audio library is built; it is played only once the engine is linked.")];
     [rows addObject:Layer(8, linked ? VIaStatusOK : VIaStatusWarn, @"Input: touch pad and game controllers to XInput",
@@ -64,6 +65,7 @@ static UIView* Layer(NSInteger n, VIaStatus st, NSString* name, NSString* detail
         @[ @"Vulkan-Headers 1.4.363", @"Apache-2.0 / MIT" ],
         @[ @"DirectX-Headers 1.618.2", @"MIT" ],
         @[ @"SPIRV-Cross", @"Apache-2.0" ],
+        @[ @"Python 3.13", @"PSF-2.0" ],
         @[ @"bcdec", @"MIT / Unlicense" ],
         @[ @"D3D12 to Vulkan layer (from leonida)", @"GPL-3.0-or-later" ],
         @[ @"GTA VI Port app and glue", @"GPL-3.0" ],

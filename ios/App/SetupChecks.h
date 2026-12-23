@@ -17,10 +17,21 @@ namespace via::app {
 
 enum class EngineTest { NotRun, Running, Passed, Failed, EndedTheApp };
 
+// The shaders this app makes from the game's files (UI/Shaders.h).
+struct OwnShaders {
+    enum class State { CannotMake, NotListed, Listing, Failed, Listed };
+    State state = State::NotListed;
+    double part = 0;     // of the listing, 0 to 1
+    int all = 0, made = 0, refused = 0;
+    bool making = false;
+    std::string error;   // why it cannot make them, why the listing failed, or what stopped the making
+};
+
 struct SetupFacts {
     bool have_game = false;
     bool unpack_unfinished = false;  // into this game
     Scan game;
+    OwnShaders shaders;
     JitFacts jit;                    // these also say whether the engine is in this build, and whether this is the Simulator
     std::string jit_note;            // why the last press of the JIT button came to nothing
     double jit_seconds = 0;          // for how long the debugger has been preparing the pages
@@ -35,14 +46,14 @@ struct SetupFacts {
 
 struct Check {
     enum class State { Fine, Advice, ToDo, Problem, Working };
-    enum class Fix { None, AddGame, FinishUnpacking, EnableJit, TestEngine };
+    enum class Fix { None, AddGame, FinishUnpacking, PrepareShaders, EnableJit, TestEngine };
     std::string key;
     std::string title;
     std::string detail;
     State state = State::Fine;
     bool needed = false;  // the game does not start without it
     Fix fix = Fix::None;
-    std::string button;   // what the fix is called
+    std::string button;   // what the fix is called, or the wait for something that is Working
 };
 
 std::vector<Check> setup_checks(const SetupFacts& f);
@@ -55,8 +66,11 @@ struct PlayStep {
     std::string detail;
     std::string button;
     bool starts_game = false;
-    Check::Fix fix = Check::Fix::None;  // what the button does when it does not start the game; None: it can only wait
+    Check::Fix fix = Check::Fix::None;  // what the button does when it does not start the game
+    std::string waits_for;              // the key of the check that only takes time
 };
 PlayStep play_step(const std::vector<Check>& checks);
+
+std::string count_text(int n);  // "29,277"
 
 }  // namespace via::app

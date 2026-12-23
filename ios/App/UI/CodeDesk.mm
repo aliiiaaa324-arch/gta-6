@@ -152,15 +152,18 @@ static std::shared_ptr<const ShaderStore> OpenStore(NSString* shaderDir, std::st
 }
 
 - (void)useShaderFolder:(NSString*)shaderDir {
+    const BOOL again = _store && [_shaderDir isEqualToString:shaderDir];  // it has more of them now
     _shaderDir = shaderDir.length ? [shaderDir copy] : nil;
-    _store = nullptr;
-    _shaderNames.clear();
+    if (!again) {
+        _store = nullptr;
+        _shaderNames.clear();
+    }
     if (!_shaderDir) {
-        _shaderNote = @"The game folder has no translated shaders. They are made on a computer (ios/README.md).";
+        _shaderNote = @"The game's shaders are not prepared (Setup page).";
     } else if (![NSFileManager.defaultManager fileExistsAtPath:@(ManifestBeside(_shaderDir).c_str())]) {
         _shaderNote = @"The translated shaders in the game folder have no Metal texts (apple/metal), so there is no code to show.";
     } else {
-        _shaderNote = @"Reading the list of shaders...";
+        if (!again) _shaderNote = @"Reading the list of shaders...";
         NSString* dir = _shaderDir;
         dispatch_async(_work, ^{
             std::string error;
@@ -179,7 +182,7 @@ static std::shared_ptr<const ShaderStore> OpenStore(NSString* shaderDir, std::st
     _shaderNames.clear();
     if (store) {
         for (const ShaderText& t : store->texts()) _shaderNames.push_back(t.name);
-        _shaderNote = [NSString stringWithFormat:@"%zu in the game folder", _shaderNames.size()];
+        _shaderNote = [NSString stringWithFormat:@"%zu are ready", _shaderNames.size()];
     } else {
         _shaderNote = ns_of(error);
         [VIaLog error:@"The list of shaders cannot be read: %@", _shaderNote];

@@ -60,6 +60,13 @@ static BOOL EntitlementIsOn(id value) {
 }
 + (NSString*)thermalStateName { return @[ @"nominal", @"fair", @"serious", @"critical" ][[self thermalLevel]]; }
 + (BOOL)lowPowerMode { return NSProcessInfo.processInfo.lowPowerModeEnabled; }
++ (void)keepAwake:(BOOL)on for:(NSString*)reason {
+    static NSMutableSet<NSString*>* reasons = [NSMutableSet new];
+    if (on) [reasons addObject:reason];
+    else [reasons removeObject:reason];
+    UIApplication.sharedApplication.idleTimerDisabled = reasons.count > 0;
+}
+
 + (uint64_t)freeDiskBytes {
     NSNumber* n = nil;
     [[NSURL fileURLWithPath:NSHomeDirectory()] getResourceValue:&n forKey:NSURLVolumeAvailableCapacityForImportantUsageKey error:nil];

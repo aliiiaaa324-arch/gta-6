@@ -25,7 +25,9 @@ using via::app::ns_of;
 
 - (NSString*)watched {
     NSMutableString* s = [NSMutableString new];
-    for (const Check& c : [VIaSetup.shared checks]) [s appendFormat:@"%@|%d|%@|", ns_of(c.key), static_cast<int>(c.state), ns_of(c.detail)];
+    // The number of ready shaders changes several times a second, and a page that is made anew all the time takes no taps.
+    for (const Check& c : [VIaSetup.shared checks])
+        [s appendFormat:@"%@|%d|%@|", ns_of(c.key), static_cast<int>(c.state), c.key == "shaders" && c.state == Check::State::Fine ? @"" : ns_of(c.detail)];
     return s;
 }
 
