@@ -54,7 +54,11 @@ jobs:
       - name: Build
         run: |
           which ninja || brew install ninja
-          if [ "${{ matrix.where }}" = mac ]; then EXTRA="-DCMAKE_OSX_DEPLOYMENT_TARGET=14.0"
+          if [ "${{ matrix.where }}" = mac ]; then
+            # The Mac path names Metal 4 and placement sparse, which the macOS 26 SDK declares and Xcode 16.4's does not.
+            DEVELOPER_DIR=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)/Contents/Developer; export DEVELOPER_DIR
+            xcodebuild -version
+            EXTRA="-DCMAKE_OSX_DEPLOYMENT_TARGET=14.0"
           else EXTRA="-DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator -DCMAKE_OSX_DEPLOYMENT_TARGET=18.0"; fi
           cmake -S metal -B build/metal -G Ninja -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release $EXTRA
           cmake --build build/metal -- -k 0
