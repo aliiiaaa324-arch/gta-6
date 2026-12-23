@@ -111,6 +111,7 @@
 #include <TargetConditionals.h>
 #include <malloc/malloc.h>
 #include <gta6rt/os.h>
+#include <gta6rt/shader_maker.h>
 
 namespace d3m {
 std::uint64_t early_arena_reservation(std::uint64_t* end);  // platform/register_metal.cpp
@@ -10385,6 +10386,17 @@ private:
     const void* host_address_ = nullptr;
 };
 
+// gta6rt_d3d12_metal_set_shader_maker's.
+struct AppShaderMaker {
+    gta6rt_shader_make make = nullptr;
+    void* context = nullptr;
+    unsigned threads = 0;
+};
+AppShaderMaker& app_shader_maker() {
+    static AppShaderMaker maker;
+    return maker;
+}
+
 // The S#s a shader builds from immediates (literal_samplers in its index entry) are named by no heap slot, so
 // nothing else gives them a sampler and a hash-table key: without this their lookup finds the fallback sampler
 // (index 0) and the shader samples with the wrong filter and address modes (docs/design.md, Literal samplers).
@@ -11048,32 +11060,17 @@ public:
             } else {
                 return refuse(E_INVALIDARG, "shader bytecode holds no FSSM or FSPX program (E_INVALIDARG)");
             }
+            if (const leonida::ShaderEntry* whole = library->whole(*stage.entry)) stage.entry = whole;
+            else unmade_[&stage - stages] = stage.entry;
             if (stage.entry->binding_count) register_literal_samplers(device_, *stage.entry);
             if (stage.entry->uses_code_base) {
-                if (code_stage)
-                    return stream_unsupported("two stages read their code base; one push-constant slot holds one", 0);
+                if (code_stage) return stream_unsupported(kTwoCodeBases, 0);
                 code_stage = &stage;
             }
         }
-        if (mesh) {
-            // Milestone 5: the manifest's mesh route. "hw" builds as a Metal mesh pipeline (as translated, or after
-            // the dead-output steps); split64 and mesh_as_compute have no Metal pipeline yet.
-            const auto* m = device_.shaders ? device_.shaders->manifest_entry(stages[0].entry->name) : nullptr;
-            const std::string route = m ? m->mesh_route : std::string("unbuilt");
-            {
-                std::lock_guard lock(mesh_route_mutex());
-                ++mesh_routes()[route.empty() || route == "-" ? "hw" : route];
-            }
-            if (m && m->mesh_route == "split64" && m->split.present && split_route_enabled()) {
-                split_mesh_ = true;
-                split_mesh_lib_ = m->split.mesh_metallib;
-                split_object_lib_ = m->split.object_metallib;
-            } else if (m && !m->mesh_route.empty() && m->mesh_route != "-" && m->mesh_route != "hw") {
-                return stream_unsupported(("mesh shader route " + m->mesh_route +
-                                           (m->mesh_route == "split64" ? " (64-vertex split, GTA6RT_METAL_MESH_SPLIT=0)"
-                                                                       : " (mesh-as-compute)") +
-                                           " has no Metal pipeline yet").c_str(), 0);
-            }
+        if (mesh && !unmade_[0]) {
+            const std::string refused = take_mesh_route(stages[0].entry->name);
+            if (!refused.empty()) return stream_unsupported(refused.c_str(), 0);
         }
 
         gpu::RenderPipelineDesc& r = render_desc();
@@ -11193,24 +11190,22 @@ public:
         stage_kinds_[0] = mesh ? "ms" : "vs";
         if (stages[1].entry) stage_names_[1] = stages[1].entry->name;
         if (code_stage) {
-            VkDeviceSize offset = 0;
-            if (!device_.arena_allocate(code_stage->fssm.size(), 256, offset, DeviceState::arena_shader))
-                return E_OUTOFMEMORY;
-            std::memcpy(device_.arena.mapped + offset, code_stage->fssm.data(), code_stage->fssm.size());
-            code_bytes_ = code_stage->fssm.size();
-            code_base_ = offset;
+            const std::span<const std::uint8_t> bare{static_cast<const std::uint8_t*>(code_stage->code.pShaderBytecode),
+                                                     code_stage->code.BytecodeLength};
+            if (!keep_code(code_stage->fssm.empty() ? bare : code_stage->fssm)) return E_OUTOFMEMORY;
         }
         label_ = stage_names_[0] + (stage_names_[1].empty() ? "" : "," + stage_names_[1]);
         mesh_pipeline_ = mesh;
         // GTA6RT_METAL_MESH_PROBE=N (milestone 5): the first N mesh PSOs build their Metal mesh pipeline at creation,
         // at background priority, instead of at a first draw these screens never reach; the exit report counts
         // what Metal made of them.
-        if (mesh && probe_budget().load(std::memory_order_relaxed) > 0 && probe_budget().fetch_sub(1) > 0) probed_ = true;
+        if (mesh && !shaders_missing() && probe_budget().load(std::memory_order_relaxed) > 0 && probe_budget().fetch_sub(1) > 0)
+            probed_ = true;
         publish_unbuilt();
         registered_ = true;
         is_graphics_ = true;
         list_for_remaking();
-        if (split_mesh_ || dual_source_) {
+        if (split_mesh_ || dual_source_ || shaders_missing()) {
         } else if (mesh) {
             gta6rt::pcache::created(this, cache_key_, label_, mesh_desc(), stage_names_[0], stage_names_[1]);
         } else {
@@ -11244,17 +11239,10 @@ public:
         const leonida::ShaderEntry* entry = pick_entry(library->program_candidates("cs", program, &ambiguous),
                                                        [](const leonida::ShaderEntry&) { return true; });
         if (!entry) return refused_at(E_INVALIDARG, __LINE__);
+        if (const leonida::ShaderEntry* whole = library->whole(*entry)) entry = whole;
+        else unmade_[0] = entry;
         if (entry->binding_count) register_literal_samplers(device_, *entry);
-        // index.json's lds_bytes is the translated size; the store's shrink_lds builds (24 shaders, shaderc_msl
-        // STATUS R3.4) declare what fits. The 4 x_buf_device ones need a scratch binding not wired yet: refused.
-        const auto* store_entry = device_.shaders ? device_.shaders->manifest_entry(entry->name) : nullptr;
-        const bool shrunk = store_entry && std::find(store_entry->passes.begin(), store_entry->passes.end(),
-                                                     "shrink_lds") != store_entry->passes.end();
-        if (entry->lds_bytes > device_.gpu->caps().max_threadgroup_memory && !shrunk) {
-            std::fprintf(stderr, "[rt] d3d12: %s declares %u bytes of workgroup memory, over Metal's %u\n",
-                         entry->name.c_str(), unsigned(entry->lds_bytes), device_.gpu->caps().max_threadgroup_memory);
-            return stream_unsupported("compute shader exceeds shared memory limit");
-        }
+        if (!fits_threadgroup_memory(*entry)) return stream_unsupported(kThreadgroupMemory);
         // GTA6RT_METAL_REFUSE_CS=<prefix>[,<prefix>...]: compute PSOs whose shader name starts so are refused
         // (diagnostic bisection of GPU timeouts; their dispatches are skipped and counted).
         if (const char* refuse = std::getenv("GTA6RT_METAL_REFUSE_CS"); refuse && *refuse) {
@@ -11269,21 +11257,106 @@ public:
         compute_desc().threads = entry->local_size;
         stage_names_[0] = entry->name;
         stage_kinds_[0] = "cs";
-        if (entry->uses_code_base || !entry->code_base_known) {
-            const std::vector<std::uint8_t> code = program.bytes;
-            VkDeviceSize offset = 0;
-            if (!device_.arena_allocate(code.size(), 256, offset, DeviceState::arena_shader)) return E_OUTOFMEMORY;
-            std::memcpy(device_.arena.mapped + offset, code.data(), code.size());
-            code_bytes_ = code.size();
-            code_base_ = offset;
-        }
+        if ((entry->uses_code_base || !entry->code_base_known) && !unmade_[0] && !keep_code(program.bytes)) return E_OUTOFMEMORY;
         label_ = entry->name;
         publish_unbuilt();
         registered_ = true;
         is_graphics_ = false;
         list_for_remaking();
-        gta6rt::pcache::created(this, cache_key_, label_, compute_desc(), stage_names_[0]);
+        if (!unmade_[0]) gta6rt::pcache::created(this, cache_key_, label_, compute_desc(), stage_names_[0]);
         return S_OK;
+    }
+
+    static constexpr const char* kTwoCodeBases = "two stages read their code base; one push-constant slot holds one";
+    static constexpr const char* kThreadgroupMemory = "compute shader exceeds shared memory limit";
+
+    // The program's bytes in the arena, for a shader that reads constants beside its own code.
+    bool keep_code(std::span<const std::uint8_t> code) {
+        VkDeviceSize offset = 0;
+        if (!device_.arena_allocate(code.size(), 256, offset, DeviceState::arena_shader)) return false;
+        std::memcpy(device_.arena.mapped + offset, code.data(), code.size());
+        code_bytes_ = code.size();
+        code_base_ = offset;
+        return true;
+    }
+
+    // Milestone 5: the manifest's mesh route. "hw" builds as a Metal mesh pipeline (as translated, or after
+    // the dead-output steps); split64 and mesh_as_compute have no Metal pipeline yet. Returns why it is refused, or nothing.
+    std::string take_mesh_route(const std::string& name) {
+        const auto* m = device_.shaders ? device_.shaders->manifest_entry(name) : nullptr;
+        const std::string route = m ? m->mesh_route : std::string("unbuilt");
+        {
+            std::lock_guard lock(mesh_route_mutex());
+            ++mesh_routes()[route.empty() || route == "-" ? "hw" : route];
+        }
+        if (m && m->mesh_route == "split64" && m->split.present && split_route_enabled()) {
+            split_mesh_ = true;
+            split_mesh_lib_ = m->split.mesh_metallib;
+            split_object_lib_ = m->split.object_metallib;
+        } else if (m && !m->mesh_route.empty() && m->mesh_route != "-" && m->mesh_route != "hw") {
+            return "mesh shader route " + m->mesh_route +
+                   (m->mesh_route == "split64" ? " (64-vertex split, GTA6RT_METAL_MESH_SPLIT=0)" : " (mesh-as-compute)") +
+                   " has no Metal pipeline yet";
+        }
+        return {};
+    }
+
+    // index.json's lds_bytes is the translated size; the store's shrink_lds builds (24 shaders, shaderc_msl
+    // STATUS R3.4) declare what fits. The 4 x_buf_device ones need a scratch binding not wired yet: refused.
+    bool fits_threadgroup_memory(const leonida::ShaderEntry& entry) const {
+        const std::uint32_t most = device_.gpu->caps().max_threadgroup_memory;
+        if (entry.lds_bytes <= most) return true;
+        const auto* row = device_.shaders ? device_.shaders->manifest_entry(entry.name) : nullptr;
+        if (row && std::find(row->passes.begin(), row->passes.end(), "shrink_lds") != row->passes.end()) return true;
+        std::fprintf(stderr, "[rt] d3d12: %s declares %u bytes of workgroup memory, over Metal's %u\n", entry.name.c_str(),
+                     unsigned(entry.lds_bytes), most);
+        return false;
+    }
+
+    // A stage that the iPhone's shader maker has listed but not made (ShaderEntry::made). The PSO is created without it, since a title
+    // creates tens of thousands and uses hundreds, and learns what the whole entry says of it here, before the first submission that
+    // uses the PSO is replayed (make_missing_shaders). True when no making is left to wait for; the PSO can be refused then.
+    bool shaders_missing() const { return unmade_[0] || unmade_[1]; }
+    static bool make_shaders_thunk(void* self, bool wait) { return static_cast<PipelineState*>(self)->make_shaders(wait); }
+    bool make_shaders(bool wait) {
+        if (wait)
+            for (const std::string& name : stage_names_)
+                if (!name.empty()) device_.shaders->wait(name);
+        std::lock_guard lock(build_mutex_);
+        if (failed_ || !shaders_missing()) return true;
+        const leonida::ShaderLibrary& library = *device_.library();
+        const leonida::ShaderEntry* whole[2] = {};
+        bool making = false;
+        for (int i = 0; i < 2; ++i) {
+            if (!unmade_[i]) continue;
+            std::string why;
+            const auto state = device_.shaders->ask(stage_names_[i], i ? "ps" : stage_kinds_[0], &why);
+            if (state == leonida::MetalShaders::Making::refused)
+                return fail(("no Metal library for " + stage_names_[i] + ": " + why).c_str()), true;
+            making |= state == leonida::MetalShaders::Making::running;
+            whole[i] = library.whole(*unmade_[i]);
+        }
+        if (making) return false;
+        if (whole[0] && stage_kinds_[0][0] == 'c') {
+            if (!fits_threadgroup_memory(*whole[0])) return fail(kThreadgroupMemory), true;
+            compute_desc().threads = whole[0]->local_size;
+        } else if (whole[0] && mesh_pipeline_) {
+            const std::string refused = take_mesh_route(stage_names_[0]);
+            if (!refused.empty()) return fail(refused.c_str()), true;
+            mesh_desc().mesh_threads = whole[0]->local_size;
+        }
+        for (const leonida::ShaderEntry* entry : whole) {
+            if (!entry) continue;
+            register_literal_samplers(device_, *entry);
+            if (!entry->uses_code_base) continue;
+            if (code_bytes_) return fail(kTwoCodeBases), true;
+            const std::vector<std::uint8_t> code = library.code(*entry);
+            if (code.empty()) return fail(("the program of " + entry->name + " is lost, which reads constants beside its code").c_str()), true;
+            if (!keep_code(code)) return fail("no room for a shader's code in the address arena"), true;
+        }
+        unmade_[0] = unmade_[1] = nullptr;
+        publish_unbuilt();
+        return true;
     }
 
     // From replay at the first draw or dispatch that names this PSO (and again while it has no Metal pipeline): the
@@ -11298,7 +11371,8 @@ public:
             e.code_base = code_base_;
             e.name = label_.c_str();
             e.owner = this;
-            e.ensure = &PipelineState::ensure_built_thunk;
+            if (shaders_missing()) e.make_shaders = &PipelineState::make_shaders_thunk;
+            else e.ensure = &PipelineState::ensure_built_thunk;
             e.used = used_slot();
             e.left_out = &left_out_;
             device_.context->add_pipeline(id(), e);
@@ -11308,7 +11382,8 @@ public:
             e.topology_type = topology_type_;
             e.name = label_.c_str();
             e.owner = this;
-            e.ensure = &PipelineState::ensure_built_thunk;
+            if (shaders_missing()) e.make_shaders = &PipelineState::make_shaders_thunk;
+            else e.ensure = &PipelineState::ensure_built_thunk;
             e.used = used_slot();
             e.left_out = &left_out_;
             device_.context->add_graphics_pipeline(id(), e);
@@ -11795,6 +11870,7 @@ private:
     bool registered_ = false, unregistered_ = false, is_graphics_ = false;
     std::atomic<bool> left_out_{false};
     std::string stage_names_[2];
+    const leonida::ShaderEntry* unmade_[2] = {};
     const char* stage_kinds_[1] = {"vs"};
     std::string label_;
     bool mesh_pipeline_ = false;
@@ -13678,8 +13754,19 @@ public:
             const char* builders = std::getenv("GTA6RT_METAL_SHADER_BUILDERS");
             config.builders = builders ? unsigned(std::strtoul(builders, nullptr, 10)) : 2u;
 #if TARGET_OS_IPHONE
-            config.tool.clear();  // an app cannot start Python: what the store lacks is refused, not queued
+            config.tool.clear();  // an app cannot start a program
 #endif
+            if (const AppShaderMaker maker = app_shader_maker(); maker.make) {
+                config.builders = maker.threads;
+                config.make = [maker](const std::string& name) {
+                    leonida::MetalShaders::Config::Made made;
+                    maker.make(maker.context, name.c_str(), [](void* to, const char* status, const char* line, const char* row, const char* error) {
+                        *static_cast<leonida::MetalShaders::Config::Made*>(to) = {status, line, row, error};
+                    }, &made);
+                    return made;
+                };
+                config.made = [this](const std::string& line) { return state_.library() && state_.shader_library.add_made(line); };
+            }
             // GTA6RT_METAL_SHADER_DEBUG_OVERLAY (only with GTA6RT_METAL_GPU_DEBUG: its shaders write the debug buffer)
             // first, then GTA6RT_METAL_SHADER_OVERLAY (':'-separated, the first listed winning; "off": none; default
             // the "overlay" lines of the defaults manifest, GTA6RT_METAL_DEFAULTS or d3d12_metal/tools/default_overlays.txt,
@@ -22841,6 +22928,22 @@ extern "C" __attribute__((visibility("default"))) int gta6rt_d3d12_metal_reload_
     std::fprintf(stderr, "[rt] d3d12-metal: shader overlay read again: %zu shaders have another text, %zu pipelines are made again\n",
                  changed_shaders, remade);
     return int(remade);
+}
+
+// The iPhone app's shader maker (ios/ShaderMaker/ShaderMaker.h), before the engine starts: makes the shaders that the app has listed and
+// not made yet when the title uses them. `make` is called on up to `threads` threads at a time and answers through `made` before it returns.
+extern "C" __attribute__((visibility("default"))) void gta6rt_d3d12_metal_set_shader_maker(gta6rt_shader_make make, void* context,
+                                                                                      unsigned threads) {
+    app_shader_maker() = {make, context, threads};
+}
+
+// How many shaders the title uses and still has to wait for, for the iPhone app's game screen.
+extern "C" __attribute__((visibility("default"))) int gta6rt_d3d12_metal_shaders_waiting() {
+    std::lock_guard lock(live_devices_mutex);
+    std::size_t n = 0;
+    for (DeviceState* d : live_devices)
+        if (d->shaders) n += d->shaders->being_built();
+    return int(n);
 }
 
 // The iPhone app's console, command "missing": a line on stderr for everything that was left out of the picture in the last seconds.

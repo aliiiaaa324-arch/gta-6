@@ -32,6 +32,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace rt::xmem {  // shims_core/src/xmem.h: the title pool
@@ -74,8 +75,11 @@ public:
         return ms;
     }
     int begin(const char* kind, const char* name, const gpu::Pipeline* pl) {
-        if (!warn_ms() || !pl) return -1;
-        const gpu::PipelineState s = pl->state();
+        if (!pl) return -1;
+        return begin(kind, name, pl->state() == gpu::PipelineState::compiling ? "being built on a compile thread" : "built on this thread");
+    }
+    int begin(const char* kind, const char* name, const char* how) {
+        if (!warn_ms()) return -1;
         std::lock_guard lock(m_);
         if (!thread_started_) {
             thread_started_ = true;
@@ -83,15 +87,16 @@ public:
         }
         for (int i = 0; i < kSlots; ++i) {
             if (slots_[i].used) continue;
-            slots_[i] = Slot{true, kind, name ? name : "?",
-                             s == gpu::PipelineState::compiling ? "being built on a compile thread"
-                                                                : "built on this thread",
-                             std::chrono::steady_clock::now(), 0};
+            slots_[i] = Slot{true, kind, name ? name : "?", how, std::chrono::steady_clock::now(), 0};
             return i;
         }
         return -1;
     }
     void end(int slot, const gpu::Pipeline* pl, double ms) {
+        const bool ok = pl->state() == gpu::PipelineState::ready;
+        end(slot, ms, ok ? (pl->from_archive() ? "ready, from the archive" : "ready, compiled") : "failed: " + pl->error().substr(0, 200));
+    }
+    void end(int slot, double ms, const std::string& outcome) {
         if (slot < 0) return;
         Slot done;
         {
@@ -100,11 +105,8 @@ public:
             slots_[slot].used = false;
         }
         if (ms < warn_ms()) return;
-        const bool ok = pl->state() == gpu::PipelineState::ready;
-        std::fprintf(stderr, "[rt] d3d12-metal: PIPELINE WAIT ENDED after %.0f ms (over %u ms): %s for %s (%s): %s%s\n",
-                     ms, warn_ms(), done.kind, done.name.c_str(), done.how,
-                     ok ? (pl->from_archive() ? "ready, from the archive" : "ready, compiled") : "failed: ",
-                     ok ? "" : pl->error().substr(0, 200).c_str());
+        std::fprintf(stderr, "[rt] d3d12-metal: PIPELINE WAIT ENDED after %.0f ms (over %u ms): %s for %s (%s): %s\n",
+                     ms, warn_ms(), done.kind, done.name.c_str(), done.how, outcome.c_str());
     }
 
 private:
@@ -2680,6 +2682,46 @@ private:
 ReplayResult metal_replay(const CommandList& list, gpu::CommandList& out, MetalContext& context, gpu::QueueType queue,
                           std::vector<label::Write>* labels, std::vector<std::unique_ptr<gpu::Buffer>>* temps) {
     return Replay(list, out, context, queue, labels, temps).run();
+}
+
+// GTA6RT_METAL_SHADER_WAIT: "compute" (default), where only compute passes wait for a shader that is being made, for the reason of
+// GTA6RT_METAL_COMPUTE_WAIT, and draws are left out until theirs is there; "all"; "off".
+void make_missing_shaders(std::span<const CommandList* const> lists, const MetalContext& context) {
+    static const std::string waits = [] {
+        const char* v = std::getenv("GTA6RT_METAL_SHADER_WAIT");
+        return std::string(v && *v ? v : "compute");
+    }();
+    struct Wait {
+        bool (*make_shaders)(void*, bool);
+        void* owner;
+        const char* kind;
+        std::string name;
+    };
+    std::vector<Wait> wait;
+    std::unordered_set<std::uintptr_t> seen;
+    const auto ask = [&](const auto& pipeline, const char* kind, bool waited) {
+        if (pipeline.make_shaders && !pipeline.make_shaders(pipeline.owner, false) && waited)
+            wait.push_back({pipeline.make_shaders, pipeline.owner, kind, pipeline.name});
+    };
+    for (const CommandList* list : lists)
+        for (const Command& command : list->commands()) {
+            const Draw* draw = draw_command(command).state;
+            const auto* dispatch = std::get_if<Dispatch>(&command);
+            const auto* indirect = std::get_if<ExecuteIndirect>(&command);
+            const std::uintptr_t id = draw ? draw->pipeline : dispatch ? dispatch->pipeline : indirect ? indirect->pipeline : 0;
+            if (!id || !seen.insert(id).second) continue;
+            MetalComputePipeline c;
+            MetalGraphicsPipeline g;
+            if (draw && context.graphics_pipeline(id, g)) ask(g, "draw", waits == "all");
+            else if (!draw && context.compute_pipeline(id, c)) ask(c, "compute pass", waits != "off");
+        }
+    for (const Wait& w : wait) {
+        const auto start = std::chrono::steady_clock::now();
+        const int watch = PipelineWaitWatch::get().begin(w.kind, w.name.c_str(), "a shader of it is being made");
+        w.make_shaders(w.owner, true);
+        const auto passed = std::chrono::steady_clock::now() - start;
+        PipelineWaitWatch::get().end(watch, std::chrono::duration<double, std::milli>(passed).count(), "its shaders were made");
+    }
 }
 
 }  // namespace leonida

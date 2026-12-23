@@ -19,14 +19,18 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -841,6 +845,9 @@ struct SignatureElement {
 
 struct ShaderEntry {
     std::string name;
+    // False for a shader that the iPhone's shader maker has listed and not made yet (ios/ShaderMaker/maker.py). Its entry has only its
+    // stage, its hashes and a vertex shader's inputs; ShaderLibrary::whole() has the rest once it is made.
+    bool made = true;
     std::string spv_file;  // optional "<prefix><spv>" filename when the index key is a hash
     std::string stage;     // "vs", "ps", "cs", "ms", "gs"
     std::string fssm_sha256;
@@ -959,6 +966,11 @@ public:
             }
         }
         try {
+            std::ifstream made(folder / "made.jsonl", std::ios::binary);
+            for (std::string line; std::getline(made, line);) add_made(line);
+        } catch (...) {
+        }
+        try {
             std::string note;
             pack_ = SpirvPack::open(dir_, &note);
             if (!note.empty()) std::fprintf(stderr, "[rt] shaders: SPIR-V pack %s\n", note.c_str());
@@ -981,6 +993,7 @@ public:
         bvh_count_ = 0;
         exe_count_ = 0;
         descriptor_hash_census_ = {};
+        forget_made();
         for (const char* folder : {"fspx", "fspx_gfx"}) {
             try {
                 const auto ignore = [](const std::string&) { return false; };
@@ -991,6 +1004,40 @@ public:
             }
         }
         return (fspx_count_ + fspx_gfx_count_) > 0;
+    }
+
+    // The entry itself, or the one add_made() took for a shader that was listed before it was made; null while there is none. It stays
+    // where it is while the library lives, also when the shader is made again.
+    const ShaderEntry* whole(const ShaderEntry& entry) const {
+        if (entry.made) return &entry;
+        std::lock_guard lock(made_mutex_);
+        const auto it = made_by_name_.find(entry.name);
+        return it == made_by_name_.end() ? nullptr : it->second;
+    }
+
+    // Takes a line of made.jsonl, {"name": ..., "entry": {...}}: from load(), and from the shader maker while the title runs (any thread).
+    bool add_made(std::string_view line) {
+        Json root;
+        if (!JsonReader(line).parse(root)) return false;
+        const Json *name = root.find("name"), *meta = root.find("entry");
+        if (!name || name->kind != Json::Kind::string || !meta) return false;
+        std::optional<ShaderEntry> entry = read_entry(name->string, *meta);
+        if (!entry) return false;
+        entry->code_base_known = true;  // the maker's translator says so when a shader uses it
+        std::lock_guard lock(made_mutex_);
+        made_.push_back(std::move(*entry));
+        made_by_name_[made_.back().name] = &made_.back();
+        return true;
+    }
+
+    // The bytes of a program that reads constants beside its own code (uses_code_base): the shader maker keeps them for the pipelines
+    // that were created before it made the shader. Empty when they are not there or not this program's.
+    std::vector<std::uint8_t> code(const ShaderEntry& entry) const {
+        const std::string& hash = entry.fssm_sha256.empty() ? entry.fspx_code_sha256 : entry.fssm_sha256;
+        std::ifstream file(dir_ / "code" / hash, std::ios::binary);
+        std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        if (sha256_hex(bytes) != hash) bytes.clear();
+        return bytes;
     }
 
     bool loaded() const { return !dir_.empty(); }
@@ -1136,6 +1183,98 @@ private:
         return out;
     }
 
+    // An entry of an index, or nothing when no program can be found by it.
+    static std::optional<ShaderEntry> read_entry(const std::string& name, const Json& meta, const std::string& prefix = {}) {
+        const Json* hash = meta.find("fssm_sha256");
+        const Json* code_hash = meta.find("fspx_code_sha256");
+        const Json* stage = meta.find("stage");
+        const bool by_fssm = hash && hash->kind == Json::Kind::string;
+        const bool by_fspx = code_hash && code_hash->kind == Json::Kind::string;
+        if ((!by_fssm && !by_fspx) || !stage || stage->kind != Json::Kind::string) return std::nullopt;
+        ShaderEntry e;
+        e.name = prefix + name;
+        if (const Json* m = meta.find("made"); m && m->kind == Json::Kind::boolean) e.made = m->boolean;
+        if (const Json* spv = meta.find("spv"); spv && spv->kind == Json::Kind::string && !spv->string.empty())
+            e.spv_file = prefix + spv->string;
+        e.stage = stage->string;
+        if (by_fssm) e.fssm_sha256 = hash->string;
+        if (by_fspx) e.fspx_code_sha256 = code_hash->string;
+        if (const Json* s = meta.find("fspx_state_sha256"); s && s->kind == Json::Kind::string)
+            e.fspx_state_sha256 = s->string;
+        if (const Json* b = meta.find("bindings"); b && b->kind == Json::Kind::array) e.binding_count = b->array.size();
+        e.push_constant_bytes = u32(meta.find("push_constant_bytes"));
+        e.lds_bytes = u32(meta.find("lds_bytes"));
+        if (const Json* l = meta.find("local_size"); l && l->kind == Json::Kind::array)
+            for (std::size_t i = 0; i < l->array.size() && i < 3; ++i) e.local_size[i] = u32(&l->array[i]);
+        // The paired FSPX translator emits uses_code_base only when true. Older
+        // key-only indexes have no such contract; retain their program bytes.
+        e.code_base_known = !e.fspx_state_sha256.empty();
+        if (const Json* c = meta.find("uses_code_base"); c && c->kind == Json::Kind::boolean) {
+            e.uses_code_base = c->boolean;
+            e.code_base_known = true;
+        }
+        if (const Json* w = meta.find("wave64"); w && w->kind == Json::Kind::boolean) e.wave64 = w->boolean;
+        if (const Json* g = meta.find("subgroup_size"); g && g->kind == Json::Kind::number)
+            e.subgroup_size = u32(g);
+        if (const Json* x = meta.find("wave64_exchange"); x && x->kind == Json::Kind::string)
+            e.wave64_exchange = x->string;
+        if (const Json* r = meta.find("root_window"); r && r->kind == Json::Kind::object) {
+            const Json* sgpr = r->find("sgpr");
+            const Json* dword = r->find("dword");
+            e.graphics_root_window = sgpr && dword && sgpr->kind == Json::Kind::number &&
+                                     dword->kind == Json::Kind::number && u32(sgpr) == 16 && u32(dword) == 8;
+        }
+        if (const Json* wg = meta.find("wave64_graphics"); wg && wg->kind == Json::Kind::string)
+            e.wave64_graphics = wg->string;
+        if (const Json* s = meta.find("input_signature"); s && s->kind == Json::Kind::array) {
+            for (const Json& item : s->array) {
+                SignatureElement element;
+                if (const Json* v = item.find("semantic"); v && v->kind == Json::Kind::string) element.semantic = v->string;
+                element.semantic_index = u32(item.find("semantic_index"));
+                element.register_index = u32(item.find("register"));
+                element.system_value = u32(item.find("system_value"));
+                if (const Json* v = item.find("component_type"); v && v->kind == Json::Kind::string)
+                    element.component_type = v->string;
+                e.input_signature.push_back(std::move(element));
+            }
+        }
+        if (const Json* in = meta.find("inputs"); in && in->kind == Json::Kind::array)
+            for (const Json& item : in->array) e.inputs.push_back(u32(&item));
+        if (const Json* o = meta.find("outputs"); o && o->kind == Json::Kind::array)
+            for (const Json& item : o->array) e.outputs.push_back(u32(&item));
+        if (const Json* fh = meta.find("f16_halves"); fh && fh->kind == Json::Kind::object) {
+            for (const auto& [key, val] : fh->object) {
+                if (key.empty() || val.kind != Json::Kind::array || val.array.size() != 2) continue;
+                std::uint64_t param = 0;
+                bool ok = true;
+                for (const char c : key) {
+                    if (c < '0' || c > '9') {
+                        ok = false;
+                        break;
+                    }
+                    param = param * 10u + std::uint64_t(c - '0');
+                    if (param > UINT32_MAX) {
+                        ok = false;
+                        break;
+                    }
+                }
+                if (!ok) continue;
+                e.f16_halves[std::uint32_t(param)] = {u32(&val.array[0]), u32(&val.array[1])};
+            }
+        }
+        if (const Json* l = meta.find("literal_samplers"); l && l->kind == Json::Kind::array) {
+            for (const Json& item : l->array) {
+                if (item.kind != Json::Kind::array || item.array.size() != 4) continue;
+                std::array<std::uint32_t, 4> words{};
+                for (std::size_t i = 0; i < 4; ++i) words[i] = u32(&item.array[i]);
+                e.literal_samplers.push_back(words);
+            }
+        }
+        e.max_vertices = u32(meta.find("max_vertices"));
+        e.max_primitives = u32(meta.find("max_primitives"));
+        return e;
+    }
+
     // Reads <dir>/index.json. With an empty prefix it replaces what was loaded (the main index); with a prefix it
     // adds its entries under "<prefix><name>", the path of their modules relative to the main folder.
     template<typename Fail>
@@ -1163,101 +1302,18 @@ private:
             bvh_count_ = 0;
             exe_count_ = 0;
             descriptor_hash_census_ = {};
+            forget_made();
         }
         for (const auto& [name, meta] : root.object) {
-            const Json* hash = meta.find("fssm_sha256");
-            const Json* code_hash = meta.find("fspx_code_sha256");
-            const Json* stage = meta.find("stage");
-            const bool by_fssm = hash && hash->kind == Json::Kind::string;
-            const bool by_fspx = code_hash && code_hash->kind == Json::Kind::string;
-            if ((!by_fssm && !by_fspx) || !stage || stage->kind != Json::Kind::string) continue;
-            ShaderEntry e;
-            e.name = prefix + name;
-            if (const Json* spv = meta.find("spv"); spv && spv->kind == Json::Kind::string && !spv->string.empty())
-                e.spv_file = prefix + spv->string;
-            e.stage = stage->string;
-            if (by_fssm) e.fssm_sha256 = hash->string;
-            if (by_fspx) e.fspx_code_sha256 = code_hash->string;
-            if (const Json* s = meta.find("fspx_state_sha256"); s && s->kind == Json::Kind::string)
-                e.fspx_state_sha256 = s->string;
-            if (const Json* b = meta.find("bindings"); b && b->kind == Json::Kind::array) e.binding_count = b->array.size();
-            e.push_constant_bytes = u32(meta.find("push_constant_bytes"));
-            e.lds_bytes = u32(meta.find("lds_bytes"));
-            if (const Json* l = meta.find("local_size"); l && l->kind == Json::Kind::array)
-                for (std::size_t i = 0; i < l->array.size() && i < 3; ++i) e.local_size[i] = u32(&l->array[i]);
-            // The paired FSPX translator emits uses_code_base only when true. Older
-            // key-only indexes have no such contract; retain their program bytes.
-            e.code_base_known = !e.fspx_state_sha256.empty();
-            if (const Json* c = meta.find("uses_code_base"); c && c->kind == Json::Kind::boolean) {
-                e.uses_code_base = c->boolean;
-                e.code_base_known = true;
-            }
-            if (const Json* w = meta.find("wave64"); w && w->kind == Json::Kind::boolean) e.wave64 = w->boolean;
-            if (const Json* g = meta.find("subgroup_size"); g && g->kind == Json::Kind::number)
-                e.subgroup_size = u32(g);
-            if (const Json* x = meta.find("wave64_exchange"); x && x->kind == Json::Kind::string)
-                e.wave64_exchange = x->string;
-            if (const Json* r = meta.find("root_window"); r && r->kind == Json::Kind::object) {
-                const Json* sgpr = r->find("sgpr");
-                const Json* dword = r->find("dword");
-                e.graphics_root_window = sgpr && dword && sgpr->kind == Json::Kind::number &&
-                                         dword->kind == Json::Kind::number && u32(sgpr) == 16 && u32(dword) == 8;
-            }
-            if (const Json* wg = meta.find("wave64_graphics"); wg && wg->kind == Json::Kind::string)
-                e.wave64_graphics = wg->string;
-            if (const Json* s = meta.find("input_signature"); s && s->kind == Json::Kind::array) {
-                for (const Json& item : s->array) {
-                    SignatureElement element;
-                    if (const Json* v = item.find("semantic"); v && v->kind == Json::Kind::string) element.semantic = v->string;
-                    element.semantic_index = u32(item.find("semantic_index"));
-                    element.register_index = u32(item.find("register"));
-                    element.system_value = u32(item.find("system_value"));
-                    if (const Json* v = item.find("component_type"); v && v->kind == Json::Kind::string)
-                        element.component_type = v->string;
-                    e.input_signature.push_back(std::move(element));
-                }
-            }
-            if (const Json* in = meta.find("inputs"); in && in->kind == Json::Kind::array)
-                for (const Json& item : in->array) e.inputs.push_back(u32(&item));
-            if (const Json* o = meta.find("outputs"); o && o->kind == Json::Kind::array)
-                for (const Json& item : o->array) e.outputs.push_back(u32(&item));
-            if (const Json* fh = meta.find("f16_halves"); fh && fh->kind == Json::Kind::object) {
-                for (const auto& [key, val] : fh->object) {
-                    if (key.empty() || val.kind != Json::Kind::array || val.array.size() != 2) continue;
-                    std::uint64_t param = 0;
-                    bool ok = true;
-                    for (const char c : key) {
-                        if (c < '0' || c > '9') {
-                            ok = false;
-                            break;
-                        }
-                        param = param * 10u + std::uint64_t(c - '0');
-                        if (param > UINT32_MAX) {
-                            ok = false;
-                            break;
-                        }
-                    }
-                    if (!ok) continue;
-                    e.f16_halves[std::uint32_t(param)] = {u32(&val.array[0]), u32(&val.array[1])};
-                }
-            }
-            if (const Json* l = meta.find("literal_samplers"); l && l->kind == Json::Kind::array) {
-                for (const Json& item : l->array) {
-                    if (item.kind != Json::Kind::array || item.array.size() != 4) continue;
-                    std::array<std::uint32_t, 4> words{};
-                    for (std::size_t i = 0; i < 4; ++i) words[i] = u32(&item.array[i]);
-                    e.literal_samplers.push_back(words);
-                }
-            }
-            e.max_vertices = u32(meta.find("max_vertices"));
-            e.max_primitives = u32(meta.find("max_primitives"));
+            std::optional<ShaderEntry> entry = read_entry(name, meta, prefix);
+            if (!entry) continue;
+            ShaderEntry& e = *entry;
+            const bool by_fssm = !e.fssm_sha256.empty(), by_fspx = !e.fspx_code_sha256.empty();
             // Which finalizer this module's shader probes the descriptor table with (descriptor_table.h). Absent, or not
-            // a kind this runtime knows, is the old bare FNV-1a.
-            if (const Json* dh = meta.find("descriptor_hash");
-                dh && dh->kind == Json::Kind::string && dh->string == "fnv1a_fmix32")
-                ++descriptor_hash_census_.fnv1a_fmix32;
-            else
-                ++descriptor_hash_census_.fnv1a;
+            // a kind this runtime knows, is the old bare FNV-1a. One that is not made yet does not say.
+            const Json* dh = meta.find("descriptor_hash");
+            const bool fmix32 = dh && dh->kind == Json::Kind::string && dh->string == "fnv1a_fmix32";
+            if (e.made) ++(fmix32 ? descriptor_hash_census_.fnv1a_fmix32 : descriptor_hash_census_.fnv1a);
             if (by_fspx) fspx_entries_[{e.stage, e.fspx_code_sha256}].push_back(e);
             if (by_fssm) entries_[{e.stage, e.fssm_sha256}].push_back(std::move(e));
             if (by_fspx && (prefix == "fspx/" || prefix == "library/")) ++fspx_count_;
@@ -1268,6 +1324,12 @@ private:
             ++count_;
         }
         return true;
+    }
+
+    void forget_made() {
+        std::lock_guard lock(made_mutex_);
+        made_by_name_.clear();
+        made_.clear();
     }
 
     std::filesystem::path dir_;
@@ -1281,6 +1343,9 @@ private:
     Entries entries_;
     Entries fspx_entries_;
     DescriptorHashCensus descriptor_hash_census_;
+    mutable std::mutex made_mutex_;
+    std::deque<ShaderEntry> made_;
+    std::unordered_map<std::string, const ShaderEntry*> made_by_name_;
 };
 
 } // namespace leonida

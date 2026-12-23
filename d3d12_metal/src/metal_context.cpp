@@ -185,11 +185,13 @@ bool MetalContext::resolve_write(std::uint64_t va, gpu::Buffer*& buffer, std::ui
 }
 
 void MetalContext::add_pipeline(std::uintptr_t id, const MetalComputePipeline& pipeline) {
+    if (pipeline.make_shaders) shaders_missing_.store(true, std::memory_order_relaxed);
     std::unique_lock lock(pipeline_mutex_);
     compute_[id] = pipeline;
 }
 
 void MetalContext::add_graphics_pipeline(std::uintptr_t id, const MetalGraphicsPipeline& pipeline) {
+    if (pipeline.make_shaders) shaders_missing_.store(true, std::memory_order_relaxed);
     std::unique_lock lock(pipeline_mutex_);
     graphics_[id] = pipeline;
 }
@@ -800,6 +802,7 @@ gpu::CommandList* MetalQueue::list_slot(std::size_t index) {
 
 ReplayResult MetalQueue::execute_now(std::span<const CommandList* const> lists, Waits& waits, std::uint64_t* ticket) {
     using clock = std::chrono::steady_clock;
+    if (context_.shaders_missing()) make_missing_shaders(lists, context_);
     // From before anything the submission reads is picked until its progress value exists; a submission that failed
     // still signals that value, so marks taken meanwhile are reached.
     struct InFlight {

@@ -103,6 +103,9 @@ struct MetalComputePipeline {
     const char* label = nullptr;  // refused: the pipeline's name, where `name` holds the reason
     void* owner = nullptr;
     bool (*ensure)(void*) = nullptr;
+    // In place of `ensure` while the iPhone's shader maker has not made every shader of the pipeline: asks for them, with `wait` returns
+    // when their making has ended, and says whether it has (make_missing_shaders).
+    bool (*make_shaders)(void*, bool wait) = nullptr;
     bool refused = false;
 };
 
@@ -122,6 +125,7 @@ struct MetalGraphicsPipeline {
     const char* label = nullptr;  // as in MetalComputePipeline
     void* owner = nullptr;
     bool (*ensure)(void*) = nullptr;
+    bool (*make_shaders)(void*, bool wait) = nullptr;  // as in MetalComputePipeline
     bool refused = false;
 };
 
@@ -169,6 +173,7 @@ public:
     void remove_pipeline(std::uintptr_t id);
     bool compute_pipeline(std::uintptr_t id, MetalComputePipeline& out) const;
     bool graphics_pipeline(std::uintptr_t id, MetalGraphicsPipeline& out) const;
+    bool shaders_missing() const { return shaders_missing_.load(std::memory_order_relaxed); }  // a pipeline came with make_shaders
 
     void add_query_heap(QueryHeapId id, const QueryHeapEntry& entry);
     void remove_query_heap(QueryHeapId id);
@@ -354,6 +359,7 @@ private:
     mutable std::shared_mutex pipeline_mutex_;
     std::unordered_map<std::uintptr_t, MetalComputePipeline> compute_;
     std::unordered_map<std::uintptr_t, MetalGraphicsPipeline> graphics_;
+    std::atomic<bool> shaders_missing_{false};
     std::unordered_map<QueryHeapId, QueryHeapEntry> queries_;
     const gpu::RootLayout* root_ = nullptr;
     std::uint64_t heap_base_ = 0, arena_va_ = 0, arena_size_ = 0;
@@ -654,6 +660,10 @@ private:
 ReplayResult metal_replay(const CommandList& list, gpu::CommandList& out, MetalContext& context, gpu::QueueType queue,
                           std::vector<label::Write>* labels = nullptr,
                           std::vector<std::unique_ptr<gpu::Buffer>>* temps = nullptr);
+
+// Before the lists of a submission are replayed: asks for every shader their pipelines lack (make_shaders), so that they are made side
+// by side, and then waits for those that must not be left out. A pipeline changes here only, not while a list is replayed.
+void make_missing_shaders(std::span<const CommandList* const> lists, const MetalContext& context);
 
 // A D3D12 queue: QueueHolds holder over a gpu::Queue (the Vulkan path's VulkanQueue minus layouts).
 class MetalQueue : private QueueHolds<gpu::Fence*>::Holder {

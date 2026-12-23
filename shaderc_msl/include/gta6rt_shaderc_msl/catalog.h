@@ -68,6 +68,8 @@ struct ShaderEntry {
 class Catalog {
 public:
     bool load(const std::string &manifest_tsv, std::string *error = nullptr);
+    // One shader's line of a manifest. Throws like std::stoi for a number that is none.
+    static bool read_row(const std::string &line, ShaderEntry &e, std::string *error = nullptr);
     const ShaderEntry *find(const std::string &name) const;
     size_t size() const { return entries_.size(); }
     const std::vector<ShaderEntry> &entries() const { return entries_; }

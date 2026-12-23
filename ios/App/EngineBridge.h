@@ -11,6 +11,7 @@
 
 // The engine's JIT memory calls and their status record (include/gta6rt/ios_jit.h).
 #include <gta6rt/ios_jit.h>
+#include <gta6rt/shader_maker.h>
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -51,6 +52,9 @@ const char* _Nullable gta6rt_metal_own_program(int index, const char* _Nullable*
 int gta6rt_d3d12_metal_reload_shaders(const char* overlay, int* _Nullable shaders, char* error, size_t error_bytes) __attribute__((weak_import));
 // Prints a line for everything that was left out of the picture in the last 5 seconds and returns their number; -1: nothing runs.
 int gta6rt_d3d12_metal_left_out(void) __attribute__((weak_import));
+// Before a game starts: what makes the shaders that its folder lacks, on up to `threads` threads at a time. Null: nothing does.
+void gta6rt_d3d12_metal_set_shader_maker(gta6rt_shader_make _Nullable make, void* _Nullable context, unsigned threads) __attribute__((weak_import));
+int gta6rt_d3d12_metal_shaders_waiting(void) __attribute__((weak_import));  // how many the game waits for
 
 // Settings a running game takes (include/gta6rt/os.h, hud/include/gta6rt_hud.h). Weak like the entry point.
 void gta6rt_frame_limit_set(int fps) __attribute__((weak_import));  // 0: no limit

@@ -41,8 +41,8 @@ MetalShaders::MetalShaders(gpu::Device& device, Config config) : device_(device)
     else
         std::fprintf(stderr, "[rt] d3d12-metal: shader store not loaded (%s): %s\n",
                      error.empty() ? config_.manifest.c_str() : error.c_str(),
-                     config_.tool.empty() ? "no shader can be built, every pipeline is refused"
-                                          : "every shader is built on demand");
+                     config_.tool.empty() || config_.make ? "no shader can be built, every pipeline is refused"
+                                                          : "every shader is built on demand");
     for (const std::string& path : config_.overlays) {
         gta6rt::shaderc_msl::Catalog o;
         std::string why;
@@ -66,8 +66,8 @@ MetalShaders::MetalShaders(gpu::Device& device, Config config) : device_(device)
                              "named below (their lookups hash with bare FNV-1a)%s\n",
                      config_.fmix32_overlay.c_str(), fmix32_index_ < 0 ? "; that overlay is NOT loaded" : "");
     }
-    if (config_.tool.empty()) return;
-    if (!config_.store.empty()) ::mkdir(config_.store.c_str(), 0755);
+    if (config_.make ? !catalog_loaded_ : config_.tool.empty()) return;
+    if (!config_.make && !config_.store.empty()) ::mkdir(config_.store.c_str(), 0755);
     for (unsigned i = 0; i < std::max(1u, config_.builders); ++i) threads_.emplace_back([this] { builder(); });
 }
 
@@ -119,8 +119,19 @@ void MetalShaders::stop(unsigned) {
         stopping_ = true;
     }
     wake_.notify_all();
+    ended_.notify_all();
     for (auto& t : threads_)
         if (t.joinable()) t.join();
+}
+
+void MetalShaders::wait(const std::string& name) {
+    std::unique_lock lock(mutex_);
+    ended_.wait(lock, [&] { return stopping_ || !jobs_.count(name); });
+}
+
+std::size_t MetalShaders::being_built() const {
+    std::lock_guard lock(mutex_);
+    return jobs_.size();
 }
 
 MetalShaders::Library MetalShaders::load_text_locked(const std::string& path, const std::string& variant,
@@ -261,7 +272,8 @@ MetalShaders::Library MetalShaders::find(const std::string& name, const std::str
                                          std::function<void()> ready, bool* pending, std::string* error,
                                          const std::string& variant) {
     if (pending) *pending = false;
-    const std::string job_key = variant.empty() ? name : name + "|" + variant;
+    // The maker's row is MSL text, which holds every variant.
+    const std::string job_key = variant.empty() || config_.make ? name : name + "|" + variant;
     std::lock_guard lock(mutex_);
     if (catalog_loaded_)
         if (const auto* e = manifest_entry(name); e && (variant.empty() || msl_text::is_text(e->metallib))) {
@@ -274,53 +286,89 @@ MetalShaders::Library MetalShaders::find(const std::string& name, const std::str
         if (error) *error = it->second;
         return {};
     }
-    if (stopping_ || config_.tool.empty()) {
+    if (stopping_ || threads_.empty()) {
         if (error) *error = "not in the shader store, and no builder";
         return {};
     }
+    queue_locked(job_key, name, stage, variant, std::move(ready));
+    if (pending) *pending = true;
+    return {};
+}
+
+MetalShaders::Making MetalShaders::ask(const std::string& name, const std::string& stage, std::string* error) {
+    std::lock_guard lock(mutex_);
+    if (!jobs_.count(name)) {
+        {
+            std::lock_guard made(made_mutex_);
+            if (made_by_name_.count(name)) return Making::made;
+        }
+        const auto failed = failed_.find(name);
+        if (failed != failed_.end() || stopping_ || threads_.empty()) {
+            if (error) *error = failed != failed_.end() ? failed->second : "no shader maker";
+            return Making::refused;
+        }
+    }
+    queue_locked(name, name, stage, {}, nullptr);
+    return Making::running;
+}
+
+void MetalShaders::queue_locked(const std::string& job_key, const std::string& name, const std::string& stage,
+                                const std::string& variant, std::function<void()> ready) {
     auto [it, fresh] = jobs_.try_emplace(job_key);
     if (fresh) {
         it->second.name = name;
         it->second.stage = stage;
         it->second.variant = variant;
-        order_.push_back(job_key);
+        if (ready) order_.push_back(job_key);
         ++stats_.queued;
         if (stats_.queued <= 8 || (stats_.queued & (stats_.queued - 1)) == 0)
             std::fprintf(stderr, "[rt] d3d12-metal: %s%s%s is not in the shader store: built on demand (%llu queued so far)\n",
                          name.c_str(), variant.empty() ? "" : " variant ", variant.c_str(),
                          static_cast<unsigned long long>(stats_.queued));
     }
+    if (!ready && !it->second.wanted) {
+        it->second.wanted = true;
+        wanted_.push_back(job_key);
+    }
     if (ready) it->second.waiters.push_back(std::move(ready));
-    if (pending) *pending = true;
     wake_.notify_one();
-    return {};
 }
 
 void MetalShaders::builder() {
     for (;;) {
         Job job;
+        std::string job_key;
         {
             std::unique_lock lock(mutex_);
-            wake_.wait(lock, [this] { return stopping_ || !order_.empty(); });
+            wake_.wait(lock, [this] { return stopping_ || !wanted_.empty() || !order_.empty(); });
             if (stopping_) return;
-            const std::string key = order_.front();
-            order_.pop_front();
-            auto it = jobs_.find(key);
-            if (it == jobs_.end()) continue;
+            std::deque<std::string>& next = wanted_.empty() ? order_ : wanted_;
+            job_key = std::move(next.front());
+            next.pop_front();
+            auto it = jobs_.find(job_key);
+            if (it == jobs_.end() || it->second.taken) continue;
+            it->second.taken = true;
             job.name = it->second.name;
             job.stage = it->second.stage;
             job.variant = it->second.variant;
+            job.tries = ++it->second.tries;
         }
-        const std::string job_key = job.variant.empty() ? job.name : job.name + "|" + job.variant;
         std::string metallib, error;
+        bool stopped = false;
         const auto start = std::chrono::steady_clock::now();
-        const bool ok = build(job.name, job.stage, job.variant, metallib, error);
+        const bool ok = config_.make ? make(job.name, error, stopped) : build(job.name, job.stage, job.variant, metallib, error);
         std::vector<std::function<void()>> waiters;
         {
-            std::lock_guard lock(mutex_);
+            std::unique_lock lock(mutex_);
             stats_.build_seconds += seconds_since(start);
+            if (stopped && job.tries < 3) {
+                wake_.wait_for(lock, std::chrono::seconds(1), [this] { return stopping_; });
+                if (auto it = jobs_.find(job_key); it != jobs_.end()) it->second.taken = false;
+                wanted_.push_back(job_key);
+                continue;
+            }
             if (ok) {
-                built_[job_key] = metallib;
+                if (!config_.make) built_[job_key] = metallib;
                 ++stats_.built;
             } else {
                 failed_[job_key] = error;
@@ -334,8 +382,35 @@ void MetalShaders::builder() {
                 jobs_.erase(it);
             }
         }
+        ended_.notify_all();
         for (auto& w : waiters) w();
     }
+}
+
+bool MetalShaders::make(const std::string& name, std::string& error, bool& stopped) {
+    const Config::Made made = config_.make(name);
+    error = made.error;
+    stopped = made.status == "stopped";
+    if (made.status != "ok") return false;
+    gta6rt::shaderc_msl::ShaderEntry row;
+    try {
+        if (!gta6rt::shaderc_msl::Catalog::read_row(made.row, row, &error)) error = "the shader maker's row: " + error;
+        else if (row.name != name) error = "the shader maker answered with " + row.name;
+    } catch (const std::exception& e) {
+        error = std::string("the shader maker's row: ") + e.what();
+    }
+    if (!error.empty()) return false;
+    {
+        std::lock_guard lock(made_mutex_);
+        made_.push_back(std::move(row));
+        made_by_name_[name] = &made_.back();
+    }
+    // Last: a pipeline that finds the shader in the index looks for its row.
+    if (config_.made(made.line)) return true;
+    error = "the shader maker's index line cannot be read";
+    std::lock_guard lock(made_mutex_);
+    made_by_name_.erase(name);
+    return false;
 }
 
 bool MetalShaders::build(const std::string& name, const std::string& stage, const std::string& variant,

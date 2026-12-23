@@ -9,6 +9,7 @@ STORE/apple has the shape of the computer-made folder shaders/apple, and the eng
   spirv/index.json       an entry has only what is known without translating: the stage, the program's SHA-256, a vertex shader's
                          inputs, and "made": false.
   spirv/made.jsonl       {"name", "entry"} a line: the whole entry of a shader that make() finished.
+  spirv/code/SHA-256     the program of a finished shader that reads constants beside its code.
   metal/runs/main/*.tsv  get a row when make() finishes a shader.
 STORE/maker is the maker's own: state.json (what the list and the shaders were made from), order.txt, mesh_pairs.json (which pixel
 shaders each mesh shader is drawn with), ps_reads.jsonl (what those read) and parts/ (the shaders that are not in shaders.rpf's list:
@@ -431,7 +432,7 @@ class Maker:
         return shader_carve.shader_model(data, shader_carve.parts(data))[0]
 
     def translate(self, name):
-        """Translates the program: (path of the SPIR-V module, index entry). The files lie as the tools expect them beside each other
+        """Translates the program: (path of the SPIR-V module, index entry, program). The files lie as the tools expect them beside each other
         (shaders_vk/translator/make_game.py): the container, fssm/ or fspx/ and disasm/ in the part's folder, the module in spirv/."""
         part, _, stem = name.rpartition("/")
         stage, cpu = self.stage(name), CPU.get(part, "gfx1013")
@@ -451,11 +452,11 @@ class Maker:
                 shutil.copyfile(native + kind, os.path.join(folder, "fspx", stem + kind))
             meta = read_json(native + ".json", {})
             with open(native + ".code", "rb") as f:
-                code = f.read()
+                program = f.read()
             start, end = meta["code"]["start"], meta["code"]["end"]
             if end is None:
                 raise ValueError("no s_endpgm")
-            text, bad, _ = shader_disasm.disasm(code[start:end], cpu, "python", wave32=meta.get("wave32", True))
+            text, bad, _ = shader_disasm.disasm(program[start:end], cpu, "python", wave32=meta.get("wave32", True))
             with open(os.path.join(listings, stem + ".s"), "w", encoding="utf-8", newline="\n") as f:
                 f.write(f"; {stem}  code 0x{start:x}..0x{end:x} (fspx), {cpu}, {bad} invalid words\n" + text)
         else:
@@ -478,7 +479,7 @@ class Maker:
         module = os.path.join(spirv, stem + ".spv")
         with open(module, "wb") as f:
             f.write(spirv_asm.assemble(text, target_env="vulkan1.2"))
-        return module, entry
+        return module, entry, program
 
     def fit(self, name, module, entry):
         """How a mesh shader gets under Metal's limits (shaderc_msl/tools/mesh_fit.py)."""
@@ -496,7 +497,7 @@ class Maker:
             stage = self.stage(name)
             if stage == "gs":
                 return self.refuse(name, stage, "cross_fail", batch.NO_GEOMETRY_STAGE)
-            module, entry = self.translate(name)
+            module, entry, program = self.translate(name)
             if stage == "ps":
                 self.reads.learn(name, module)
             fit = self.fit(name, module, entry) if stage == "ms" else None
@@ -513,6 +514,8 @@ class Maker:
             route = ((info or {}).get("route") or batch.MESH_ROUTES.get(fit["step"])) if fit else None
             row = "\t".join(batch.manifest_fields(name, batch.manifest_entry(r, stage, route, info)))
             line = json.dumps({"name": name, "entry": entry})
+            if entry.get("uses_code_base"):
+                self.keep_code(program)
             append(self.store.manifest, row + "\n")
             append(self.store.made, line + "\n")
             return {"name": name, "stage": stage, "status": "ok", "row": row, "line": line, "entry": entry}
@@ -523,6 +526,14 @@ class Maker:
             return self.refuse(name, stage, "untranslated" if entry is None else "driver_error", why)
         finally:
             shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def keep_code(self, program):
+        """For a shader that reads constants beside its code (portable/src/shader_library.h, ShaderLibrary::code)."""
+        folder = os.path.join(self.store.spirv, "code")
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(self.tmp, "code"), "wb") as f:
+            f.write(program)
+        os.replace(f.name, os.path.join(folder, sha256(program)))
 
     def refuse(self, name, stage, status, why):
         why = re.sub(r"\s+", " ", why).strip()[:160] or status

@@ -2,7 +2,8 @@
 
 // Translated shaders as Metal libraries: port/shaderc_msl's store (manifest + content-addressed metallibs, the split
 // recipe: one argument buffer per contract binding), and the same recipe run on demand for a shader the store does
-// not have yet. Builds run on worker threads of this class (never a title thread), at most two tool processes at
+// not have yet; in the iPhone's app, whose store is empty at first, the app's own shader maker runs it (Config::make).
+// Builds run on worker threads of this class (never a title thread), at most two tool processes at
 // once, each `metal -c` under the recipe's own timeout. A pipeline whose shader is still building is created by the
 // caller once on_ready runs; until then its draws and dispatches are skipped (counted), so no title thread waits for
 // a compile and the title's 30 s hang watchdog is not fed by it.
@@ -21,6 +22,7 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 namespace leonida {
@@ -32,7 +34,15 @@ public:
         std::string spirv_root;   // the corpus the store was built from (spike/s2-make-game/work/shaders/spirv)
         std::string spirv_fallback;  // a shader missing there is built from here (the layer's LEONIDA_SHADERS corpus)
         std::string store;        // where on-demand builds go (<store>/cas)
-        std::string tool;         // port/shaderc_msl/tools/shaderc_msl.py; empty: no on-demand builds (the iPhone)
+        std::string tool;         // port/shaderc_msl/tools/shaderc_msl.py; empty: no on-demand builds, unless there is `make`
+        // The shader maker of the iPhone's app, in place of `tool`: returns when it has made the shader, with its row for the manifest
+        // and its line for the index, which `made` takes (ShaderLibrary::add_made). After "stopped" another try can help.
+        struct Made {
+            std::string status;  // "ok", "stopped" or why it cannot be made
+            std::string line, row, error;
+        };
+        std::function<Made(const std::string& name)> make;
+        std::function<bool(const std::string& line)> made;
         unsigned builders = 2;
         // Manifests (same root as `manifest`) whose rows replace the store's by name, the first listed winning:
         // d3d12_metal/tools/msl_overlay.py and msl_instrument.py write them.
@@ -54,11 +64,18 @@ public:
     // The library of shader `name` (index.json name, "library/..." for the pipeline library's), `stage` vs/ps/cs/ms.
     // A shader the store lacks is queued for a build and `ready` runs on a builder thread when it ends (with or
     // without a library); null library then, with `pending` set. `error` says why there is none otherwise.
+    // One asked for without `ready` is for work the title does now, and is built before the others.
     // `variant` "dual": a pixel shader built with the recipe's --dual-source pass (blend source 1 written at Location
     // 0 Index 1, for dual-source-blend PSOs); an on-demand build, kept apart from the store's library, or, when the
     // store's row is MSL text (msl_text.h), that text with the output moved.
     Library find(const std::string& name, const std::string& stage, std::function<void()> ready, bool* pending,
                  std::string* error, const std::string& variant = {});
+    // With Config::make: whether the shader is made, is being made (it is asked for now, like by find() without `ready`), or cannot be.
+    enum class Making { made, running, refused };
+    Making ask(const std::string& name, const std::string& stage, std::string* error);
+    // Returns once the build of shader `name` has ended that find() or ask() queued, or at once when there is none.
+    void wait(const std::string& name);
+    std::size_t being_built() const;
     // A library the manifest names by its store-relative path (the split64 route's mesh and object libraries).
     // `label` names the shader in the compile errors of a text row (the iPhone app's code editor finds it by that name).
     Library load_relative(const std::string& relative, std::string* error, const std::string& label = {});
@@ -69,6 +86,10 @@ public:
         for (std::size_t i = 0; i < overlays_.size(); ++i)
             if (!now || overlay_paths_[i] != now->path)
                 if (const auto* e = overlays_[i].find(name)) return e;
+        if (config_.make) {
+            std::lock_guard lock(made_mutex_);
+            if (auto it = made_by_name_.find(name); it != made_by_name_.end()) return it->second;
+        }
         return catalog_.find(name);
     }
     // Reads the overlay at `path` again while the title runs, in place of what it said before, and names the shaders that
@@ -92,14 +113,19 @@ private:
     struct Job {
         std::string name, stage, variant;
         std::vector<std::function<void()>> waiters;
+        bool wanted = false, taken = false;  // for work of now; by a builder
+        int tries = 0;
     };
     Library load_locked(const std::string& path, std::string* error, const std::string& variant = {}, const std::string& label = {});
     Library load_text_locked(const std::string& path, const std::string& variant, std::string* error, const std::string& label);
     void check_hash_locked(const std::string& name, const gta6rt::shaderc_msl::ShaderEntry& e);
     bool load_overlay(const std::string& path, gta6rt::shaderc_msl::Catalog& rows, std::string* error) const;
+    void queue_locked(const std::string& job_key, const std::string& name, const std::string& stage, const std::string& variant,
+                      std::function<void()> ready);
     void builder();
     bool build(const std::string& name, const std::string& stage, const std::string& variant, std::string& metallib,
                std::string& error);
+    bool make(const std::string& name, std::string& error, bool& stopped);
 
     gpu::Device& device_;
     Config config_;
@@ -116,12 +142,15 @@ private:
     std::set<std::string> hash_checked_;
     bool catalog_loaded_ = false;
     mutable std::mutex mutex_;
-    std::condition_variable wake_;
+    std::condition_variable wake_, ended_;
     std::map<std::string, Library> by_path_;
     std::map<std::string, std::string> built_;   // name -> metallib path, on-demand builds
     std::map<std::string, std::string> failed_;  // name -> reason
     std::map<std::string, Job> jobs_;
-    std::deque<std::string> order_;
+    std::deque<std::string> wanted_, order_;  // the keys of jobs_, some twice; `wanted_` first
+    mutable std::mutex made_mutex_;           // the rows Config::make gave; manifest_entry hands them out, so they stay
+    std::deque<gta6rt::shaderc_msl::ShaderEntry> made_;
+    std::unordered_map<std::string, const gta6rt::shaderc_msl::ShaderEntry*> made_by_name_;
     std::vector<std::thread> threads_;
     bool stopping_ = false;
     Stats stats_;
