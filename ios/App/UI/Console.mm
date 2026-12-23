@@ -84,7 +84,7 @@ static UIButton* IconButton(NSString* symbol, NSString* label, id target, SEL ac
     self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
 
     _panel = [UIView new];
-    _panel.backgroundColor = [VIaTheme hex:0x05070C alpha:0.93];
+    _panel.backgroundColor = [VIaTheme hex:0x05070C alpha:1];
     _panel.layer.cornerRadius = 14;
     _panel.layer.cornerCurve = kCACornerCurveContinuous;
     _panel.layer.borderWidth = 1;

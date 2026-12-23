@@ -316,7 +316,8 @@ static VIaStatus StatusFor(via::app::ExecuteAttempt::Outcome o) {
     }
     if (_developer.presentingViewController) return;
     VIaDeveloperViewController* dev = _developer;
-    [self presentViewController:dev animated:YES completion:^{
+    // From the tab bar: this page is not in the window yet when its tab was selected in the same turn of the run loop.
+    [self.tabBarController ?: self presentViewController:dev animated:YES completion:^{
         if (runAll) [dev runAllTestsThen:done];
     }];
 }
