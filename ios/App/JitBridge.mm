@@ -71,7 +71,7 @@ via::app::ArenaState ArenaStateOf(int32_t s) {
     gta6rt_ios_jit_set_state_dir([VIaEngineBridge selfTestStateDir].fileSystemRepresentation);
     gta6rt_ios_jit_status st;
     gta6rt_ios_jit_status_get(&st);
-    if (st.previous_probe_killed) [VIaLog add:@"The last launch ended inside the first run of the prepared JIT pages"];
+    if (st.previous_probe_killed) [VIaLog error:@"The last launch ended inside the first run of the prepared JIT pages"];
 }
 
 + (via::app::JitFacts)facts {
@@ -152,7 +152,7 @@ via::app::ArenaState ArenaStateOf(int32_t s) {
         }
         dispatch_async(dispatch_get_main_queue(), ^{
             EndKeepAlive();
-            if (error) [VIaLog add:@"Preparing the JIT code memory failed: %@", error];
+            if (error) [VIaLog error:@"Preparing the JIT code memory failed: %@", error];
             else [VIaLog add:@"The JIT code memory is ready"];
             completion(error);
         });
@@ -164,12 +164,14 @@ via::app::ArenaState ArenaStateOf(int32_t s) {
     const std::string link = via::app::stikdebug_enable_jit_url(bundle.UTF8String, static_cast<int>(getpid()));
     NSURL* url = [NSURL URLWithString:[NSString stringWithUTF8String:link.c_str()]];
     if (!url) {
+        [VIaLog error:@"The StikDebug link could not be made"];
         if (completion) completion(NO);
         return;
     }
     [VIaLog add:@"Opening StikDebug for this process (pid %d)", static_cast<int>(getpid())];
     [UIApplication.sharedApplication openURL:url options:@{} completionHandler:^(BOOL opened) {
-        [VIaLog add:opened ? @"StikDebug opened" : @"StikDebug did not open: it is probably not installed"];
+        if (opened) [VIaLog add:@"StikDebug opened"];
+        else [VIaLog error:@"StikDebug did not open: it is probably not installed"];
         if (completion) completion(opened);
     }];
 }

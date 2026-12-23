@@ -1,6 +1,7 @@
 #import "PageViewController.h"
 
 #import "Components.h"
+#import "Console.h"
 #import "DeveloperMode.h"
 #import "Theme.h"
 
@@ -37,6 +38,20 @@
         [_content.leadingAnchor constraintEqualToAnchor:g.leadingAnchor constant:20],
         [_content.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-20],
     ]];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(makeRoomForConsole) name:VIaConsoleDidChange object:nil];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    [self makeRoomForConsole];
+}
+
+// The page scrolls clear of the developer console while that stands over its lower end.
+- (void)makeRoomForConsole {
+    const CGFloat added = self.additionalSafeAreaInsets.bottom;
+    const CGFloat own = self.view.safeAreaInsets.bottom - added;
+    const CGFloat wanted = MAX(0, [VIaConsole coveredBottomOf:self.view] - own);
+    if (wanted != added) self.additionalSafeAreaInsets = UIEdgeInsetsMake(0, 0, wanted, 0);
 }
 
 - (void)resetContentWithTitle:(NSString*)title subtitle:(NSString*)subtitle logo:(BOOL)logo {

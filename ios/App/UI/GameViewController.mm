@@ -3,6 +3,8 @@
 #import <GameController/GameController.h>
 
 #import "Components.h"
+#import "Console.h"
+#import "DeveloperMode.h"
 #import "DeviceInfo.h"
 #import "EngineBridge.h"
 #import "LogBuffer.h"
@@ -99,7 +101,7 @@ static void PushTouchState(VIaPadState s) {
     UIWindowScene* scene = self.view.window.windowScene;
     [scene requestGeometryUpdateWithPreferences:[[UIWindowSceneGeometryPreferencesIOS alloc]
                                                     initWithInterfaceOrientations:UIInterfaceOrientationMaskLandscape]
-                                   errorHandler:nil];
+                                   errorHandler:^(NSError* e) { [VIaLog warn:@"iOS did not turn the screen: %@", e.localizedDescription]; }];
 }
 
 - (void)viewDidDisappear:(BOOL)animated {
@@ -111,7 +113,7 @@ static void PushTouchState(VIaPadState s) {
     UIWindowScene* scene = self.view.window.windowScene ?: (UIWindowScene*)UIApplication.sharedApplication.connectedScenes.anyObject;
     [scene requestGeometryUpdateWithPreferences:[[UIWindowSceneGeometryPreferencesIOS alloc]
                                                     initWithInterfaceOrientations:UIInterfaceOrientationMaskPortrait]
-                                   errorHandler:nil];
+                                   errorHandler:^(NSError* e) { [VIaLog warn:@"iOS did not turn the screen: %@", e.localizedDescription]; }];
 }
 
 - (void)refreshPadVisibility {
@@ -168,6 +170,11 @@ static void PushTouchState(VIaPadState s) {
         VIaSettings.shared.touchControlsEnabled = !on;
         [self refreshPadVisibility];
     }]];
+    if ([VIaDeveloperMode isDeveloperBuild]) {
+        const BOOL shown = VIaConsole.state == VIaConsoleShown;
+        [a addAction:[UIAlertAction actionWithTitle:shown ? @"Hide the console" : @"Show the console" style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction*) { VIaConsole.state = shown ? VIaConsoleButton : VIaConsoleShown; }]];
+    }
     if (!_engineRunning)
         [a addAction:[UIAlertAction actionWithTitle:@"Close game screen" style:UIAlertActionStyleDestructive
                                             handler:^(UIAlertAction*) { [self dismissViewControllerAnimated:YES completion:nil]; }]];

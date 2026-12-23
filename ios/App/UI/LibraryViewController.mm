@@ -402,7 +402,9 @@ static const int kExtractedScanDepth = 4;
     NSURL* url = urls.firstObject;
     if (!url) return;
     [self adoptFolder:url];
-    NSData* bm = [url bookmarkDataWithOptions:0 includingResourceValuesForKeys:nil relativeToURL:nil error:nil];
+    NSError* error = nil;
+    NSData* bm = [url bookmarkDataWithOptions:0 includingResourceValuesForKeys:nil relativeToURL:nil error:&error];
+    if (!bm) [VIaLog error:@"This folder cannot be remembered for the next launch: %@", error.localizedDescription];
     NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
     if (bm) [d setObject:bm forKey:kBookmarkKey];
     [d removeObjectForKey:kExtractedKey];  // the folder just picked is the game now; files unpacked earlier stay where they are
@@ -418,13 +420,16 @@ static const int kExtractedScanDepth = 4;
             [self adoptFolder:[NSURL fileURLWithPath:abs isDirectory:YES] extractedRel:rel];
             return;
         }
-        [VIaLog add:@"the unpacked game %@ is gone; forgotten", rel];  // deleted in the Files app, or the app was reinstalled
+        [VIaLog warn:@"the unpacked game %@ is gone; forgotten", rel];  // deleted in the Files app, or the app was reinstalled
         [d removeObjectForKey:kExtractedKey];
     }
     NSData* bm = [d dataForKey:kBookmarkKey];
     if (!bm) return;
     BOOL stale = NO;
-    NSURL* url = [NSURL URLByResolvingBookmarkData:bm options:0 relativeToURL:nil bookmarkDataIsStale:&stale error:nil];
+    NSError* error = nil;
+    NSURL* url = [NSURL URLByResolvingBookmarkData:bm options:0 relativeToURL:nil bookmarkDataIsStale:&stale error:&error];
+    if (!url) [VIaLog error:@"The game folder chosen earlier cannot be opened: %@", error.localizedDescription];
+    else if (stale) [VIaLog warn:@"The game folder chosen earlier has moved; choose it again if it does not open"];
     if (url) [self adoptFolder:url];
 }
 
@@ -452,13 +457,14 @@ static const int kExtractedScanDepth = 4;
     _extractedRel = rel.length ? [rel copy] : nil;
     _storedKnown = NO;
     _storedBytes = 0;
-    if (!_extractedRel) [url startAccessingSecurityScopedResource];  // the app's own folders need no scope
+    if (!_extractedRel && ![url startAccessingSecurityScopedResource])  // the app's own folders need no scope
+        [VIaLog warn:@"iOS gave no access rights for %@; reading it may fail", url.lastPathComponent];
     _scan = via::app::scan_game_folder(std::string(url.fileSystemRepresentation), _extractedRel ? kExtractedScanDepth : 1);
     _incomplete = _extractedRel && [NSFileManager.defaultManager fileExistsAtPath:[url.path stringByAppendingPathComponent:@(via::app::kIncompleteMarker)]];
     _haveScan = YES;
     [VIaLog add:@"%@ %@: %@", _extractedRel ? @"unpacked game" : @"folder", url.lastPathComponent,
                 _incomplete ? @"unpacking did not finish" : (_scan.ready() ? @"ready" : @"not ready")];
-    for (const auto& p : _scan.problems) [VIaLog add:@"  problem: %@", [NSString stringWithUTF8String:p.c_str()] ?: @""];
+    for (const auto& p : _scan.problems) [VIaLog error:@"Game files: %@", [NSString stringWithUTF8String:p.c_str()] ?: @""];
     if (_extractedRel) [self countStoredBytes];
     if (self.isViewLoaded) [self rebuild];
 }
@@ -516,7 +522,8 @@ static const int kExtractedScanDepth = 4;
         NSString* shaders = (_haveScan && !_scan.shader_dir.empty()) ? [NSString stringWithUTF8String:_scan.shader_dir.c_str()] : nil;
         [VIaEngineBridge launchWithPackageDir:pkg executable:exe shaderDir:shaders metalLayer:(__bridge void*)game.surface.metalLayer
                                    completion:^(NSString* error) {
-            [VIaLog add:@"engine returned: %@", error ?: @"clean exit"];
+            if (error) [VIaLog error:@"Could not start: %@", error];
+            else [VIaLog add:@"The engine ended normally"];
             [weakSelf dismissViewControllerAnimated:YES completion:^{
                 if (!error) return;
                 UIAlertController* a = [UIAlertController alertControllerWithTitle:@"Could not start"

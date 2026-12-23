@@ -106,7 +106,9 @@ uint64_t FreeBytes(NSString* path) {
     [u getResourceValue:&important forKey:NSURLVolumeAvailableCapacityForImportantUsageKey error:nil];
     if (important) return important.unsignedLongLongValue;
     NSNumber* plain = nil;
-    [u getResourceValue:&plain forKey:NSURLVolumeAvailableCapacityKey error:nil];
+    NSError* error = nil;
+    if (![u getResourceValue:&plain forKey:NSURLVolumeAvailableCapacityKey error:&error])
+        [VIaLog warn:@"iOS did not say how much space is free: %@", error.localizedDescription];
     return plain.unsignedLongLongValue;
 }
 
@@ -143,9 +145,12 @@ uint64_t FreeBytes(NSString* path) {
 + (NSString*)gamesRootPath {
     NSString* root = [[self documentsPath] stringByAppendingPathComponent:@"Games"];
     NSFileManager* fm = NSFileManager.defaultManager;
-    if (![fm fileExistsAtPath:root]) [fm createDirectoryAtPath:root withIntermediateDirectories:YES attributes:nil error:nil];
+    NSError* error = nil;
+    if (![fm fileExistsAtPath:root] && ![fm createDirectoryAtPath:root withIntermediateDirectories:YES attributes:nil error:&error])
+        [VIaLog error:@"The Games folder could not be made: %@", error.localizedDescription];
     // tens of GB of game files do not belong in an iCloud or computer backup
-    [[NSURL fileURLWithPath:root] setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
+    if (![[NSURL fileURLWithPath:root] setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:&error])
+        [VIaLog warn:@"The Games folder stays in the phone's backups: %@", error.localizedDescription];
     return root;
 }
 
@@ -169,7 +174,8 @@ uint64_t FreeBytes(NSString* path) {
     if (![fm fileExistsAtPath:abs]) return YES;
     NSError* err = nil;
     const BOOL ok = [fm removeItemAtPath:abs error:&err];
-    [VIaLog add:@"deleted unpacked game %@: %@", rel, ok ? @"done" : err.localizedDescription ?: @"failed"];
+    if (ok) [VIaLog add:@"deleted unpacked game %@", rel];
+    else [VIaLog error:@"the unpacked game %@ could not be deleted: %@", rel, err.localizedDescription ?: @"no reason given"];
     return ok;
 }
 
@@ -233,7 +239,6 @@ uint64_t FreeBytes(NSString* path) {
     }
     const via::app::VolumeSet vs = via::app::order_archive_volumes(picked);
     if (!vs.error.empty()) {
-        [VIaLog add:@"archive import refused: %@", Str(vs.error)];
         [self failTitle:@"Cannot use these files" message:Str(vs.error)];
         return;
     }
@@ -317,7 +322,7 @@ uint64_t FreeBytes(NSString* path) {
         if (!_merge || [rel isEqualToString:_existingRel]) {
             _options.resume_dir = resume;
             _resumeRel = rel;
-            [VIaLog add:@"an earlier unpack of this archive did not finish: continuing in %@", rel];
+            [VIaLog warn:@"an earlier unpack of this archive did not finish: continuing in %@", rel];
         }
     }
     [self presentSheet];
@@ -358,7 +363,6 @@ uint64_t FreeBytes(NSString* path) {
         return;
     }
     if (!scan->ok) {
-        [VIaLog add:@"archive import refused: %@", Str(scan->error)];
         NSString* msg = Str(scan->error);
         if (_replace && [msg hasPrefix:@"Not enough free space"])
             msg = [msg stringByAppendingString:@" To replace the game, delete the current one first (Forget, then Delete files) and import again."];
@@ -441,7 +445,6 @@ uint64_t FreeBytes(NSString* path) {
         return;
     }
     if (!res.ok) {
-        [VIaLog add:@"archive import failed: %@", Str(res.error)];
         [self failTitle:@"The archive could not be unpacked" message:Str(res.error)];
         return;
     }
@@ -458,6 +461,7 @@ uint64_t FreeBytes(NSString* path) {
 #pragma mark - end
 
 - (void)failTitle:(NSString*)title message:(NSString*)message {
+    [VIaLog error:@"%@: %@", title, message];
     UIViewController* host = _presenter;
     void (^show)(void) = ^{
         UIAlertController* a = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];

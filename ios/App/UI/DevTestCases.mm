@@ -7,6 +7,7 @@
 #endif
 #import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
+#import <os/log.h>
 
 #include <fcntl.h>
 #include <unistd.h>
@@ -19,6 +20,7 @@
 #import "DeviceFacts.h"
 #import "DeviceInfo.h"
 #import "EngineBridge.h"
+#import "LogBuffer.h"
 #import "Theme.h"
 
 #include "ArchiveExtract.h"
@@ -76,6 +78,28 @@ static dev::Result NoMetalDevice() {
 // Waits for `done` for `seconds`; false when it timed out.
 static bool Wait(dispatch_semaphore_t done, double seconds) {
     return dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC))) == 0;
+}
+
+// ---- the developer console: what the process prints and what iOS logs about it really arrive there -----------------------------
+
+static bool ConsoleHas(via::app::LogSource source, via::app::LogLevel level, const std::string& text, double seconds) {
+    for (const double end = CACurrentMediaTime() + seconds; CACurrentMediaTime() < end; usleep(100000))
+        for (const via::app::LogEntry& e : VIaLogStore().newest(level, 2000, &source))
+            if (e.level == level && e.text.find(text) != std::string::npos) return true;
+    return false;
+}
+
+static dev::Result CheckConsole() {
+    const std::string mark = "console check " + std::to_string(VIaLogNow());
+    std::fprintf(stderr, "[test] %s failed on purpose\n", mark.c_str());
+    std::printf("[test] %s, stdout, was skipped on purpose\n", mark.c_str());
+    os_log_error(OS_LOG_DEFAULT, "%{public}s in the log of iOS, on purpose", mark.c_str());
+    using via::app::LogLevel;
+    using via::app::LogSource;
+    if (!ConsoleHas(LogSource::Engine, LogLevel::Error, mark, 5)) return dev::fail("An error printed to stderr did not reach the console within 5 seconds.");
+    if (!ConsoleHas(LogSource::Engine, LogLevel::Warning, mark, 5)) return dev::fail("A warning printed to stdout did not reach the console within 5 seconds.");
+    if (!ConsoleHas(LogSource::System, LogLevel::Warning, mark, 30)) return dev::fail("An error logged through os_log did not reach the console within 30 seconds.");
+    return dev::pass("An error on stderr, a warning on stdout and an os_log error all reached the console (the three test lines are in it).");
 }
 
 // ---- platform --------------------------------------------------------------------------------------------------------------
@@ -781,6 +805,7 @@ std::vector<dev::Case> VIaDeviceCases(VIaGameFactsBlock gameFacts, VIaWindowBloc
     return {
         make("platform.phone", "Platform", "This phone", [] { return CheckPhone(); }),
         make("platform.signing", "Platform", "Entitlements of this install", [] { return CheckSigning(); }),
+        make("platform.console", "Platform", "Console: errors printed and logged reach it", [] { return CheckConsole(); }),
         make("memory.fit", "Memory", "What this app may hold, against the title's phases", [] { return CheckMemoryFit(); }),
         make("memory.address_space", "Memory", "Address space the engine's layout needs", [] { return CheckAddressSpace(); }),
         make("engine.jit", "Engine", "Code memory (JIT)", [] { return CheckJit(); }),

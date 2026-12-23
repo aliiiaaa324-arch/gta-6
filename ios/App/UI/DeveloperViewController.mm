@@ -94,7 +94,7 @@ static const std::vector<DevProject>& DevProjects() {
     BOOL _ranHere;                                 // a run was made in this launch (otherwise the results are those of an earlier launch)
     NSString* _finishedAt;                         // UTC time of the last run's end
     double _tookSeconds;
-    NSString* _runNote;                            // what the last run covered ("all 17 checks", "2 checks that ended the app earlier")
+    NSString* _runNote;                            // what the last run covered ("all 18 checks", "2 checks that ended the app earlier")
     void (^_onFinished)(void);                     // called once when the run in progress ends
 }
 
@@ -342,6 +342,8 @@ static const std::vector<DevProject>& DevProjects() {
             s->_tookSeconds = CFAbsoluteTimeGetCurrent() - started;
             const dev::Counts counts = dev::count(outcomes);
             [VIaLog add:@"Developer tests finished: %@", ns_of(dev::format_counts(counts))];
+            for (const auto& o : outcomes)
+                if (o.verdict == dev::Verdict::Fail || o.ended_app) [VIaLog error:@"Check %@: %@", ns_of(o.title), ns_of(o.detail)];
             dev::store_report([s stateDir], std_of([s reportText]));
             [s rebuild];
             void (^finished)(void) = s->_onFinished;
@@ -407,7 +409,7 @@ static const std::vector<DevProject>& DevProjects() {
     NSString* path = [NSTemporaryDirectory() stringByAppendingPathComponent:@"GTA-VI-Port-developer-report.txt"];
     NSError* error = nil;
     if (![[self reportText] writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:&error]) {
-        [VIaLog add:@"Developer report could not be written: %@", error.localizedDescription];
+        [VIaLog error:@"Developer report could not be written: %@", error.localizedDescription];
         return;
     }
     UIActivityViewController* a = [[UIActivityViewController alloc] initWithActivityItems:@[ [NSURL fileURLWithPath:path] ] applicationActivities:nil];

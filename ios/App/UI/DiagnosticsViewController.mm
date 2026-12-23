@@ -1,6 +1,7 @@
 #import "DiagnosticsViewController.h"
 
 #import "Components.h"
+#import "Console.h"
 #import "DeveloperMode.h"
 #import "DeveloperViewController.h"
 #import "DeviceFacts.h"
@@ -82,6 +83,7 @@ static VIaStatus StatusFor(via::app::ExecuteAttempt::Outcome o) {
 }
 
 @implementation VIaDiagnosticsViewController {
+    __weak UISegmentedControl* _consoleState;
     NSTimer* _timer;
     UITextView* _log;
     NSMutableDictionary<NSString*, UILabel*>* _live;
@@ -97,6 +99,7 @@ static VIaStatus StatusFor(via::app::ExecuteAttempt::Outcome o) {
     [super viewDidLoad];
     [VIaLog add:@"Device tab opened"];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(logChanged) name:VIaLogDidChange object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(consoleChanged) name:VIaConsoleDidChange object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(developerModeChanged) name:VIaDeveloperModeDidChange object:nil];
 }
 
@@ -275,8 +278,19 @@ static VIaStatus StatusFor(via::app::ExecuteAttempt::Outcome o) {
         [enter addTarget:self action:@selector(enterDeveloperCodeTapped:) forControlEvents:UIControlEventTouchUpInside];
         [card.stack addArrangedSubview:enter];
     }
+    [card.stack addArrangedSubview:[VIaRows separator]];
+    [card.stack addArrangedSubview:[VIaRows caption:@"Console: the list of every error, warning and line of output, over every screen. Button leaves a small round button with the number of errors."]];
+    UISegmentedControl* console = [[UISegmentedControl alloc] initWithItems:@[ @"Shown", @"Button", @"Off" ]];
+    console.selectedSegmentIndex = VIaConsole.state;
+    console.accessibilityIdentifier = @"console-state";
+    [console addTarget:self action:@selector(consoleStateChosen:) forControlEvents:UIControlEventValueChanged];
+    [card.stack addArrangedSubview:console];
+    _consoleState = console;
     [c addArrangedSubview:card];
 }
+
+- (void)consoleStateChosen:(UISegmentedControl*)s { VIaConsole.state = static_cast<VIaConsoleState>(s.selectedSegmentIndex); }
+- (void)consoleChanged { _consoleState.selectedSegmentIndex = VIaConsole.state; }
 
 - (void)enterDeveloperCodeTapped:(UIView*)sender {
     [VIaDeveloperMode requestUnlockInWindow:self.view.window];
@@ -615,7 +629,9 @@ static via::app::RunLogState LastRunState(size_t lines) {
     [self rebuild];
     __weak VIaDiagnosticsViewController* weakSelf = self;
     [VIaEngineBridge runSelfTest:^(NSString* report, int status) {
-        [VIaLog add:@"Engine self-test finished with status %d", status];
+        NSString* result = via::app::self_test_result_line(report) ?: report;
+        if (status == 0) [VIaLog add:@"Engine self-test: %@", result];
+        else [VIaLog error:@"Engine self-test ended with status %d: %@", status, result];
         VIaDiagnosticsViewController* strongSelf = weakSelf;
         if (!strongSelf) return;
         strongSelf->_selfTestRunning = NO;
@@ -681,7 +697,6 @@ static via::app::RunLogState LastRunState(size_t lines) {
 - (void)copyReportTapped:(UIView*)sender {
     NSString* report = [self probeReportText];
     UIPasteboard.generalPasteboard.string = report;
-    [VIaLog add:@"%@", report];
     [VIaLog add:@"Report copied to the clipboard"];
 }
 

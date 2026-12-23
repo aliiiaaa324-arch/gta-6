@@ -14,6 +14,8 @@ on a phone, and the title itself. The largest missing piece is the folder of tra
 
 1. CI (`.github/workflows/ios-build.yml`) puts the unsigned IPAs in a private draft release, `unsigned-ipa-<commit>`, visible to
    people with write access. Use `GTA-VI-Port-engine-unsigned.ipa`. `GTA-VI-Port-engine-DEVELOPER-unsigned.ipa` is the same app with
+   a console over every screen (each error, warning and line of output of the app, the engine and iOS; `App/UI/Console.h`), which can be
+   shown, shrunk to a button or switched off, and
    internal tests behind a secret code (only its salted hash is in the repository, `App/UI/DevCode.inc`); both share one bundle
    identifier, so installing one replaces the other.
 2. Sign it with your own development certificate and provisioning profile, for example with ESign. The repository holds no
