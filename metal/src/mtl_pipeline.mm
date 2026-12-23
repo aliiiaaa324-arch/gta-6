@@ -366,8 +366,22 @@ bool parse_limit(const std::string& text, PipelineLimit& out) {
 
 MetalLibrary::MetalLibrary(MetalDevice* device, id<MTLLibrary> library, std::string source, double seconds,
                            MslOptions options)
-    : device_(device), library_(library), source_(std::move(source)), seconds_(seconds), options_(options) {
+    : device_(device), library_(library), source_(std::move(source)), seconds_(seconds), options_(options),
+      label_(options.label ? options.label : "") {
     options_.label = nullptr;
+}
+
+// The compiler's message on one line, with what was compiled: the log is read by the line, and the code editor of the iPhone app finds
+// the shader and its line in it (ios/App/CodeEdits.cpp, code_ref).
+static std::string library_error(const std::string& label, const std::string& message) {
+    std::string out = label.empty() ? "library: " : "library " + label + ": ";
+    for (std::size_t at = 0; at < message.size();) {
+        const std::size_t end = std::min(message.find('\n', at), message.size());
+        const std::size_t text = message.find_first_not_of(" \t", at);
+        if (text < end) out.append(at ? " " : "").append(message, text, end - text);
+        at = end + 1;
+    }
+    return out;
 }
 
 id<MTLLibrary> MetalLibrary::mtl(std::string* error) {
@@ -411,7 +425,7 @@ static id<MTLFunction> function_of(ShaderLibrary* library, const std::string& en
     std::string lerr;
     id<MTLLibrary> l = lib->mtl(&lerr);
     if (!l) {
-        err = "library: " + lerr;
+        err = library_error(lib->label(), lerr);
         return nil;
     }
     id<MTLFunction> f = [l newFunctionWithName:@(entry.c_str())];

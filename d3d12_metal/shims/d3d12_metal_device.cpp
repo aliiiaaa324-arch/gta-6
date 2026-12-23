@@ -1664,7 +1664,7 @@ struct UnboundTsharpTracker {
         const bool fresh_overall = !sets || total_slots.insert(offset).second;
         const bool fresh_reason = !sets || slots_by_reason[reason].insert(offset).second;
         unsigned& n = logged[reason];
-        if ((!fresh_overall && !fresh_reason) || n >= 6) return;
+        if ((!fresh_overall && !fresh_reason) || n >= (leonida::LeftOut::on() ? 1000 : 6)) return;
         ++n;
         std::fprintf(stderr,
                      "[rt] d3d12: unbound T# in console heap 0x%llx at +0x%zx (%zu distinct slots so far, %zu for '%s'): %s: "
@@ -1822,6 +1822,11 @@ struct DeviceState {
     std::mutex pso_graveyard_mutex;  // leaf
     std::vector<std::pair<std::vector<std::pair<leonida::gpu::Fence*, std::uint64_t>>, std::vector<std::shared_ptr<void>>>>
         pso_graveyard;
+    // reload_metal_shaders: the pipelines of changed shaders, freed by a later reload. A replay may have looked one up
+    // just before its PSO stopped naming it.
+    std::mutex replaced_mutex;  // leaf
+    leonida::metal_pool_idle::Graveyard<std::vector<std::shared_ptr<void>>, std::vector<std::pair<leonida::gpu::Fence*, std::uint64_t>>>
+        replaced_pipelines;
     std::mutex host_window_mutex;  // leaf
     std::map<std::uintptr_t, std::pair<std::uint64_t, double>> host_window_ranges;  // base -> (bytes, made at s)
     std::atomic<std::uint64_t> uploads{0}, upload_bytes{0}, zeroed_textures{0};
@@ -10837,11 +10842,6 @@ public:
     static constexpr GUID kTag{0x8d2f6c14, 0xb0e7, 0x4a93, {0x9c, 0x58, 0x1f, 0x4a, 0x7e, 0x3b, 0x6d, 0x20}};
     explicit PipelineState(DeviceState& device) : device_(device) {
         ++live_pipeline_state_count;
-        if (demand_release_s() > 0) {
-            std::lock_guard lock(demand_mutex());
-            demand_list().push_back(this);
-            demand_listed_ = true;
-        }
         if (!malloc_cut_on()) {
             render_desc();
             mesh_desc();
@@ -10852,7 +10852,7 @@ public:
     ~PipelineState() override {
         if (demand_listed_) {
             std::lock_guard lock(demand_mutex());
-            std::erase(demand_list(), this);
+            demand_list().erase(this);
         }
         if (probed_) {
             std::lock_guard lock(probe_mutex());
@@ -11206,16 +11206,10 @@ public:
         // at background priority, instead of at a first draw these screens never reach; the exit report counts
         // what Metal made of them.
         if (mesh && probe_budget().load(std::memory_order_relaxed) > 0 && probe_budget().fetch_sub(1) > 0) probed_ = true;
-        leonida::MetalGraphicsPipeline entry;
-        entry.code_base = code_base_;
-        entry.topology_type = topology_type_;
-        entry.name = label_.c_str();
-        entry.owner = this;
-        entry.ensure = &PipelineState::ensure_built_thunk;
-        entry.used = used_slot();
-        device_.context->add_graphics_pipeline(id(), entry);
+        publish_unbuilt();
         registered_ = true;
         is_graphics_ = true;
+        list_for_remaking();
         if (split_mesh_ || dual_source_) {
         } else if (mesh) {
             gta6rt::pcache::created(this, cache_key_, label_, mesh_desc(), stage_names_[0], stage_names_[1]);
@@ -11284,15 +11278,10 @@ public:
             code_base_ = offset;
         }
         label_ = entry->name;
-        leonida::MetalComputePipeline e;
-        e.code_base = code_base_;
-        e.name = label_.c_str();
-        e.owner = this;
-        e.ensure = &PipelineState::ensure_built_thunk;
-        e.used = used_slot();
-        device_.context->add_pipeline(id(), e);
+        publish_unbuilt();
         registered_ = true;
         is_graphics_ = false;
+        list_for_remaking();
         gta6rt::pcache::created(this, cache_key_, label_, compute_desc(), stage_names_[0]);
         return S_OK;
     }
@@ -11301,6 +11290,80 @@ public:
     // libraries are loaded from the store (or their build is queued), and the Metal pipeline is created to compile on
     // the backend's threads. False while there is nothing to draw with yet (the draw is skipped and counted).
     static bool ensure_built_thunk(void* self) { return static_cast<PipelineState*>(self)->ensure_built(); }
+
+    // In the context's registry without a Metal pipeline: the next replay that names this PSO makes one.
+    void publish_unbuilt() {
+        if (stage_kinds_[0][0] == 'c') {
+            leonida::MetalComputePipeline e;
+            e.code_base = code_base_;
+            e.name = label_.c_str();
+            e.owner = this;
+            e.ensure = &PipelineState::ensure_built_thunk;
+            e.used = used_slot();
+            e.left_out = &left_out_;
+            device_.context->add_pipeline(id(), e);
+        } else {
+            leonida::MetalGraphicsPipeline e;
+            e.code_base = code_base_;
+            e.topology_type = topology_type_;
+            e.name = label_.c_str();
+            e.owner = this;
+            e.ensure = &PipelineState::ensure_built_thunk;
+            e.used = used_slot();
+            e.left_out = &left_out_;
+            device_.context->add_graphics_pipeline(id(), e);
+        }
+    }
+    // The Metal pipelines off this PSO, once the registry no longer names them; a replay may still do.
+    void take_pipelines(std::vector<std::shared_ptr<void>>& retired) {
+        namespace gpu = leonida::gpu;
+        gta6rt::pcache::forget(this);
+        if (compute_pipeline_) retired.push_back(std::shared_ptr<gpu::ComputePipeline>(std::move(compute_pipeline_)));
+        if (mesh_pso_) retired.push_back(std::shared_ptr<gpu::MeshPipeline>(std::move(mesh_pso_)));
+        if (render_pipeline_) retired.push_back(std::shared_ptr<gpu::RenderPipeline>(std::move(render_pipeline_)));
+        if (rect_pipeline_) retired.push_back(std::shared_ptr<gpu::RenderPipeline>(std::move(rect_pipeline_)));
+        built_ = false;
+    }
+    // GTA6RT_METAL_LIVE_SHADERS=1 (the iPhone app's developer build): the PSOs are listed, so that
+    // reload_metal_shaders finds those of a changed shader.
+    static bool live_shaders() {
+        static const bool on = [] {
+            const char* v = std::getenv("GTA6RT_METAL_LIVE_SHADERS");
+            return v && *v == '1';
+        }();
+        return on;
+    }
+    void list_for_remaking() {
+        if (demand_release_s() <= 0 && !live_shaders()) return;
+        std::lock_guard lock(demand_mutex());
+        demand_list().insert(this);
+        demand_listed_ = true;
+    }
+    // Back to the unbuilt form when one of the `changed` shaders (sorted) is this PSO's: its next use takes the text the
+    // store has now, also when Metal refused the one before.
+    bool remake(const std::vector<std::string>& changed, std::vector<std::shared_ptr<void>>& retired) {
+        const auto uses = [&](const std::string& name) { return std::binary_search(changed.begin(), changed.end(), name); };
+        if (!uses(stage_names_[0]) && !uses(stage_names_[1])) return false;
+        std::lock_guard lock(build_mutex_);
+        if ((!built_ && !failed_) || probed_ || unregistered_) return false;
+        publish_unbuilt();
+        take_pipelines(retired);
+        failed_ = rect_failed_ = false;
+        return true;
+    }
+    static std::size_t remake_all(DeviceState& dev, const std::vector<std::string>& changed) {
+        std::vector<std::shared_ptr<void>> retired;
+        std::size_t n = 0;
+        {
+            std::lock_guard lock(demand_mutex());
+            for (PipelineState* p : demand_list()) n += &p->device_ == &dev && p->remake(changed, retired);
+        }
+        std::lock_guard lock(dev.replaced_mutex);
+        const double now = leonida::run_counters::process_age_s();
+        dev.replaced_pipelines.collect(now, 10, [&](const auto& marks) { return dev.context->reached(marks); });
+        if (!retired.empty()) dev.replaced_pipelines.bury(std::move(retired), dev.context->submitted(), now);
+        return n;
+    }
 
     // GTA6RT_METAL_PCACHE_RELEASE_DEMAND_S=<s> (off): a pipeline made at first use that no replay has named for that
     // many seconds is taken off its PSO and freed once the queues reach the marks taken after its registry entry
@@ -11324,8 +11387,8 @@ public:
         static std::mutex m;
         return m;
     }
-    static std::vector<PipelineState*>& demand_list() {
-        static std::vector<PipelineState*> v;
+    static std::unordered_set<PipelineState*>& demand_list() {
+        static std::unordered_set<PipelineState*> v;
         return v;
     }
     std::atomic<std::uint32_t>* used_slot() { return demand_release_s() > 0 ? &used_ms_ : nullptr; }
@@ -11341,30 +11404,8 @@ public:
                                                      : static_cast<const gpu::Pipeline*>(render_pipeline_.get());
         if (!main || main->state() != gpu::PipelineState::ready) return false;
         if (rect_pipeline_ && rect_pipeline_->state() != gpu::PipelineState::ready) return false;
-        if (compute) {
-            leonida::MetalComputePipeline e;
-            e.code_base = code_base_;
-            e.name = label_.c_str();
-            e.owner = this;
-            e.ensure = &PipelineState::ensure_built_thunk;
-            e.used = used_slot();
-            device_.context->add_pipeline(id(), e);
-        } else {
-            leonida::MetalGraphicsPipeline e;
-            e.code_base = code_base_;
-            e.topology_type = topology_type_;
-            e.name = label_.c_str();
-            e.owner = this;
-            e.ensure = &PipelineState::ensure_built_thunk;
-            e.used = used_slot();
-            device_.context->add_graphics_pipeline(id(), e);
-        }
-        gta6rt::pcache::forget(this);
-        if (compute_pipeline_) retired.push_back(std::shared_ptr<gpu::ComputePipeline>(std::move(compute_pipeline_)));
-        if (mesh_pso_) retired.push_back(std::shared_ptr<gpu::MeshPipeline>(std::move(mesh_pso_)));
-        if (render_pipeline_) retired.push_back(std::shared_ptr<gpu::RenderPipeline>(std::move(render_pipeline_)));
-        if (rect_pipeline_) retired.push_back(std::shared_ptr<gpu::RenderPipeline>(std::move(rect_pipeline_)));
-        built_ = false;
+        publish_unbuilt();
+        take_pipelines(retired);
         released_ = true;
         return true;
     }
@@ -11437,8 +11478,12 @@ public:
             std::string error;
             if (i == 0 && split_mesh_) {
                 shaders.note_row(stage_names_[0]);
-                auto split = shaders.load_relative(split_mesh_lib_, &error);
-                auto object = split.library ? shaders.load_relative(split_object_lib_, &error) : split;
+                if (const auto* row = live_shaders() ? shaders.manifest_entry(stage_names_[0]) : nullptr; row && row->split.present) {
+                    split_mesh_lib_ = row->split.mesh_metallib;
+                    split_object_lib_ = row->split.object_metallib;
+                }
+                auto split = shaders.load_relative(split_mesh_lib_, &error, stage_names_[0] + "/mesh");
+                auto object = split.library ? shaders.load_relative(split_object_lib_, &error, stage_names_[0] + "/object") : split;
                 if (!split.library || !object.library) return fail(("split64 library: " + error).c_str());
                 libraries_[0] = split.library;
                 object_library_ = object.library;
@@ -11481,6 +11526,7 @@ public:
             e.code_base = code_base_;
             e.name = label_.c_str();
             e.used = used_slot();
+            e.left_out = &left_out_;
             device_.context->add_pipeline(id(), e);
         } else if (mesh_pipeline_) {
             mesh_desc().mesh = refs[0];
@@ -11524,6 +11570,7 @@ public:
             e.topology_type = topology_type_;
             e.name = label_.c_str();
             e.used = used_slot();
+            e.left_out = &left_out_;
             device_.context->add_graphics_pipeline(id(), e);
         } else {
             render_desc().vs = refs[0];
@@ -11572,6 +11619,7 @@ public:
         e.topology_type = topology_type_;
         e.name = label_.c_str();
         e.used = used_slot();
+        e.left_out = &left_out_;
         device_.context->add_graphics_pipeline(id(), e);
     }
     // The rectangle variant: the same description with topology type rectangle (the backend expands each rect in a
@@ -11723,11 +11771,15 @@ private:
         if (stage_kinds_[0][0] == 'c') {
             leonida::MetalComputePipeline e;
             e.name = fail_reason_.c_str();
+            e.label = label_.c_str();
+            e.left_out = &left_out_;
             e.refused = true;
             device_.context->add_pipeline(id(), e);
         } else {
             leonida::MetalGraphicsPipeline e;
             e.name = fail_reason_.c_str();
+            e.label = label_.c_str();
+            e.left_out = &left_out_;
             e.refused = true;
             device_.context->add_graphics_pipeline(id(), e);
         }
@@ -11741,6 +11793,7 @@ private:
     unsigned pending_stream_kind_ = 0;
     leonida::cached_pso::Key cache_key_;
     bool registered_ = false, unregistered_ = false, is_graphics_ = false;
+    std::atomic<bool> left_out_{false};
     std::string stage_names_[2];
     const char* stage_kinds_[1] = {"vs"};
     std::string label_;
@@ -13741,7 +13794,8 @@ public:
                                 return out;
                             }
                             auto lib = state_.shaders->load_relative(
-                                tag[0] == 'm' ? e->split.mesh_metallib : e->split.object_metallib, &out.error);
+                                tag[0] == 'm' ? e->split.mesh_metallib : e->split.object_metallib, &out.error,
+                                name + (tag[0] == 'm' ? "/mesh" : "/object"));
                             out.library = lib.library.get();
                             out.entry = lib.entry;
                             return out;
@@ -17781,9 +17835,12 @@ private:
                 return true;
             }
             const auto& words = orphans[i];
-            const auto skip = [&](const char* why) { ++orphan_skipped_[why]; };
             g::Image image{};
-            if (!decode_title_tsharp(words, image)) { skip("not a T#"); continue; }
+            const auto skip = [&](const char* why) {
+                ++orphan_skipped_[why];
+                if (leonida::LeftOut::on()) note_texture(image, why);
+            };
+            if (!decode_title_tsharp(words, image)) { ++orphan_skipped_["not a T#"]; continue; }
             if (g::multisampled(image.type)) { skip("multisampled"); continue; }
             const DXGI_FORMAT format = dxgi_of_gfx10(image.format);
             if (format == DXGI_FORMAT_UNKNOWN) {
@@ -17939,7 +17996,7 @@ private:
                 // Not streamed in yet: made from these bytes it would be sampled as zeros (a zero BC5 normal map
                 // decodes to a non-unit normal, and one non-finite texel turns the title's exposure black). The T#
                 // comes back once its slot is retried after the next census clears the queue's memory.
-                skip("its largest level is all zero bytes (not streamed in yet)");
+                ++orphan_skipped_["its largest level is all zero bytes (not streamed in yet)"];
                 continue;
             }
             D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
@@ -17951,6 +18008,7 @@ private:
             t->base_floor_made = true;
             if (miss_protect_enabled() && is_fed_shape(image.address, words)) mark_fed_texture(*t);
             if (tsharp_worker_on()) tsharp_fill_queue_.push_back(image.address);
+            if (leonida::LeftOut::on()) note_texture(image, nullptr);
             orphan_inside_ += inside;
             ++orphan_by_mode_[d.layout & 0x1f];
             orphan_bytes_ += span;
@@ -17963,6 +18021,23 @@ private:
                              static_cast<unsigned long long>(span));
         }
         return false;
+    }
+
+    // A texture the title names and the shaders do not get (`why`), or get now, for LeftOut's lines.
+    void note_texture(const leonida::gfx10::Image& image, const char* why) {
+        if (why && std::strstr(why, "registered there now")) return;  // it is bound at its slot's next retry
+        char name[40], size[80];
+        std::snprintf(name, sizeof name, "texture 0x%llx", static_cast<unsigned long long>(image.address));
+        const double now = leonida::run_counters::process_age_s();
+        std::string line;
+        if (why) {
+            std::snprintf(size, sizeof size, "%ux%u, GFX10 format %u, levels %u-%u", image.width, image.height, image.format, image.first_mip,
+                          image.first_mip + image.mip_count - 1);
+            line = state_.context->left_out().add(leonida::LeftOut::Kind::texture, name, size, why, false, now);
+        } else {
+            line = state_.context->left_out().back(name, now);
+        }
+        if (!line.empty()) std::fprintf(stderr, "[rt] %s\n", line.c_str());
     }
 
     // A registered title texture whose bytes a T# names in another BC format of the same block size and shape
@@ -22730,6 +22805,49 @@ bool stop_pipeline_compiles(unsigned wait_ms) {
         if (d->shaders) d->shaders->stop(wait_ms);
     }
     return true;
+}
+
+// The iPhone app's code editor (ios/App/UI/CodeDesk.h), while the title runs: the shader overlay at `overlay` is read
+// again, and the pipelines made from the shaders whose text it changes are made again at their next use. Returns how many
+// those are, and in *shaders how many shaders changed; -1 with the reason in `error`.
+extern "C" __attribute__((visibility("default"))) int gta6rt_metal_reload_shaders(const char* overlay, int* shaders, char* error,
+                                                                                  std::size_t error_bytes) {
+    std::string why;
+    std::size_t changed_shaders = 0, remade = 0;
+    if (!PipelineState::live_shaders()) {
+        why = "the engine was started without GTA6RT_METAL_LIVE_SHADERS=1";
+    } else {
+        std::lock_guard lock(live_devices_mutex);
+        if (live_devices.empty()) why = "the engine has made no Metal device yet";
+        for (DeviceState* d : live_devices) {
+            std::vector<std::string> changed;
+            if (!d->shaders || !d->context) why = "the engine's Metal device is not ready yet";
+            else if (d->shaders->reload_overlay(overlay, &changed, &why)) {
+                changed_shaders = std::max(changed_shaders, changed.size());
+                if (!changed.empty()) remade += PipelineState::remake_all(*d, changed);
+            }
+        }
+    }
+    if (shaders) *shaders = int(changed_shaders);
+    if (error && error_bytes) std::snprintf(error, error_bytes, "%s", why.c_str());
+    if (!why.empty()) return -1;
+    std::fprintf(stderr, "[rt] d3d12-metal: shader overlay read again: %zu shaders have another text, %zu pipelines are made again\n",
+                 changed_shaders, remade);
+    return int(remade);
+}
+
+// The iPhone app's console, command "missing": a line on stderr for everything that was left out of the picture in the last seconds.
+// Returns how many those are, or -1 while the engine has no Metal device or keeps no such lines (GTA6RT_METAL_LEFT_OUT).
+extern "C" __attribute__((visibility("default"))) int gta6rt_metal_left_out() {
+    std::lock_guard lock(live_devices_mutex);
+    if (!leonida::LeftOut::on() || live_devices.empty()) return -1;
+    int n = 0;
+    for (DeviceState* d : live_devices)
+        for (const std::string& line : d->context ? d->context->left_out().now(leonida::run_counters::process_age_s(), 5) : std::vector<std::string>()) {
+            std::fprintf(stderr, "[rt] %s\n", line.c_str());
+            ++n;
+        }
+    return n;
 }
 
 bool save_pipeline_caches_at_exit(unsigned) {

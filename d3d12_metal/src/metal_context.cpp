@@ -378,6 +378,25 @@ void MetalContext::note_work(Work w, Fate f, const char* why) {
     ++work_why_[key];
 }
 
+void MetalContext::say_left_out(Work w, Fate f, const char* why, const char* name, std::atomic<bool>* pipeline) {
+    const double now = run_counters::process_age_s();
+    std::string line;
+    if (f == Fate::recorded) {
+        pipeline->store(false, std::memory_order_relaxed);
+        line = left_out_.back(name, now);
+    } else {
+        const bool passing = f == Fate::compiling || f == Fate::library_pending || f == Fate::producer_not_ready;
+        if (pipeline && f != Fate::producer_not_ready && (passing || f == Fate::pso_refused || f == Fate::metal_refused))
+            pipeline->store(true, std::memory_order_relaxed);
+        std::string reason = fate_name(f);
+        if (why && *why && std::strcmp(why, name)) reason += ": " + std::string(why).substr(0, 600);
+        std::replace(reason.begin(), reason.end(), '\n', ' ');
+        const bool compute = w == Work::dispatch || w == Work::indirect_dispatch;
+        line = left_out_.add(compute ? LeftOut::Kind::compute : LeftOut::Kind::draw, name && *name ? name : "a pipeline without a name", work_name(w), reason, passing, now);
+    }
+    if (!line.empty()) std::fprintf(stderr, "[rt] %s\n", line.c_str());
+}
+
 static bool skip_report_on() {
     static const bool on = [] {
         const char* v = std::getenv("GTA6RT_METAL_SKIP_REPORT");

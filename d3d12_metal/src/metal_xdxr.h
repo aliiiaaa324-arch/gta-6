@@ -7,6 +7,7 @@
 #pragma once
 
 #include <gta6rt_metal/gpu.h>
+#include <gta6rt_metal/own_programs.h>
 
 #include "xdxr_build.h"
 #include "../../shims_core/src/xbox_bvh_hooks.h"
@@ -30,6 +31,8 @@ namespace leonida {
 inline constexpr char kXdxrBuildMsl[] =
 #include "xdxr_build_msl.inc"
     ;
+inline const gta6rt::metal::OwnProgram kXdxrBuild("xdxr_build", "Builds the structures of ray tracing (with GTA6RT_METAL_RAYTRACING = 1)", kXdxrBuildMsl,
+                                                  31, false);
 
 namespace metal_xdxr {
 
@@ -315,7 +318,7 @@ public:
         options.language_major = 3;
         options.language_minor = 1;
         options.label = "xdxr_build";
-        library_ = device.create_library_msl(kXdxrBuildMsl, options, &error_);
+        library_ = kXdxrBuild.library([&](const char* text, std::string* why) { return device.create_library_msl(text, options, why); }, &error_);
         if (!library_) return;
         gpu::ComputePipelineDesc desc;
         desc.cs = {library_.get(), "main0"};

@@ -3,6 +3,7 @@
 #import <objc/message.h>
 
 #include <gta6rt_hud/stats.h>
+#include <gta6rt_metal/own_programs.h>
 
 #include <TargetConditionals.h>
 #if TARGET_OS_IPHONE
@@ -210,6 +211,7 @@ kernel void gta6rt_quad_expand(device const uchar* ib [[buffer(0)]], device uint
     out[q * 6u + 3u] = idx[0]; out[q * 6u + 4u] = idx[2]; out[q * 6u + 5u] = idx[3];
 }
 )MSL";
+const OwnProgram kBuiltin("builtin", "Fills and copies memory, prepares indirect draws, puts the picture on the screen", kBuiltinSource, 30, false);
 
 MTLResourceOptions storage_options(MemoryKind memory) {
     switch (memory) {
@@ -251,7 +253,7 @@ MetalDevice::MetalDevice(id<MTLDevice> device, const DeviceOptions& options) : d
     listener_ = [[MTLSharedEventListener alloc] initWithDispatchQueue:listener_queue_];
     std::string err;
     double secs = 0;
-    builtin_library_ = compile_msl(kBuiltinSource, 3, 0, false, &err, &secs);
+    builtin_library_ = kBuiltin.library([&](const char* text, std::string* why) { return compile_msl(text, 3, 0, false, why, &secs); }, &err);
     if (!builtin_library_) log("builtin library failed: %s", err.c_str());
     MTLSamplerDescriptor* sd = [MTLSamplerDescriptor new];
     sd.minFilter = MTLSamplerMinMagFilterNearest;
@@ -453,21 +455,18 @@ void MetalDevice::probe_caps() {
     caps_.family_apple9 = [device_ supportsFamily:MTLGPUFamilyApple9];
     caps_.family_metal3 = [device_ supportsFamily:MTLGPUFamilyMetal3];
 #if TARGET_OS_IPHONE
-    // The iOS 18.5 SDK (Xcode 16.4, the CI's) declares neither Metal 4 nor placement sparse: Metal 4 is read when the SDK
-    // knows it, placement sparse by selector so it works with any SDK and OS.
+    // The iOS 18.5 SDK (Xcode 16.4, the CI's) does not declare Metal 4.
 #if __IPHONE_OS_VERSION_MAX_ALLOWED >= 260000
     if (@available(iOS 26.0, *)) caps_.family_metal4 = [device_ supportsFamily:MTLGPUFamilyMetal4];
 #endif
-    const SEL sparse = NSSelectorFromString(@"supportsPlacementSparse");
-    caps_.placement_sparse = [device_ respondsToSelector:sparse] && ((BOOL(*)(id, SEL))objc_msgSend)(device_, sparse);
 #else
     if (@available(macOS 26.0, *)) caps_.family_metal4 = [device_ supportsFamily:MTLGPUFamilyMetal4];
 #endif
+    // By selector: neither the iOS 18.5 nor the macOS 26.2 SDK (Xcode 26.3) declares the property.
+    const SEL sparse = NSSelectorFromString(@"supportsPlacementSparse");
+    caps_.placement_sparse = [device_ respondsToSelector:sparse] && ((BOOL(*)(id, SEL))objc_msgSend)(device_, sparse);
     caps_.unified_memory = device_.hasUnifiedMemory;
     caps_.barycentrics = device_.supportsShaderBarycentricCoordinates;
-#if !TARGET_OS_IPHONE
-    if (@available(macOS 15.0, *)) caps_.placement_sparse = device_.supportsPlacementSparse;
-#endif
 #if TARGET_OS_IPHONE
     caps_.d24s8 = false;  // iOS has no Depth24Unorm_Stencil8 (depth24Stencil8PixelFormatSupported is API_UNAVAILABLE(ios))
 #else

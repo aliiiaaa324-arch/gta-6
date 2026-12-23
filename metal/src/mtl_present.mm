@@ -13,6 +13,7 @@
 #include <mutex>
 
 #include <gta6rt_hud/stats.h>
+#include <gta6rt_metal/own_programs.h>
 
 namespace gta6rt::metal {
 
@@ -90,6 +91,7 @@ fragment float4 tone_ps(ToneOut in [[stage_in]], texture2d<float> src [[texture(
     return float4(select(hi, lo, c <= 0.0031308), 1.0);
 }
 )MSL";
+const OwnProgram kTone("tonemap", "Turns an HDR picture into the screen's colours", kToneSource, 0, true);
 
 id<MTLRenderPipelineState> tone_pipeline(id<MTLDevice> device, MTLPixelFormat format) {
     static std::mutex mutex;
@@ -98,7 +100,12 @@ id<MTLRenderPipelineState> tone_pipeline(id<MTLDevice> device, MTLPixelFormat fo
     const auto key = std::make_pair((__bridge void*)device, NSUInteger(format));
     if (auto it = cache.find(key); it != cache.end()) return it->second;
     NSError* error = nil;
-    id<MTLLibrary> lib = [device newLibraryWithSource:@(kToneSource) options:nil error:&error];
+    std::string why = "no library";
+    id<MTLLibrary> lib = kTone.library([&](const char* text, std::string* w) {
+        id<MTLLibrary> l = [device newLibraryWithSource:@(text) options:nil error:&error];
+        if (!l && error) *w = error.localizedDescription.UTF8String;
+        return l;
+    }, &why);
     id<MTLRenderPipelineState> pso = nil;
     if (lib) {
         MTLRenderPipelineDescriptor* pd = [MTLRenderPipelineDescriptor new];
@@ -107,7 +114,7 @@ id<MTLRenderPipelineState> tone_pipeline(id<MTLDevice> device, MTLPixelFormat fo
         pd.colorAttachments[0].pixelFormat = format;
         pso = [device newRenderPipelineStateWithDescriptor:pd error:&error];
     }
-    if (!pso) log("tone-mapped compose pipeline: %s", error ? error.localizedDescription.UTF8String : "no library");
+    if (!pso) log("tone-mapped compose pipeline: %s", lib && error ? error.localizedDescription.UTF8String : why.c_str());
     cache[key] = pso;
     return pso;
 }

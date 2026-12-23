@@ -164,6 +164,4 @@ const ShaderEntry *Catalog::find(const std::string &name) const {
     return it == by_name_.end() ? nullptr : &entries_[it->second];
 }
 
-std::string Catalog::library_path(const ShaderEntry &e) const { return root_ + "/" + e.metallib; }
-
 }

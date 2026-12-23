@@ -8,6 +8,7 @@
 #include "command_list.h"
 #include "indirect_draw_stats.h"
 #include "local_diagnostics.h"
+#include "metal_left_out.h"
 #include "pipeline_workers.h"
 #include "queue_holds.h"
 #include "resource_tiling.h"
@@ -96,8 +97,10 @@ inline std::uint32_t pipeline_use_clock_ms() {
 struct MetalComputePipeline {
     gpu::ComputePipeline* pipeline = nullptr;
     std::atomic<std::uint32_t>* used = nullptr;
+    std::atomic<bool>* left_out = nullptr;  // set while the pipeline itself keeps its work out (LeftOut)
     std::uint64_t code_base = 0;
     const char* name = "";
+    const char* label = nullptr;  // refused: the pipeline's name, where `name` holds the reason
     void* owner = nullptr;
     bool (*ensure)(void*) = nullptr;
     bool refused = false;
@@ -106,6 +109,7 @@ struct MetalComputePipeline {
 struct MetalGraphicsPipeline {
     gpu::RenderPipeline* render = nullptr;
     std::atomic<std::uint32_t>* used = nullptr;
+    std::atomic<bool>* left_out = nullptr;  // as in MetalComputePipeline
     gpu::MeshPipeline* mesh = nullptr;
     bool split = false;  // mesh: the split64 route (object stage + 64-vertex-chunk mesh stage)
     // The rectangle-list variant (topology type rectangle, vertex-stage expansion) of a triangle PSO the title draws
@@ -115,6 +119,7 @@ struct MetalGraphicsPipeline {
     std::uint64_t code_base = 0;
     std::uint32_t topology_type = 0;  // D3D12_PRIMITIVE_TOPOLOGY_TYPE; 19 rectangle, 32 quad (console)
     const char* name = "";
+    const char* label = nullptr;  // as in MetalComputePipeline
     void* owner = nullptr;
     bool (*ensure)(void*) = nullptr;
     bool refused = false;
@@ -282,6 +287,14 @@ public:
     static const char* work_name(Work w);
     static const char* fate_name(Fate f);
     void note_work(Work w, Fate f, const char* why = nullptr);
+    // Work of the pipeline `p`, which LeftOut's lines name.
+    template <class Pipeline>
+    void note_work(Work w, Fate f, const char* why, const Pipeline& p) {
+        note_work(w, f, why);
+        if (!LeftOut::on() || (f == Fate::recorded && (!p.left_out || !p.left_out->load(std::memory_order_relaxed)))) return;
+        say_left_out(w, f, why, p.label ? p.label : p.name, p.left_out);
+    }
+    LeftOut& left_out() { return left_out_; }
     // Counts since the last call, per presented frame, and the top skip reasons; empty when nothing was seen.
     std::string take_work_report(std::uint64_t presents);
     // Compute passes replay skipped, by pipeline: why (fate, and for a pipeline not ready its compile state: queued,
@@ -367,6 +380,8 @@ private:
     std::array<std::uint64_t, kWork> work_seen_{};
     std::mutex work_mutex_;
     std::map<std::string, std::uint64_t> work_why_;
+    LeftOut left_out_;
+    void say_left_out(Work w, Fate f, const char* why, const char* name, std::atomic<bool>* pipeline);
     std::mutex skip_mutex_;
     std::map<std::string, std::uint64_t> skips_;
     std::map<std::string, std::uint64_t> skipped_ever_;

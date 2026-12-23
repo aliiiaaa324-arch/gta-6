@@ -1766,17 +1766,17 @@ private:
             st.dispatches_skipped.fetch_add(1, std::memory_order_relaxed);
             producer_skipped(p.name, f, c.user_data);
             compute_skipped(p, false, f);
-            context_.note_work(Work::dispatch, f, why);
+            context_.note_work(Work::dispatch, f, why, p);
             if (MetalContext::census_on()) context_.note_census(p.name, "dispatch-skipped");
             return;
         }
         std::array<std::uint32_t, 32> user_data = c.user_data;
         if (const char* no = xbuf_scratch(p, c.x, c.y, c.z, user_data)) {
             st.dispatches_skipped.fetch_add(1, std::memory_order_relaxed);
-            context_.note_work(Work::dispatch, Fate::not_implemented, no);
+            context_.note_work(Work::dispatch, Fate::not_implemented, no, p);
             return;
         }
-        context_.note_work(Work::dispatch, Fate::recorded);
+        context_.note_work(Work::dispatch, Fate::recorded, nullptr, p);
         if (MetalContext::census_on()) context_.note_census(p.name, "dispatch");
         stale_probe(p.name, c.user_data);
         cs_capture(p.name, c.user_data, c.x, c.y, c.z, false);
@@ -1801,22 +1801,22 @@ private:
         if (f != Fate::recorded) {
             st.dispatches_skipped.fetch_add(1, std::memory_order_relaxed);
             compute_skipped(p, true, f);
-            context_.note_work(Work::indirect_dispatch, f, why);
+            context_.note_work(Work::indirect_dispatch, f, why, p);
             return;
         }
         if (xbuf_listed(p.name)) {
             st.dispatches_skipped.fetch_add(1, std::memory_order_relaxed);
             context_.note_work(Work::indirect_dispatch, Fate::not_implemented,
-                               "x_buf scratch: an indirect dispatch (group count not known at encode)");
+                               "x_buf scratch: an indirect dispatch (group count not known at encode)", p);
             return;
         }
         gpu::IndirectDesc d;
         if (!indirect(gpu::IndirectKind::dispatch, c.stride, c.max_count, c.argument_buffer, c.argument_offset,
                       c.count_buffer, c.count_offset, d)) {
-            context_.note_work(Work::indirect_dispatch, Fate::arguments_unknown);
+            context_.note_work(Work::indirect_dispatch, Fate::arguments_unknown, nullptr, p);
             return unsupported("ExecuteIndirect with an unknown argument or count buffer");
         }
-        context_.note_work(Work::indirect_dispatch, Fate::recorded);
+        context_.note_work(Work::indirect_dispatch, Fate::recorded, nullptr, p);
         stale_probe(p.name, c.user_data);
         static const bool capture_on = std::getenv("GTA6RT_METAL_CS_CAPTURE") != nullptr;
         if (const MetalBinding* ab = capture_on ? binding(c.argument_buffer, false) : nullptr; ab && ab->va) {
@@ -2161,7 +2161,7 @@ private:
         if (logged)
             mesh_log(draw, p, before, f, why,
                      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
-        context_.note_work(work_of(draw, p, false), f, why);
+        context_.note_work(work_of(draw, p, false), f, why, p);
         scene_draw(draw, p.name, work_of(draw, p, false), f == Fate::recorded);
         if (f != Fate::recorded) {
             st.draws_skipped.fetch_add(1, std::memory_order_relaxed);
@@ -2212,7 +2212,7 @@ private:
             unsupported("indirect draw with an unknown argument or count buffer");
             f = Fate::arguments_unknown;
         }
-        context_.note_work(work, f, why);
+        context_.note_work(work, f, why, p);
         scene_draw(draw, p.name, work, f == Fate::recorded);
         if (f != Fate::recorded) {
             st.draws_skipped.fetch_add(1, std::memory_order_relaxed);

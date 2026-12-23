@@ -280,6 +280,7 @@ public:
     // Compiles a deferred library (once, on whichever thread asks first); nil and an error if it fails.
     id<MTLLibrary> mtl(std::string* error = nullptr);
     bool deferred_pending() const { return !library_ && error_.empty(); }
+    const std::string& label() const { return label_; }
     // Size of what the device compiler is given (metallib bytes, else MSL text): the compile queue's cost estimate.
     void set_bytes(std::size_t n) { bytes_ = n; }
     std::size_t bytes() const { return bytes_ ? bytes_ : options_.read ? options_.text_bytes : source_.size(); }
@@ -292,7 +293,7 @@ private:
     std::string source_;
     double seconds_;
     MslOptions options_;
-    std::string error_;
+    std::string label_, error_;
 };
 
 struct StagePlan {

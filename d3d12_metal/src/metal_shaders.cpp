@@ -47,13 +47,9 @@ MetalShaders::MetalShaders(gpu::Device& device, Config config) : device_(device)
         gta6rt::shaderc_msl::Catalog o;
         std::string why;
         char a[PATH_MAX], b[PATH_MAX];
-        if (!catalog_loaded_ || !o.load(path, &why))
-            std::fprintf(stderr, "[rt] d3d12-metal: shader overlay %s NOT loaded: %s\n", path.c_str(),
-                         catalog_loaded_ ? why.c_str() : "no store");
-        else if (!::realpath(o.root().c_str(), a) || !::realpath(catalog_.root().c_str(), b) || std::strcmp(a, b))
-            std::fprintf(stderr, "[rt] d3d12-metal: shader overlay %s NOT loaded: its root %s is not the store's %s\n",
-                         path.c_str(), o.root().c_str(), catalog_.root().c_str());
-        else {
+        if (!load_overlay(path, o, &why)) {
+            std::fprintf(stderr, "[rt] d3d12-metal: shader overlay %s NOT loaded: %s\n", path.c_str(), why.c_str());
+        } else {
             std::fprintf(stderr, "[rt] d3d12-metal: shader overlay: %zu rows from %s replace the store's\n", o.size(),
                          path.c_str());
             if (!config_.fmix32_overlay.empty() && fmix32_index_ < 0 &&
@@ -77,6 +73,45 @@ MetalShaders::MetalShaders(gpu::Device& device, Config config) : device_(device)
 
 MetalShaders::~MetalShaders() { stop(0); }
 
+bool MetalShaders::load_overlay(const std::string& path, gta6rt::shaderc_msl::Catalog& rows, std::string* error) const {
+    char a[PATH_MAX], b[PATH_MAX];
+    std::string why;
+    if (!catalog_loaded_) why = "no store";
+    else if (!rows.load(path, &why)) why = why.empty() ? "cannot be read" : why;
+    else if (!::realpath(rows.root().c_str(), a) || !::realpath(catalog_.root().c_str(), b) || std::strcmp(a, b))
+        why = "its root " + rows.root() + " is not the store's " + catalog_.root();
+    else return true;
+    if (error) *error = why;
+    return false;
+}
+
+bool MetalShaders::reload_overlay(const std::string& path, std::vector<std::string>* changed, std::string* error) {
+    auto next = std::make_unique<Reloaded>();
+    next->path = path;
+    if (!load_overlay(path, next->rows, error)) return false;
+    std::lock_guard lock(mutex_);
+    std::set<std::string> names;
+    const auto names_of = [&](const gta6rt::shaderc_msl::Catalog& rows) {
+        for (const auto& e : rows.entries()) names.insert(e.name);
+    };
+    if (const Reloaded* before = reloaded_.load(std::memory_order_relaxed)) names_of(before->rows);
+    for (std::size_t i = 0; i < overlays_.size(); ++i)
+        if (overlay_paths_[i] == path) names_of(overlays_[i]);
+    names_of(next->rows);
+    std::vector<std::pair<std::string, std::string>> keys;
+    for (const std::string& name : names) {
+        const auto* e = manifest_entry(name);
+        keys.emplace_back(name, e ? e->key : std::string());
+    }
+    reloads_.push_back(std::move(next));
+    reloaded_.store(reloads_.back().get(), std::memory_order_release);
+    for (const auto& [name, before] : keys) {
+        const auto* e = manifest_entry(name);
+        if ((e ? e->key : std::string()) != before) changed->push_back(name);
+    }
+    return true;
+}
+
 void MetalShaders::stop(unsigned) {
     {
         std::lock_guard lock(mutex_);
@@ -89,13 +124,14 @@ void MetalShaders::stop(unsigned) {
 }
 
 MetalShaders::Library MetalShaders::load_text_locked(const std::string& path, const std::string& variant,
-                                                     std::string* error) {
+                                                     std::string* error, const std::string& label) {
     const std::string key = variant.empty() ? path : path + "|" + variant;
     if (auto it = by_path_.find(key); it != by_path_.end()) return it->second;
     gpu::MslOptions o;
     o.language_major = 3;
     o.language_minor = 1;
     o.fast_math = true;  // `metal -c`'s default, which the metallib stores are built with
+    o.label = label.empty() ? path.c_str() : label.c_str();
     o.text_bytes = msl_text::text_bytes(path, error);
     if (!o.text_bytes) return {};
     o.read = [path, dual = variant == "dual"](std::string& text, std::string* why) {
@@ -113,8 +149,9 @@ MetalShaders::Library MetalShaders::load_text_locked(const std::string& path, co
     return out;
 }
 
-MetalShaders::Library MetalShaders::load_locked(const std::string& path, std::string* error, const std::string& variant) {
-    if (msl_text::is_text(path)) return load_text_locked(path, variant, error);
+MetalShaders::Library MetalShaders::load_locked(const std::string& path, std::string* error, const std::string& variant,
+                                                const std::string& label) {
+    if (msl_text::is_text(path)) return load_text_locked(path, variant, error, label);
     if (auto it = by_path_.find(path); it != by_path_.end()) return it->second;
     const auto start = std::chrono::steady_clock::now();
     std::ifstream in(path, std::ios::binary);
@@ -185,13 +222,13 @@ MetalShaders::Library MetalShaders::load_locked(const std::string& path, std::st
     return out;
 }
 
-MetalShaders::Library MetalShaders::load_relative(const std::string& relative, std::string* error) {
+MetalShaders::Library MetalShaders::load_relative(const std::string& relative, std::string* error, const std::string& label) {
     std::lock_guard lock(mutex_);
     if (!catalog_loaded_) {
         if (error) *error = "no shader store manifest";
         return {};
     }
-    return load_locked(catalog_.path(relative), error);
+    return load_locked(catalog_.path(relative), error, {}, label);
 }
 
 void MetalShaders::note_row(const std::string& name) {
@@ -230,7 +267,7 @@ MetalShaders::Library MetalShaders::find(const std::string& name, const std::str
         if (const auto* e = manifest_entry(name); e && (variant.empty() || msl_text::is_text(e->metallib))) {
             ++stats_.store_hits;
             if (stats_.fmix32_check) check_hash_locked(name, *e);
-            return load_locked(catalog_.library_path(*e), error, variant);
+            return load_locked(catalog_.library_path(*e), error, variant, name);
         }
     if (auto it = built_.find(job_key); it != built_.end()) return load_locked(it->second, error);
     if (auto it = failed_.find(job_key); it != failed_.end()) {

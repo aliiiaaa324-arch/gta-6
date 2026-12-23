@@ -62,6 +62,8 @@ struct Held {
     }
 };
 
+constexpr std::uint64_t kFailuresNamed = 50;  // pipelines the log names, of those compiled ahead and of those compiled at first use
+
 struct Watch {
     const void* owner;
     gpu::Pipeline* pipeline;
@@ -496,7 +498,8 @@ void poll_locked(State& s) {
         s.cv.notify_all();
         if (!p) continue;
         if (ps == gpu::PipelineState::failed) {
-            if (s.stats.prebuild_failed < 5) log_line("prebuild failed (%s): %s", h.label.c_str(), p->error().substr(0, 300).c_str());
+            if (s.stats.prebuild_failed < kFailuresNamed)
+                log_line("prebuild failed (%s): %s", h.label.c_str(), p->error().substr(0, 400).c_str());
             ++s.stats.prebuild_failed;
             ++s.stats.failures[p->error().substr(0, 80)];
             learn_refusal_locked(s, h.key, h.text, *p);
@@ -553,10 +556,13 @@ void poll_locked(State& s) {
                           w.pipeline->from_archive() ? "archive" : "compiled");
             s.run_lines += line;
         } else {
-            if (++s.stats.demand_failed <= 5)
-                log_line("pipeline failed at first use: %s", w.pipeline->error().substr(0, 300).c_str());
-            if (s.direct)
-                if (const Entry* e = s.run.find(w.key)) learn_refusal_locked(s, w.key, e->text, *w.pipeline);
+            const Entry* e = s.run.find(w.key);
+            if (++s.stats.demand_failed <= kFailuresNamed) {
+                Spec spec;
+                log_line("pipeline failed at first use (%s): %s", e && decode(e->text, spec) ? label_of(spec).c_str() : w.key.c_str(),
+                         w.pipeline->error().substr(0, 400).c_str());
+            }
+            if (s.direct && e) learn_refusal_locked(s, w.key, e->text, *w.pipeline);
         }
         s.watch.erase(s.watch.begin() + std::ptrdiff_t(i));
     }

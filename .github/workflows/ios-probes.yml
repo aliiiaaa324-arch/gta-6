@@ -9,6 +9,7 @@ on:
     paths:
       - tools/ios/split_view_probe.c
       - .github/workflows/ios-probes.yml
+      - "metal/**"
   workflow_dispatch:
 
 jobs:

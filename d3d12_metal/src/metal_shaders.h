@@ -11,6 +11,7 @@
 
 #include <gta6rt_shaderc_msl/catalog.h>
 
+#include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <functional>
@@ -59,12 +60,21 @@ public:
     Library find(const std::string& name, const std::string& stage, std::function<void()> ready, bool* pending,
                  std::string* error, const std::string& variant = {});
     // A library the manifest names by its store-relative path (the split64 route's mesh and object libraries).
-    Library load_relative(const std::string& relative, std::string* error);
+    // `label` names the shader in the compile errors of a text row (the iPhone app's code editor finds it by that name).
+    Library load_relative(const std::string& relative, std::string* error, const std::string& label = {});
     const gta6rt::shaderc_msl::ShaderEntry* manifest_entry(const std::string& name) const {
-        for (const auto& o : overlays_)
-            if (const auto* e = o.find(name)) return e;
+        const Reloaded* now = reloaded_.load(std::memory_order_acquire);
+        if (now)
+            if (const auto* e = now->rows.find(name)) return e;
+        for (std::size_t i = 0; i < overlays_.size(); ++i)
+            if (!now || overlay_paths_[i] != now->path)
+                if (const auto* e = overlays_[i].find(name)) return e;
         return catalog_.find(name);
     }
+    // Reads the overlay at `path` again while the title runs, in place of what it said before, and names the shaders that
+    // have another row now. Its rows win over the other overlays'; one that is gone from it goes back to them. The caller
+    // makes the pipelines of the named shaders again (reload_metal_shaders in shims/d3d12_metal_device.cpp).
+    bool reload_overlay(const std::string& path, std::vector<std::string>* changed, std::string* error);
     bool loaded() const { return catalog_loaded_; }
     // The fmix32 check of `name`'s row for a library loaded without find() (the split64 route's mesh library).
     void note_row(const std::string& name);
@@ -83,9 +93,10 @@ private:
         std::string name, stage, variant;
         std::vector<std::function<void()>> waiters;
     };
-    Library load_locked(const std::string& path, std::string* error, const std::string& variant = {});
-    Library load_text_locked(const std::string& path, const std::string& variant, std::string* error);
+    Library load_locked(const std::string& path, std::string* error, const std::string& variant = {}, const std::string& label = {});
+    Library load_text_locked(const std::string& path, const std::string& variant, std::string* error, const std::string& label);
     void check_hash_locked(const std::string& name, const gta6rt::shaderc_msl::ShaderEntry& e);
+    bool load_overlay(const std::string& path, gta6rt::shaderc_msl::Catalog& rows, std::string* error) const;
     void builder();
     bool build(const std::string& name, const std::string& stage, const std::string& variant, std::string& metallib,
                std::string& error);
@@ -95,6 +106,12 @@ private:
     gta6rt::shaderc_msl::Catalog catalog_;
     std::vector<gta6rt::shaderc_msl::Catalog> overlays_;
     std::vector<std::string> overlay_paths_;
+    struct Reloaded {
+        std::string path;
+        gta6rt::shaderc_msl::Catalog rows;
+    };
+    std::vector<std::unique_ptr<const Reloaded>> reloads_;  // all of them: manifest_entry hands out their rows
+    std::atomic<const Reloaded*> reloaded_{nullptr};        // the last one
     int fmix32_index_ = -1;
     std::set<std::string> hash_checked_;
     bool catalog_loaded_ = false;

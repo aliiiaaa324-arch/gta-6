@@ -1,5 +1,7 @@
 #include "metal_upscaler.h"
 
+#include <gta6rt_metal/own_programs.h>
+
 #import <CoreGraphics/CoreGraphics.h>
 #import <ImageIO/ImageIO.h>
 #if __has_include(<MetalFX/MetalFX.h>)
@@ -95,6 +97,16 @@ kernel void up_probe(texture2d<float, access::read> colour [[texture(0)]],
     out[i + 2] = output.read(o);
 }
 )MSL";
+const gta6rt::metal::OwnProgram kUpscaler("upscaler", "Enlarges a picture drawn smaller than the screen", kKernels, 0, true);
+
+id<MTLLibrary> kernel_library(id<MTLDevice> device, std::string& why) {
+    return kUpscaler.library([&](const char* text, std::string* w) {
+        NSError* error = nil;
+        id<MTLLibrary> lib = [device newLibraryWithSource:@(text) options:nil error:&error];
+        if (!lib) *w = error ? error.localizedDescription.UTF8String : "?";
+        return lib;
+    }, &why);
+}
 
 struct ScaleParams {
     float uv_scale[2];
@@ -136,11 +148,9 @@ struct MetalUpscaler::Impl {
 
     bool kernels(std::string& why) {
         if (bilinear) return true;
-        NSError* err = nil;
-        MTLCompileOptions* opt = [MTLCompileOptions new];
-        id<MTLLibrary> lib = [device newLibraryWithSource:[NSString stringWithUTF8String:kKernels] options:opt error:&err];
+        id<MTLLibrary> lib = kernel_library(device, why);
         if (!lib) {
-            why = std::string("upscale kernels did not compile: ") + (err ? err.localizedDescription.UTF8String : "?");
+            why = "upscale kernels did not compile: " + why;
             return false;
         }
         auto make = [&](const char* name) -> id<MTLComputePipelineState> {
@@ -460,7 +470,8 @@ id<MTLBuffer> MetalUpscaler::encode_probe(id<MTLCommandBuffer> cb, id<MTLTexture
         std::lock_guard lock(mu);
         if (!ps) {
             NSError* e = nil;
-            id<MTLLibrary> lib = [dev newLibraryWithSource:[NSString stringWithUTF8String:kKernels] options:nil error:&e];
+            std::string why;
+            id<MTLLibrary> lib = kernel_library(dev, why);
             id<MTLFunction> fn = lib ? [lib newFunctionWithName:@"up_probe"] : nil;
             ps = fn ? [dev newComputePipelineStateWithFunction:fn error:&e] : nil;
             if (!ps) return nil;
