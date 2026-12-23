@@ -108,9 +108,12 @@
                                                                                            weight:UIImageSymbolWeightBold]];
     UIColor* fg = style == VIaButtonStyleDestructive ? VIaTheme.bad : UIColor.whiteColor;
     c.baseForegroundColor = fg;
+    // The colour in every state: iOS paints a disabled title almost black, and the button dims itself (setEnabled:).
+    c.imageColorTransformer = ^UIColor*(UIColor*) { return fg; };
     c.titleTextAttributesTransformer = ^NSDictionary*(NSDictionary* in) {
         NSMutableDictionary* d = [in mutableCopy];
         d[NSFontAttributeName] = play ? [VIaTheme font:24 weight:UIFontWeightHeavy] : [VIaTheme font:17 weight:UIFontWeightBold];
+        d[NSForegroundColorAttributeName] = fg;
         return d;
     };
     b.configuration = c;
@@ -141,7 +144,7 @@
 }
 - (void)setEnabled:(BOOL)enabled {
     [super setEnabled:enabled];
-    self.alpha = enabled ? 1.0 : 0.38;
+    self.alpha = enabled ? 1.0 : 0.5;
 }
 - (void)setHighlighted:(BOOL)highlighted {
     [super setHighlighted:highlighted];

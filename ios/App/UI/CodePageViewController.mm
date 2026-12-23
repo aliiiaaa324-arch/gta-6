@@ -35,12 +35,13 @@ static const size_t kLongestProblem = 300;  // characters; the console has the w
 
 - (void)rebuild {
     const LogStore::Counts n = VIaLogStore().counts();
-    [self resetContentWithTitle:@"Code" subtitle:[NSString stringWithFormat:@"%llu errors  ·  %llu warnings", n.errors, n.warnings] logo:NO];
+    [self resetContentWithTitle:@"Code" subtitle:[NSString stringWithFormat:@"%llu error%@  ·  %llu warning%@", n.errors, n.errors == 1 ? @"" : @"s",
+                                                                            n.warnings, n.warnings == 1 ? @"" : @"s"] logo:NO];
     [self.content addArrangedSubview:[self problemsCard]];
     [self.content addArrangedSubview:[self codeCard]];
 
     VIaCardView* menu = [[VIaCardView alloc] initWithTitle:@"Programming menu" symbol:@"eye"];
-    [menu.stack addArrangedSubview:VIaProgrammingMenuChoice()];
+    [menu.stack addArrangedSubview:VIaProgrammingMenuChoice(YES)];
     [self.content addArrangedSubview:menu];
 
     VIaCardView* tests = [[VIaCardView alloc] initWithTitle:@"Internal tests" symbol:@"checkmark.shield"];
@@ -64,7 +65,6 @@ static UIView* ProblemRow(const LogEntry& e, const KnownCode& known) {
     text.text = ns_of(e.text.size() > kLongestProblem ? e.text.substr(0, kLongestProblem) : e.text);
     if (!text.text.length) text.text = @"(not text)";
     text.numberOfLines = 6;
-    text.lineBreakMode = NSLineBreakByCharWrapping;
     text.font = [VIaTheme mono:12];
     text.textColor = e.level == LogLevel::Error ? VIaTheme.bad : VIaTheme.warn;
     NSString* source = e.source == LogSource::App ? @"app" : e.source == LogSource::Engine ? @"engine" : @"iOS";

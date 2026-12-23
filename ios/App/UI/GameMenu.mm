@@ -82,7 +82,7 @@
         title.textColor = VIaTheme.textPrimary;
         [_rows addArrangedSubview:[VIaRows separator]];
         [_rows addArrangedSubview:title];
-        [_rows addArrangedSubview:VIaProgrammingMenuChoice()];
+        [_rows addArrangedSubview:VIaProgrammingMenuChoice(NO)];
         [_rows addArrangedSubview:[VIaGradientButton buttonWithTitle:@"Open the code" symbol:@"chevron.left.forwardslash.chevron.right" style:VIaButtonStyleSecondary tapped:^(UIView*) {
             [weak dismissViewControllerAnimated:YES completion:^{ [VIaCodeScreens openList:nil]; }];
         }]];

@@ -14,11 +14,12 @@ using via::app::Option;
 
 static bool Changed(const Option& o) { return [VIaSettings.shared valueOf:o.key] != o.usual; }
 
-UIView* VIaProgrammingMenuChoice(void) {
+UIView* VIaProgrammingMenuChoice(BOOL hint) {
     UISegmentedControl* choice = [VIaRows choice:@[ @"Shown", @"Button", @"Hidden" ] selected:VIaConsole.state changed:^(NSInteger i) {
         VIaConsole.state = static_cast<VIaConsoleState>(i);
     }];
     choice.accessibilityIdentifier = @"console-state";
+    if (!hint) return choice;
     UIStackView* v = [[UIStackView alloc] initWithArrangedSubviews:@[
         choice, [VIaRows caption:@"The list of every error and warning over every page, the game included. Button leaves a small round button with the number of errors. Hidden takes the Code "
                                  @"page away as well; Settings brings both back."]
@@ -67,7 +68,7 @@ UIView* VIaProgrammingMenuChoice(void) {
     }
     if ([VIaDeveloperMode isDeveloperBuild] && !_quick) {
         VIaCardView* menu = [[VIaCardView alloc] initWithTitle:@"Programming menu" symbol:@"chevron.left.forwardslash.chevron.right"];
-        [menu.stack addArrangedSubview:VIaProgrammingMenuChoice()];
+        [menu.stack addArrangedSubview:VIaProgrammingMenuChoice(YES)];
         [self.content addArrangedSubview:menu];
     }
     if (changed && !_quick)

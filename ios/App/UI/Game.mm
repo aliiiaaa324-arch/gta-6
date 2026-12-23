@@ -37,13 +37,12 @@ static const int kUnpackedScanDepth = 4;
 }
 
 + (instancetype)shared {
-    static VIaGame* game;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
+    static VIaGame* game;  // main thread only
+    if (!game) {
         game = [VIaGame new];
-        [game openLast];
         [NSNotificationCenter.defaultCenter addObserver:game selector:@selector(lookAgain) name:UIApplicationDidBecomeActiveNotification object:nil];
-    });
+        [game openLast];  // last: whoever hears of the opened game comes back here for it
+    }
     return game;
 }
 

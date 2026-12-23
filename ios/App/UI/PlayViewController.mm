@@ -55,12 +55,7 @@ static RunLogState BadEnd() {
     return run;
 }
 
-static NSString* QuickOptions() {
-    NSMutableArray<NSString*>* parts = [NSMutableArray new];
-    for (const via::app::Option& o : via::app::options())
-        if (o.quick) [parts addObject:[NSString stringWithFormat:@"%@ %@", ns_of(o.title), ns_of(label_of(o, [VIaSettings.shared valueOf:o.key]))]];
-    return [parts componentsJoinedByString:@"  ·  "];
-}
+static NSString* ValueOf(const via::app::Option& o) { return ns_of(label_of(o, [VIaSettings.shared valueOf:o.key])); }
 
 - (NSString*)watched {
     const std::vector<Check> checks = [VIaSetup.shared checks];
@@ -68,7 +63,9 @@ static NSString* QuickOptions() {
     NSMutableString* s = [NSMutableString new];
     [s appendFormat:@"%@|%@|%@|%d|%d", ns_of(step.headline), ns_of(step.detail), ns_of(step.button), VIaSetup.shared.going, VIaGame.shared.playing];
     for (const Check& c : checks) [s appendFormat:@"|%@%d", ns_of(c.key), static_cast<int>(c.state)];
-    [s appendFormat:@"|%@|%llu|%@|%@", VIaGame.shared.name, VIaGame.shared.storedBytes, QuickOptions(), ns_of(BadEnd().started)];
+    [s appendFormat:@"|%@|%llu|%@", VIaGame.shared.name, VIaGame.shared.storedBytes, ns_of(BadEnd().started)];
+    for (const via::app::Option& o : via::app::options())
+        if (o.quick) [s appendFormat:@"|%@", ValueOf(o)];
     for (NSDictionary<NSString*, NSString*>* u in [VIaGame.shared unfinishedUnpacks]) [s appendFormat:@"|%@", u[@"folder"]];
     return s;
 }
@@ -100,12 +97,7 @@ static NSString* QuickOptions() {
             [VIaSetup.shared openStikDebug];
         }]];
 
-    UILabel* quick = [VIaRows caption:QuickOptions()];
-    __weak VIaPlayViewController* weak = self;
-    UIStackView* row = [[UIStackView alloc] initWithArrangedSubviews:@[ quick, [VIaRows link:@"Change" tapped:^(UIView*) { [weak changeQuickOptions]; }] ]];
-    row.alignment = UIStackViewAlignmentCenter;
-    row.spacing = 8;
-    [c addArrangedSubview:row];
+    [c addArrangedSubview:[self quickOptions]];
 
     const RunLogState run = BadEnd();
     if (!run.started.empty()) [c addArrangedSubview:[self cardForBadEnd:run]];
@@ -158,6 +150,38 @@ static NSString* QuickOptions() {
     v.axis = UILayoutConstraintAxisVertical;
     v.spacing = 8;
     return v;
+}
+
+// One field for each of the settings people change most; a press on any opens them.
+- (UIView*)quickOptions {
+    UIStackView* row = [UIStackView new];
+    row.spacing = 8;
+    row.distribution = UIStackViewDistributionFillEqually;
+    __weak VIaPlayViewController* weak = self;
+    for (const via::app::Option& o : via::app::options()) {
+        if (!o.quick) continue;
+        UIButtonConfiguration* c = [UIButtonConfiguration plainButtonConfiguration];
+        c.title = ValueOf(o);
+        c.subtitle = ns_of(o.title);
+        c.titleAlignment = UIButtonConfigurationTitleAlignmentCenter;
+        c.titlePadding = 3;
+        c.contentInsets = NSDirectionalEdgeInsetsMake(10, 4, 10, 4);
+        c.titleLineBreakMode = c.subtitleLineBreakMode = NSLineBreakByTruncatingTail;
+        c.titleTextAttributesTransformer = ^NSDictionary*(NSDictionary*) {
+            return @{NSFontAttributeName : [VIaTheme font:15 weight:UIFontWeightBold], NSForegroundColorAttributeName : VIaTheme.textPrimary};
+        };
+        c.subtitleTextAttributesTransformer = ^NSDictionary*(NSDictionary*) {
+            return @{NSFontAttributeName : [VIaTheme font:11 weight:UIFontWeightMedium], NSForegroundColorAttributeName : VIaTheme.textSecondary};
+        };
+        c.background.backgroundColor = VIaTheme.card;
+        c.background.cornerRadius = 14;
+        c.background.strokeColor = VIaTheme.stroke;
+        c.background.strokeWidth = 1;
+        UIButton* b = [UIButton buttonWithConfiguration:c primaryAction:[UIAction actionWithHandler:^(UIAction*) { [weak changeQuickOptions]; }]];
+        b.accessibilityHint = @"Changes the settings";
+        [row addArrangedSubview:b];
+    }
+    return row;
 }
 
 - (void)changeQuickOptions {

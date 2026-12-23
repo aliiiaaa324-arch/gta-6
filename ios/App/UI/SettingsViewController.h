@@ -10,7 +10,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic) BOOL quick;
 @end
 
-// Shown, a button or hidden: the console over every page and the Code page (Console.h). Developer build only.
-UIView* VIaProgrammingMenuChoice(void);
+// Shown, a button or hidden: the console over every page and the Code page (Console.h). `hint`: with what each of them means.
+// Developer build only.
+UIView* VIaProgrammingMenuChoice(BOOL hint);
 
 NS_ASSUME_NONNULL_END

@@ -46,6 +46,7 @@ using via::app::ns_of;
         if (weak) [VIaSetup.shared fix:fix from:weak];
     }];
     go.enabled = next != nullptr;
+    go.hidden = !next && problems + todo > 0;  // what is left is not for a button
     go.accessibilityIdentifier = @"fix";
     VIaGradientButton* again = [VIaGradientButton buttonWithTitle:@"Check again" symbol:@"arrow.clockwise" style:VIaButtonStyleSecondary tapped:^(UIView*) {
         [VIaSetup.shared readAgain];

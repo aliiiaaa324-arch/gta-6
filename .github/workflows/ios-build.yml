@@ -896,9 +896,10 @@ jobs:
           shot() {
             name=$1; shift
             xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
-            xcrun simctl launch "$UDID" "$BID" "$@" || true
+            pid=$(xcrun simctl launch "$UDID" "$BID" "$@" | sed 's/.*: //') || true
             sleep "${SHOT_WAIT:-6}"
             xcrun simctl io "$UDID" screenshot "shots/$name.png" || true
+            kill -0 "$pid" 2>/dev/null || echo "$name" | tee -a ended_by_itself.txt
           }
           shot 01-play-first-start
           shot 02-play-with-test-folder -via-fixture "$PWD/fixture"
@@ -992,3 +993,10 @@ jobs:
           git add -- ./*.png README.txt
           git commit -q -m "UI screenshots for $GITHUB_SHA"
           git push -f origin HEAD:ci-screenshots
+
+      - name: The app stayed open for every picture
+        run: |
+          [ -s ended_by_itself.txt ] || exit 0
+          echo "The app had ended by itself when these pictures were taken:"; cat ended_by_itself.txt
+          for report in $(ls -t ~/Library/Logs/DiagnosticReports/PortBeta*.ips 2>/dev/null | head -3); do echo "== $report"; head -c 12000 "$report"; done
+          exit 1
