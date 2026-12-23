@@ -3,6 +3,7 @@
 #include <psapi.h>
 #include <werapi.h>
 
+#include <atomic>
 #include <cctype>
 #include <cerrno>
 #include <cstdio>
@@ -330,6 +331,10 @@ uint64_t gta6rt_time_monotonic_ns(void) { return monotonic_ns(); }
 uint64_t gta6rt_time_qpc(void) { return monotonic_ns() / 100; }
 uint64_t gta6rt_time_qpc_frequency(void) { return 10000000ull; }
 uint64_t gta6rt_time_filetime_utc(void) { return filetime_now(); }
+
+static std::atomic<int> g_frame_limit{-1};
+void gta6rt_frame_limit_set(int fps) { g_frame_limit.store(fps); }
+int gta6rt_frame_limit(void) { return g_frame_limit.load(); }
 
 gta6rt_status gta6rt_random_bytes(void* buf, size_t size) {
     if (!buf && size) return GTA6RT_E_INVALID_ARG;

@@ -133,10 +133,24 @@ void taking_the_floor_away() {
     check_equal(r.pacer.period_us(), 33333, "held to the floor");
     r.pacer.set_min_period_us(0);
     check_equal(r.pacer.min_period_us(), 0, "the floor is gone");
-    check_equal(r.pacer.period_us(), 33333, "the grid in use is left alone until the title sets its interval again");
-    r.title_asks(16666);
-    check_equal(r.pacer.period_us(), 16666, "the title's next SetFrameIntervalX is taken as asked");
+    check_equal(r.pacer.period_us(), 16666, "the title's own interval counts again at once");
     check_equal(r.tokens_in(kSecond), 60, "60 frames in a second again");
+}
+
+void changing_the_floor_while_the_title_runs() {
+    Rig r;
+    r.pacer.set_min_period_us(33333);
+    r.title_asks(16666);
+    check_equal(r.tokens_in(kSecond), 30, "limit 30");
+    r.pacer.set_min_period_us(16666);
+    check_equal(r.tokens_in(kSecond), 60, "limit 60, without the title asking for its interval again");
+    r.pacer.set_min_period_us(33333);
+    check_equal(r.tokens_in(kSecond), 30, "limit 30 again");
+    r.pacer.set_uncapped(true);
+    check_equal(r.tokens_in(kSecond), kSecond / kStep, "no limit: a frame per wait");
+    r.pacer.set_uncapped(false);
+    check_equal(r.tokens_in(kSecond), 31, "limit 30 once more: the first wait finds an origin that has passed and returns at once");
+    check_equal(r.tokens_in(kSecond), 30, "and then 30 a second");
 }
 
 void floor_survives_suspend() {
@@ -250,6 +264,7 @@ int main() {
     floor_with_a_title_that_asks_for_50();
     a_floor_set_later_does_not_touch_a_longer_period();
     taking_the_floor_away();
+    changing_the_floor_while_the_title_runs();
     floor_survives_suspend();
     zero_interval_is_still_refused();
     floor_keeps_the_latency_the_title_asked_for();

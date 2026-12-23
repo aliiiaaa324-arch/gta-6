@@ -6,6 +6,8 @@
 
 #include "../src/vulkan_present.h"
 
+#include <gta6rt/os.h>
+
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -66,9 +68,9 @@ XboxPresentation::XboxPresentation(std::unique_ptr<WindowPresenter> presenter, l
             std::free(value);
         }
     }
-    // PORTBETA_TARGET_FPS ("30": a whole number from 15 to 240) is the frame rate the app asks for (Settings, Graphics; 30 on a phone by
-    // default). It is a floor on the pacer's period: the title keeps asking for its own interval with SetFrameIntervalX, and the waits
-    // are released one per 33,333 us at most, so the frame rate cannot go above it. It limits; it does not make a slow frame faster.
+    // PORTBETA_TARGET_FPS ("30": a whole number from 15 to 240) is the frame rate limit chosen in the app. It is a floor on the pacer's
+    // period: the title keeps asking for its own interval with SetFrameIntervalX, and the waits are released one per 33,333 us at most,
+    // so the frame rate cannot go above it. It limits; it does not make a slow frame faster.
     // Anything else is logged once and ignored (the title's interval is used as asked), and LEONIDA_PRESENT_UNCAP above still wins.
     {
         char* value = nullptr;
@@ -153,7 +155,17 @@ HRESULT XboxPresentation::ScheduleFrameEventX(UINT event, UINT offset_us, UINT f
     return from_pacer(pacer_.schedule_frame_event(event, offset_us, flags));
 }
 
+void XboxPresentation::follow_frame_limit() {
+    const int fps = gta6rt_frame_limit();
+    if (fps < 0 || followed_limit_.exchange(fps) == fps) return;
+    pacer_.set_uncapped(fps == 0);
+    pacer_.set_min_period_us(fps ? 1000000u / std::uint32_t(fps) : 0u);
+    if (fps) std::fprintf(stderr, "[rt] present: the frame rate limit is %d from now on\n", fps);
+    else std::fprintf(stderr, "[rt] present: no frame rate limit from now on\n");
+}
+
 HRESULT XboxPresentation::WaitFrameEventX(UINT event, DWORD timeout_ms, UINT flags, std::uint64_t* token) {
+    follow_frame_limit();
     return from_pacer(pacer_.wait_frame_event(event, timeout_ms, flags, token));
 }
 
@@ -180,6 +192,7 @@ static HRESULT present_diag(int line, HRESULT hr) {
 HRESULT XboxPresentation::present_x(UINT plane_count, const XboxPresentPlaneParameters* planes,
                                     const XboxPresentParameters* params) {
     std::lock_guard serialise(present_mutex_);
+    follow_frame_limit();
     if (leonida::local_diagnostics()) {
         static std::atomic<int> dumped{0};
         if (dumped.fetch_add(1) < 6) {

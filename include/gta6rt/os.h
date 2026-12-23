@@ -166,6 +166,13 @@ uint64_t gta6rt_time_qpc_frequency(void); /* 10,000,000 */
 uint64_t gta6rt_time_filetime_utc(void);  /* 100 ns units since 1601-01-01 */
 gta6rt_status gta6rt_random_bytes(void* buf, size_t size);
 
+/* ---- frame rate limit --------------------------------------------------- */
+
+/* What the person chose while the title runs: frames per second, or 0 for no limit. -1, which it is until then: as the run was
+ * started (PORTBETA_TARGET_FPS, LEONIDA_PRESENT_UNCAP). Read by d3d12_vulkan/shims/xbox_present.cpp, which is in both renderers. */
+void gta6rt_frame_limit_set(int fps);
+int gta6rt_frame_limit(void);
+
 /* ---- environment ------------------------------------------------------- */
 
 /* Returns a pointer valid until the next set of the same name, or NULL. */

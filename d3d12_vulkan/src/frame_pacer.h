@@ -238,16 +238,18 @@ public:
         std::lock_guard guard(mutex_);
         if (suspended_) return pacer_hr::invalid_state;
         latency_ = std::max(latency, 1u);
+        asked_period_us_ = period_us;
         rebase_locked(std::max(period_us, min_period_us_));
         return pacer_hr::ok;
     }
 
-    // The shortest period the pacer hands out (see "Target frame rate" at the top); 0 takes the floor away. An interval that was set
-    // before is re-based at once when it is shorter than the floor.
+    // The shortest period the pacer hands out (see "Target frame rate" at the top); 0 takes the floor away. An interval that is set is
+    // re-based at once when this changes it.
     void set_min_period_us(std::uint32_t period_us) {
         std::lock_guard guard(mutex_);
         min_period_us_ = period_us;
-        if (interval_set_ && period_us_ < period_us) rebase_locked(period_us);
+        const std::uint32_t wanted = std::max(asked_period_us_, period_us);
+        if (interval_set_ && wanted != period_us_) rebase_locked(wanted);
     }
     std::uint32_t min_period_us() const { std::lock_guard guard(mutex_); return min_period_us_; }
 
@@ -648,7 +650,8 @@ private:
     bool event_armed_[frame_event_count] = {false, false, false};
     bool uncapped_ = false;
     std::uint32_t period_us_ = 0;
-    std::uint32_t min_period_us_ = 0;  // the floor of period_us_ (the target frame rate); 0: none
+    std::uint32_t asked_period_us_ = 0;  // the title's own interval
+    std::uint32_t min_period_us_ = 0;    // the floor of period_us_ (the target frame rate); 0: none
     std::uint32_t latency_ = 1;
     std::uint32_t event_offset_us_[frame_event_count] = {0, 0, 0};
     std::uint64_t epoch_us_ = 0;
