@@ -180,6 +180,8 @@ bool map_fresh(uintptr_t a, size_t n) {
     return p != MAP_FAILED;
 }
 
+std::atomic<const gta6rt_vm_outside*> g_outside{nullptr};
+
 uintptr_t g_anywhere_hint;
 
 uintptr_t anywhere_hint() {
@@ -375,6 +377,19 @@ extern "C" {
 
 size_t gta6rt_vm_host_page_size(void) { return host_page(); }
 
+void gta6rt_vm_set_outside(const gta6rt_vm_outside* range) { g_outside.store(range, std::memory_order_release); }
+
+int gta6rt_vm_outside_overlaps(uint64_t lo, uint64_t hi) {
+    const gta6rt_vm_outside* o = g_outside.load(std::memory_order_acquire);
+    return o && lo < o->end && hi > o->base;
+}
+
+void* gta6rt_vm_outside_host(const void* va, uint64_t* run) {
+    const gta6rt_vm_outside* o = g_outside.load(std::memory_order_acquire);
+    const uint64_t a = (uintptr_t)va;
+    return o && a >= o->base && a < o->end ? o->host(a, run) : nullptr;
+}
+
 gta6rt_status gta6rt_vm_reserve(void* addr, size_t size, uint32_t flags, void** out_base) {
     if (!size || !out_base) return GTA6RT_E_INVALID_ARG;
     host_page();
@@ -462,6 +477,12 @@ gta6rt_status gta6rt_vm_decommit(void* addr, size_t size) {
 
 gta6rt_status gta6rt_vm_protect(void* addr, size_t size, uint32_t prot, uint32_t* out_old_prot) {
     if (!size) return GTA6RT_E_INVALID_ARG;
+    if (gta6rt_vm_outside_overlaps((uintptr_t)addr, (uintptr_t)addr + size)) { // no CPU mapping whose access could change
+        gta6rt_vm_region region;
+        if (gta6rt_vm_query(addr, &region) != GTA6RT_OK || region.state != GTA6RT_VM_STATE_COMMITTED) return GTA6RT_E_NOT_FOUND;
+        if (out_old_prot) *out_old_prot = region.prot;
+        return GTA6RT_OK;
+    }
     VmLock lk;
     size_t lo, hi;
     Region* r = range_region(addr, size, &lo, &hi);
@@ -530,6 +551,15 @@ gta6rt_status gta6rt_vm_query(const void* addr, gta6rt_vm_region* out) {
     memset(out, 0, sizeof *out);
     uintptr_t page = round_down((uintptr_t)addr, kPage);
     uintptr_t next = UINT64_MAX;
+    if (gta6rt_vm_outside_overlaps(page, page + 1)) {
+        const gta6rt_vm_outside* o = g_outside.load(std::memory_order_acquire);
+        if (o->region(page, out)) return GTA6RT_OK;
+        memset(out, 0, sizeof *out);
+        out->base = (void*)page;
+        out->state = GTA6RT_VM_STATE_FREE;
+        out->size = kPage;
+        return GTA6RT_OK;
+    }
     {
         VmLock lk;
         Region* r = find_region(page);

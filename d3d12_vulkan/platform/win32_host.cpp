@@ -6,6 +6,7 @@
 #include "fault_guard.h"
 
 #include <gta6rt/os.h>
+#include <gta6rt/vm_outside.hpp>
 
 #include <dirent.h>
 #include <errno.h>
@@ -544,7 +545,7 @@ std::string host_path(const std::string& path) {
 
 // In pieces the kernel copies by value (at most 32 KiB): a larger copy cuts the title's range into copy-on-write VM
 // objects at 4 KiB, and under Rosetta Metal refuses a host-memory import over a 16 KiB page where two objects meet.
-bool safe_copy(void* to, const void* from, std::size_t bytes) {
+static bool kernel_copy(void* to, const void* from, std::size_t bytes) {
     constexpr std::size_t by_value = 32 * 1024;
     for (std::size_t done = 0; done < bytes;) {
         const std::size_t piece = std::min(by_value, bytes - done);
@@ -554,6 +555,7 @@ bool safe_copy(void* to, const void* from, std::size_t bytes) {
     }
     return true;
 }
+bool safe_copy(void* to, const void* from, std::size_t bytes) { return gta6rt::host_runs(to, from, bytes, &kernel_copy); }
 
 bool readable(const void* from, std::size_t bytes) { return range_has(from, bytes, false); }
 bool writable(void* to, std::size_t bytes) { return range_has(to, bytes, true); }

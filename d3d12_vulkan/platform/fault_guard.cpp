@@ -1,6 +1,7 @@
 #include "fault_guard.h"
 
 #include <gta6rt/isa.h>
+#include <gta6rt/vm_outside.hpp>
 
 #include <atomic>
 #include <csignal>
@@ -370,20 +371,34 @@ bool install() {
 bool copy(void* to, const void* from, std::size_t bytes) {
     if (!bytes) return true;
     if (!install()) return false;
-    return d3d12vk_guarded_copy_asm(to, from, bytes) == 0;
+    return gta6rt::host_runs(to, from, bytes,
+                             [](void* t, const void* f, std::size_t n) { return d3d12vk_guarded_copy_asm(t, f, n) == 0; });
 }
 
 int compare(const void* a, const void* b, std::size_t bytes) {
     if (!bytes) return 0;
     if (!install()) return -1;
-    const int r = d3d12vk_guarded_compare_asm(a, b, bytes);
+    int r = 2;
+    std::size_t equal = 0;
+    gta6rt::host_runs(const_cast<void*>(a), b, bytes, [&](void* x, const void* y, std::size_t n) {
+        r = d3d12vk_guarded_compare_asm(x, y, n);
+        if (r != 0) return false;
+        r = 2;  // the answer if the next run has nothing behind it
+        equal += n;
+        return true;
+    });
+    if (equal == bytes) return 0;
     return r == 2 ? -1 : r;
 }
 
 bool gather(void* to, const void* from, std::size_t count, std::size_t stride) {
     if (!count) return true;
     if (!install()) return false;
-    return d3d12vk_guarded_gather_asm(to, from, count, stride) == 0;
+    const auto at = reinterpret_cast<std::uintptr_t>(from);
+    if (!gta6rt_vm_outside_overlaps(at, at + count * stride)) return d3d12vk_guarded_gather_asm(to, from, count, stride) == 0;
+    for (std::size_t i = 0; i < count; ++i)
+        if (!copy(static_cast<char*>(to) + i * 64, reinterpret_cast<const void*>(at + i * stride), 64)) return false;
+    return true;
 }
 
 std::uint64_t recovered() { return g_recovered.load(std::memory_order_relaxed); }

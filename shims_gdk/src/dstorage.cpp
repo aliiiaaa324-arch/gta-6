@@ -688,7 +688,9 @@ HRESULT read_file_range(File& file, uint64_t offset, void* destination, uint32_t
     }
     if (offset > file_size || size > file_size - offset) return E_DSTORAGE_END_OF_FILE;
     auto* out = static_cast<uint8_t*>(destination);
-    const bool bounce = target == ReadTarget::Title && rt::gdk::title_write_hook_installed();
+    const auto to = reinterpret_cast<uintptr_t>(out);
+    const bool bounce = target == ReadTarget::Title &&
+                        (rt::gdk::title_write_hook_installed() || gta6rt_vm_outside_overlaps(to, to + size));
     std::vector<uint8_t> chunk(bounce ? (std::min<size_t>)(size, size_t{1} << 20) : 0);
     uint32_t done = 0;
     while (done < size) {

@@ -11,7 +11,7 @@
 
 GTA6RT_API_BEGIN
 
-#define GTA6RT_OS_API_VERSION 4 /* 3: vm_reserve_range, memory report; 4: vm_lowest_mappable */
+#define GTA6RT_OS_API_VERSION 5 /* 3: vm_reserve_range, memory report; 4: vm_lowest_mappable; 5: vm_set_outside */
 
 /* ---- virtual memory ---------------------------------------------------- */
 
@@ -312,6 +312,23 @@ void gta6rt_os_memory_report(const char* why, uint64_t min_bytes, uint32_t max_r
  * can be reserved below 4 GiB, ever: always on arm64 (the kernel refuses a smaller __PAGEZERO), and on x86_64 when
  * the executable was linked without -pagezero_size 0x10000 (gta6rt_os adds that to every x86_64 executable). */
 uint64_t gta6rt_vm_lowest_mappable(void);
+
+/* ======================= additions in API version 5 ====================== */
+
+/* Title addresses with no mapping behind them. An iPhone process has 63 GiB of address space, which the title's reservations do not
+ * fit in, so xmem gives out numbers above that for windows only the GPU uses. The owner of [base, end) answers for it:
+ *  - host: where the host has the byte at `va` (*run: how many bytes from it on are consecutive there), NULL when no page is mapped;
+ *  - region: gta6rt_vm_query's answer, 0 when nothing is reserved at `va`.
+ * gta6rt_vm_query and gta6rt_vm_protect answer for these addresses; host code reads and writes them through vm_outside.hpp.
+ * `range` is kept, not copied; it is set once, before the first such address is given out. */
+typedef struct gta6rt_vm_outside {
+    uint64_t base, end;
+    void* (*host)(uint64_t va, uint64_t* run);
+    int (*region)(uint64_t va, gta6rt_vm_region* out);
+} gta6rt_vm_outside;
+void gta6rt_vm_set_outside(const gta6rt_vm_outside* range);
+int gta6rt_vm_outside_overlaps(uint64_t lo, uint64_t hi);
+void* gta6rt_vm_outside_host(const void* va, uint64_t* run);
 
 /* ---- memory accounting for the host's governor (additive) ---------------- */
 

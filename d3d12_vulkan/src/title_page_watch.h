@@ -47,6 +47,8 @@
 // Header-only, so the D3D12 layer, xmem and the file shims share one state in a process without linking each other.
 #include <windows.h>
 
+#include <gta6rt/vm_outside.hpp>
+
 #include "guarded_copy.h"
 
 #include <algorithm>
@@ -841,13 +843,17 @@ namespace detail {
 // so a write-watched page counts as writable and its fault goes to os/); a page unmapped after the check still faults.
 inline bool move_guarded(void* destination, const void* source, std::size_t bytes) {
     if (!rthost::readable(source, bytes) || !rthost::writable(destination, bytes)) return false;
-    guarded::move(destination, source, bytes);
-    return true;
+    return gta6rt::host_runs(destination, source, bytes, [](void* to, const void* from, std::size_t n) {
+        guarded::move(to, from, n);
+        return true;
+    });
 }
 
 // An aligned 4- or 8-byte store (guarded::store32/store64) that reports an access violation the same way.
 inline bool store_guarded(void* destination, std::uint64_t value, std::size_t bytes) {
     if (!rthost::writable(destination, bytes)) return false;
+    const auto at = reinterpret_cast<std::uintptr_t>(destination);
+    if (gta6rt_vm_outside_overlaps(at, at + bytes) && !(destination = gta6rt_vm_outside_host(destination, nullptr))) return false;
     if (bytes == 8)
         guarded::store64(destination, value);
     else

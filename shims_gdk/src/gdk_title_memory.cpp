@@ -2,6 +2,7 @@
 
 #include <mach/mach.h>
 #include <gta6rt/mach_vm_compat.h>
+#include <gta6rt/vm_outside.hpp>
 
 #include <atomic>
 
@@ -59,7 +60,7 @@ bool title_commit(const void* address, size_t bytes) {
 // refuses a no-copy buffer (the D3D12 layer's host-memory import) over any 16 KiB page where two objects meet.
 constexpr size_t kKernelCopyByValue = 32 * 1024;
 
-bool guarded_copy(void* destination, const void* source, size_t bytes) {
+static bool kernel_copy(void* destination, const void* source, size_t bytes) {
     for (size_t done = 0; done < bytes;) {
         const size_t piece = bytes - done < kKernelCopyByValue ? bytes - done : kKernelCopyByValue;
         mach_vm_size_t copied = 0;
@@ -70,6 +71,10 @@ bool guarded_copy(void* destination, const void* source, size_t bytes) {
         done += piece;
     }
     return true;
+}
+
+bool guarded_copy(void* destination, const void* source, size_t bytes) {
+    return gta6rt::host_runs(destination, source, bytes, &kernel_copy);
 }
 
 }  // namespace rt::gdk

@@ -381,6 +381,10 @@ gta6rt_status gta6rt_vm_query(const void* addr, gta6rt_vm_region* out) {
     return GTA6RT_OK;
 }
 
+void gta6rt_vm_set_outside(const gta6rt_vm_outside*) {}
+int gta6rt_vm_outside_overlaps(uint64_t, uint64_t) { return 0; }
+void* gta6rt_vm_outside_host(const void*, uint64_t*) { return nullptr; }
+
 gta6rt_status gta6rt_vm_alias(void* dst, const void* src, size_t size, uint32_t prot) {
     mach_vm_address_t target = reinterpret_cast<mach_vm_address_t>(dst);
     vm_prot_t cur, max;

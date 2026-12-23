@@ -187,14 +187,19 @@ int WINAPI XMemIsToolsMemAvailable() {
 struct Window {
     uint64_t size;
     uint32_t vm_prot;
+    bool outside = false;  // numbers only, see place_outside
 };
+
+bool gpu_only(uint32_t protect) {
+    return !(to_vm_prot(protect) & (GTA6RT_PROT_READ | GTA6RT_PROT_WRITE)) && (protect & kPageGraphicsMask);
+}
 
 // A window the title gives the GPU but not the CPU (PAGE_NOACCESS plus PAGE_GRAPHICS_* bits, e.g. 0x801: the movie
 // planes and other textures placed there) is read and written by the D3D12 layer, which is host code; its pages are
 // mapped read/write. The title's own CPU code never touches such a window (it would fault on the console).
 uint32_t window_vm_prot(uint32_t protect, const void* base) {
     const uint32_t vm = to_vm_prot(protect);
-    if ((vm & (GTA6RT_PROT_READ | GTA6RT_PROT_WRITE)) || !(protect & kPageGraphicsMask)) return vm;
+    if (!gpu_only(protect)) return vm;
     RTLOG(INFO, "xmem: window %p protect 0x%x: CPU no-access, GPU-visible; mapped read/write for the D3D12 layer", base, protect);
     return GTA6RT_PROT_READ | GTA6RT_PROT_WRITE;
 }
@@ -905,16 +910,91 @@ void forget_range(std::map<uintptr_t, Window>& m, uintptr_t start, uintptr_t end
     }
 }
 
+bool outside(uintptr_t address) { return gta6rt_vm_outside_overlaps(address, address + 1); }
+
 bool unmap_range_locked(uintptr_t start, uintptr_t end) {
     auto it = g_mapped.lower_bound(start);
     if (g_entry && it != g_mapped.end() && it->first < end) note_removed(start, end);
     while (it != g_mapped.end() && it->first < end) it = erase_mapped(it);
+    if (outside(start)) return find_window(start, end - start) != nullptr;
     return gta6rt_vm_decommit(reinterpret_cast<void*>(start), end - start) == GTA6RT_OK;
 }
 
 // Maps `count` consecutive slots starting at `slot` onto [dst, ...) with `prot`; false on failure.
 bool alias_run(uintptr_t dst, uint64_t slot, uint64_t count, uint32_t prot) {
     return gta6rt_vm_alias(reinterpret_cast<void*>(dst), slot_address(slot), count * rt::xmem::kPhysicalPageSize, prot) == GTA6RT_OK;
+}
+
+// ---- windows outside the process's address space
+
+// An iPhone process has 63 GiB of addresses for everything, and this title reserves about 39 GiB of windows, 16 of them for the GPU alone
+// (protect 0x801). The title never touches such a window, and the D3D12 layer reaches its pages in the pool, so on iOS it gets numbers no
+// mapping of the process can have, and nothing is reserved. GTA6RT_XMEM_GPU_WINDOWS_OUTSIDE=1/0 forces it on or off anywhere.
+constexpr uint64_t kOutsideBase = 0x3000000000, kOutsideEnd = 0x4000000000;
+
+bool outside_wanted() {
+    const char* v = gta6rt_env_get("GTA6RT_XMEM_GPU_WINDOWS_OUTSIDE");
+    if (!v) v = std::getenv("GTA6RT_XMEM_GPU_WINDOWS_OUTSIDE");
+    if (v && *v) return std::strcmp(v, "1") == 0;
+#if TARGET_OS_IPHONE
+    return true;
+#else
+    return false;
+#endif
+}
+
+void* outside_host(uint64_t va, uint64_t* run) {
+    const uintptr_t page = static_cast<uintptr_t>(va) & ~uintptr_t(rt::xmem::kPhysicalPageSize - 1);
+    const std::lock_guard lock(g_mutex);
+    auto it = g_mapped.find(page);
+    const uint64_t slot = it == g_mapped.end() ? 0 : slot_of(it->second);
+    if (!slot) return nullptr;
+    if (run) {
+        uint64_t n = 1;
+        for (auto next = std::next(it); next != g_mapped.end() && n < 4096; ++next, ++n)
+            if (next->first != page + n * rt::xmem::kPhysicalPageSize || slot_of(next->second) != slot + n) break;
+        *run = n * rt::xmem::kPhysicalPageSize - (va - page);
+    }
+    return slot_address(slot) + (va - page);
+}
+
+int outside_region(uint64_t va, gta6rt_vm_region* out) {
+    const std::lock_guard lock(g_mutex);
+    uintptr_t base = 0;
+    const Window* w = find_window(static_cast<uintptr_t>(va), 1, &base);
+    if (!w || !w->outside) return 0;
+    const uintptr_t page = static_cast<uintptr_t>(va) & ~uintptr_t(rt::xmem::kPhysicalPageSize - 1);
+    auto it = g_mapped.lower_bound(page);
+    uintptr_t end = page;
+    if (it != g_mapped.end() && it->first == page) {
+        for (; it != g_mapped.end() && it->first == end && end < base + w->size; ++it) end += rt::xmem::kPhysicalPageSize;
+        out->state = GTA6RT_VM_STATE_COMMITTED;
+        out->prot = w->vm_prot;
+    } else {
+        end = it == g_mapped.end() ? base + w->size : std::min<uintptr_t>(it->first, base + w->size);
+        out->state = GTA6RT_VM_STATE_RESERVED;
+    }
+    out->base = reinterpret_cast<void*>(static_cast<uintptr_t>(va));
+    out->size = end - va;
+    out->allocation_base = reinterpret_cast<void*>(base);
+    out->allocation_size = w->size;
+    out->allocation_prot = w->vm_prot;
+    return 1;
+}
+
+// The numbers for a window of `size` bytes, first fit; 0 when they are not wanted or do not fit.
+uintptr_t place_outside(uint64_t size, uint64_t alignment, uint64_t highest_end) {
+    if (!outside_wanted()) return 0;
+    static const gta6rt_vm_outside range{kOutsideBase, kOutsideEnd, outside_host, outside_region};
+    gta6rt_vm_set_outside(&range);
+    const uint64_t align = std::max<uint64_t>(alignment, kPage64k);
+    uint64_t at = kOutsideBase;
+    for (const auto& [base, w] : g_windows) {
+        if (!w.outside) continue;
+        if (base >= at + size) break;
+        at = (base + w.size + align - 1) & ~(align - 1);
+    }
+    return size <= kOutsideEnd - at && at + size <= highest_end ? static_cast<uintptr_t>(at) : 0;
 }
 
 // ---- XMemVirtualAlloc
@@ -1116,6 +1196,14 @@ void* xmem_virtual_alloc(void* address, uint64_t size, uint32_t allocation_type,
         return result_address ? result_address : address;
     }
     const AddressRange range = address_range(attributes);
+    if (window && !address && !range.low32 && gpu_only(protect)) {
+        if (const uintptr_t at = place_outside(size, base_granularity, range.highest_end)) {
+            g_windows[at] = Window{size, window_vm_prot(protect, reinterpret_cast<void*>(at)), true};
+            RTLOG(INFO, "xmem: window %p size %llu protect 0x%x: outside the process's address space, its pages are reached in the pool",
+                  reinterpret_cast<void*>(at), static_cast<unsigned long long>(size), protect);
+            return reinterpret_cast<void*>(at);
+        }
+    }
     if (new_placeholder || window) {
         void* base = reserve_region(address, size, host_type, base_granularity, page_mode == kXmemLargePages, &range, attributes);
         if (!base) return nullptr;
@@ -1323,6 +1411,7 @@ int title_release(void* address, size_t size, uint32_t free_type) {
             if (g_entry) note_removed(a, a + extent);
             for (auto it = g_mapped.lower_bound(a); it != g_mapped.end() && it->first < a + extent;) it = erase_mapped(it);
             forget_range(g_windows, a, a + extent);
+            if (outside(a)) return 1;
         }
         if (auto piece = g_piece_owner.find(a); piece != g_piece_owner.end()) {
             const uintptr_t owner = piece->second;
@@ -1344,6 +1433,13 @@ int title_release(void* address, size_t size, uint32_t free_type) {
     if (free_type & kMemDecommit) {
         if (size == 0) {
             gta6rt_last_error_set(kErrInvalidParameter);
+            return 0;
+        }
+        if (outside(reinterpret_cast<uintptr_t>(address))) {
+            const std::lock_guard lock(g_mutex);
+            const uintptr_t a = reinterpret_cast<uintptr_t>(address);
+            if (unmap_range_locked(a, a + size)) return 1;
+            gta6rt_last_error_set(kErrInvalidAddress);
             return 0;
         }
         if (g_entry) {
@@ -1731,7 +1827,7 @@ bool map_pages_locked(uintptr_t start, const uint64_t* pages, uint64_t count, ui
         const uint64_t slot = g_pages[pages[i]];
         uint64_t run = 1;
         while (i + run < count && pages[i + run] && slot_of(pages[i + run]) == slot + run) ++run;
-        if (!alias_run(start + i * rt::xmem::kPhysicalPageSize, slot, run, prot)) {
+        if (!outside(start) && !alias_run(start + i * rt::xmem::kPhysicalPageSize, slot, run, prot)) {
             error = kErrInvalidAddress;
             return false;
         }

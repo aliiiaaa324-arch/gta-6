@@ -14,6 +14,8 @@
 //   - XTaskQueue: a callback of guest code runs on a pool thread (a TEB of its own), on the calling thread for a manual queue, and a
 //     delayed one not early; XAsyncRun and XAsyncBegin with guest work, completion and provider code; XErrorReport reaching a guest
 //     callback;
+//   - a window only the GPU uses: numbers above the process's address space, whose pages host code reaches in the pool, and a DirectStorage
+//     read into it;
 //   - DirectStorage: DStorageGetFactory, CreateQueue1, OpenFile, CreateStatusArray, requests from a file and from memory, status
 //     entries, the failure record, QueryInterface and the counts, and a fence the title holds being signalled;
 //   - AcpHal: the object the title connects at boot, its commands, messages and the notification word on the APU heap;
@@ -30,9 +32,11 @@
 #include <gta6rt/com_proxy.hpp>
 #include <gta6rt/frame_adapter.hpp>
 #include <gta6rt/isa.h>
+#include <gta6rt/os.h>
 #include <gta6rt/shims.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -69,6 +73,7 @@ int main() {
 #include "dstorage_xs_abi.h"
 #include "gameinput_abi.h"
 #include "gameinput_backend.h"
+#include "gdk_title_memory.h"
 #include "gdk_register.h"
 #include "guest_vtable.h"
 #include "shims.h"
@@ -680,6 +685,71 @@ constexpr unsigned kQueueEnqueueRequest = 3, kQueueEnqueueStatus = 4, kQueueEnqu
                    kQueueRetrieveErrorRecord = 10, kQueueQuery1 = 13;
 constexpr unsigned kFileClose = 3, kStatusIsComplete = 3, kStatusGetHResult = 4;
 
+// The title's 16 GiB stream window (protect 0x801: no CPU access, for the GPU) does not fit in an iPhone process beside its other memory.
+constexpr uint64_t kXPage = 0x10000, kGpuWindowBytes = 16ull << 30;
+unsigned char *g_gpu_window = nullptr, *g_cpu_window = nullptr;  // the same four pages: in reverse in the first, in order in the second
+
+void check_gpu_window() {
+    ::setenv("GTA6RT_XMEM_GPU_WINDOWS_OUTSIDE", "1", 1);  // what an iPhone does without being told
+    const gta6rt_gva alloc = guest_export("xmem.dll", "XMemVirtualAlloc"), pages = guest_export("xmem.dll", "XMemAllocatePhysicalPages"),
+                     map = guest_export("xmem.dll", "XMemMapPhysicalPages"), query = guest_export("kernel32.dll", "VirtualQuery");
+    check(alloc && pages && map && query, "the memory exports are served");
+    if (!alloc || !pages || !map || !query) return;
+    constexpr uint32_t kReserve64k = 0x20402000;  // MEM_RESERVE in the 64 KiB page mode: a window
+    void* const none = nullptr;
+    auto* gpu = gcall<unsigned char*>(alloc, none, size_t(kGpuWindowBytes), kReserve64k, uint64_t(1), uint32_t(0x801));
+    auto* second = gcall<unsigned char*>(alloc, none, size_t(kXPage), kReserve64k, uint64_t(1), uint32_t(0x801));
+    auto* cpu = gcall<unsigned char*>(alloc, none, size_t(4 * kXPage), kReserve64k, uint64_t(1), uint32_t(4));
+    const auto at = reinterpret_cast<uintptr_t>(gpu);
+    check(gpu && gta6rt_vm_outside_overlaps(at, at + kGpuWindowBytes), "a 16 GiB window for the GPU alone gets numbers outside the process");
+    check(second && (second >= gpu + kGpuWindowBytes || second + kXPage <= gpu), "a second one does not overlap it");
+    check(cpu && !gta6rt_vm_outside_overlaps(reinterpret_cast<uintptr_t>(cpu), reinterpret_cast<uintptr_t>(cpu) + 1), "a window the CPU uses is memory of the process");
+    if (!gpu || !cpu) return;
+
+    auto* count = make<uint64_t>();
+    auto* numbers = make<std::array<uint64_t, 8>>();
+    *count = 4;
+    check(gcall<int>(pages, uint64_t(0), count, numbers->data()) == 1 && *count == 4, "four physical pages are allocated");
+    for (size_t i = 0; i < 4; ++i) (*numbers)[7 - i] = (*numbers)[i];
+    check(gcall<void*>(map, gpu + kXPage, uint64_t(4), numbers->data() + 4) == gpu + kXPage, "they are mapped in the window, in reverse");
+    check(gcall<void*>(map, cpu, uint64_t(4), numbers->data()) == cpu, "and in the CPU's window, in order");
+
+    auto* mbi = make<std::array<uint64_t, 6>>();
+    const auto state_at = [&](unsigned char* p) {
+        mbi->fill(0);
+        return gcall<size_t>(query, static_cast<const void*>(p), mbi->data(), size_t(48)) == 48 ? uint32_t((*mbi)[4]) : 0u;
+    };
+    check(state_at(gpu) == 0x2000 && (*mbi)[3] == kXPage && (*mbi)[1] == at, "VirtualQuery: reserved up to the first mapped page");
+    check(state_at(gpu + kXPage) == 0x1000 && (*mbi)[3] == 4 * kXPage, "committed over the four pages");
+    check(state_at(gpu + 5 * kXPage) == 0x2000 && (*mbi)[3] == kGpuWindowBytes - 5 * kXPage, "reserved to the window's end");
+
+    std::vector<unsigned char> in(3 * kXPage), out(3 * kXPage);
+    for (size_t i = 0; i < in.size(); ++i) in[i] = static_cast<unsigned char>(i * 13 + i / 509);
+    check(rt::gdk::guarded_copy(gpu + kXPage + 100, in.data(), in.size()), "a host copy into it crosses pages that are apart in the pool");
+    bool same = true;
+    for (size_t i = 0; i < in.size(); ++i) {
+        const size_t where = i + 100;
+        same = same && cpu[(3 - where / kXPage) * kXPage + where % kXPage] == in[i];
+    }
+    check(same, "and the CPU's window shows every byte on its page");
+    check(rt::gdk::guarded_copy(out.data(), gpu + kXPage + 100, out.size()) && out == in, "a host copy out of it reads them back");
+    check(!rt::gdk::guarded_copy(out.data(), gpu + 4 * kXPage, 2 * kXPage), "one that runs past the mapped pages fails instead of crashing");
+    check(gcall<void*>(map, gpu + 4 * kXPage, uint64_t(1), none) == gpu + 4 * kXPage && state_at(gpu + 4 * kXPage) == 0x2000 &&
+              !rt::gdk::guarded_copy(out.data(), gpu + 4 * kXPage, 1),
+          "an unmapped page is gone for the host too");
+    g_gpu_window = gpu + kXPage;
+    g_cpu_window = cpu;
+}
+
+void check_gpu_window_released() {
+    const gta6rt_gva release = guest_export("kernel32.dll", "VirtualFree"), query = guest_export("kernel32.dll", "VirtualQuery");
+    if (!g_gpu_window || !release || !query) return;
+    unsigned char* gpu = g_gpu_window - kXPage;
+    auto* mbi = make<std::array<uint64_t, 6>>();
+    check(gcall<int>(release, gpu, size_t(0), uint32_t(0x8000)) == 1, "the window is released");
+    check(gcall<size_t>(query, static_cast<const void*>(gpu), mbi->data(), size_t(48)) == 48 && uint32_t((*mbi)[4]) == 0x10000, "and its numbers are free");
+}
+
 void check_dstorage() {
     const gta6rt_gva get_factory = guest_export("dstorage_xs.dll", "DStorageGetFactory");
     check(get_factory != 0, "DStorageGetFactory is served as dstorage_xs.dll's export");
@@ -700,7 +770,7 @@ void check_dstorage() {
     check(gcall<HRESULT>(get_factory, &kFactoryId, &again) == S_OK && again == factory, "a second DStorageGetFactory answers the same object");
     if (again) vcall<ULONG>(again, kRelease);
 
-    // A queue that reads files, a queue that copies memory, a status array of four, and the file.
+    // A queue that reads files, a queue that copies memory, a status array of five, and the file.
     auto* desc = make<DSTORAGE_QUEUE_DESC1>();
     desc->SourceType = DSTORAGE_REQUEST_SOURCE_FILE;
     desc->Capacity = 0x80;
@@ -718,7 +788,7 @@ void check_dstorage() {
     check(vcall<HRESULT>(factory, kFactoryCreateQueue1, static_cast<const void*>(mdesc), &kQueueId, &mqueue) == S_OK && mqueue && mqueue != queue,
           "a second queue, for memory sources, is another object");
     void* status = nullptr;
-    check(vcall<HRESULT>(factory, kFactoryCreateStatusArray, uint32_t(4), "gdk-wall", &kStatusId, &status) == S_OK && status,
+    check(vcall<HRESULT>(factory, kFactoryCreateStatusArray, uint32_t(5), "gdk-wall", &kStatusId, &status) == S_OK && status,
           "CreateStatusArray (slot 5) hands back a status array");
     void* file = nullptr;
     check(vcall<HRESULT>(factory, kFactoryOpenFile, u"GAME:\\data\\wall.bin", &kFileId, &file) == S_OK && file, "OpenFile (slot 4) opens a path under GAME:");
@@ -750,6 +820,21 @@ void check_dstorage() {
     check(wait_for([&] { return vcall<bool>(status, kStatusIsComplete, uint32_t(0)); }), "the status entry completes");
     check(vcall<HRESULT>(status, kStatusGetHResult, uint32_t(0)) == S_OK, "its HRESULT is S_OK");
     check(std::memcmp(out.data(), bytes.data() + 4096, 20000) == 0, "the 20000 bytes read through the guest's file are the file's bytes at that offset");
+
+    // The same read into the window only the GPU uses, across the two of its pages that lie apart in the pool.
+    if (g_gpu_window) {
+        auto* wrequest = make<DSTORAGE_REQUEST>();
+        *wrequest = *request;
+        wrequest->Destination = g_gpu_window + kXPage - 6000;
+        vcall<void>(queue, kQueueEnqueueRequest, static_cast<const void*>(wrequest));
+        vcall<void>(queue, kQueueEnqueueStatus, status, uint32_t(4));
+        vcall<void>(queue, kQueueSubmit);
+        check(wait_for([&] { return vcall<bool>(status, kStatusIsComplete, uint32_t(4)); }) && vcall<HRESULT>(status, kStatusGetHResult, uint32_t(4)) == S_OK,
+              "a read into the GPU's window completes");
+        check(std::memcmp(g_cpu_window + 4 * kXPage - 6000, bytes.data() + 4096, 6000) == 0 &&
+                  std::memcmp(g_cpu_window + 2 * kXPage, bytes.data() + 4096 + 6000, 14000) == 0,
+              "and the CPU's window shows the file's bytes on both pages");
+    }
 
     // A copy from memory on the other queue: no file in the request.
     std::vector<unsigned char> source(9000), copy(9000, 0xEE);
@@ -1357,7 +1442,9 @@ int main() {
     const Objects objects = check_runtime_objects(runtime);
     check_acphal();
     check_audio();
+    check_gpu_window();
     check_dstorage();
+    check_gpu_window_released();
     check_task_queue_and_async(objects);
     check_gameinput();
     if (runtime.uninit) check(gcall<HRESULT>(runtime.uninit) == S_OK, "UninitializeApiImpl answers S_OK to a guest call");

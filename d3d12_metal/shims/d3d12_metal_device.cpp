@@ -108,6 +108,7 @@
 #endif
 #include <vector>
 #include <gta6rt/mach_vm_compat.h>
+#include <TargetConditionals.h>
 #include <malloc/malloc.h>
 #include <gta6rt/os.h>
 
@@ -190,6 +191,15 @@ std::uint32_t table_view_descriptors(const rt::rootsig::RootParameter& param) {
         if (range.range_type != D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER) end = std::max(end, next);
     }
     return std::uint32_t(std::min<std::uint64_t>(end, kUnbounded));
+}
+
+// Where the host has [base, base + bytes) of the title's memory for a no-copy buffer: the range itself, or its pages in the pool for a
+// window outside the process (os.h). Null when they are not consecutive there.
+void* host_pages(std::uintptr_t base, std::uint64_t bytes) {
+    if (!gta6rt_vm_outside_overlaps(base, base + bytes)) return reinterpret_cast<void*>(base);
+    std::uint64_t run = 0;
+    void* host = gta6rt_vm_outside_host(reinterpret_cast<void*>(base), &run);
+    return run >= bytes ? host : nullptr;
 }
 
 // A copy that a page fault ends instead of killing the process: the title may decommit or remap a page between the
@@ -2373,9 +2383,15 @@ struct DeviceState {
             b.shader_va = b.buffer->host_gpu_address() - arena.address;
             if (!reserve) break;
             mach_vm_address_t at = b.shader_va;
-            if (b.buffer->host_gpu_address() > arena.address &&
-                mach_vm_map(mach_task_self(), &at, b.capacity, 0, VM_FLAGS_FIXED, MEMORY_OBJECT_NULL, 0, FALSE,
-                            VM_PROT_NONE, VM_PROT_NONE, VM_INHERIT_NONE) == KERN_SUCCESS) {
+            const bool upwards = b.buffer->host_gpu_address() > arena.address;
+            kern_return_t kr = upwards ? mach_vm_map(mach_task_self(), &at, b.capacity, 0, VM_FLAGS_FIXED, MEMORY_OBJECT_NULL, 0,
+                                                     FALSE, VM_PROT_NONE, VM_PROT_NONE, VM_INHERIT_NONE)
+                                       : KERN_NO_SPACE;
+#if TARGET_OS_IPHONE
+            // Below the page zero's 4 GiB or above the process's 63 GiB: no memory of the title can come there but a window outside.
+            if (kr == KERN_INVALID_ADDRESS && !gta6rt_vm_outside_overlaps(b.shader_va, b.shader_va + b.capacity)) kr = KERN_SUCCESS;
+#endif
+            if (kr == KERN_SUCCESS) {
                 external_reserved_bytes += b.capacity;
                 if (!d.resident) gta6rt::metal::make_resident(gpu.get(), b.buffer.get());
                 break;
@@ -2756,6 +2772,14 @@ struct DeviceState {
         constexpr unsigned kIoAcceleratorTag = 100;
         claim_refused_hi = 0;
         const std::uint64_t end = va + bytes;
+        if (gta6rt_vm_outside_overlaps(va, end)) {
+            std::uint64_t lo = 0, hi = 0;
+            for (std::uint64_t at : {va, end - 1})
+                if (leonida::title_va_aliases().title_memory(at, lo, hi)) {
+                    claim_refused_hi = hi;
+                    return false;
+                }
+        }
         std::vector<std::pair<std::uint64_t, std::uint64_t>> holes;
         for (std::uint64_t at = va; at < end;) {
             mach_vm_address_t region = at;
@@ -9057,7 +9081,8 @@ public:
             at = reinterpret_cast<std::uintptr_t>(region.BaseAddress) + region.RegionSize - base;
         }
         leonida::gpu::HostBufferDesc d;
-        d.cpu = reinterpret_cast<void*>(base);
+        d.cpu = host_pages(base, bytes);
+        if (!d.cpu) return E_NOTIMPL;
         d.size = bytes;
         d.label = "slot-133 window";
         std::string error;
@@ -9875,7 +9900,8 @@ private:
             at = reinterpret_cast<std::uintptr_t>(region.BaseAddress) + region.RegionSize - base;
         }
         gpu::HostBufferDesc hd;
-        hd.cpu = reinterpret_cast<void*>(static_cast<std::uintptr_t>(base));
+        hd.cpu = host_pages(static_cast<std::uintptr_t>(base), bytes);
+        if (!hd.cpu) return false;
         hd.size = bytes;
         hd.label = "title texture in place";
         std::string error;
