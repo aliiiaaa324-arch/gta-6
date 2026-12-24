@@ -265,10 +265,15 @@ static via::app::RunLogState LastRunState(size_t lines) {
             status = st.exit_code == 0 ? VIaStatusInfo : VIaStatusWarn;
             detail = [NSString stringWithFormat:@"Started (UTC) %@. The title called ExitProcess, which closes the app; the last lines below show why it got there.", NS(st.started)];
             break;
-        case K::EndedTheApp:
+        case K::EndedTheApp: {
             status = VIaStatusBad;
-            detail = [NSString stringWithFormat:@"Started (UTC) %@. Either the engine crashed (its diagnostics are in the last lines below) or iOS closed the app, for example for memory (the [gov] lines show the memory use up to the end).", NS(st.started)];
+            const via::app::RunEnd end = via::app::run_end(via::app::run_log_read_tail([VIaEngineBridge runLogDirectory].fileSystemRepresentation, 1 << 20));
+            NSString* why = !end.headline.empty() ? [NSString stringWithFormat:@"%@. %@", NS(end.headline), NS(end.detail)]
+                            : !end.detail.empty() ? NS(end.detail)
+                                                  : @"Either the engine crashed or iOS closed the app.";
+            detail = [NSString stringWithFormat:@"Started (UTC) %@. %@", NS(st.started), why];
             break;
+        }
     }
     [card.stack addArrangedSubview:[VIaRows status:status text:NS(via::app::run_log_summary(st)) detail:detail]];
     if (st.kind != K::NeverRun && !st.tail.empty()) {

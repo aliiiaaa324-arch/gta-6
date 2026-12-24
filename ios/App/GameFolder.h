@@ -21,6 +21,7 @@ struct Scan {
     std::vector<std::string> executables;   // *.exe files found in package_dir or beside it
     uint64_t shaders_rpf_bytes = 0;
     std::vector<std::string> problems;      // human-readable reasons the folder is not ready
+    std::vector<std::string> missing;       // files of a complete copy that the game stops itself without, and that are not there
     // Translated shaders that a computer made (tools/ios/build_shader_corpus.py writes them to OUT/apple/spirv: the folder with the
     // translator's index.json), found anywhere up to four levels under the picked folder. Empty when there are none, as in every game as
     // it is: the app makes its own then (UI/Shaders.h).

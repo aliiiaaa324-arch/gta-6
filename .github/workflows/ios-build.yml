@@ -1053,6 +1053,13 @@ jobs:
           # Back to the normal build for the archive import shots.
           xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
           xcrun simctl install "$UDID" "$APP"
+          # A run that the game ended itself, staged as the engine's log tells it: the Play page says why.
+          LOG="$(xcrun simctl get_app_container "$UDID" "$BID" data)/Library/Caches/PortBeta/engine-log"
+          mkdir -p "$LOG"
+          echo "pid=1" > "$LOG/engine.run"
+          printf '%s\n' "staged by CI" "started: 2026-12-25T00:00:00Z" "[seh] FATAL: unhandled exception: exception 0x80000003 EXCEPTION_BREAKPOINT flags 0x0 at 0x143e42541 (game_scarlett_master.exe+0x3e42541), thread 1" > "$LOG/engine.log"
+          shot 43-play-why-the-game-ended -via-fixture "$PWD/fixture"
+          rm -r "$LOG"
           # An unpack the app did not live to finish: the folder it leaves is staged (its first file, and the marker that names the
           # archive), the Play page of a fresh start shows it, and the same ZIP imported again continues in that folder.
           python3 -I -B tools/ios/test_title/more_shaders.py 60 fixture_big/ExampleBig

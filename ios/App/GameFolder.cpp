@@ -34,6 +34,23 @@ uint64_t find_shaders_rpf(const fs::path& dir) {
     return 0;
 }
 
+// Whether `path` (with '/') is a file under `dir`, its names in any letter case.
+bool has_file(fs::path dir, const std::string& path) {
+    for (size_t from = 0; from <= path.size();) {
+        const size_t to = std::min(path.find('/', from), path.size());
+        const std::string name = path.substr(from, to - from);
+        std::error_code ec;
+        fs::path found;
+        for (fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end && found.empty(); it.increment(ec))
+            if (iequals(it->path().filename().string(), name)) found = it->path();
+        if (found.empty()) return false;
+        dir = found;
+        from = to + 1;
+    }
+    std::error_code ec;
+    return fs::is_regular_file(dir, ec);
+}
+
 void collect_exes(const fs::path& dir, std::vector<std::string>* out) {
     std::error_code ec;
     for (fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
@@ -155,6 +172,9 @@ Scan scan_game_folder(const std::string& dir, int package_depth) {
     if (s.executables.empty())
         s.problems.push_back("No .exe file was found next to the package. Pick the folder that also holds the game's "
                              "executable, or add it to the folder.");
+    if (std::any_of(s.executables.begin(), s.executables.end(), [](const std::string& e) { return iequals(fs::path(e).filename().string(), "game_scarlett_master.exe"); }))
+        for (const char* file : {"appdata0.rpf", "data/ttdb/graphics/ttdb_graphics.ttpf"})
+            if (!has_file(s.package_dir, file)) s.missing.push_back(file);
     return s;
 }
 

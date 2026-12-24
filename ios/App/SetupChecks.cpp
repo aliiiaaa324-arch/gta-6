@@ -43,6 +43,14 @@ Check game_check(const SetupFacts& f) {
     return c;
 }
 
+// The game starts without these and stops itself soon after (RunLog.cpp has the places).
+Check missing_check(const Scan& game) {
+    std::string files;
+    for (const std::string& file : game.missing) files += (files.empty() ? "" : " and ") + file;
+    return {"missing", "Incomplete copy", files + (game.missing.size() > 1 ? " are" : " is") + " not in the game's folder, and the game stops itself without " +
+            (game.missing.size() > 1 ? "them" : "it") + ". Add the whole game from your own copy.", State::Problem, false, Fix::AddGame, "Choose the game again"};
+}
+
 // The game's shaders are machine code for the console's GPU. The engine gives this phone's GPU the Metal texts made of them: those the
 // game's folder brings along, or else the app's own.
 Check shader_check(const Scan& game, const OwnShaders& own) {
@@ -160,6 +168,7 @@ std::vector<Check> setup_checks(const SetupFacts& f) {
         out.push_back({"engine", "Engine", "This build of the app has no engine in it, so it cannot start a game.", State::Problem, true, Fix::None, ""});
     out.push_back(game_check(f));
     if (out.back().state == State::Fine) {
+        if (!f.game.missing.empty()) out.push_back(missing_check(f.game));
         out.push_back(shader_check(f.game, f.shaders));
         if (!f.game.texture_profile && f.textures.state != OwnTextures::State::None) out.push_back(texture_check(f.textures));
     }
@@ -242,7 +251,7 @@ PlayStep play_step(const std::vector<Check>& checks) {
         return s;
     }
     PlayStep s{"Ready", "", "Play", true, Fix::None, ""};
-    for (const char* key : {"shaders", "textures"})
+    for (const char* key : {"missing", "shaders", "textures"})
         if (const Check* c = find_check(checks, key); c && c->state == State::Problem) {
             s.detail = c->title + ": " + c->detail;
             break;

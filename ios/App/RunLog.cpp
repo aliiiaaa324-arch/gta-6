@@ -5,6 +5,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -305,6 +306,86 @@ RunLogState run_log_state(const std::string& dir, uint32_t own_pid, size_t max_l
         if (field(result, "pid", &pid)) s.pid = static_cast<uint32_t>(pid);
     }
     return s;  // a log without a marker or a result: nothing is claimed about it
+}
+
+namespace {
+
+// Where the game's executable 1.0.2.1 stops itself, and what leads there: from the runs on a Mac (d3d12_metal/STATUS.md) and from the
+// troubleshooting guide of Mandy (GPL-3.0-or-later), which runs the same executable.
+struct KnownStop {
+    uint64_t at;
+    const char* headline;
+    const char* detail;
+};
+constexpr const char* kCannotOpen = "The game cannot open its files";
+constexpr const char* kPutRight = "appdata0.rpf is missing, renamed or damaged, or the .exe is not in the folder of the .rpf files. Put it right from your own copy of the game.";
+constexpr const char* kDamaged = "A file of the game is damaged";
+constexpr const char* kCutShort = "One of the .rpf files is cut short or partly empty, as after a copy that was interrupted. Add the game again from your own copy.";
+constexpr const char* kStoodStill = "The game stood still for 30 seconds and ended itself";
+constexpr const char* kShaders = "Mostly that is a long preparation of shaders. Play again: what is prepared is kept.";
+constexpr KnownStop kStops[] = {
+    {0x2237178, kCannotOpen, kPutRight},
+    {0x2237320, kCannotOpen, kPutRight},
+    {0x3e42541, "A file of the game is missing", "data/ttdb/graphics/ttdb_graphics.ttpf is not in the game's folder. Add it from your own copy of the game."},
+    {0x1ce6e13, kDamaged, kCutShort},
+    {0x29defb1, kDamaged, kCutShort},
+    {0x19f4f58, "No room for the game's graphics memory", "iOS gave this app too few addresses. It has to be signed with a profile that has Extended Virtual Addressing."},
+    {0x2473e88, "The picture needs more memory than the game has for it", "Set Game graphics to Lightest in the Settings and play again."},
+    {0x2474606, "The graphics part stopped answering", "A frame took too long, or the memory ran out. Set Game graphics to Lightest in the Settings and play again."},
+    {0x2279daa, "The game waited for data that did not come", "The memory for loaded parts was full. Set Game graphics to Lightest in the Settings and play again."},
+    {0x2215c35, kStoodStill, kShaders},
+    {0x23cf683, kStoodStill, kShaders},
+    {0x4e9b54a, "The game stopped at a place known from the Mac", "Its cause is not found yet, and it does not come every time. Play again."},
+};
+
+// The newest line of `log` that has `key` in it, from the key on; `after` is where the next line begins.
+std::string last_line_from(const std::string& log, const char* key, size_t* after = nullptr) {
+    const size_t at = log.rfind(key);
+    if (at == std::string::npos) return {};
+    const size_t end = std::min(log.find('\n', at), log.size());
+    if (after) *after = std::min(end + 1, log.size());
+    return log.substr(at, end - at);
+}
+
+}  // namespace
+
+RunEnd run_end(const std::string& log) {
+    // seh/src/dispatch.cpp: "[seh] FATAL: WHY: exception 0xCODE NAME flags 0x0 at 0xPC (MODULE+0xOFFSET), thread N"
+    if (std::string line = last_line_from(log, "] FATAL: "); !line.empty()) {
+        line.erase(0, 9);
+        const size_t code = line.find("exception 0x"), open = line.find('('), plus = line.find("+0x", open), close = line.find(')', plus);
+        if (code == std::string::npos || close == std::string::npos) return {"The engine stopped itself", line};
+        const std::string module = line.substr(open + 1, plus - open - 1), place = line.substr(open + 1, close - open - 1);
+        const uint64_t offset = std::strtoull(line.c_str() + plus + 1, nullptr, 16);
+        if (module.size() > 4 && module.compare(module.size() - 4, 4, ".exe") == 0)
+            for (const KnownStop& s : kStops)
+                if (s.at == offset) return {s.headline, s.detail};
+        const uint64_t what = std::strtoull(line.c_str() + code + 10, nullptr, 16);
+        return {what == 0x80000003 ? "The game stopped itself" : what == 0xc0000005 ? "The game used memory that is not there" : "The game stopped with an error",
+                "At " + place + ". The cause of this one is not known yet: share the log."};
+    }
+    // Metal's own check of a call: "-[Class method]:LINE: failed assertion `WHAT", further lines, and "'"
+    size_t next = 0;
+    if (std::string line = last_line_from(log, "failed assertion `", &next); !line.empty()) {
+        std::string what = line.substr(18);
+        for (int more = 0; more < 3 && next < log.size() && log[next] != '\''; ++more) {
+            const size_t end = std::min(log.find('\n', next), log.size());
+            what += ". " + log.substr(next, end - next);
+            next = std::min(end + 1, log.size());
+        }
+        return {"The phone's GPU refused something", what};
+    }
+    if (std::string line = last_line_from(log, "[host] fatal signal "); !line.empty()) return {"The engine crashed", line.substr(7)};
+
+    // host/src/governor: "[gov] memory +30s (WHERE): footprint 11800 MiB (budget 12000, 98%), ..."
+    const std::string memory = last_line_from(log, "[gov] memory +");
+    const size_t held = memory.find("footprint "), budget = memory.find("(budget ", held);
+    if (budget == std::string::npos) return {};
+    const size_t comma = memory.find(", ", budget);
+    const std::string mib = memory.substr(held + 10, budget - held - 11);
+    const bool full = comma != std::string::npos && std::atoi(memory.c_str() + comma + 2) >= 85;
+    return {"", full ? "iOS probably closed it for its memory: it held " + mib + " at the last report, close to the limit. Close other apps, set Game graphics to Lightest and play again."
+                     : "The log gives no reason, so iOS probably closed it, mostly for memory. It held " + mib + " at the last report."};
 }
 
 std::string run_log_summary(const RunLogState& s) {

@@ -48,6 +48,21 @@ int main() {
         CHECK(s.ready());
         CHECK(s.executables.size() == 1);
     }
+    {  // the game's own executable: the files it stops itself without are named, and it can be started all the same
+        const fs::path d = root / "whole";
+        touch(d / "shaders.rpf", 8);
+        touch(d / "Game_Scarlett_Master.exe");
+        CHECK(scan_game_folder(d.string()).missing == (std::vector<std::string>{"appdata0.rpf", "data/ttdb/graphics/ttdb_graphics.ttpf"}));
+        touch(d / "APPDATA0.rpf");
+        touch(d / "Data" / "ttdb" / "ttdb_graphics.ttpf");  // not where it belongs
+        const Scan s = scan_game_folder(d.string());
+        CHECK(s.ready() && s.missing == std::vector<std::string>{"data/ttdb/graphics/ttdb_graphics.ttpf"});
+        touch(d / "Data" / "ttdb" / "Graphics" / "ttdb_graphics.ttpf");
+        CHECK(scan_game_folder(d.string()).missing.empty());
+        touch(d / "other" / "shaders.rpf", 8);
+        touch(d / "other" / "Game.exe");
+        CHECK(scan_game_folder((d / "other").string()).missing.empty());  // another program
+    }
     {  // shaders.rpf but no exe: found, not ready, says why
         const fs::path d = root / "d";
         touch(d / "shaders.rpf", 8);

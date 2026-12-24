@@ -53,6 +53,12 @@ std::string run_log_read_tail(const std::string& dir, size_t max_bytes);
 // One line for people: what happened in this run.
 std::string run_log_summary(const RunLogState& s);
 
+// What the log's last part says about why a run ended the app, in words for people. Both are empty when it says nothing.
+struct RunEnd {
+    std::string headline, detail;
+};
+RunEnd run_end(const std::string& log_tail);
+
 // Test hook: the size at which the log is cut back (default 64 MiB), checked every 250 ms.
 void run_log_set_cap_for_test(uint64_t bytes);
 

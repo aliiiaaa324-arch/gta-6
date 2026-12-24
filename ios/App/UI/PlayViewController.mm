@@ -199,12 +199,14 @@ static NSString* ValueOf(const via::app::Option& o) { return ns_of(label_of(o, [
 - (UIView*)cardForBadEnd:(const RunLogState&)run {
     using K = RunLogState::Kind;
     VIaCardView* card = [[VIaCardView alloc] initWithTitle:@"Last run" symbol:@"exclamationmark.bubble"];
-    NSString* title = run.kind == K::EndedTheApp    ? @"The app closed while the game was running"
+    const via::app::RunEnd end = via::app::run_end(via::app::run_log_read_tail([VIaEngineBridge runLogDirectory].fileSystemRepresentation, 1 << 20));
+    NSString* title = !end.headline.empty()         ? ns_of(end.headline)
+                      : run.kind == K::EndedTheApp  ? @"The app closed while the game was running"
                       : run.kind == K::EndedByTitle ? [NSString stringWithFormat:@"The game ended itself with code %d", run.exit_code]
                                                     : [NSString stringWithFormat:@"The engine stopped with status %d", run.exit_code];
-    NSString* why = run.kind == K::EndedTheApp
-        ? @"Either the engine crashed or iOS closed the app, for example because it needed the memory. The log tells which."
-        : @"What the engine wrote up to then is in the log.";
+    NSString* why = !end.headline.empty() || (run.kind == K::EndedTheApp && !end.detail.empty()) ? ns_of(end.detail)
+                    : run.kind == K::EndedTheApp ? @"Either the engine crashed or iOS closed the app, for example because it needed the memory. The log tells which."
+                                                 : @"What the engine wrote up to then is in the log.";
     [card.stack addArrangedSubview:[VIaRows status:VIaStatusBad text:title detail:why]];
     __weak VIaPlayViewController* weak = self;
     NSString* started = ns_of(run.started);

@@ -71,6 +71,17 @@ static void test_a_phone_that_is_ready() {
     CHECK(has(find_check(all, "game")->detail, "Example.exe") && has(find_check(all, "game")->detail, "3.0 GiB"));
 }
 
+static void test_an_incomplete_copy() {
+    SetupFacts f = ready();
+    f.game.missing = {"appdata0.rpf"};
+    const std::vector<Check> all = setup_checks(f);
+    CHECK(state(f, "missing") == State::Problem && find_check(all, "missing")->fix == Fix::AddGame);
+    CHECK(has(find_check(all, "missing")->detail, "appdata0.rpf is not in the game's folder"));
+    const PlayStep s = play_step(all);
+    CHECK(s.starts_game && has(s.detail, "Incomplete copy: appdata0.rpf"));  // said before Play, not forbidden
+    CHECK(find_check(setup_checks(ready()), "missing") == nullptr);
+}
+
 static void test_the_way_from_a_fresh_install() {
     SetupFacts f;  // nothing done, on a phone with TXM
     f.jit.engine_linked = true;
@@ -288,6 +299,7 @@ static void test_what_the_game_needs_comes_before_advice() {
 
 int main() {
     test_a_phone_that_is_ready();
+    test_an_incomplete_copy();
     test_the_way_from_a_fresh_install();
     test_the_game();
     test_the_shaders_the_app_makes();

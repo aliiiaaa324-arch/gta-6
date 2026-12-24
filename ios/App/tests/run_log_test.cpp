@@ -38,7 +38,39 @@ static uint64_t size_of(const std::string& path) {
     return ::stat(path.c_str(), &st) == 0 ? static_cast<uint64_t>(st.st_size) : 0;
 }
 
+static void test_run_end() {
+    const auto seh = [](const char* code, const char* where) {
+        return std::string("[rt] a line before\n[seh] FATAL: unhandled exception: exception ") + code + " flags 0x0 at 0x143e42541 (" + where +
+               "), thread 77\n[seh]   stack (2 frames, .pdata walk):\n[seh]     #0  0x143e42541 (" + where + ")\n[host] fatal signal 6 (Abort trap: 6) addr=0x0\n";
+    };
+    RunEnd e = run_end(seh("0x80000003 EXCEPTION_BREAKPOINT", "game_scarlett_master.exe+0x3e42541"));
+    CHECK(e.headline == "A file of the game is missing" && has(e.detail, "ttdb_graphics.ttpf"));
+    e = run_end(seh("0x80000003 EXCEPTION_BREAKPOINT", "game_scarlett_master.exe+0x2237320"));
+    CHECK(e.headline == "The game cannot open its files" && has(e.detail, "appdata0.rpf"));
+    e = run_end(seh("0x80000003 EXCEPTION_BREAKPOINT", "game_scarlett_master.exe+0x1234"));
+    CHECK(e.headline == "The game stopped itself" && has(e.detail, "At game_scarlett_master.exe+0x1234."));
+    e = run_end(seh("0xc0000005 EXCEPTION_ACCESS_VIOLATION", "helper.dll+0x3e42541"));  // the known places are the executable's
+    CHECK(e.headline == "The game used memory that is not there" && has(e.detail, "At helper.dll+0x3e42541."));
+    e = run_end("[isa] FATAL: no room for 512 KiB of code memory after 900 ms\n");
+    CHECK(e.headline == "The engine stopped itself" && e.detail == "no room for 512 KiB of code memory after 900 ms");
+
+    e = run_end("[rt] x\n-[MTLThing validate]:14: failed assertion `Texture Descriptor Validation\nthis kind is not supported on this device\n'\n[d3m-crash] SIGABRT on thread 1\n"
+                "[host] fatal signal 6 (Abort trap: 6)\n");
+    CHECK(e.headline == "The phone's GPU refused something" && e.detail == "Texture Descriptor Validation. this kind is not supported on this device");
+    e = run_end("a\n[host] fatal signal 11 (Segmentation fault: 11) addr=0x10 pc=0x1");  // cut off in the middle of a line
+    CHECK(e.headline == "The engine crashed" && e.detail == "fatal signal 11 (Segmentation fault: 11) addr=0x10 pc=0x1");
+
+    const std::string gov = "[gov] memory +30s (world): footprint 9000 MiB (budget 12000, 75%), resident 1\n";
+    e = run_end(gov);
+    CHECK(e.headline.empty() && has(e.detail, "held 9000 MiB") && !has(e.detail, "close to the limit"));
+    e = run_end(gov + "[gov] memory +60s (world): footprint 11800 MiB (budget 12000, 98%), resident 1\n[rt] more\n");
+    CHECK(e.headline.empty() && has(e.detail, "held 11800 MiB") && has(e.detail, "close to the limit"));
+    e = run_end("[rt] nothing special\n");
+    CHECK(e.headline.empty() && e.detail.empty());
+}
+
 int main() {
+    test_run_end();
     // $TMPDIR (the Simulator and macOS set it; iOS has no /tmp for apps), else /tmp.
     const char* base = std::getenv("TMPDIR");
     std::string tmpl_s = std::string(base && *base ? base : "/tmp");
