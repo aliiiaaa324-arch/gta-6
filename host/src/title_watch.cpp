@@ -124,11 +124,17 @@ std::string stage_of(uint64_t base, bool* loading_seen) {
 std::atomic<uint64_t> g_null_pso_skips{0};
 std::atomic<uint64_t> g_fsr_skips{0};
 
+#if defined(__x86_64__)
+constexpr int kCodeProt = PROT_READ | PROT_EXEC;
+#else
+constexpr int kCodeProt = PROT_READ;  // the title's code is translated here, never run by the processor (iOS refuses PROT_EXEC)
+#endif
+
 void* exec_page(const std::vector<uint8_t>& code) {
     void* page = mmap(nullptr, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     if (page == MAP_FAILED) return nullptr;
     std::memcpy(page, code.data(), code.size());
-    if (mprotect(page, 4096, PROT_READ | PROT_EXEC) != 0) return nullptr;
+    if (mprotect(page, 4096, kCodeProt) != 0) return nullptr;
     return page;
 }
 
@@ -213,7 +219,7 @@ bool patch_null_pso_bind(uint64_t base, uint8_t out_patch[12], uint32_t* out_rva
     put({0x48, 0xb8}); put64(reinterpret_cast<uint64_t>(&g_null_pso_skips));
     put({0xf0, 0x48, 0xff, 0x00});
     put({0x48, 0xb8}); put64(base + kSkipRva); put({0xff, 0xe0});
-    if (mprotect(page, 4096, PROT_READ | PROT_EXEC) != 0) return false;
+    if (mprotect(page, 4096, kCodeProt) != 0) return false;
     out_patch[0] = 0x48;
     out_patch[1] = 0xb8;
     const uint64_t tramp = reinterpret_cast<uint64_t>(page);

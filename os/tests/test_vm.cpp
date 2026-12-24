@@ -192,6 +192,27 @@ static void test_guard_and_write_watch() {
     count = 64;
     GetWriteWatch(0, w, n * 0x1000, addrs, &count, &gran);
     CHECK_EQ(count, 0);
+
+    // One page asked about again, or committed, beside pages known written (in one system page where those are larger): the next
+    // write to it is seen, and so are the neighbours'.
+    const auto written = [&](int page) {
+        ULONG_PTR one = 1;
+        PVOID at = nullptr;
+        return GetWriteWatch(0, w + page * 0x1000, 0x1000, &at, &one, &gran) == 0 && one == 1;
+    };
+    for (int p = 8; p < 12; p++) w[p * 0x1000] = 4;
+    CHECK_EQ(ResetWriteWatch(w + 9 * 0x1000, 0x1000), 0);
+    CHECK(written(8) && !written(9) && written(10) && written(11));
+    w[10 * 0x1000] = 5;
+    w[9 * 0x1000] = 6;
+    for (int p = 8; p < 12; p++) CHECK(written(p));
+    CHECK(w[8 * 0x1000] == 4 && w[9 * 0x1000] == 6 && w[10 * 0x1000] == 5);
+    CHECK(VirtualFree(w + 9 * 0x1000, 0x1000, MEM_DECOMMIT));
+    w[8 * 0x1000] = 7;
+    CHECK(VirtualAlloc(w + 9 * 0x1000, 0x1000, MEM_COMMIT, PAGE_READWRITE) == w + 9 * 0x1000);
+    CHECK(!written(9) && w[9 * 0x1000] == 0);
+    w[9 * 0x1000] = 8;
+    CHECK(written(9) && w[8 * 0x1000] == 7);
     CHECK(VirtualFree(w, 0, MEM_RELEASE));
 }
 

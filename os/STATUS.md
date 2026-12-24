@@ -131,7 +131,8 @@ Host page size (measured): x86_64 under Rosetta reports 4096, arm64 reports 1638
   at `GTA6RT_VM_BASE_HINT` (default 0x300000000) to keep 0x140000000 free. On a 16 KiB host page the effective
   host protection is the union of the 4 KiB guest pages it holds. Under Rosetta (4 KiB pages) protection is exact.
   On arm64, EXEC is never mapped executable, because guest code goes through the JIT. PAGE_GUARD and write watch
-  are enforced by PROT_NONE / read-only host pages and `gta6rt_vm_handle_fault`.
+  are enforced by PROT_NONE / read-only host pages and `gta6rt_vm_handle_fault`; a watched host page is writable
+  only while every writable guest page in it is known written.
 - **Waits** (`waits.cpp`): atomic object state, per-object waiter lists, per-thread wake words (see the S1
   follow-up section; until then: one global wait mutex and a per-thread condvar). Each waiter links onto every
   object it waits on. Wait-all is atomic. Mutexes are abandoned at thread exit. Waitable timers run on one timer thread.
@@ -194,7 +195,8 @@ Semantics that differ from Windows:
   and `DebugInfo` is -1.
 - On arm64 (16 KiB pages), a PAGE_NOACCESS or guard 4 KiB page that shares a host page with an accessible one is
   accessible. Exact under Rosetta.
-- `gta6rt_vm_alias` needs host-page alignment (16 KiB on arm64).
+- `gta6rt_vm_alias` takes 4 KiB pages that lie at the same place in their host pages (16 KiB on arm64); the rest of the
+  first and last host page becomes a view of the source's neighbourhood too.
 
 ## Surface coverage against the S1 inventory (measured with nm)
 

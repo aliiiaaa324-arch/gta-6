@@ -1,5 +1,6 @@
 // The title pool (xmem.h, GTA6RT_METAL_TITLE_POOL=1): run as `GTA6RT_METAL_TITLE_POOL=1 shims_core_test xmem`, and once more with
 // GTA6RT_XMEM_POOL_DIR=<folder>, which makes it a file. Without the switch these cases check that nothing is pool-backed (the default path).
+#include <gta6rt/os.h>
 #include <mach/mach.h>
 
 #include <cstdint>
@@ -71,7 +72,8 @@ TEST(xmem_pool_virtual_alloc_is_a_view_of_the_pool) {
     CHECK(host != nullptr);
     if (!host) return;
     CHECK(host >= static_cast<uint8_t*>(base) && host < static_cast<uint8_t*>(base) + size);
-    CHECK_EQ(run, (300u << 10) - 0x1234);
+    const uint64_t page = gta6rt_vm_host_page_size();
+    CHECK_EQ(run, (((300u << 10) + page - 1) & ~(page - 1)) - 0x1234);
     p[0x1234] = 0x5a;
     CHECK_EQ(host[0], 0x5a);
     host[1] = 0xa5;
@@ -174,6 +176,70 @@ TEST(xmem_pool_commits_inside_a_reservation_page_by_page) {
     } else {
         CHECK(view_of(r + 0x23000) == nullptr);
     }
+    call<int>(kK, "VirtualFree", r, size_t{0}, kRelease);
+}
+
+// The title's pages are 4 KiB. Where the system's are 16 KiB, four of them share one: a commit or decommit of one must not touch the others.
+TEST(xmem_pool_small_pages_in_one_system_page_keep_their_bytes) {
+    constexpr size_t kSmall = 0x1000;
+    constexpr int kCount = 32;
+    auto* r = call<uint8_t*>(kX, "XMemVirtualAlloc", static_cast<void*>(nullptr), size_t{1 << 20}, kReserve, uint64_t{1}, kReadWrite);
+    CHECK(r != nullptr);
+    if (!r) return;
+    const auto at = [&](int i) { return r + 0x40000 + size_t(i) * kSmall; };
+    const auto is = [&](int i, uint8_t want) {
+        for (size_t k = 0; k < kSmall; k += 61)
+            if (at(i)[k] != want) return false;
+        return true;
+    };
+    int bad = 0;
+    for (int n = 0; n < kCount; ++n) {
+        const int i = n * 13 % kCount;  // one at a time, never the next one
+        bad += call<void*>(kX, "XMemVirtualAlloc", at(i), kSmall, kCommit, uint64_t{1}, kReadWrite) != at(i);
+        bad += !is(i, 0);
+        std::memset(at(i), i + 1, kSmall);
+    }
+    CHECK_EQ(bad, 0);
+    for (int i = 0; i < kCount; ++i) bad += !is(i, uint8_t(i + 1));
+    CHECK_EQ(bad, 0);
+    for (int i = 1; i < kCount; i += 3) bad += call<int>(kK, "VirtualFree", at(i), kSmall, kDecommit) != 1;
+    for (int i = 0; i < kCount; ++i) bad += i % 3 != 1 && !is(i, uint8_t(i + 1));
+    CHECK_EQ(bad, 0);
+    for (int i = 1; i < kCount; i += 3) {
+        bad += call<void*>(kK, "VirtualAlloc", at(i), kSmall, kCommit, kReadWrite) != at(i);
+        bad += !is(i, 0);
+        std::memset(at(i), 0x80 + i, kSmall);
+    }
+    for (int i = 0; i < kCount; ++i) bad += !is(i, uint8_t(i % 3 == 1 ? 0x80 + i : i + 1));
+    CHECK_EQ(bad, 0);
+    if (pool_on())
+        for (int i = 0; i < kCount; ++i) {
+            const uint8_t* h = view_of(at(i));
+            bad += !h || h[7] != uint8_t(i % 3 == 1 ? 0x80 + i : i + 1);
+        }
+    CHECK_EQ(bad, 0);
+    // Nor does a commit with another protection change theirs.
+    constexpr uint32_t kReadOnly = 2, kGuard = 0x100;
+    const auto protection = [&](int i) {
+        struct {
+            uint64_t base, allocation_base;
+            uint32_t allocation_protect, partition;
+            uint64_t size;
+            uint32_t state, protect, type, unused;
+        } info{};
+        call<size_t>(kK, "VirtualQuery", at(i), &info, sizeof info);
+        return info.state == kCommit ? info.protect : 0u;
+    };
+    CHECK(call<void*>(kX, "XMemVirtualAlloc", at(41), kSmall, kCommit, uint64_t{1}, kReadWrite) == at(41));
+    std::memset(at(41), 7, kSmall);
+    CHECK(call<void*>(kX, "XMemVirtualAlloc", at(42), kSmall, kCommit, uint64_t{1}, kReadOnly) == at(42));
+    CHECK(call<void*>(kK, "VirtualAlloc", at(43), kSmall, kCommit, kReadWrite | kGuard) == at(43));
+    CHECK_EQ(protection(40), 0u);
+    CHECK_EQ(protection(41), kReadWrite);
+    CHECK_EQ(protection(42), kReadOnly);
+    CHECK_EQ(protection(43), kReadWrite | kGuard);
+    at(41)[1] = 8;
+    CHECK(at(41)[0] == 7 && at(41)[1] == 8 && at(42)[0] == 0);
     call<int>(kK, "VirtualFree", r, size_t{0}, kRelease);
 }
 

@@ -51,7 +51,9 @@ gta6rt_status gta6rt_vm_decommit(void* addr, size_t size);
 gta6rt_status gta6rt_vm_protect(void* addr, size_t size, uint32_t prot, uint32_t* out_old_prot);
 gta6rt_status gta6rt_vm_release(void* allocation_base);
 gta6rt_status gta6rt_vm_query(const void* addr, gta6rt_vm_region* out);
-/* Make [dst, dst+size) alias the pages at src (XMem physical pages, S0.3 mach_vm_remap design). */
+/* Make [dst, dst+size) alias the pages at src (XMem physical pages, S0.3 mach_vm_remap design). 4 KiB pages; dst and src lie at the
+   same place in a system page. Where system pages are larger, the rest of the first and last one becomes a view of src's
+   neighbourhood too, and keeps its state (committed or not, protection). */
 gta6rt_status gta6rt_vm_alias(void* dst, const void* src, size_t size, uint32_t prot);
 gta6rt_status gta6rt_vm_get_write_watch(void* base, size_t size, int reset, void** addrs, size_t* inout_count);
 size_t gta6rt_vm_host_page_size(void);

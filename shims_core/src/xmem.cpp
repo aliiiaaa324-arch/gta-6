@@ -1141,9 +1141,11 @@ void* xmem_virtual_alloc(void* address, uint64_t size, uint32_t allocation_type,
     const bool replace = (host_type & kMemReplacePlaceholder) != 0;
     const bool window = page_mode != 0 && !commit && !new_placeholder;
 
-    uint64_t host_page = static_cast<uint64_t>(gta6rt_vm_host_page_size());
-    uint64_t page_granularity = host_page;
-    uint64_t base_granularity = (host_type & kMemReserve) ? kPage64k : host_page;
+    // A commit inside a reservation is of the title's own 4 KiB pages: their neighbours in a larger system page (16 KiB on Apple
+    // silicon) keep their bytes and protection. A new reservation is whole system pages.
+    const bool inside = commit && address && !(host_type & kMemReserve);
+    uint64_t page_granularity = inside ? kSmallPage : static_cast<uint64_t>(gta6rt_vm_host_page_size());
+    uint64_t base_granularity = (host_type & kMemReserve) ? kPage64k : page_granularity;
     if (page_mode == kXmem64kPages) page_granularity = base_granularity = kPage64k;
     if (page_mode == kXmemLargePages) page_granularity = base_granularity = kPage2m;
     if (new_placeholder || replace) {
@@ -1151,9 +1153,8 @@ void* xmem_virtual_alloc(void* address, uint64_t size, uint32_t allocation_type,
         base_granularity = std::max(base_granularity, kPage64k);
     }
 
-    // A commit (or any call without MEM_RESERVE) at an address returns that address rounded down to the title's 4 KiB page, as
-    // VirtualAlloc does, not the host-page-aligned base the work below is done on (16 KiB pages on Apple silicon: the page-by-page
-    // commit test found it returning the 16 KiB boundary below).
+    // A call without MEM_RESERVE at an address returns that address rounded down to the title's 4 KiB page, as VirtualAlloc does, not
+    // the coarser base the work below may be done on.
     void* result_address = nullptr;
     if (address) {
         const uintptr_t requested = reinterpret_cast<uintptr_t>(address);
@@ -1174,7 +1175,7 @@ void* xmem_virtual_alloc(void* address, uint64_t size, uint32_t allocation_type,
     } else if (replace) {
         gta6rt_last_error_set(kErrInvalidParameter);
         return nullptr;
-    } else if (page_granularity > host_page && !round_up(size, page_granularity, size)) {
+    } else if (!round_up(size, page_granularity, size)) {  // whole system pages: a view of the pool can be nothing else
         gta6rt_last_error_set(kErrInvalidParameter);
         return nullptr;
     }
@@ -1291,15 +1292,11 @@ void* WINAPI TitleVirtualAlloc(void* address, size_t size, uint32_t allocation_t
     if (address) {
         const uintptr_t a = reinterpret_cast<uintptr_t>(address);
         const uintptr_t aligned = a & ~(static_cast<uintptr_t>(kPage64k) - 1);
-        const uintptr_t pg = static_cast<uintptr_t>(gta6rt_vm_host_page_size());
-        const uintptr_t end = (a + size + pg - 1) & ~(pg - 1);
-        if (type & kMemReserve) {
-            base = reinterpret_cast<void*>(aligned);
-            length = end - aligned;
-        } else {
-            base = reinterpret_cast<void*>(a & ~(pg - 1));
-            length = end - reinterpret_cast<uintptr_t>(base);
-        }
+        // As in xmem_virtual_alloc: a new reservation is whole system pages, a commit inside one the title's 4 KiB pages.
+        const uintptr_t pg = (type & kMemReserve) ? static_cast<uintptr_t>(gta6rt_vm_host_page_size()) : kSmallPage;
+        const uintptr_t start = (type & kMemReserve) ? aligned : a & ~(pg - 1);
+        base = reinterpret_cast<void*>(start);
+        length = ((a + size + pg - 1) & ~(pg - 1)) - start;
     } else {
         uint64_t rounded = 0;
         if (!round_up(size, large ? kPage2m : gta6rt_vm_host_page_size(), rounded)) {

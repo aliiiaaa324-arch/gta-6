@@ -1,13 +1,9 @@
-// libc-backed stand-in for the os.h / isa.h subset that shims_core calls, so its tests run before S1.1/S1.2 land.
+// libc-backed stand-in for the os.h / isa.h subset that shims_core calls (memory: the real os/src/vm.cpp).
 #include "env_stub.h"
 
+#include <errno.h>
 #include <fcntl.h>
-#include <mach/mach.h>
-#include <gta6rt/mach_vm_compat.h>  // <mach/mach_vm.h> is an #error on iOS
-#include <mach-o/dyld.h>
-#include <mach-o/loader.h>
 #include <pthread.h>
-#include <sys/mman.h>
 #include <sys/time.h>
 #include <unistd.h>
 
@@ -248,156 +244,36 @@ size_t thunk_count() {
 }  // namespace stub
 
 
-// ---- virtual memory (mmap + mach_vm_remap), 64 KiB granular like the guest sees it
+// ---- virtual memory: the real os/src/vm.cpp, linked with two of its functions renamed (CMakeLists.txt) so that a test can play a
+// process without low address space
 
-static std::mutex g_vm_mutex;
-static std::map<uintptr_t, size_t> g_regions;  // allocation base -> size
 static std::atomic<uint64_t> g_lowest_override{0};
 
 namespace stub {
 void set_lowest_mappable(uint64_t address) { g_lowest_override.store(address); }
 }  // namespace stub
 
-static int mmap_prot(uint32_t p) {
-    int r = 0;
-    if (p & GTA6RT_PROT_READ) r |= PROT_READ;
-    if (p & GTA6RT_PROT_WRITE) r |= PROT_WRITE;
-    if (p & GTA6RT_PROT_EXEC) r |= PROT_EXEC;
-    return r;
+namespace gta6rt_os {
+gta6rt_status errno_to_status(int e) { return e == ENOMEM ? GTA6RT_E_NO_MEMORY : GTA6RT_E_INVALID_ARG; }
+uint64_t monotonic_ns() {
+    return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
 }
+}  // namespace gta6rt_os
 
 extern "C" {
 
-size_t gta6rt_vm_host_page_size(void) { return static_cast<size_t>(getpagesize()); }
+uint64_t real_vm_lowest_mappable(void);
+gta6rt_status real_vm_reserve_range(uint64_t lowest, uint64_t highest_end, size_t size, size_t alignment, uint32_t flags, void** out_base);
 
 uint64_t gta6rt_vm_lowest_mappable(void) {
-    if (const uint64_t o = g_lowest_override.load()) return o;
-    for (uint32_t i = 0, n = _dyld_image_count(); i < n; ++i) {
-        const auto* h = reinterpret_cast<const mach_header_64*>(_dyld_get_image_header(i));
-        if (!h || h->filetype != MH_EXECUTE) continue;
-        const auto* lc = reinterpret_cast<const load_command*>(h + 1);
-        for (uint32_t c = 0; c < h->ncmds; ++c, lc = reinterpret_cast<const load_command*>(reinterpret_cast<const char*>(lc) + lc->cmdsize)) {
-            if (lc->cmd != LC_SEGMENT_64) continue;
-            const auto* seg = reinterpret_cast<const segment_command_64*>(lc);
-            if (strcmp(seg->segname, "__PAGEZERO") == 0) return seg->vmaddr + seg->vmsize;
-        }
-        return 0;
-    }
-    return 0;
+    const uint64_t o = g_lowest_override.load();
+    return o ? o : real_vm_lowest_mappable();
 }
 
 gta6rt_status gta6rt_vm_reserve_range(uint64_t lowest, uint64_t highest_end, size_t size, size_t alignment, uint32_t flags,
                                       void** out_base) {
-    const size_t gran = (flags & GTA6RT_VM_LARGE_PAGES) ? (2u << 20) : (alignment > 0x10000 ? alignment : 0x10000);
-    size = (size + 0xffff) & ~size_t{0xffff};
     if (const uint64_t o = g_lowest_override.load(); o && highest_end <= o) return GTA6RT_E_NO_MEMORY;
-    mach_vm_address_t a = lowest ? lowest : 0x300000000ull;
-    if (mach_vm_map(mach_task_self(), &a, size, gran - 1, VM_FLAGS_ANYWHERE, MEMORY_OBJECT_NULL, 0, FALSE, VM_PROT_NONE,
-                    VM_PROT_ALL, VM_INHERIT_COPY) != KERN_SUCCESS)
-        return GTA6RT_E_NO_MEMORY;
-    if (a + size > highest_end) {
-        mach_vm_deallocate(mach_task_self(), a, size);
-        return GTA6RT_E_NO_MEMORY;
-    }
-    std::lock_guard lock(g_vm_mutex);
-    g_regions[static_cast<uintptr_t>(a)] = size;
-    *out_base = reinterpret_cast<void*>(a);
-    return GTA6RT_OK;
-}
-
-gta6rt_status gta6rt_vm_reserve(void* addr, size_t size, uint32_t flags, void** out_base) {
-    const size_t gran = (flags & GTA6RT_VM_LARGE_PAGES) ? (2u << 20) : 0x10000;
-    size = (size + gran - 1) & ~(gran - 1);
-    std::lock_guard lock(g_vm_mutex);
-    if ((flags & GTA6RT_VM_FIXED) && addr) {
-        const uintptr_t a = reinterpret_cast<uintptr_t>(addr);
-        for (auto& [b, s] : g_regions)
-            if (a < b + s && a + size > b) return GTA6RT_E_ADDRESS_IN_USE;
-        void* p = mmap(addr, size, PROT_NONE, MAP_ANON | MAP_PRIVATE | MAP_FIXED, -1, 0);
-        if (p == MAP_FAILED) return GTA6RT_E_NO_MEMORY;
-        g_regions[a] = size;
-        *out_base = addr;
-        return GTA6RT_OK;
-    }
-    void* raw = mmap(nullptr, size + gran, PROT_NONE, MAP_ANON | MAP_PRIVATE, -1, 0);
-    if (raw == MAP_FAILED) return GTA6RT_E_NO_MEMORY;
-    const uintptr_t r = reinterpret_cast<uintptr_t>(raw);
-    const uintptr_t aligned = (r + gran - 1) & ~(gran - 1);
-    if (aligned > r) munmap(raw, aligned - r);
-    const uintptr_t tail = aligned + size;
-    if (r + size + gran > tail) munmap(reinterpret_cast<void*>(tail), r + size + gran - tail);
-    g_regions[aligned] = size;
-    *out_base = reinterpret_cast<void*>(aligned);
-    return GTA6RT_OK;
-}
-
-gta6rt_status gta6rt_vm_commit(void* addr, size_t size, uint32_t prot) {
-    const size_t pg = gta6rt_vm_host_page_size();
-    const uintptr_t a = reinterpret_cast<uintptr_t>(addr) & ~(pg - 1);
-    const uintptr_t e = (reinterpret_cast<uintptr_t>(addr) + size + pg - 1) & ~(pg - 1);
-    return mprotect(reinterpret_cast<void*>(a), e - a, mmap_prot(prot)) == 0 ? GTA6RT_OK : GTA6RT_E_INVALID_ARG;
-}
-
-gta6rt_status gta6rt_vm_decommit(void* addr, size_t size) {
-    const size_t pg = gta6rt_vm_host_page_size();
-    const uintptr_t a = reinterpret_cast<uintptr_t>(addr) & ~(pg - 1);
-    const uintptr_t e = (reinterpret_cast<uintptr_t>(addr) + size + pg - 1) & ~(pg - 1);
-    void* p = mmap(reinterpret_cast<void*>(a), e - a, PROT_NONE, MAP_ANON | MAP_PRIVATE | MAP_FIXED, -1, 0);
-    return p == MAP_FAILED ? GTA6RT_E_INVALID_ARG : GTA6RT_OK;
-}
-
-gta6rt_status gta6rt_vm_protect(void* addr, size_t size, uint32_t prot, uint32_t* old) {
-    if (old) *old = GTA6RT_PROT_READ | GTA6RT_PROT_WRITE;
-    return gta6rt_vm_commit(addr, size, prot);
-}
-
-gta6rt_status gta6rt_vm_release(void* base) {
-    std::lock_guard lock(g_vm_mutex);
-    auto it = g_regions.find(reinterpret_cast<uintptr_t>(base));
-    if (it == g_regions.end()) return GTA6RT_E_NOT_FOUND;
-    munmap(base, it->second);
-    g_regions.erase(it);
-    return GTA6RT_OK;
-}
-
-static const gta6rt_vm_outside* g_outside;
-
-gta6rt_status gta6rt_vm_query(const void* addr, gta6rt_vm_region* out) {
-    const uintptr_t a = reinterpret_cast<uintptr_t>(addr);
-    std::memset(out, 0, sizeof *out);
-    if (gta6rt_vm_outside_overlaps(a, a + 1) && g_outside->region(a, out)) return GTA6RT_OK;
-    std::lock_guard lock(g_vm_mutex);
-    for (auto& [b, s] : g_regions)
-        if (a >= b && a < b + s) {
-            out->base = reinterpret_cast<void*>(a & ~uintptr_t{0xfff});
-            out->allocation_base = reinterpret_cast<void*>(b);
-            out->size = b + s - (a & ~uintptr_t{0xfff});
-            out->allocation_size = s;
-            out->state = GTA6RT_VM_STATE_COMMITTED;
-            out->prot = GTA6RT_PROT_READ | GTA6RT_PROT_WRITE;
-            out->allocation_prot = out->prot;
-            return GTA6RT_OK;
-        }
-    out->state = GTA6RT_VM_STATE_FREE;
-    out->base = const_cast<void*>(addr);
-    out->size = 0x10000;
-    return GTA6RT_OK;
-}
-
-void gta6rt_vm_set_outside(const gta6rt_vm_outside* range) { g_outside = range; }
-int gta6rt_vm_outside_overlaps(uint64_t lo, uint64_t hi) { return g_outside && lo < g_outside->end && hi > g_outside->base; }
-void* gta6rt_vm_outside_host(const void* va, uint64_t* run) {
-    const uint64_t a = reinterpret_cast<uintptr_t>(va);
-    return gta6rt_vm_outside_overlaps(a, a + 1) ? g_outside->host(a, run) : nullptr;
-}
-
-gta6rt_status gta6rt_vm_alias(void* dst, const void* src, size_t size, uint32_t prot) {
-    mach_vm_address_t target = reinterpret_cast<mach_vm_address_t>(dst);
-    vm_prot_t cur, max;
-    const kern_return_t kr = mach_vm_remap(mach_task_self(), &target, size, 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE, mach_task_self(),
-                                           reinterpret_cast<mach_vm_address_t>(src), FALSE, &cur, &max, VM_INHERIT_NONE);
-    if (kr != KERN_SUCCESS) return GTA6RT_E_INVALID_ARG;
-    return mprotect(dst, size, mmap_prot(prot)) == 0 ? GTA6RT_OK : GTA6RT_E_INVALID_ARG;
+    return real_vm_reserve_range(lowest, highest_end, size, alignment, flags, out_base);
 }
 
 }  // extern "C"

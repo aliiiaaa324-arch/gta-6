@@ -119,7 +119,7 @@ Region* find_region(uintptr_t a) {
     return a < r->base + r->size ? r : nullptr;
 }
 
-int page_host_prot(const Region* r, Attr a, size_t page) {
+int page_host_prot(Attr a) {
     if (a.state != ST_COMMITTED || (a.prot & GTA6RT_PROT_GUARD)) return PROT_NONE;
     int p = 0;
     if (a.prot & GTA6RT_PROT_READ) p |= PROT_READ;
@@ -129,8 +129,15 @@ int page_host_prot(const Region* r, Attr a, size_t page) {
 #else
     if (a.prot & GTA6RT_PROT_EXEC) p |= PROT_READ; // guest code runs through the JIT, never natively
 #endif
-    if (r->ww() && (p & PROT_WRITE) && !r->dirty[page]) p &= ~PROT_WRITE;
     return p;
+}
+
+// Write watching: every writable page of the system page at guest page p0 was written since it was last asked about. Only then is the
+// system page left writable: a write to a page not written yet has to fault.
+bool all_written(Region* r, size_t p0) {
+    for (size_t k = p0; k < p0 + g_host_page / kPage && k < r->npages(); k++)
+        if (Attr a = r->get(k); a.state == ST_COMMITTED && (a.prot & GTA6RT_PROT_WRITE) && !r->dirty[k]) return false;
+    return true;
 }
 
 // Recompute and apply host protection for every host page overlapping guest pages [lo, hi).
@@ -161,9 +168,10 @@ void apply_host_prot(Region* r, size_t lo, size_t hi) {
             size_t rend = nx == r->runs.end() ? r->npages() : nx->first;
             if (rend > hhi) rend = hhi;
             span = rend - h;
-            prot = page_host_prot(r, it->second, p0);
+            prot = page_host_prot(it->second);
         } else {
-            for (size_t k = 0; k < sub && p0 + k < r->npages(); k++) prot |= page_host_prot(r, r->get(p0 + k), p0 + k);
+            for (size_t k = 0; k < sub && p0 + k < r->npages(); k++) prot |= page_host_prot(r->get(p0 + k));
+            if (r->ww() && !all_written(r, p0)) prot &= ~PROT_WRITE;
         }
         if (prot != cur_prot) {
             flush(h);
@@ -635,15 +643,18 @@ gta6rt_status kernel_query(uintptr_t page, uintptr_t next, gta6rt_vm_region* out
 } // namespace
 
 gta6rt_status gta6rt_vm_alias(void* dst, const void* src, size_t size, uint32_t prot) {
-    if (!size || ((uintptr_t)dst | (uintptr_t)src | size) & (host_page() - 1)) return GTA6RT_E_INVALID_ARG;
+    const size_t hp = host_page();
+    if (!size || ((uintptr_t)dst | size) & (kPage - 1) || (((uintptr_t)dst ^ (uintptr_t)src) & (hp - 1))) return GTA6RT_E_INVALID_ARG;
+    const uintptr_t at = round_down((uintptr_t)dst, hp), from = round_down((uintptr_t)src, hp);
+    const size_t bytes = round_up((uintptr_t)dst + size, hp) - at;
     VmLock lk;
-    mach_vm_address_t d = (uintptr_t)dst;
+    mach_vm_address_t d = at;
     vm_prot_t cur, max;
-    kern_return_t kr = mach_vm_remap(mach_task_self(), &d, size, 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE,
-                                     mach_task_self(), (mach_vm_address_t)(uintptr_t)src, FALSE, &cur, &max,
+    kern_return_t kr = mach_vm_remap(mach_task_self(), &d, bytes, 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE,
+                                     mach_task_self(), (mach_vm_address_t)from, FALSE, &cur, &max,
                                      VM_INHERIT_NONE);
     if (kr != KERN_SUCCESS) {
-        OS_LOG(GTA6RT_LOG_ERROR, "mach_vm_remap %p <- %p size %#zx failed: %d", dst, src, size, kr);
+        OS_LOG(GTA6RT_LOG_ERROR, "mach_vm_remap %#lx <- %#lx size %#zx failed: %d", (unsigned long)at, (unsigned long)from, bytes, kr);
         return GTA6RT_E_NO_MEMORY;
     }
     size_t lo, hi;
@@ -655,7 +666,7 @@ gta6rt_status gta6rt_vm_alias(void* dst, const void* src, size_t size, uint32_t 
         int p = 0;
         if (prot & GTA6RT_PROT_READ) p |= PROT_READ;
         if (prot & GTA6RT_PROT_WRITE) p |= PROT_READ | PROT_WRITE;
-        mprotect(dst, size, p);
+        mprotect((void*)at, bytes, p);
     }
     return GTA6RT_OK;
 }
@@ -767,7 +778,7 @@ gta6rt_vm_fault_result gta6rt_vm_handle_fault(const void* addr, int is_write) {
         apply_host_prot(r, h0, h0 + sub);
         return GTA6RT_VM_FAULT_GUARD_PAGE;
     }
-    if (r->ww() && (at.prot & GTA6RT_PROT_WRITE) && !r->dirty[i]) {
+    if (r->ww() && (at.prot & GTA6RT_PROT_WRITE) && !all_written(r, h0)) {
         for (size_t k = h0; k < h0 + sub && k < r->npages(); k++)
             if (r->get(k).state == ST_COMMITTED) r->dirty[k] = 1;
         apply_host_prot(r, h0, h0 + sub);

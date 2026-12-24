@@ -10,6 +10,7 @@
 #include <cstring>
 #include <mutex>
 #include <sys/ucontext.h>
+#include <unistd.h>
 
 extern "C" {
 int d3d12vk_guarded_copy_asm(void* to, const void* from, std::size_t bytes);
@@ -266,7 +267,8 @@ std::atomic<std::uint64_t> g_recovered{0};
 bool veh_enabled() {
     static const bool on = [] {
         const char* v = std::getenv("LEONIDA_HOST_VEH");
-        return v && v[0] == '1';
+        // Not where a system page holds several of the title's 4 KiB pages: a guard on one is lost to a writable neighbour.
+        return v && v[0] == '1' && getpagesize() == 4096;
     }();
     return on;
 }

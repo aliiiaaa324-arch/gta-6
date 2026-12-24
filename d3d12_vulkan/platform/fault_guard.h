@@ -32,7 +32,7 @@ bool gather(void* to, const void* from, std::size_t count, std::size_t stride);
 std::uint64_t recovered();
 
 using VectoredHandler = long (*)(void* exception_pointers);
-// False when LEONIDA_HOST_VEH is not 1 or the table is full.
+// False when LEONIDA_HOST_VEH is not 1, system pages are larger than 4 KiB, or the table is full.
 bool add_vectored_handler(bool first, VectoredHandler handler);
 bool remove_vectored_handler(VectoredHandler handler);
 
