@@ -6,8 +6,11 @@
 
 #include <gta6rt/isa.h>
 
+#include <unistd.h>
+
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -126,6 +129,44 @@ bool enlarge_the_job_pool() {
     return target && gta6rt_isa_retarget_call(g_base + 0x5ADA160, kCall, target) == GTA6RT_OK;
 }
 
+// Code that calls the handler with a function's first four arguments and goes on at *original as if it had been called itself.
+gta6rt_gva before(gta6rt_gva handler, const gta6rt_gva* original) {
+    if (!handler) return 0;
+    Code c;
+    c({0x48, 0x83, 0xEC, 0x48});  // sub rsp, 48h; the arguments to [rsp + 20h]…
+    c({0x48, 0x89, 0x4C, 0x24, 0x20, 0x48, 0x89, 0x54, 0x24, 0x28, 0x4C, 0x89, 0x44, 0x24, 0x30, 0x4C, 0x89, 0x4C, 0x24, 0x38});
+    c({0x48, 0xB8}).address(handler)({0xFF, 0xD0});
+    c({0x48, 0x8B, 0x4C, 0x24, 0x20, 0x48, 0x8B, 0x54, 0x24, 0x28, 0x4C, 0x8B, 0x44, 0x24, 0x30, 0x4C, 0x8B, 0x4C, 0x24, 0x38});
+    c({0x48, 0x83, 0xC4, 0x48, 0x48, 0xB8}).address(original)({0xFF, 0x20});  // add rsp, 48h; jmp [original]
+    return c.place();
+}
+
+// While the memory for streamed textures and models is used up, the thread that loads them tries what was refused again and again without a
+// pause. A turn of its loop waits 1 ms first when the one before was refused memory and changed nothing, but not when the loop is to quit or
+// another thread waits for the turn to end. The loop's own wait, which has no limit, stands just before this place: no lock is held here.
+gta6rt_gva g_stream_pass;
+
+void on_stream_pass(gta6rt_guest_frame* f, void*) {
+    constexpr std::uint32_t kLoader = 0x7BC5D90, kPool = 0xB0, kQuit = 0x10, kFlush = 0xBBE8;
+    constexpr std::uint32_t kUsed = 0x98D26D8, kBudget = 0x9C3E060, kRefused = 0x98D26D0;
+    const auto word = [](std::uint64_t at) { return *reinterpret_cast<const volatile std::uint64_t*>(at); };
+    const auto byte = [](std::uint64_t at) { return *reinterpret_cast<const volatile std::uint8_t*>(at); };
+    const std::uint64_t loader = word(g_base + kLoader);
+    if (!loader || f->rcx != loader + kPool) return;
+
+    using Clock = std::chrono::steady_clock;
+    thread_local std::uint64_t used, budget;
+    thread_local Clock::time_point began;
+    const std::uint64_t used_now = word(g_base + kUsed), budget_now = word(g_base + kBudget);
+    const bool in_vain = byte(g_base + kRefused) && used_now == used && budget_now == budget && Clock::now() - began < std::chrono::milliseconds(20);
+    if (in_vain && !byte(loader + kQuit) && !byte(loader + kFlush)) usleep(1000);
+    used = used_now, budget = budget_now, began = Clock::now();
+}
+
+bool rest_the_loader() {
+    return detour(0x2590E60, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54}, before(thunk(&on_stream_pass, "title!loader's turn"), &g_stream_pass), &g_stream_pass);
+}
+
 // ---- graphics settings ----
 
 constexpr std::uint32_t kDetailDistance = 0xA15E200;  // f32, what the title draws with
@@ -210,18 +251,6 @@ void on_drawn_size(gta6rt_guest_frame* f, void*) {
     f->rax = static_cast<std::uint32_t>(height);
 }
 
-// Code that calls the handler with a function's first four arguments and goes on at *original as if it had been called itself.
-gta6rt_gva before(gta6rt_gva handler, const gta6rt_gva* original) {
-    if (!handler) return 0;
-    Code c;
-    c({0x48, 0x83, 0xEC, 0x48});  // sub rsp, 48h; the arguments to [rsp + 20h]…
-    c({0x48, 0x89, 0x4C, 0x24, 0x20, 0x48, 0x89, 0x54, 0x24, 0x28, 0x4C, 0x89, 0x44, 0x24, 0x30, 0x4C, 0x89, 0x4C, 0x24, 0x38});
-    c({0x48, 0xB8}).address(handler)({0xFF, 0xD0});
-    c({0x48, 0x8B, 0x4C, 0x24, 0x20, 0x48, 0x8B, 0x54, 0x24, 0x28, 0x4C, 0x8B, 0x44, 0x24, 0x30, 0x4C, 0x8B, 0x4C, 0x24, 0x38});
-    c({0x48, 0x83, 0xC4, 0x48, 0x48, 0xB8}).address(original)({0xFF, 0x20});  // add rsp, 48h; jmp [original]
-    return c.place();
-}
-
 bool take_the_settings() {
     return detour(0x1D70C40, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53}, before(thunk(&on_apply, "title!settings"), &g_apply), &g_apply);
 }
@@ -256,7 +285,8 @@ void install_fixes(std::uint64_t exe_base, const std::string& state_dir) {
         make({{"range allocator under its lock", &lock_the_range_allocator},
               {"range allocator refuses the broken link", &refuse_the_broken_link},
               {"sound mixer gives its lock back", &unlock_the_sound_mixer},
-              {"larger job pool", &enlarge_the_job_pool}});
+              {"larger job pool", &enlarge_the_job_pool},
+              {"loader rests when memory is refused", &rest_the_loader}});
 
     if (!state_dir.empty()) {
         g_file = state_dir + "/title-graphics.txt";

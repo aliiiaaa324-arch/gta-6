@@ -8,6 +8,8 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+#include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -23,6 +25,7 @@ using Bytes = std::vector<std::uint8_t>;
 
 constexpr std::uint32_t kImage = 0xA200000;
 constexpr std::uint32_t kLockObject = 0x76B8E70, kDetail = 0xA15E200, kPoolCaller = 0x5ADA15C, kSet = 0x1000, kPlain = 0x2000;
+constexpr std::uint32_t kLoader = 0x7BC5D90, kUsed = 0x98D26D8, kBudget = 0x9C3E060, kRefused = 0x98D26D0;
 std::uint8_t* g_image;
 
 std::uint64_t at(std::uint32_t rva) { return reinterpret_cast<std::uint64_t>(g_image) + rva; }
@@ -61,6 +64,9 @@ void build_the_image() {
                      0x41, 0x5D, 0x41, 0x5E, 0x41, 0x5F, 0xC5, 0xF8, 0x77, 0xE9, 0x13, 0x5E, 0xB3, 0xFF}});
     lay(kPoolCaller, {{0x48, 0x83, 0xEC, 0x28, 0xE8, 0xDB, 0x4D, 0x5F, 0xFF, 0x48, 0x83, 0xC4, 0x28, 0xC3}});
     lay(0x50CEF40, {{0x41, 0x8D, 0x04, 0x11, 0xC3}});  // lookup(table, buckets, hash, default): default + buckets
+    // pass(pool): one more turn, in pool[8]
+    lay(0x2590E60, {{0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54}, {0xFF, 0x41, 0x08, 0x8B, 0x41, 0x08},
+                    {0x41, 0x5C, 0x41, 0x5D, 0x41, 0x5E, 0x41, 0x5F, 0xC3}});
     // apply(manager, block, flag): copies the block to manager + 0x848, returns the flag
     lay(0x1D70C40, {{0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53},
                     {0x48, 0x89, 0xD6, 0x48, 0x8D, 0xB9, 0x48, 0x08, 0x00, 0x00, 0xB9, 0xF8, 0x06, 0x00, 0x00, 0xFC, 0xF3, 0xA4, 0x44, 0x89, 0xC0},
@@ -102,6 +108,36 @@ void test_faults() {
     CHECK(call(at(kPoolCaller), {0, 12, 0x2B868553, 500}) == 2048);
     CHECK(call(at(kPoolCaller), {0, 0, 0x2B868553, 3000}) == 4096 && call(at(kPoolCaller), {0, 0, 0x2B868553, 5000}) == 5000);
     CHECK(call(at(kPoolCaller), {0, 12, 0x2B868554, 500}) == 512);
+}
+
+// The loader's thread waits a moment when the turn before was refused memory and changed nothing, and only then.
+void test_loader() {
+    alignas(16) static std::uint8_t loader[0xC000];
+    in<std::uint64_t>(g_image, kLoader) = reinterpret_cast<std::uint64_t>(loader);
+    std::uint32_t turns = 0;
+    const auto shortest = [&](std::uint8_t* pool, bool changes = false) {
+        auto least = std::chrono::steady_clock::duration::max();
+        for (int i = 0; i < 20; ++i) {
+            in<std::uint64_t>(g_image, kUsed) += changes ? 65536 : 0;
+            const auto began = std::chrono::steady_clock::now();
+            const std::uint64_t r = call(at(0x2590E60), {reinterpret_cast<std::uint64_t>(pool)});
+            if (i) least = std::min(least, std::chrono::steady_clock::now() - began);
+            if (pool == loader + 0xB0) CHECK(r == ++turns);
+        }
+        return least;
+    };
+    constexpr auto kRest = std::chrono::milliseconds(1);
+    in<std::uint64_t>(g_image, kBudget) = in<std::uint64_t>(g_image, kUsed) = 1u << 30;
+    CHECK(shortest(loader + 0xB0) < kRest);  // nothing was refused
+    in<std::uint8_t>(g_image, kRefused) = 1;
+    CHECK(shortest(loader + 0xB0) >= kRest);
+    CHECK(shortest(loader + 0xB0, true) < kRest && shortest(loader + 0x200) < kRest);
+    loader[0xBBE8] = 1;  // another thread waits for the turn to end
+    CHECK(shortest(loader + 0xB0) < kRest);
+    loader[0xBBE8] = 0, loader[0x10] = 1;
+    CHECK(shortest(loader + 0xB0) < kRest);
+    in<std::uint64_t>(g_image, kLoader) = 0;
+    CHECK(shortest(loader + 0x400) < kRest);
 }
 
 void test_settings(const std::string& kept) {
@@ -168,6 +204,7 @@ int main() {
     test_detour();
     host::title::install_fixes(at(0), dir);
     test_faults();
+    test_loader();
     test_settings(kept);
 
     unlink(kept.c_str());
