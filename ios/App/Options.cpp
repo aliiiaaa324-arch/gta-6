@@ -15,6 +15,9 @@ const std::vector<Option>& options() {
         {.key = "fps", .group = "Picture", .title = "Frame rate limit",
          .hint = "Max shows every frame as soon as it is ready. 30 or 60 spaces the frames evenly and keeps the phone cooler. No limit makes a slow frame faster.",
          .values = {{"30", "30"}, {"60", "60"}, {"max", "Max"}}, .usual = "max", .quick = true, .live = true},
+        {.key = "graphics", .group = "Picture", .title = "Game graphics",
+         .hint = "The game's own settings. Lightest is the fastest and freezes least: half the picture's size before it is scaled up, short distances, low shadows, light and water. Light cuts only what costs most. If something looks or runs wrong, try Own.",
+         .values = {{"lightest", "Lightest"}, {"light", "Light"}, {"game", "Own"}}, .usual = "lightest", .quick = true, .live = true},
         {.key = "upscaler", .group = "Picture", .title = "Upscaling",
          .hint = "The game draws a smaller picture, and this makes it as large as the screen. MetalFX uses the frames before it and is the sharpest, Light uses one frame, Simple costs the least.",
          .values = {{"metalfx-temporal", "MetalFX"}, {"metalfx-spatial", "Light"}, {"bilinear", "Simple"}}, .usual = "metalfx-temporal", .quick = true},
@@ -67,6 +70,7 @@ std::vector<std::pair<std::string, std::string>> engine_environment(const ValueO
     return {
         {"LEONIDA_PRESENT_UNCAP", fps == "max" ? "1" : "0"},
         {"PORTBETA_TARGET_FPS", fps == "max" ? "" : fps},
+        {"GTA6RT_TITLE_GRAPHICS", value("graphics")},
         {"GTA6RT_UPSCALER", value("upscaler")},
         {"PORTBETA_HUD", value("hud")},
         {"GTA6RT_METAL_SHADER_WAIT", value("unready")},

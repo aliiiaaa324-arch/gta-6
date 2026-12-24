@@ -36,6 +36,7 @@ int main() {
     CHECK(fresh.at("LEONIDA_PRESENT_UNCAP") == "1" && fresh.at("PORTBETA_TARGET_FPS").empty());
     CHECK(fresh.at("PORTBETA_HUD") == "fps" && fresh.at("GTA6RT_AUDIO") == "on" && fresh.at("GTA6RT_RUMBLE") == "1");
     CHECK(fresh.at("GTA6RT_UPSCALER") == "metalfx-temporal" && fresh.at("LEONIDA_GAMERTAG") == "Player");
+    CHECK(fresh.at("GTA6RT_TITLE_GRAPHICS") == "lightest" && environment({{"graphics", "game"}}).at("GTA6RT_TITLE_GRAPHICS") == "game");
     CHECK(fresh.at("PORTBETA_TITLE_ARGS").empty() && fresh.at("GTA6RT_LOG_LEVEL") == "info" && fresh.at("GTA6RT_METAL_SHADER_WAIT") == "compute");
 
     const auto chosen = environment({{"fps", "30"}, {"sound", "off"}, {"vibration", "off"}, {"name", "Ali 1"}, {"hud", "off"}, {"arguments", "-one -two"}, {"unready", "all"}});
