@@ -92,15 +92,14 @@ if(VIA_IOS_BUILD_APP)
   # Inside the whole-tree build the engine (host/, a static library on iOS) is linked into the app; the standalone
   # `cmake -S ios` build has no gta6rt target and produces the launcher only.
   target_link_libraries(PortBeta PRIVATE $<TARGET_NAME_IF_EXISTS:gta6rt>)
-  # The engine's functions are weak-imported (App/EngineBridge.h): the launcher-only build has none of them.
-  target_link_options(PortBeta PRIVATE "LINKER:-U,_gta6rt_host_ios_main" "LINKER:-U,_gta6rt_engine_selftest"
-                      "LINKER:-U,_gta6rt_gameinput_touch_enable" "LINKER:-U,_gta6rt_gameinput_touch_state"
-                      "LINKER:-U,_gta6rt_ios_jit_set_state_dir" "LINKER:-U,_gta6rt_ios_jit_debugger_attached"
-                      "LINKER:-U,_gta6rt_ios_jit_acquire" "LINKER:-U,_gta6rt_ios_jit_status_get"
-                      "LINKER:-U,_gta6rt_metal_own_program" "LINKER:-U,_gta6rt_d3d12_metal_reload_shaders"
-                      "LINKER:-U,_gta6rt_d3d12_metal_left_out" "LINKER:-U,_gta6rt_frame_limit_set"
-                      "LINKER:-U,_gta6rt_d3d12_metal_set_shader_maker" "LINKER:-U,_gta6rt_d3d12_metal_shaders_waiting"
-                      "LINKER:-U,_gta6rt_hud_set_mode")
+  # The engine's functions are weak-imported (App/EngineBridge.h names them): the launcher-only build has none of them.
+  file(READ App/EngineBridge.h _engine_door)
+  string(REGEX REPLACE "//[^\n]*" "" _engine_door "${_engine_door}")
+  string(REGEX MATCHALL "gta6rt_[a-z0-9_]+\\([^;]*weak_import" _engine_door "${_engine_door}")
+  list(TRANSFORM _engine_door REPLACE "\\(.*" "")
+  list(TRANSFORM _engine_door PREPEND "LINKER:-U,_")
+  target_link_options(PortBeta PRIVATE ${_engine_door})
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/App/EngineBridge.h)
   # The Ninja and Makefile generators copy Info.plist into the bundle when they generate, so an edit of it has to re-run CMake.
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/App/Info.plist)
   set_target_properties(PortBeta PROPERTIES

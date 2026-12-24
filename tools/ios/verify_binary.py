@@ -6,17 +6,19 @@ the symbol table, nothing more, and never executes the binary.
 
   verify_binary.py PortBeta [--simulator] [--max-minos 18.0]
                    [--require-defined _gta6rt_host_ios_main] [--require-defined-contains FEXCore]
-                   [--allow-undefined SYMBOL ...] [--summary FILE]
+                   [--allow-undefined SYMBOL ...] [--allow-undefined-weak HEADER] [--summary FILE]
 
 Failures (exit status 1):
   * not a thin 64-bit little-endian arm64 MH_EXECUTE image, or the namespace is flat (ordinals would mean nothing)
   * the build platform is not iOS (or iOS Simulator with --simulator), or the minimum OS is newer than --max-minos
   * a dylib that does not exist on iOS or must never be in this app: AppKit, Cocoa, Carbon, IOKit, Rosetta ("oah"), AudioUnit
   * an undefined symbol that no dylib provides (self ordinal or dynamic lookup): at run time dyld would fail the launch
-    (except the names given with --allow-undefined, e.g. the engine door in the launcher-only build)
+    (except the names given with --allow-undefined, and the functions that HEADER declares weak_import: the engine's, which the
+    launcher-only build has none of)
   * a --require-defined symbol that is missing, or no defined symbol contains a --require-defined-contains text
 """
 import argparse
+import re
 import struct
 import sys
 
@@ -189,6 +191,11 @@ def check(img, simulator=False, max_minos=(18, 0), require_defined=(), require_d
     return res, imports
 
 
+def weak_functions(header):
+    """The symbols of the functions that a C header's text declares with weak_import (ios/CMakeLists.txt reads them the same way)."""
+    return ["_" + name for name in re.findall(r"(gta6rt_[a-z0-9_]+)\([^;]*weak_import", re.sub(r"//[^\n]*", "", header))]
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("binary")
@@ -197,6 +204,7 @@ def main(argv=None):
     ap.add_argument("--require-defined", action="append", default=[], metavar="SYMBOL")
     ap.add_argument("--require-defined-contains", action="append", default=[], metavar="TEXT")
     ap.add_argument("--allow-undefined", action="append", default=[], metavar="SYMBOL")
+    ap.add_argument("--allow-undefined-weak", metavar="HEADER")
     ap.add_argument("--summary", metavar="FILE", help="append a markdown summary (for $GITHUB_STEP_SUMMARY)")
     args = ap.parse_args(argv)
 
@@ -204,6 +212,9 @@ def main(argv=None):
         with open(args.binary, "rb") as f:
             data = f.read()
         img = parse(data)
+        if args.allow_undefined_weak:
+            with open(args.allow_undefined_weak, encoding="utf-8") as f:
+                args.allow_undefined += weak_functions(f.read())
     except (OSError, MachOError, struct.error) as e:
         print("FAIL: %s: %s" % (args.binary, e))
         return 1

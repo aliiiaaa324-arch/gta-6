@@ -147,6 +147,19 @@ class VerifyBinary(unittest.TestCase):
         self.assertEqual(len(run(blob)[0]), 1)
         self.assertEqual(run(blob, allow_undefined=["_gta6rt_host_ios_main"])[0], [])
 
+    def test_weak_functions_of_a_header(self):
+        header = """// gta6rt_not_this(void) weak_import
+int gta6rt_a(const char* dir) __attribute__((weak_import));
+void gta6rt_b2(float x,  // left (right)
+               float y) __attribute__((weak_import));
+int gta6rt_strong(int);
+"""
+        self.assertEqual(vb.weak_functions(header), ["_gta6rt_a", "_gta6rt_b2"])
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "ios", "App", "EngineBridge.h"), encoding="utf-8") as f:
+            text = f.read()
+        self.assertEqual(len(vb.weak_functions(text)), text.count("weak_import))"))
+        self.assertIn("_gta6rt_host_ios_main", vb.weak_functions(text))
+
     def test_required_symbols(self):
         blob = build(dylibs=GOOD["dylibs"], undefined=[], defined=["_main"])
         failed, _ = run(blob, require_defined=["_gta6rt_host_ios_main"], require_defined_contains=["FEXCore"])
