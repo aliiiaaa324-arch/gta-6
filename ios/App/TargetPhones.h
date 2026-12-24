@@ -61,6 +61,10 @@ struct FitRow {
 
 Fit fit_of(uint64_t may_hold_bytes, const MemoryPhase& phase);
 
+// How much of the open world's footprint on that Mac was the title's own memory (d3d12_metal/STATUS.md, the run ten-a: 5,940 to 5,990 MiB).
+// The phone keeps it in a file, which its kernel does not count (include/gta6rt/file_memory.hpp).
+constexpr uint64_t kTitleMemoryInWorld = 5940ull << 20;
+
 // One row per phase, in order. `may_hold_bytes` is what this app may hold in total: its resident size plus what iOS says it may
 // still allocate. 0 means not known.
 std::vector<FitRow> evaluate_memory_fit(uint64_t may_hold_bytes);

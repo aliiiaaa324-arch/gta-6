@@ -1,6 +1,9 @@
-// The title pool (xmem.h, GTA6RT_METAL_TITLE_POOL=1): run as `GTA6RT_METAL_TITLE_POOL=1 shims_core_test xmem`. Without
-// the switch these cases check that nothing is pool-backed (the default path).
+// The title pool (xmem.h, GTA6RT_METAL_TITLE_POOL=1): run as `GTA6RT_METAL_TITLE_POOL=1 shims_core_test xmem`, and once more with
+// GTA6RT_XMEM_POOL_DIR=<folder>, which makes it a file. Without the switch these cases check that nothing is pool-backed (the default path).
+#include <mach/mach.h>
+
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <vector>
@@ -30,6 +33,14 @@ uint8_t* view_of(const void* va, uint64_t* run = nullptr) {
     if (!rt::xmem::title_pool_view(reinterpret_cast<uintptr_t>(va), &host, &bytes)) return nullptr;
     if (run) *run = bytes;
     return static_cast<uint8_t*>(host);
+}
+
+// What iOS ends an app for.
+int64_t footprint() {
+    task_vm_info_data_t info{};
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count);
+    return static_cast<int64_t>(info.phys_footprint);
 }
 
 bool removed(uint64_t since, const void* lo, uint64_t bytes) {
@@ -124,6 +135,25 @@ TEST(xmem_pool_runs_are_reused_zeroed_and_grow) {
     }
     for (int i = 0; i < 64; ++i)
         if (i != 10) call<int>(kK, "VirtualFree", blocks[i], size_t{0}, kRelease);
+}
+
+TEST(xmem_pool_in_a_file_is_not_in_the_footprint) {
+    const char* dir = std::getenv("GTA6RT_XMEM_POOL_DIR");
+    const bool file = pool_on() && dir && *dir;
+    CHECK_EQ(rt::xmem::title_pool_stats().file, file);
+    constexpr size_t kBytes = 256u << 20;
+    auto* p = call<uint8_t*>(kX, "XMemVirtualAlloc", static_cast<void*>(nullptr), kBytes, kCommitReserve, uint64_t{1}, kReadWrite);
+    CHECK(p != nullptr);
+    if (!p) return;
+    const int64_t before = footprint();
+    std::memset(p, 0x5a, kBytes);
+    const int64_t grew = footprint() - before;
+    std::printf("xmem: %zu MiB of title memory touched (%s): the footprint grew by %.1f MiB\n", kBytes >> 20,
+                file ? "a file" : pool_on() ? "a memory entry" : "plain memory", double(grew) / 1048576.0);
+#ifdef __APPLE__
+    CHECK(file ? grew < int64_t(kBytes / 16) : grew > int64_t(kBytes / 2));
+#endif
+    call<int>(kK, "VirtualFree", p, size_t{0}, kRelease);
 }
 
 TEST(xmem_pool_commits_inside_a_reservation_page_by_page) {

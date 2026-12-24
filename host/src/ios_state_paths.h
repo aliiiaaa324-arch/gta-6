@@ -25,4 +25,7 @@ inline std::string pipeline_cache_dir(const char* home) { return container_dir(h
 // The Metal renderer's compiled pipelines, rebuildable too.
 inline std::string metal_archive_dir(const char* home) { return container_dir(home) + "/Library/Caches/PortBeta/metal_archive"; }
 
+// Where the title's memory is a file while it runs. The file has no name, so the folder always looks empty.
+inline std::string title_memory_dir(const char* home) { return container_dir(home) + "/Library/Caches/PortBeta/title_memory"; }
+
 }  // namespace gta6rt_ios

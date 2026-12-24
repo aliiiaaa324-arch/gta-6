@@ -33,6 +33,7 @@ int main(int argc, char** argv) {
     CHECK(value(env, "GTA6RT_METAL_SHADER_MANIFEST") == want);
     CHECK(value(env, "GTA6RT_METAL_DEFAULTS") == "off");
     CHECK(value(env, "GTA6RT_METAL_ARCHIVE_DIR") == std::string(home) + "/Library/Caches/PortBeta/metal_archive");
+    CHECK(value(env, "GTA6RT_XMEM_POOL_DIR") == std::string(home) + "/Library/Caches/PortBeta/title_memory");
     CHECK(value(env, "GTA6RT_METAL_FOOTPRINT_CAP_MB") == std::to_string(12 * 1024 - 300));
     CHECK(value(metal_env(want, home, gib, 0), "GTA6RT_METAL_FOOTPRINT_CAP_MB") == "<none>");       // iOS said nothing
     CHECK(value(metal_env(want, home, 1 << 20, 1 << 20), "GTA6RT_METAL_FOOTPRINT_CAP_MB") == "<none>");  // no sense in a cap of zero

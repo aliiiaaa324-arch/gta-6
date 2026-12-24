@@ -31,6 +31,7 @@ int main() {
     CHECK(!under(cache, app_support));
     CHECK(!under(cache, state));
     CHECK(!under(state, cache));
+    CHECK(gta6rt_ios::title_memory_dir(home) == caches + "/PortBeta/title_memory");  // never in a backup, never beside the saves
 
     // No doubled or trailing slash, so a path built from it by the host (state + "/saves") is clean.
     CHECK(state.find("//") == std::string::npos && cache.find("//") == std::string::npos);

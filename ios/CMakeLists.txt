@@ -120,6 +120,7 @@ if(VIA_IOS_BUILD_APP)
   # in the iOS Simulator (tools/ios/run_sim_tests.py), and the host-tests job compiles them with clang++ on macOS.
   add_executable(portbeta_pad_profile_test App/tests/pad_profile_test.cpp App/PadProfile.cpp)
   add_executable(portbeta_memory_probe_test App/tests/memory_probe_test.cpp App/MemoryProbe.cpp)
+  target_include_directories(portbeta_memory_probe_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include)
   add_executable(portbeta_gpu_probe_test App/tests/gpu_probe_test.cpp App/GpuProbe.cpp)
   add_executable(portbeta_target_phones_test App/tests/target_phones_test.cpp App/TargetPhones.cpp)
   add_executable(portbeta_run_log_test App/tests/run_log_test.cpp App/RunLog.cpp)

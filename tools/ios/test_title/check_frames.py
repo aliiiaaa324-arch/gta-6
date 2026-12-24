@@ -13,7 +13,7 @@ import sys
 import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SCENES = {"clear": "", "draw": "b", "native": "bn", "texture": "bt", "compute": "bc", "all": "bntc"}
+SCENES = {"clear": "", "draw": "b", "native": "bn", "texture": "bt", "memory": "bt", "compute": "bc", "all": "bntc"}
 
 
 class Picture:

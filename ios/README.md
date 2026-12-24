@@ -38,7 +38,9 @@ The app has the page layout of [Vodka](https://github.com/skuza-oss/vodka)'s lau
   archive is refused.
 * **Setup**: every check with its state and the button that fixes it, and the details page with the facts measured on the phone (memory
   limit, JIT, GPU layers, signing of this install, the last engine run). The engine's memory budget comes from the measured limit
-  (`host/src/governor/budget.h`); whether the title fits is unknown until it runs.
+  (`host/src/governor/budget.h`). While 11 GiB of storage are free, the title's own memory is a file, which by Apple's kernel source that
+  limit leaves out (`../include/gta6rt/file_memory.hpp`); a developer check measures it on the phone. Whether the title fits is unknown
+  until it runs.
 * **Settings**: the table in `App/Options.h`. The frame limit (30, 60 or none, the default: the title never waits for the display, up to
   its 120 Hz) and the statistics also change while a game runs, from the menu over it. The pacer is tested on a manual clock only.
 * **Controls**: touch layout and game controllers (GameController framework); DualSense mapping, battery, light bar and haptics.

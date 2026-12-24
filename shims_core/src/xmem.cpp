@@ -41,6 +41,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include <gta6rt/file_memory.hpp>
 #include <gta6rt/os.h>
 
 #include "console_registry.h"
@@ -209,6 +210,7 @@ struct PhysicalPool {
     uint64_t size = 0;
     uint64_t physical = 0;  // the slots physical pages may take: [1, physical / 64 KiB]; above them, virtual runs
     mach_port_t entry = MACH_PORT_NULL;
+    bool file = false;  // GTA6RT_XMEM_POOL_DIR: the pool's memory is a file
 };
 
 // GTA6RT_METAL_TITLE_POOL=1: the pool is one Mach memory entry mapped once over its reservation and never moved,
@@ -217,6 +219,8 @@ struct PhysicalPool {
 // (a decommit maps fresh memory over the host range), and committed XMemVirtualAlloc and MEM_GRAPHICS VirtualAlloc
 // memory is a run of pool slots the title's range is a view of.
 // On by default on the Metal path (GTA6RT_GPU=metal); GTA6RT_METAL_TITLE_POOL=1 / =0 forces it either way.
+// GTA6RT_XMEM_POOL_DIR=<folder>: the pool is a file there and not a memory entry, everything else stays the same
+// (file_memory.hpp says what for). Without room for all of it on the storage it is a memory entry after all.
 bool entry_pool_default(const char* pool, const char* gpu) {
     if (pool && *pool) return std::strcmp(pool, "1") == 0;
     return gpu && std::strcmp(gpu, "metal") == 0;
@@ -602,6 +606,15 @@ bool map_entry_over(void* base, uint64_t size) {
     return true;
 }
 
+bool map_file_over(void* base, uint64_t size) {
+    const char* dir = gta6rt_env_get("GTA6RT_XMEM_POOL_DIR");
+    if (!dir || !*dir) return false;
+    if (gta6rt::map_file_memory(dir, size, base) == base) return true;
+    RTLOG(WARN, "xmem: title pool: no file of %llu GiB in %s (%s); the title's memory is anonymous and counts towards the app's limit",
+          static_cast<unsigned long long>(size >> 30), dir, std::strerror(errno));
+    return false;
+}
+
 bool ensure_pool() {
     if (g_pool.base) return true;
     const uint64_t physical = std::min<uint64_t>(pool_bytes(), kPageSlotLimit * rt::xmem::kPhysicalPageSize);
@@ -616,7 +629,7 @@ bool ensure_pool() {
     if (entry) {
         if (reinterpret_cast<uintptr_t>(base) & 0x3fff) {
             RTLOG(ERROR, "xmem: title pool: the reservation at %p is not 16 KiB aligned; GTA6RT_METAL_TITLE_POOL is ignored", base);
-        } else if (map_entry_over(base, size)) {
+        } else if ((g_pool.file = map_file_over(base, size)) || map_entry_over(base, size)) {
             g_entry = true;
         } else {
             RTLOG(ERROR, "xmem: title pool: no memory entry; GTA6RT_METAL_TITLE_POOL is ignored, plain pool");
@@ -633,9 +646,9 @@ bool ensure_pool() {
     g_pool.physical = physical;
     g_next_run_slot = physical / rt::xmem::kPhysicalPageSize + 1;
     if (g_entry)
-        RTLOG(INFO, "xmem: title pool: one memory entry of %llu GiB at %p (physical pages %llu GiB, virtual runs %llu GiB); "
+        RTLOG(INFO, "xmem: title pool: one %s of %llu GiB at %p (physical pages %llu GiB, virtual runs %llu GiB); "
                     "title pages are views of it; GTA6RT_VM_BASE_HINT %s%s",
-              static_cast<unsigned long long>(size >> 30), base, static_cast<unsigned long long>(physical >> 30),
+              g_pool.file ? "file" : "memory entry", static_cast<unsigned long long>(size >> 30), base, static_cast<unsigned long long>(physical >> 30),
               static_cast<unsigned long long>((size - physical) >> 30),
               std::getenv("GTA6RT_VM_BASE_HINT") ? std::getenv("GTA6RT_VM_BASE_HINT") : "unset",
               g_base_hint_defaulted ? " (the title pool's default)" : "");
@@ -2138,6 +2151,7 @@ TitlePoolStats title_pool_stats() {
     const std::lock_guard lock(g_mutex);
     TitlePoolStats s;
     s.on = g_entry;
+    s.file = g_pool.file;
     s.runs = g_runs.size();
     s.run_bytes = g_run_bytes;
     s.runs_refused = g_runs_refused;

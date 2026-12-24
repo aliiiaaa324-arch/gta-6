@@ -172,7 +172,7 @@ jobs:
           /tmp/options_test
       - name: Memory probe test (the app's memory and JIT checks; logic, guarded call, marker file)
         run: |
-          clang++ -std=c++17 -Wall -Wextra ios/App/tests/memory_probe_test.cpp ios/App/MemoryProbe.cpp -o /tmp/memory_probe_test
+          clang++ -std=c++17 -Wall -Wextra -Iinclude ios/App/tests/memory_probe_test.cpp ios/App/MemoryProbe.cpp -o /tmp/memory_probe_test
           /tmp/memory_probe_test
       - name: iOS memory budget test (the governor's per-process limit arithmetic)
         run: |
@@ -271,7 +271,7 @@ jobs:
       - name: Memory probe on this runner, generated code included (informational, shows what macOS arm64 allows)
         continue-on-error: true
         run: |
-          clang++ -std=c++17 -Wall -Wextra ios/App/tests/memory_probe_cli.cpp ios/App/MemoryProbe.cpp -o /tmp/memory_probe_cli
+          clang++ -std=c++17 -Wall -Wextra -Iinclude ios/App/tests/memory_probe_cli.cpp ios/App/MemoryProbe.cpp -o /tmp/memory_probe_cli
           rm -rf /tmp/probe-state && mkdir /tmp/probe-state
           # The system may end the process when a way of getting executable memory is refused late; the marker file then
           # makes the next run report that way as "ended_the_app" and go on with the others.
@@ -527,6 +527,25 @@ jobs:
           # present_clear needs a GPU window and a game package; everything else is plain logic and system calls.
           python3 -I -B tools/ios/run_sim_tests.py build/sim --udid "$UDID" --timeout 180 --codesign \
             --skip present_clear --skip rect_list_vertex --show-output xs_wall_test --show-output turnover --summary "$GITHUB_STEP_SUMMARY" --json sim-tests.json | tee sim-tests.txt
+      - name: The title's memory as plain memory, a memory entry and a file, and what each adds to the footprint
+        id: pool
+        if: steps.configure.conclusion == 'success'
+        continue-on-error: true
+        run: |
+          # The iPhone app runs with the file (host/src/ios_metal_route.h). A Simulator process has the Mac's kernel.
+          T=$(find build/sim -path '*/shims_core_test.app/shims_core_test' | head -1)
+          codesign --force --sign - "$T"
+          mkdir -p "$RUNNER_TEMP/pool"
+          export SIMCTL_CHILD_LEONIDA_XMEM_POOL_GIB=2 SIMCTL_CHILD_GTA6RT_XMEM_POOL_VIRTUAL_GIB=1
+          failed=0
+          for kind in plain entry file; do
+            [ $kind = plain ] || export SIMCTL_CHILD_GTA6RT_METAL_TITLE_POOL=1
+            [ $kind = file ] && export SIMCTL_CHILD_GTA6RT_XMEM_POOL_DIR="$RUNNER_TEMP/pool"
+            xcrun simctl spawn "$UDID" "$T" xmem > pool-$kind.txt 2>&1 || { failed=1; echo "$kind: exit status $?" >> pool-$kind.txt; }
+            { echo "---- $kind"; grep -E "title memory touched|title pool: (one|no) |FAIL|exit status|checks" pool-$kind.txt; } | tee -a pool-sim.txt
+          done
+          { echo "### The title's memory in the iOS Simulator"; echo '```'; cat pool-sim.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          [ -z "$(ls -A "$RUNNER_TEMP/pool")" ] && exit $failed
       - name: Run the engine self-test in the simulator and keep its report
         if: steps.configure.conclusion == 'success'
         continue-on-error: true
@@ -597,7 +616,7 @@ jobs:
           codesign --force --sign - "$PT" || true
           PKG="$PWD/tools/ios/test_title/package"; mkdir -p shots-engine
           set +e
-          for scene in clear draw native texture compute all; do
+          for scene in clear draw native texture memory compute all; do
             DUMP="$RUNNER_TEMP/title-$scene"; rm -rf "$DUMP"; mkdir -p "$DUMP"
             echo "---- scene $scene"
             xcrun simctl spawn "$UDID" "$PT" --package "$PKG" --exe "$PKG/test_title.exe" --shaders "$PKG/shaders/apple/spirv" \
@@ -608,7 +627,7 @@ jobs:
             [ -n "$last" ] && sips -s format png "$last" --out "shots-engine/title-$scene.png" > /dev/null
           done | tee title-sim.txt
           set -e
-          { echo "### Test title through the iPhone entry (iOS Simulator)"; echo '```'; grep -E "^(---- scene|exit status|ok |FAIL|[a-z]+: [0-9]+ frames|scene )|test title: (FAILED|PASSED)" title-sim.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "### Test title through the iPhone entry (iOS Simulator)"; echo '```'; grep -E "^(---- scene|exit status|ok |FAIL|[a-z]+: [0-9]+ frames|scene )|test title: (FAILED|PASSED)|title pool: (one|no) " title-sim.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Run the engine-linked app in the simulator and screenshot its self-test card
         if: steps.configure.conclusion == 'success'
         continue-on-error: true
@@ -698,6 +717,7 @@ jobs:
             synth-sim.txt
             synth-split-sim.txt
             title-sim.txt
+            pool-*.txt
             app-log.txt
             made-sim.txt
             build/sim/third_party/fex-build/gta6rt-configure.log
@@ -705,6 +725,8 @@ jobs:
           if-no-files-found: ignore
       - name: Fail this job when a test program failed (the run step never fails by itself, so that the steps after it still run)
         if: always() && steps.configure.conclusion == 'success'
+        env:
+          POOL: ${{ steps.pool.outcome }}
         run: |
           python3 -I -B - <<'PYEOF'
           import json, os, sys
@@ -712,6 +734,8 @@ jobs:
               print("no sim-tests.json: the test step did not get to write it")
               sys.exit(1)
           bad = [r for r in json.load(open("sim-tests.json")) if r["status"] in ("fail", "crash", "timeout")]
+          if os.environ["POOL"] == "failure":
+              bad.append({"status": "fail", "name": "shims_core_test xmem as plain memory, memory entry and file"})
           for r in bad:
               print("::error title=Simulator test program %s::%s" % (r["status"], r["name"]))
           print("%d test program(s) failed, crashed or timed out" % len(bad))

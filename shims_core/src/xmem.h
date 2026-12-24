@@ -75,10 +75,11 @@ size_t live_physical_pages();
 size_t window_count();
 size_t mapped_page_count();
 
-// GTA6RT_METAL_TITLE_POOL=1 (the title pool): the pool is one Mach memory entry mapped once at a 16 KiB-aligned
-// host range that is never moved, protected or unmapped, title pages are views of it (physical pages in windows,
-// and committed XMemVirtualAlloc / MEM_GRAPHICS VirtualAlloc memory as runs of slots), so a GPU buffer made over the
-// host range reaches title memory with no copy. False / empty everywhere while it is off (the default).
+// GTA6RT_METAL_TITLE_POOL=1 (the title pool): the pool is one Mach memory entry, or with GTA6RT_XMEM_POOL_DIR a file,
+// mapped once at a 16 KiB-aligned host range that is never moved, protected or unmapped; title pages are views of it
+// (physical pages in windows, and committed XMemVirtualAlloc / MEM_GRAPHICS VirtualAlloc memory as runs of slots), so a
+// GPU buffer made over the host range reaches title memory with no copy. False / empty everywhere while it is off (the
+// default).
 //
 // The pool bytes behind title address `va`: `host` is va's byte in the host range, `run_bytes` how many bytes from
 // va on are the same consecutive pool bytes (at most 256 MiB). False when no pool page backs va now (not title
@@ -98,6 +99,7 @@ bool title_pool_range(void** base, std::uint64_t* size);
 void title_pool_live_map(std::vector<std::uint8_t>& out);
 struct TitlePoolStats {
     bool on = false;
+    bool file = false;  // its memory is a file: not in the process's footprint
     std::uint64_t runs = 0, run_bytes = 0, runs_refused = 0, plain_commits = 0, plain_commit_bytes = 0;
     std::uint64_t generation = 0, removals = 0;
     // multi-page XMemAllocatePhysicalPages calls given consecutive slots / not

@@ -4,10 +4,10 @@
 // It does what the retail title does, with the console's calls (vtable slots of the Xbox D3D12, docs in d3d12_vulkan/shims): a window
 // through user32, D3D12XboxCreateDevice, resources through device slot 127, the console's frame loop (device slots 78 to 80), barriers
 // through list slot 146, a pipeline through slot 57 (the native description) and one through slot 10, textures read through descriptor
-// tables, a compute pass, and PresentX with a frame token.
+// tables, buffers placed on its own memory (device slot 133), a compute pass, and PresentX with a frame token.
 //
-// Command line, all optional: "scene=clear|draw|native|texture|compute|all" (all), "frames=N" (0: until the window closes). The exit
-// code is 0, or the number of the step that failed (enum Step); the last step is also in the log.
+// Command line, all optional: "scene=clear|draw|native|texture|memory|compute|all" (all), "frames=N" (0: until the window closes). The
+// exit code is 0, or the number of the step that failed (enum Step); the last step is also in the log.
 typedef unsigned char u8;
 typedef unsigned short u16;
 typedef unsigned int u32;
@@ -38,6 +38,10 @@ IMPORT i32 D3D12XboxCreateDevice(void*, const void*, const Guid*, void**);
 IMPORT i32 D3D12ConfigureVirtualMemoryX(void*);
 IMPORT i32 D3D12SerializeRootSignature(const void*, u32, void**, void**);
 
+IMPORT i32 XMemAllocatePhysicalPages(u64, u64* count, u64* pages);
+IMPORT void* XMemMapPhysicalPages(void* window, u64 count, const u64* pages);
+IMPORT void* XMemVirtualAlloc(void*, u64 bytes, u32 type, u64 attributes, u32 protect);
+
 static const Guid kDevice = {0x189819f1, 0x1db6, 0x4b57, {0xbe, 0x54, 0x18, 0x21, 0x33, 0x9b, 0x85, 0xf7}};
 static const Guid kQueue = {0x0ec870a6, 0x5d7e, 0x4c22, {0x8c, 0xfc, 0x5b, 0xaa, 0xe0, 0x76, 0x16, 0xed}};
 static const Guid kAllocator = {0x6102dee4, 0xaf59, 0x4b09, {0xb9, 0x99, 0xb4, 0x4d, 0x73, 0xf0, 0x9b, 0x24}};
@@ -56,7 +60,7 @@ enum {
     kFenceValue = 8, kFenceEvent = 9, kQueueExecute = 10, kQueueSignal = 16, kQueuePresent = 32,
     kDevQueue = 8, kDevAllocator = 9, kDevPipeline = 10, kDevList = 12, kDevHeap = 14, kDevIncrement = 15, kDevRoot = 16, kDevSrv = 18,
     kDevUav = 19, kDevRtv = 20, kDevCommitted = 27, kDevFence = 36, kDevNative = 57, kDevCompute = 62, kDevInterval = 78,
-    kDevSchedule = 79, kDevWaitFrame = 80, kDevCommittedX = 127,
+    kDevSchedule = 79, kDevWaitFrame = 80, kDevCommittedX = 127, kDevPlacedX = 133,
     kListClose = 9, kListDraw = 12, kListDispatch = 14, kListCopyTexture = 16, kListTopology = 20, kListViewports = 21, kListScissors = 22,
     kListPipeline = 25, kListHeaps = 32, kListComputeRoot = 33, kListRoot = 34, kListComputeTable = 35, kListTable = 36,
     kListComputeConstants = 39, kListConstants = 40, kListTargets = 50, kListClear = 52, kListReset = 139, kListBarrier = 146,
@@ -99,7 +103,7 @@ enum Step {
     kStepTexture, kStepCompute, kStepInterval, kStepFrame, kStepPresent, kStepWait,
 };
 enum { kWidth = 1280, kHeight = 720, kTextW = 256, kTextH = 64, kPitch = 1024, kFrames = 2, kRgba8 = 28 };
-enum { kClear = 0, kDraw = 1, kNative = 2, kTexture = 4, kCompute = 8, kAll = 15 };
+enum { kClear = 0, kDraw = 1, kNative = 2, kTexture = 4, kCompute = 8, kMemory = 16, kAll = 31 };
 enum { kSrvText = 0, kSrvWaves = 1, kUavWaves = 2 };
 
 int _fltused = 0;
@@ -199,6 +203,35 @@ static void* make_texture(u32 width, u32 height, u32 flags, u32 heap_flags, enum
                         const Guid*, void**)(g_device, &heap, heap_flags, &desc, (u32)kAnyLayout, flags & 1 ? &clear : 0, 0, 0, 0, &kResource, &made);
     need(hr >= 0 && made, step, "a texture through device slot 127", hr);
     return made;
+}
+
+// A buffer for the text's pixels. On the title's own memory, which is how the retail title hands the GPU what it reads: physical pages
+// mapped into a window for one frame, a committed block for the other. Else in an upload heap.
+static void make_upload(u32 i, int own_memory) {
+    const u64 bytes = kPitch * kTextH;
+    const ResourceDesc desc = {1, 0, bytes, 1, 1, 1, 0, 1, 0, 1, 0};
+    i32 hr;
+    if (own_memory) {
+        u64 count = 1, page = 0;
+        if (i & 1) {
+            g_upload_pixels[i] = XMemVirtualAlloc(0, bytes, 0x3000, 1, 4);
+        } else {
+            need(XMemAllocatePhysicalPages(0, &count, &page) && count == 1, kStepTexture, "XMemAllocatePhysicalPages", 0);
+            void* const window = XMemVirtualAlloc(0, bytes, 0x20402000, 1, 4);
+            g_upload_pixels[i] = window ? XMemMapPhysicalPages(window, count, &page) : 0;
+        }
+        need(g_upload_pixels[i] != 0, kStepTexture, "memory of the title's own", (i32)i);
+        hr = CALL(i32, g_device, kDevPlacedX, void*, const ResourceDesc*, u32, const void*, const Guid*, void**)(g_device, g_upload_pixels[i], &desc,
+                                                                                                               (u32)kAnyLayout, 0, &kResource, &g_upload[i]);
+        need(hr >= 0 && g_upload[i], kStepTexture, "a buffer on the title's memory (device slot 133)", hr);
+        return;
+    }
+    const HeapProperties heap = {2, 0, 0, 0, 0};
+    hr = CALL(i32, g_device, kDevCommitted, const HeapProperties*, u32, const ResourceDesc*, u32, const void*, const Guid*, void**)(
+        g_device, &heap, 0, &desc, 0xAC3, 0, &kResource, &g_upload[i]);
+    need(hr >= 0 && g_upload[i], kStepTexture, "an upload buffer", hr);
+    hr = CALL(i32, g_upload[i], kResourceMap, u32, const void*, void**)(g_upload[i], 0, 0, (void**)&g_upload_pixels[i]);
+    need(hr >= 0 && g_upload_pixels[i], kStepTexture, "Map", hr);
 }
 
 static void make_device(void) {
@@ -342,15 +375,7 @@ static void make_content(u32 scene) {
     if (scene & kTexture) {
         g_text = make_texture(kTextW, kTextH, 0, 0, kStepTexture);
         CALL(void, g_device, kDevSrv, void*, const SrvDesc*, u64)(g_device, g_text, &srv, g_view_cpu + kSrvText * g_view_step);
-        for (u32 i = 0; i < kFrames; ++i) {
-            const HeapProperties heap = {2, 0, 0, 0, 0};
-            const ResourceDesc desc = {1, 0, kPitch * kTextH, 1, 1, 1, 0, 1, 0, 1, 0};
-            hr = CALL(i32, g_device, kDevCommitted, const HeapProperties*, u32, const ResourceDesc*, u32, const void*, const Guid*, void**)(
-                g_device, &heap, 0, &desc, 0xAC3, 0, &kResource, &g_upload[i]);
-            need(hr >= 0 && g_upload[i], kStepTexture, "an upload buffer", hr);
-            hr = CALL(i32, g_upload[i], kResourceMap, u32, const void*, void**)(g_upload[i], 0, 0, (void**)&g_upload_pixels[i]);
-            need(hr >= 0 && g_upload_pixels[i], kStepTexture, "Map", hr);
-        }
+        for (u32 i = 0; i < kFrames; ++i) make_upload(i, scene & kMemory);
         say("text texture made", 0, 0);
     }
     if (scene & kCompute) {
@@ -453,7 +478,8 @@ void start(void) {
     const char* const line = GetCommandLineA();
     const char* const name = option(line, "scene=");
     const u32 scene = is(name, "clear") ? kClear : is(name, "draw") ? kDraw : is(name, "native") ? kDraw | kNative
-                      : is(name, "texture") ? kDraw | kTexture : is(name, "compute") ? kDraw | kCompute : kAll;
+                      : is(name, "texture") ? kDraw | kTexture : is(name, "memory") ? kDraw | kTexture | kMemory
+                      : is(name, "compute") ? kDraw | kCompute : kAll;
     u64 frames = 0;
     for (const char* p = option(line, "frames="); p && *p >= '0' && *p <= '9'; ++p) frames = frames * 10 + (u64)(*p - '0');
     say("scene ", scene, 10);

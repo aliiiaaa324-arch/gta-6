@@ -14,8 +14,11 @@
 #include <fstream>
 #include <sstream>
 
+#include <gta6rt/file_memory.hpp>
+
 #if defined(__APPLE__)
 #include <libkern/OSCacheControl.h>
+#include <mach/mach.h>
 // Not in the public SDK headers; the call every JIT-enabling tool uses to read the code-signing status.
 extern "C" int csops(pid_t pid, unsigned int ops, void* useraddr, size_t usersize);
 #endif
@@ -39,6 +42,7 @@ std::string errno_text(int e) {
         case EINVAL: name = "EINVAL"; break;
         case EAGAIN: name = "EAGAIN"; break;
         case EFAULT: name = "EFAULT"; break;
+        case ENOSPC: name = "ENOSPC"; break;
         default: break;
     }
     return std::string(std::strerror(e)) + " (" + name + (*name ? ", " : "") + std::to_string(e) + ")";
@@ -71,6 +75,20 @@ int no_reserve() {
 #ifdef MAP_NORESERVE
     return MAP_NORESERVE;
 #else
+    return 0;
+#endif
+}
+
+std::int64_t footprint() {
+#if defined(__APPLE__)
+    task_vm_info_data_t info{};
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) != KERN_SUCCESS) return 0;
+    return static_cast<std::int64_t>(info.phys_footprint);
+#else  // Linux keeps the same two apart: anonymous pages, and those of files
+    std::ifstream status("/proc/self/status");
+    for (std::string line; std::getline(status, line);)
+        if (line.compare(0, 8, "RssAnon:") == 0) return std::strtoll(line.c_str() + 8, nullptr, 10) * 1024;
     return 0;
 #endif
 }
@@ -362,6 +380,34 @@ std::vector<ProbeRow> run_memory_probe() {
     rows.push_back(hint_row("hint_5g", "1 GiB of address space at 0x140000000", 0x140000000ull, 1ull << 30));
     rows.push_back(hint_row("hint_below_4g", "64 MiB of address space below 4 GiB", 0x10000000ull, 64ull << 20));
     return rows;
+}
+
+FileMemoryCost measure_file_memory(const std::string& dir, std::uint64_t bytes, const std::function<void(void*)>& use) {
+    FileMemoryCost cost;
+    const auto size = static_cast<std::size_t>(bytes);
+    const auto written = [&](void* memory) {
+        const std::int64_t before = footprint();
+        std::memset(memory, 1, size);
+        return footprint() - before;
+    };
+    void* const file = gta6rt::map_file_memory(dir, bytes);
+    if (!file) {
+        cost.error = errno_text(errno);
+        return cost;
+    }
+    cost.file = cost.file_in_use = written(file);
+    if (use) {
+        const std::int64_t before = footprint();
+        use(file);
+        cost.file_in_use += footprint() - before;
+    }
+    ::munmap(file, size);
+    void* const ordinary = ::mmap(nullptr, size, PROT_READ | PROT_WRITE, map_flags(0), -1, 0);
+    if (ordinary != MAP_FAILED) {
+        cost.ordinary = written(ordinary);
+        ::munmap(ordinary, size);
+    }
+    return cost;
 }
 
 std::vector<ExecuteAttempt> load_execute_results(const std::string& state_dir) {

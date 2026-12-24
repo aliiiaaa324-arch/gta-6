@@ -167,6 +167,26 @@ int main() {
     CHECK(load_execute_results(dir.string()).empty());
     CHECK(fs::is_empty(dir));
 
+    // ---- memory in a file: not in the footprint, on Apple's kernel as on Linux's, and gone with its room when the measuring is over
+    {
+        constexpr std::uint64_t kBytes = 128ull << 20;
+        bool right = false;
+        const FileMemoryCost cost = measure_file_memory(dir.string(), kBytes, [&](void* memory) {
+            const auto* b = static_cast<const unsigned char*>(memory);
+            right = b[0] == 1 && b[kBytes - 1] == 1;
+        });
+        const auto mib = [](std::int64_t bytes) { return static_cast<double>(bytes) / (1 << 20); };
+        std::printf("128 MiB written: the footprint grew by %.1f MiB as ordinary memory, by %.1f MiB as a file\n", mib(cost.ordinary), mib(cost.file));
+        CHECK(cost.error.empty() && right);
+        CHECK(cost.ordinary > static_cast<std::int64_t>(kBytes / 2));
+        CHECK(cost.file < static_cast<std::int64_t>(kBytes / 8) && cost.file_in_use < static_cast<std::int64_t>(kBytes / 8));
+        CHECK(fs::is_empty(dir));
+        const FileMemoryCost none = measure_file_memory((dir / "missing").string(), kBytes);
+        CHECK(!none.error.empty() && none.ordinary == 0);
+        const FileMemoryCost no_room = measure_file_memory(dir.string(), 1ull << 60);  // refused before anything is made
+        CHECK(no_room.error.find("ENOSPC") != std::string::npos && fs::is_empty(dir));
+    }
+
     // ---- the report names every row and every attempt
     {
         const std::string text = format_report("GTA VI Port test", rows, results);

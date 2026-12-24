@@ -89,9 +89,11 @@ void choose_renderer() {
     }
     if (!there) std::fprintf(stderr, "[rt] ios: error: no Metal shader texts at %s\n", manifest.c_str());
     const char* home = std::getenv("HOME");
-    std::error_code ec;
-    std::filesystem::create_directories(gta6rt_ios::metal_archive_dir(home), ec);
-    if (ec) std::fprintf(stderr, "[rt] ios: cannot create the folder for compiled pipelines (%s)\n", ec.message().c_str());
+    for (const std::string& dir : {gta6rt_ios::metal_archive_dir(home), gta6rt_ios::title_memory_dir(home)}) {
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        if (ec) std::fprintf(stderr, "[rt] ios: error: cannot create %s (%s)\n", dir.c_str(), ec.message().c_str());
+    }
     std::fprintf(stderr, "[rt] ios: renderer: Metal\n");
     for (const auto& [name, value] : gta6rt_ios::metal_env(manifest, home, own_footprint(), os_proc_available_memory())) {
         setenv(name.c_str(), value.c_str(), 0);

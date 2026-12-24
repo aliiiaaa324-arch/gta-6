@@ -245,6 +245,12 @@ static void test_the_phone() {
     SetupFacts f = ready();
     f.may_hold_bytes = 11 * kGiB;
     CHECK(state(f, "memory") == State::Advice && has(find_check(setup_checks(f), "memory")->detail, "11.0 GiB"));
+    CHECK(has(find_check(setup_checks(f), "memory")->detail, "lies in a file"));
+    f.free_bytes = kMemoryFileRoom - 1;
+    CHECK(!has(find_check(setup_checks(f), "memory")->detail, "lies in a file"));
+    CHECK(state(f, "storage") == State::Advice && has(find_check(setup_checks(f), "storage")->detail, "With 11 GiB free"));
+    f.free_bytes = kMemoryFileRoom;
+    CHECK(state(f, "storage") == State::Fine);
     f.may_hold_bytes = 3 * kGiB;
     CHECK(state(f, "memory") == State::Problem);
     f.may_hold_bytes = 0;  // the Simulator does not say
@@ -252,7 +258,7 @@ static void test_the_phone() {
 
     f = ready();
     f.free_bytes = kLowFreeBytes - 1;
-    CHECK(state(f, "storage") == State::Advice);
+    CHECK(state(f, "storage") == State::Advice && has(find_check(setup_checks(f), "storage")->detail, "make some room"));
     f.low_power = true;
     f.heat = 2;
     CHECK(state(f, "battery") == State::Advice && state(f, "heat") == State::Advice);

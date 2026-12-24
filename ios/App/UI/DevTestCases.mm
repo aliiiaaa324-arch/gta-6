@@ -215,6 +215,58 @@ static dev::Result CheckEngineSelfTest() {
     return dev::fail(std_of(line) + "\n" + TailLines(report, 12));
 }
 
+// The GPU adds its index to every 32-bit word of `memory`, in place. Says what went wrong, or nothing.
+static std::string AddOnGpu(id<MTLDevice> device, void* memory, uint64_t bytes) {
+    NSError* error = nil;
+    id<MTLLibrary> library = [device newLibraryWithSource:@"kernel void add(device uint* words [[buffer(0)]], uint i [[thread_position_in_grid]]) { words[i] += i; }"
+                                                  options:nil
+                                                    error:&error];
+    id<MTLFunction> function = [library newFunctionWithName:@"add"];
+    id<MTLComputePipelineState> pipeline = function ? [device newComputePipelineStateWithFunction:function error:&error] : nil;
+    if (!pipeline) return F(@"no pipeline from the kernel: %@", error.localizedDescription ?: @"no message");
+    id<MTLBuffer> buffer = [device newBufferWithBytesNoCopy:memory length:bytes options:MTLResourceStorageModeShared deallocator:nil];
+    if (!buffer) return "Metal made no buffer over it.";
+    id<MTLCommandBuffer> commands = [[device newCommandQueue] commandBuffer];
+    id<MTLComputeCommandEncoder> encoder = [commands computeCommandEncoder];
+    [encoder setComputePipelineState:pipeline];
+    [encoder setBuffer:buffer offset:0 atIndex:0];
+    [encoder dispatchThreads:MTLSizeMake(bytes / 4, 1, 1)
+        threadsPerThreadgroup:MTLSizeMake(std::min<NSUInteger>(pipeline.maxTotalThreadsPerThreadgroup, 256), 1, 1)];
+    [encoder endEncoding];
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    [commands addCompletedHandler:^(id<MTLCommandBuffer>) {
+        dispatch_semaphore_signal(done);
+    }];
+    [commands commit];
+    if (!Wait(done, 20)) return "the GPU did not finish within 20 seconds";
+    return commands.error ? F(@"the GPU reported an error: %@", commands.error.localizedDescription) : "";
+}
+
+// The engine keeps the title's memory in a file (include/gta6rt/file_memory.hpp) for two things that have to be true of this phone: its
+// kernel leaves such memory out of the footprint, and the GPU reads and writes it where it lies.
+static dev::Result CheckFileMemory() {
+    id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+    if (!device) return NoMetalDevice();
+    constexpr uint64_t kBytes = 128ull << 20;
+    std::string gpu;
+    uint64_t wrong = 0;
+    const via::app::FileMemoryCost cost = via::app::measure_file_memory(std_of(NSTemporaryDirectory()), kBytes, [&](void* memory) {
+        gpu = AddOnGpu(device, memory, kBytes);
+        const uint32_t* words = static_cast<const uint32_t*>(memory);
+        for (uint32_t i = 0; i < kBytes / 4; ++i) wrong += words[i] != 0x01010101u + i;
+    });
+    if (!cost.error.empty()) return dev::fail("No memory in a file: " + cost.error);
+    const auto grew = [](int64_t bytes) { return Bytes((uint64_t)std::max<int64_t>(bytes, 0)); };
+    std::string text = F(@"%@ written  ·  the app's footprint grew by %@ as ordinary memory, by %@ as a file, by %@ with the GPU working in the file", ns_of(Bytes(kBytes)),
+                         ns_of(grew(cost.ordinary)), ns_of(grew(cost.file)), ns_of(grew(cost.file_in_use)));
+    if (!gpu.empty()) return dev::fail(text + "\nThe GPU cannot work in the file: " + gpu);
+    if (wrong) return dev::fail(text + F(@"\n%llu of the numbers the GPU wrote into the file are wrong.", wrong));
+    AddLine(text, "Every number the GPU wrote into the file is right.");
+    if ([VIaDeviceInfo isSimulator]) return dev::info(text + "\nThe Simulator runs on the Mac's kernel: a phone gives its own answer.");
+    if (cost.file_in_use > (int64_t)kBytes / 2) return dev::fail(text + "\niOS counts the file like ordinary memory: the game gets no more room from it.");
+    return dev::pass(text);
+}
+
 // ---- graphics --------------------------------------------------------------------------------------------------------------
 
 static dev::Result CheckMetalDevice() {
@@ -824,6 +876,7 @@ std::vector<dev::Case> VIaDeviceCases(VIaWindowBlock window) {
         make("platform.console", "Platform", "Console: errors printed and logged reach it", [] { return CheckConsole(); }),
         make("memory.fit", "Memory", "What this app may hold, against the title's phases", [] { return CheckMemoryFit(); }),
         make("memory.address_space", "Memory", "Address space the engine's layout needs", [] { return CheckAddressSpace(); }),
+        make("memory.file", "Memory", "The game's memory in a file: what iOS counts, and the GPU in it", [] { return CheckFileMemory(); }),
         make("engine.jit", "Engine", "Code memory (JIT)", [] { return CheckJit(); }),
         make("engine.selftest", "Engine", "x86-64 code through FEXCore", [] { return CheckEngineSelfTest(); }),
         make("gpu.metal_device", "Graphics", "Metal device", [] { return CheckMetalDevice(); }),

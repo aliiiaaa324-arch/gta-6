@@ -35,6 +35,10 @@ struct OwnTextures {
     std::string error;
 };
 
+// With this much free the title's memory is a file while it runs, which iOS does not count towards the app's limit: 10 GiB at the most
+// (host/src/ios_metal_route.h), and the 1 GiB that map_file_memory leaves. With less it is ordinary memory.
+constexpr uint64_t kMemoryFileRoom = 11ull << 30;
+
 struct SetupFacts {
     bool have_game = false;
     bool unpack_unfinished = false;  // into this game

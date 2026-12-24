@@ -35,6 +35,7 @@ IMPORTS = {
     "USER32.dll": ["CreateWindowExA", "DefWindowProcA", "DispatchMessageA", "PeekMessageA", "RegisterClassExA", "ShowWindow",
                    "TranslateMessage"],
     "d3d12_xs.dll": ["D3D12ConfigureVirtualMemoryX", "D3D12SerializeRootSignature", "D3D12XboxCreateDevice"],
+    "xmem.dll": ["XMemAllocatePhysicalPages", "XMemMapPhysicalPages", "XMemVirtualAlloc"],
 }
 NATIVE = {"TriangleVs", "TrianglePs"}  # the program names these by the digest of their container, the others by their program
 

@@ -11,6 +11,7 @@
 // Plain C++ and POSIX, no Foundation: tests/memory_probe_test.cpp runs it on Linux and macOS as well.
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -32,6 +33,15 @@ struct ProbeRow {
 // Safe checks. Rows, in order: page_size, code_signing, mmap_rw, mmap_rwx, mmap_jit, mprotect_rx, reserve_max,
 // hint_5g (1 GiB at 0x140000000), hint_below_4g (64 MiB at 0x10000000).
 std::vector<ProbeRow> run_memory_probe();
+
+// By how much the footprint, the number iOS holds against an app's limit, grows when `bytes` are written: as ordinary memory, and as the
+// kind of file the engine keeps the title's memory in (include/gta6rt/file_memory.hpp), made in `dir`. `use` then works with that file's
+// memory while it is still mapped.
+struct FileMemoryCost {
+    std::string error;  // why there was no file; nothing was measured then
+    std::int64_t ordinary = 0, file = 0, file_in_use = 0;
+};
+FileMemoryCost measure_file_memory(const std::string& dir, std::uint64_t bytes, const std::function<void(void*)>& use = {});
 
 struct ExecuteAttempt {
     enum class Outcome {

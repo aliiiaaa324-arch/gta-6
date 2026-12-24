@@ -130,7 +130,8 @@ Check jit_check(const SetupFacts& f) {
     return c;
 }
 
-Check memory_check(uint64_t may_hold) {
+// `file`: there is room for the title's memory in a file.
+Check memory_check(uint64_t may_hold, bool file) {
     Check c{"memory", "Memory", "This app may hold about " + gib(may_hold), State::Fine, false, Fix::None, ""};
     const std::vector<MemoryPhase>& phases = memory_phases();
     const std::string on_a_mac = " held " + gib(phases.back().need_low) + " to " + gib(phases.back().need_high) + " on a Mac";
@@ -139,6 +140,8 @@ Check memory_check(uint64_t may_hold) {
         case Fit::Tight:
             c.state = State::Advice;
             c.detail += ". That is enough for the menus; the open world" + on_a_mac + ", so iOS may close the app there.";
+            if (file)
+                c.detail += " About " + gib(kTitleMemoryInWorld) + " of that was the game's own memory. Here it lies in a file, which iOS should not count; no phone has been measured yet.";
             break;
         case Fit::TooSmall:
         case Fit::Unknown:
@@ -184,15 +187,16 @@ std::vector<Check> setup_checks(const SetupFacts& f) {
             out.push_back(std::move(t));
         }
     }
-    if (f.may_hold_bytes) out.push_back(memory_check(f.may_hold_bytes));
+    if (f.may_hold_bytes) out.push_back(memory_check(f.may_hold_bytes, f.free_bytes >= kMemoryFileRoom));
     const auto refused = std::find_if(f.signing.begin(), f.signing.end(), [](const SigningRow& r) { return r.level == Level::Warn; });
     if (refused != f.signing.end())
         out.push_back({"signing", "Signing", refused->title + ". " + refused->detail, State::Problem, false, Fix::None, ""});
     else if (std::any_of(f.signing.begin(), f.signing.end(), [](const SigningRow& r) { return r.level == Level::Ok; }))
         out.push_back({"signing", "Signing", "This install may use JIT and the raised memory limits.", State::Fine, false, Fix::None, ""});
-    const bool low = f.free_bytes < kLowFreeBytes;
-    out.push_back({"storage", "Storage", gib(f.free_bytes) + " free." + (low ? " A run writes its caches, the saves and the log into the app: make some room first." : ""),
-                   low ? State::Advice : State::Fine, false, Fix::None, ""});
+    const char* const room = f.free_bytes < kLowFreeBytes ? " A run writes its caches, the saves and the log into the app: make some room first."
+        : f.free_bytes < kMemoryFileRoom                  ? " With 11 GiB free the game's memory lies in a file while you play, and iOS is less likely to close the app."
+                                                          : "";
+    out.push_back({"storage", "Storage", gib(f.free_bytes) + " free." + room, *room ? State::Advice : State::Fine, false, Fix::None, ""});
     if (f.low_power)
         out.push_back({"battery", "Low Power Mode", "It is on, and iOS slows the processor and the GPU down. Turn it off in Control Centre or in Settings, Battery.", State::Advice, false,
                        Fix::None, ""});

@@ -41,6 +41,8 @@ inline std::vector<std::pair<std::string, std::string>> metal_env(const std::str
         // Address space: an iPhone process has 63 GiB in all. The measured run took 4.6 GiB of physical pages and 2.9 GiB of runs.
         {"LEONIDA_XMEM_POOL_GIB", "6"},
         {"GTA6RT_XMEM_POOL_VIRTUAL_GIB", "4"},
+        // The title's memory is a file, which iOS does not count towards the app's limit (include/gta6rt/file_memory.hpp).
+        {"GTA6RT_XMEM_POOL_DIR", title_memory_dir(home)},
     };
     const uint64_t margin = 300ull << 20, limit = footprint + available;
     if (available && limit > 2 * margin) env.emplace_back("GTA6RT_METAL_FOOTPRINT_CAP_MB", std::to_string((limit - margin) >> 20));
