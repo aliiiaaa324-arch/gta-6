@@ -204,6 +204,17 @@ void on_abort(int sig, siginfo_t* si, void* uc) {
 // handler in front (seh, isa, the host's) takes it. Guest faults and the guarded copies' faults pass untouched.
 struct sigaction g_prev_segv{}, g_prev_bus{};
 
+#if defined(__arm64__)
+// An atomic access to an unaligned address in translated guest code (it lies in no image). The processor backend's handler repairs
+// each such place, and a title has thousands of them.
+bool unaligned_guest_access(void* uc, std::uint64_t pc) {
+    Dl_info info{};
+    return uc && (static_cast<ucontext_t*>(uc)->uc_mcontext->__es.__esr & 0x3f) == 0x21 && !dladdr(reinterpret_cast<void*>(pc), &info);
+}
+#else
+bool unaligned_guest_access(void*, std::uint64_t) { return false; }
+#endif
+
 void on_fault(int sig, siginfo_t* si, void* uc) {
     const std::uint64_t pc = pc_of(uc);
     Dl_info info{};
@@ -218,7 +229,7 @@ void on_fault(int sig, siginfo_t* si, void* uc) {
         print_thread(sig == SIGSEGV ? "SIGSEGV near 0 in host code" : "SIGBUS near 0 in host code");
         walk_context(uc);
         std::fflush(stderr);
-    } else if (sig == SIGBUS && g_in_crash.exchange(1) == 0) {
+    } else if (sig == SIGBUS && !unaligned_guest_access(uc, pc) && g_in_crash.exchange(1) == 0) {
         if (pc && !info.dli_fname) dladdr(reinterpret_cast<void*>(pc), &info);
         char line[256];
         const int n = std::snprintf(line, sizeof line, "[d3m-crash] SIGBUS at address %p, pc 0x%llx (%s+0x%llx), code %d\n",
