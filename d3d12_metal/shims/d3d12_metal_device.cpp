@@ -71,6 +71,7 @@
 #include "upscale.h"
 #include "tsharp_rules.h"
 #include <gta6rt_metal/metal_backend.h>
+#include <gta6rt/file_memory.hpp>
 #ifdef _MSC_VER
 #pragma comment(lib, "advapi32.lib")
 #endif
@@ -5485,6 +5486,15 @@ struct DeviceState {
     // (src/arena_size.h). The first 64 KiB are never handed out, so no resource has VA 0.
     struct Arena {
         std::unique_ptr<leonida::gpu::Heap> heap;  // shared storage, console_arena: one MTLBuffer over all of it
+        // GTA6RT_METAL_ARENA_DIR, instead of the heap: a file's memory with an MTLBuffer over it.
+        struct FileMemory {
+            void* at = nullptr;
+            std::size_t bytes = 0;
+            ~FileMemory() {
+                if (at) munmap(at, bytes);
+            }
+        } file;
+        std::unique_ptr<leonida::gpu::Buffer> over_file;
         leonida::gpu::Buffer* buffer = nullptr;
         std::uint64_t backend_va = 0;  // the backend's VA of offset 0 (vertex and index views resolve through it)
         std::uint8_t* mapped = nullptr;
@@ -15569,18 +15579,21 @@ public:
         // reservation no room below 4 GiB in d3m-s9-c (boot abort). The two defaults must agree.
         const leonida::ArenaSize size = leonida::decide_arena_size(set ? text : "384", limits);
         auto& arena = state_.arena;
-        leonida::gpu::HeapDesc hd;
-        hd.size = size.bytes;
-        hd.memory = leonida::gpu::MemoryKind::shared;
-        hd.console_arena = true;
-        hd.label = "GPU address arena";
-        arena.heap = state_.gpu->create_heap(hd);
-        if (!arena.heap || !arena.heap->arena()) return false;
-        arena.buffer = arena.heap->arena();
+        if (const char* dir = std::getenv("GTA6RT_METAL_ARENA_DIR"); dir && *dir) arena_in_file(dir, size.bytes);
+        if (!arena.buffer) {
+            leonida::gpu::HeapDesc hd;
+            hd.size = size.bytes;
+            hd.memory = leonida::gpu::MemoryKind::shared;
+            hd.console_arena = true;
+            hd.label = "GPU address arena";
+            arena.heap = state_.gpu->create_heap(hd);
+            if (!arena.heap || !arena.heap->arena()) return false;
+            arena.buffer = arena.heap->arena();
+        }
         arena.mapped = static_cast<std::uint8_t*>(arena.buffer->cpu_pointer());
         arena.address = arena.buffer->host_gpu_address();
         arena.backend_va = arena.buffer->gpu_va();
-        arena.size = arena.heap->size();
+        arena.size = arena.buffer->size();
         if (!arena.mapped) return false;
         leonida::metal_ledger::add(leonida::metal_ledger::descriptor, arena.size);
         std::memset(arena.mapped, 0, std::size_t(kZeroPage));
@@ -15605,11 +15618,32 @@ public:
         arena.log = getenv_s(&length, log, "LEONIDA_ARENA_LOG") == 0 && length > 1 && log[0] != '0';
         state_.context->set_heap_base(arena.address, 0, arena.size);
         state_.context->set_arena(arena.buffer, arena.size);
-        std::fprintf(stderr, "[rt] d3d12-metal: GPU address arena %llu MiB (shared), heap_base 0x%llx%s\n",
-                     static_cast<unsigned long long>(arena.size >> 20), static_cast<unsigned long long>(arena.address),
-                     size.capped ? " (capped)" : "");
+        std::fprintf(stderr, "[rt] d3d12-metal: GPU address arena %llu MiB (%s), heap_base 0x%llx%s\n",
+                     static_cast<unsigned long long>(arena.size >> 20), arena.over_file ? "in a file" : "shared",
+                     static_cast<unsigned long long>(arena.address), size.capped ? " (capped)" : "");
         reserve_arena_va(arena.size);
         return true;
+    }
+
+    // GTA6RT_METAL_ARENA_DIR=<folder>: the arena is the memory of a file there, which iOS does not count against the app
+    // (gta6rt/file_memory.hpp), under one shared MTLBuffer. arena.buffer stays null when it cannot be made: the heap then.
+    void arena_in_file(const char* dir, std::uint64_t bytes) {
+        auto& arena = state_.arena;
+        std::string why;
+        if (void* memory = gta6rt::map_file_memory(dir, bytes)) {
+            arena.file.at = memory;
+            arena.file.bytes = static_cast<std::size_t>(bytes);
+            leonida::gpu::HostBufferDesc over;
+            over.cpu = memory;
+            over.size = bytes;
+            over.label = "GPU address arena";
+            arena.over_file = state_.gpu->create_host_buffer(over, &why);
+            arena.buffer = arena.over_file.get();
+        } else {
+            why = std::strerror(errno);
+        }
+        if (!arena.buffer)
+            std::fprintf(stderr, "[rt] d3d12-metal: WARN: the GPU address arena is not in a file of %s (%s)\n", dir, why.c_str());
     }
 
     // The arena's console VAs are its offsets [0, size), which are no mapping of this process: the title's
