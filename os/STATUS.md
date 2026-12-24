@@ -163,7 +163,7 @@ Accept and do nothing (or only record the value):
 `VirtualLock`/`VirtualUnlock` (best-effort mlock), `MEM_RESET_UNDO`, `PrefetchVirtualMemory` (madvise),
 `DisableThreadLibraryCalls`, `SetDefaultDllDirectories`, `FreeLibrary` (refcount only, never unloads),
 `FreeLibraryWhenCallbackReturns`, `CreateThreadpool`/`CloseThreadpool`/`SetThreadpoolThreadMinimum`/`Maximum`
-(one global pool; `PTP_CALLBACK_ENVIRON` ignored), `CallbackMayRunLong` (TRUE), `SetThreadPriority`,
+(one global pool; `PTP_CALLBACK_ENVIRON` ignored), `CallbackMayRunLong` (TRUE),
 `SetThreadAffinityMask`/`SetThreadGroupAffinity`/`SetThreadIdealProcessor(Ex)` (recorded, not applied),
 `SetProcessPriorityBoost`, `PowerCreateRequest`/`PowerSetRequest`/`PowerClearRequest`, `SetThreadExecutionState`,
 `OpenProcessToken` (dummy handle), `LookupPrivilegeValueW`/`AdjustTokenPrivileges`/`PrivilegeCheck` (always

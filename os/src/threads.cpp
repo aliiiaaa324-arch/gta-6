@@ -103,6 +103,19 @@ void fill_stack_bounds(gta6rt_thread* t) {
     t->port = pthread_mach_thread_np(self);
 }
 
+// What a priority of Win32's gives: "below normal" and "lowest" stay under a thread's default of 31, "idle" gets that of utility
+// work, "time critical" (the title's sound) the top for applications. "Above normal" and "highest" get the default, because the
+// title's job threads ask for them and spin while they wait, over the threads that make its frames (seen in Darner and Mandy on
+// PCs). All of them share time, so that none is shut out. Under g_wait_mx.
+void apply_priority_locked(gta6rt_thread* t) {
+    const int p = t->priority;
+    sched_param param = {};
+    param.sched_priority = p >= THREAD_PRIORITY_TIME_CRITICAL ? 47 : p >= 0 ? 31 : p > THREAD_PRIORITY_IDLE ? 25 : 20;
+    const int r = pthread_setschedparam(t->pt, SCHED_OTHER, &param);
+    static std::atomic<bool> logged{false};
+    if (r && !logged.exchange(true)) OS_LOG(GTA6RT_LOG_WARN, "thread %#x: priority %d is not taken: %s", t->tid, p, strerror(r));
+}
+
 void run_start_hooks(gta6rt_thread* t) {
     if (t->hooks_ran || !g_have_hooks || !g_hooks.on_start) return;
     t->hooks_ran = true;
@@ -163,6 +176,7 @@ void* trampoline(void* p) {
     pthread_mutex_lock(&g_wait_mx);
     while (t->start_suspend > 0) pthread_cond_wait(&t->gate_cv, &g_wait_mx);
     t->started = true;
+    if (t->priority) apply_priority_locked(t);
     pthread_mutex_unlock(&g_wait_mx);
     // Names set while the thread was suspended, or the guest start address for unnamed title threads (profiling).
     char start_name[24];
@@ -421,7 +435,10 @@ gta6rt_status gta6rt_thread_set_name(gta6rt_thread* t, const char* name) {
 
 gta6rt_status gta6rt_thread_set_priority(gta6rt_thread* t, int win32_priority) {
     if (!t) return GTA6RT_E_INVALID_ARG;
+    pthread_mutex_lock(&g_wait_mx);
     t->priority = win32_priority;
+    if (t->started && !t->finished) apply_priority_locked(t);
+    pthread_mutex_unlock(&g_wait_mx);
     return GTA6RT_OK;
 }
 
@@ -607,7 +624,7 @@ BOOL WINAPI CreateProcessW(LPCWSTR lpApplicationName, LPWSTR lpCommandLine, LPSE
 BOOL WINAPI SetThreadPriority(HANDLE hThread, int nPriority) {
     gta6rt_thread* t = resolve(hThread);
     if (!t) return FALSE;
-    t->priority = nPriority;
+    gta6rt_thread_set_priority(t, nPriority);
     gta6rt_thread_release(t);
     return TRUE;
 }

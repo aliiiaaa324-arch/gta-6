@@ -1,5 +1,6 @@
 #include "t.h"
 
+#include <mach/mach.h>
 #include <tlhelp32.h>
 
 #include <atomic>
@@ -172,13 +173,41 @@ static void test_suspend_resume() {
     CloseHandle(h);
 }
 
+// The base priority the system runs the calling thread at.
+static int system_priority() {
+    thread_extended_info_data_t info = {};
+    mach_msg_type_number_t n = THREAD_EXTENDED_INFO_COUNT;
+    if (thread_info(pthread_mach_thread_np(pthread_self()), THREAD_EXTENDED_INFO, (thread_info_t)&info, &n) != KERN_SUCCESS) return -1;
+    return info.pth_priority;
+}
+static DWORD WINAPI own_priority(LPVOID) { return (DWORD)system_priority(); }
+
 static void test_priority_affinity() {
     SECTION("priority, affinity, ideal processor, description");
     HANDLE self = GetCurrentThread();
     CHECK_EQ(GetThreadPriority(self), THREAD_PRIORITY_NORMAL);
     CHECK(SetThreadPriority(self, THREAD_PRIORITY_HIGHEST));
     CHECK_EQ(GetThreadPriority(self), THREAD_PRIORITY_HIGHEST);
+    const int normal = system_priority();
+    CHECK(SetThreadPriority(self, THREAD_PRIORITY_BELOW_NORMAL));
+    const int below = system_priority();
+    CHECK(SetThreadPriority(self, THREAD_PRIORITY_IDLE));
+    const int idle = system_priority();
+    CHECK(SetThreadPriority(self, THREAD_PRIORITY_TIME_CRITICAL));
+    const int critical = system_priority();
+    CHECK(idle < below && below < normal && normal < critical);
     CHECK(SetThreadPriority(self, THREAD_PRIORITY_NORMAL));
+    CHECK_EQ(system_priority(), normal);
+    HANDLE h = CreateThread(nullptr, 0, own_priority, nullptr, CREATE_SUSPENDED, nullptr);
+    CHECK(SetThreadPriority(h, THREAD_PRIORITY_LOWEST));  // before it starts
+    CHECK_EQ(GetThreadPriority(h), THREAD_PRIORITY_LOWEST);
+    ResumeThread(h);
+    CHECK_EQ(WaitForSingleObject(h, 10000), WAIT_OBJECT_0);
+    DWORD ran_at = 0;
+    CHECK(GetExitCodeThread(h, &ran_at));
+    CHECK_EQ((int)ran_at, below);
+    CHECK(SetThreadPriority(h, THREAD_PRIORITY_NORMAL));  // after its end
+    CloseHandle(h);
     SYSTEM_INFO si;
     GetSystemInfo(&si);
     DWORD_PTR all = si.dwActiveProcessorMask;
