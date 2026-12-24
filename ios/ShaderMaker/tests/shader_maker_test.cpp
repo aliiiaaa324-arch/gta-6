@@ -9,8 +9,10 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <sstream>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <gta6rt_shaderc_msl/catalog.h>
@@ -107,18 +109,21 @@ int main(int argc, char** argv) {
     }
     maker.make_rest(true);
     const fs::path profile = fs::path(store) / "apple/bcpack/history.bcph";
-    const auto before = std::chrono::steady_clock::now();
-    int pools = 0, beside = 0, halfway = 0;
-    std::thread watcher([&] {
-        for (auto now = maker.status(); now.making && std::chrono::steady_clock::now() - before < std::chrono::seconds(120); now = maker.status()) {
-            beside += now.step == "textures" && now.made > listed.made + 3;
-            halfway += now.step == "textures" && now.done > 0 && now.done < now.total;
-            std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        }
-    });
-    check(maker.textures(package, kGoOn, pools, error) && pools == 3, "the texture profile is made", error);
-    watcher.join();
-    check(beside > 0 && halfway > 0 && !maker.status().making, "while the other workers make shaders");
+    int pools = 0;
+    bool asked = false, beside = false, halfway = false;
+    const auto until = [](const std::function<bool()>& ready) {
+        for (int i = 0; i < 3000 && !ready(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        return ready();
+    };
+    const auto look = [&] {  // the profile's worker asks this now and then
+        const auto now = maker.status();
+        halfway |= now.step == "textures" && now.done > 0 && now.done < now.total;
+        if (!std::exchange(asked, true)) beside = until([&] { return maker.status().made > now.made; });
+        return false;
+    };
+    check(maker.textures(package, look, pools, error) && pools == 3, "the texture profile is made", error);
+    check(halfway, "and it says how far it is");
+    check(beside && until([&] { return !maker.status().making; }), "while the other workers make shaders");
     check(fs::exists(profile) && fs::file_size(profile) == 60936 && !fs::exists(store + "/maker/textures"), "and is where the engine looks");
     const auto written = fs::last_write_time(profile);
     maker.limit(1);  // the others end after what they are making
