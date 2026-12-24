@@ -1,5 +1,7 @@
 #include "test_util.h"
 
+#include <mach/mach.h>
+
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -105,6 +107,13 @@ bool read_texture(Device& device, Queue& queue, Texture& texture, std::uint32_t 
     out.assign(p, p + bd.size);
     if (bpp == 4) dump(d, out);
     return true;
+}
+
+double footprint_mib() {
+    task_vm_info_data_t info{};
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) != KERN_SUCCESS) return 0;
+    return double(info.phys_footprint) / 1048576.0;
 }
 
 int finish(const char* name) {

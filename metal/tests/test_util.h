@@ -38,6 +38,8 @@ bool read_texture(gta6rt::gpu::Device& device, gta6rt::gpu::Queue& queue, gta6rt
                   std::uint32_t bytes_per_pixel, std::vector<std::uint8_t>& out,
                   gta6rt::gpu::Status* status = nullptr);
 
+double footprint_mib();  // this process's, as the system counts it
+
 int finish(const char* name);
 
 }  // namespace test

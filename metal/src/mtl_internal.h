@@ -922,10 +922,17 @@ public:
     void make_resident(id<MTLAllocation> allocation);
     void evict(id<MTLAllocation> allocation);
     void commit_residency();
-    // metal::set_encoder_resource: the buffers every compute and render encoder names with useResource.
+    // What every compute and render encoder names with useResource: metal::set_encoder_resource's buffers, and on a GPU without
+    // residency sets (a virtual Mac's) everything the device's set would hold, a heap's resources one by one (useHeap gives a
+    // kernel no texture and no write).
+    struct EncoderResources {
+        std::vector<id<MTLResource>> chosen, written, read;  // read: textures no shader writes
+        bool empty() const { return chosen.empty() && written.empty() && read.empty(); }
+    };
+    bool names_placed() const { return no_residency_sets_; }
     void set_encoder_resource(id<MTLResource> resource, bool on);
     std::uint64_t encoder_resource_version() const { return encoder_resource_version_.load(std::memory_order_acquire); }
-    void encoder_resources(std::vector<id<MTLResource>>& out, std::uint64_t& version);
+    void encoder_resources(EncoderResources& out, std::uint64_t& version);
     std::uint64_t encoder_resource_count();
     std::atomic<std::uint64_t> encoder_resource_uses{0};
     bool table_residency() const { return table_residency_; }
@@ -952,6 +959,8 @@ private:
     void start_pressure_source();
     void dispatch_pressure(MemoryPressure level);
     MTLTextureDescriptor* texture_descriptor(const TextureDesc& desc, const NativeFormat& format, std::string& err) const;
+    void name_in_encoders(id<MTLAllocation> allocation, bool on);
+    template <class T> void name_in(std::vector<T>& list, T object, bool on);
 
     id<MTLDevice> device_;
     DeviceOptions options_;
@@ -976,8 +985,9 @@ private:
     std::mutex residency_mutex_;
     id<MTLResidencySet> resident_ = nil;
     bool resident_dirty_ = false;
+    bool no_residency_sets_ = false;  // the GPU has none: name_in_encoders
     std::mutex encoder_resource_mutex_;
-    std::vector<id<MTLResource>> encoder_resources_;
+    EncoderResources encoder_resources_;
     std::atomic<std::uint64_t> encoder_resource_version_{0};
     struct Retired {
         id object = nil;

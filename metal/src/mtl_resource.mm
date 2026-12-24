@@ -106,7 +106,9 @@ MetalBuffer::MetalBuffer(MetalDevice* device, id<MTLBuffer> buffer, std::uint64_
                          bool tracked, MemoryCategory category, bool resident)
     : device_(device), buffer_(buffer), va_(va), size_(size), placed_(placed), tracked_(tracked), category_(category) {
     if (va_) device_->va_space().add(va_, size_, this);
-    if (!placed_) {
+    if (placed_) {
+        if (device_->names_placed()) device_->make_resident(buffer_);
+    } else {
         resident_ = resident;
         if (resident) device_->make_resident(buffer_);
         accounted_ = category_ == MemoryCategory::host_window ? size_ : buffer_.allocatedSize;
@@ -122,7 +124,7 @@ void MetalBuffer::make_resident() {
 MetalBuffer::~MetalBuffer() {
     if (va_) device_->va_space().remove(va_, this);
     if (va_ && owns_va_) device_->va_space().release(va_, size_);
-    device_->retire(buffer_, placed_ ? nil : buffer_);
+    device_->retire(buffer_, placed_ && !device_->names_placed() ? nil : buffer_);
     if (!placed_) device_->ledger().remove(category_, accounted_);
 }
 
@@ -144,7 +146,9 @@ MetalTexture::MetalTexture(MetalDevice* device, id<MTLTexture> texture, const Te
                                                  slices:NSMakeRange(0, slices)
                                                 swizzle:format_.swizzle];
     }
-    if (!placed_) {
+    if (placed_) {
+        if (device_->names_placed()) device_->make_resident(texture_);
+    } else {
         device_->make_resident(texture_);
         if (category_ != MemoryCategory::count) {
             accounted_ = texture_.allocatedSize;
@@ -154,7 +158,7 @@ MetalTexture::MetalTexture(MetalDevice* device, id<MTLTexture> texture, const Te
 }
 
 MetalTexture::~MetalTexture() {
-    device_->retire(texture_, placed_ ? nil : texture_);
+    device_->retire(texture_, placed_ && !device_->names_placed() ? nil : texture_);
     if (view_) device_->retire(view_);
     if (!placed_ && category_ != MemoryCategory::count) device_->ledger().remove(category_, accounted_);
 }

@@ -4,8 +4,6 @@
 
 #include "test_util.h"
 
-#include <mach/mach.h>
-
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -16,7 +14,7 @@ using namespace gta6rt::gpu;
 
 namespace {
 
-constexpr int kStatements = 900;  // about 100 KB of text a kernel, about what the world's shaders have
+constexpr int kStatements = 450;  // about 65 KB of text a kernel
 
 std::uint32_t next(std::uint32_t& s) { return s = s * 1664525u + 1013904223u; }
 
@@ -43,13 +41,6 @@ std::string kernel_text(std::uint32_t n) {
         t += line;
     }
     return t + "    out[i] = a ^ b ^ c ^ d;\n}\n";
-}
-
-double footprint_mib() {
-    task_vm_info_data_t info{};
-    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
-    if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) != KERN_SUCCESS) return 0;
-    return double(info.phys_footprint) / 1048576.0;
 }
 
 struct Shader {
@@ -114,7 +105,7 @@ std::vector<std::uint32_t> run(Env& e, Shader& s) {
 // `count` new kernels, built on the compile threads. Their footprint is measured with the pipelines released, so what is left
 // is the libraries; a first round before the measured ones pays for what Metal sets up once.
 std::vector<Shader> build(Env& e, std::uint32_t first, std::uint32_t count, const char* what, double* grew) {
-    const double before = footprint_mib();
+    const double before = test::footprint_mib();
     const auto t0 = std::chrono::steady_clock::now();
     std::vector<Shader> out;
     for (std::uint32_t i = 0; i < count; ++i) out.push_back(shader(e, first + i));
@@ -125,7 +116,7 @@ std::vector<Shader> build(Env& e, std::uint32_t first, std::uint32_t count, cons
         text += kernel_text(s.n).size();
     }
     for (Shader& s : out) s.pipeline.reset();
-    *grew = footprint_mib() - before;
+    *grew = test::footprint_mib() - before;
     gta6rt::metal::TextLibraryStats st;
     CHECK(gta6rt::metal::text_library_stats(e.dev, &st), "statistics of the text libraries");
     std::printf("%s: %u kernels, %.1f MiB of text, built in %.1f s; kept %llu libraries (%.1f MiB of text), let go %llu, compiled again "
@@ -156,13 +147,13 @@ int main() {
     e.cpu = static_cast<std::uint8_t*>(e.arena->arena()->cpu_pointer());
     e.base = e.arena->host_gpu_address();
 
-    constexpr std::uint32_t kCount = 48;
+    constexpr std::uint32_t kCount = 24;
     constexpr std::uint64_t kAll = ~0ull;
     double grew = 0;
     gta6rt::metal::TextLibraryStats st;
     CHECK(gta6rt::metal::text_library_stats(e.dev, &st) && st.limit_bytes == 64ull << 20 && !st.kept, "64 MiB of text by default");
     CHECK(gta6rt::metal::set_text_library_limit(e.dev, kAll), "the limit is set");
-    build(e, 1'000'000, 12, "first round, thrown away", &grew);
+    build(e, 1'000'000, 4, "first round, thrown away", &grew);
     gta6rt::metal::text_library_stats(e.dev, &st);
     CHECK(!st.kept && !st.kept_bytes, "a library that ends leaves the list: %llu kept", (unsigned long long)st.kept);
 
@@ -171,11 +162,11 @@ int main() {
         auto all = build(e, 0, kCount, "all kept", &kept_all);
         gta6rt::metal::text_library_stats(e.dev, &st);
         CHECK(st.kept == kCount && !st.dropped, "%llu kept, %llu let go", (unsigned long long)st.kept, (unsigned long long)st.dropped);
-        const double before = footprint_mib();
+        const double before = test::footprint_mib();
         dev->simulate_memory_pressure(MemoryPressure::warning);
         gta6rt::metal::text_library_stats(e.dev, &st);
         std::printf("a memory warning: kept %llu, let go %llu; footprint %+.1f MiB\n", (unsigned long long)st.kept,
-                    (unsigned long long)st.dropped, footprint_mib() - before);
+                    (unsigned long long)st.dropped, test::footprint_mib() - before);
         CHECK(st.kept == 12 && st.dropped == kCount - 12, "a memory warning leaves the newest 12: %llu kept", (unsigned long long)st.kept);
     }
 

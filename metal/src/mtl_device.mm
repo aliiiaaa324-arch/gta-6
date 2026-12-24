@@ -246,7 +246,10 @@ MetalDevice::MetalDevice(id<MTLDevice> device, const DeviceOptions& options) : d
             rd.initialCapacity = 1024;
             NSError* error = nil;
             resident_ = [device_ newResidencySetWithDescriptor:rd error:&error];
-            if (!resident_) log("device residency set: %s", error.localizedDescription.UTF8String);
+            if (!resident_) {
+                no_residency_sets_ = true;
+                log("this GPU has no residency sets (%s): every encoder names all resources", error ? error.localizedDescription.UTF8String : "no reason given");
+            }
         }
     }
     listener_queue_ = dispatch_queue_create("gta6rt.metal.events", DISPATCH_QUEUE_SERIAL);
@@ -326,23 +329,38 @@ id<MTLBuffer> MetalDevice::quad_pattern(std::uint32_t quads) {
 }
 
 void MetalDevice::make_resident(id<MTLAllocation> allocation) {
+    if (no_residency_sets_) name_in_encoders(allocation, true);
     if (!resident_ || !allocation) return;
     std::lock_guard lock(residency_mutex_);
     [resident_ addAllocation:allocation];
     resident_dirty_ = true;
 }
 
-void MetalDevice::set_encoder_resource(id<MTLResource> resource, bool on) {
-    if (!resource) return;
+template <class T> void MetalDevice::name_in(std::vector<T>& list, T object, bool on) {
     std::lock_guard lock(encoder_resource_mutex_);
-    auto it = std::find(encoder_resources_.begin(), encoder_resources_.end(), resource);
-    if (on == (it != encoder_resources_.end())) return;
-    if (on) encoder_resources_.push_back(resource);
-    else encoder_resources_.erase(it);
+    auto it = std::find(list.begin(), list.end(), object);
+    if (on == (it != list.end())) return;
+    if (on) list.push_back(object);
+    else list.erase(it);
     encoder_resource_version_.fetch_add(1, std::memory_order_acq_rel);
 }
 
-void MetalDevice::encoder_resources(std::vector<id<MTLResource>>& out, std::uint64_t& version) {
+void MetalDevice::set_encoder_resource(id<MTLResource> resource, bool on) {
+    if (resource) name_in(encoder_resources_.chosen, resource, on);
+}
+
+void MetalDevice::name_in_encoders(id<MTLAllocation> allocation, bool on) {
+    if (!allocation || [allocation conformsToProtocol:@protocol(MTLHeap)]) return;  // what is placed in a heap is named itself
+    bool written = true;
+    if ([allocation conformsToProtocol:@protocol(MTLTexture)]) {
+        const MTLTextureUsage usage = ((id<MTLTexture>)allocation).usage;
+        written = usage & MTLTextureUsageShaderWrite;
+        if (!written && !(usage & MTLTextureUsageShaderRead)) return;
+    }
+    name_in(written ? encoder_resources_.written : encoder_resources_.read, (id<MTLResource>)allocation, on);
+}
+
+void MetalDevice::encoder_resources(EncoderResources& out, std::uint64_t& version) {
     std::lock_guard lock(encoder_resource_mutex_);
     out = encoder_resources_;
     version = encoder_resource_version_.load(std::memory_order_acquire);
@@ -350,10 +368,11 @@ void MetalDevice::encoder_resources(std::vector<id<MTLResource>>& out, std::uint
 
 std::uint64_t MetalDevice::encoder_resource_count() {
     std::lock_guard lock(encoder_resource_mutex_);
-    return encoder_resources_.size();
+    return encoder_resources_.chosen.size();
 }
 
 void MetalDevice::evict(id<MTLAllocation> allocation) {
+    if (no_residency_sets_) name_in_encoders(allocation, false);
     if (!resident_ || !allocation) return;
     std::lock_guard lock(residency_mutex_);
     [resident_ removeAllocation:allocation];
@@ -449,7 +468,7 @@ void MetalDevice::probe_caps() {
     caps_.process_arch = "arm64";
 #endif
     caps_.argument_buffers_tier = device_.argumentBuffersSupport == MTLArgumentBuffersTier2 ? 2 : 1;
-    if (@available(macOS 15.0, *)) caps_.residency_sets = true;
+    if (@available(macOS 15.0, *)) caps_.residency_sets = !no_residency_sets_;
     caps_.family_apple7 = [device_ supportsFamily:MTLGPUFamilyApple7];
     caps_.family_apple8 = [device_ supportsFamily:MTLGPUFamilyApple8];
     caps_.family_apple9 = [device_ supportsFamily:MTLGPUFamilyApple9];

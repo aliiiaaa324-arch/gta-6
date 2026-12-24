@@ -2116,26 +2116,27 @@ private:
     std::vector<const void*> rp_targets_;
     std::vector<MetalDescriptorHeap*> cb_tables_;
     std::vector<std::uint8_t> stage_block_;
-    std::vector<id<MTLResource>> named_;
+    MetalDevice::EncoderResources named_;
     std::uint64_t named_version_ = UINT64_MAX;
-    bool refresh_named() {
+    template <class Name> void declare_named(Name name) {
         if (d_->encoder_resource_version() != named_version_) d_->encoder_resources(named_, named_version_);
-        if (named_.empty()) return false;
-        d_->encoder_resource_uses.fetch_add(1, std::memory_order_relaxed);
-        return true;
+        if (named_.empty()) return;
+        if (!named_.chosen.empty()) d_->encoder_resource_uses.fetch_add(1, std::memory_order_relaxed);
+        const auto each = [&](const std::vector<id<MTLResource>>& list, MTLResourceUsage usage) {
+            if (list.empty()) return;
+            std::vector<__unsafe_unretained id<MTLResource>> raw(list.begin(), list.end());
+            name(raw, usage);
+        };
+        each(named_.chosen, MTLResourceUsageRead | MTLResourceUsageWrite);
+        each(named_.written, MTLResourceUsageRead | MTLResourceUsageWrite);
+        each(named_.read, MTLResourceUsageRead);
     }
     void declare_named(id<MTLComputeCommandEncoder> enc) {
-        if (!refresh_named()) return;
-        std::vector<__unsafe_unretained id<MTLResource>> list(named_.begin(), named_.end());
-        [enc useResources:list.data() count:list.size() usage:MTLResourceUsageRead | MTLResourceUsageWrite];
+        declare_named([&](const auto& l, MTLResourceUsage usage) { [enc useResources:l.data() count:l.size() usage:usage]; });
     }
     void declare_named(id<MTLRenderCommandEncoder> enc) {
-        if (!refresh_named()) return;
-        std::vector<__unsafe_unretained id<MTLResource>> list(named_.begin(), named_.end());
-        [enc useResources:list.data()
-                    count:list.size()
-                    usage:MTLResourceUsageRead | MTLResourceUsageWrite
-                   stages:MTLRenderStageVertex | MTLRenderStageFragment | MTLRenderStageObject | MTLRenderStageMesh];
+        const MTLRenderStages stages = MTLRenderStageVertex | MTLRenderStageFragment | MTLRenderStageObject | MTLRenderStageMesh;
+        declare_named([&](const auto& l, MTLResourceUsage usage) { [enc useResources:l.data() count:l.size() usage:usage stages:stages]; });
     }
     NSMutableArray* kept_ = [NSMutableArray new];
     id<MTLBuffer> constants_ = nil;

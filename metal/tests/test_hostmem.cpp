@@ -1,5 +1,6 @@
 #include "test_util.h"
 
+#include <gta6rt/file_memory.hpp>
 #include <mach/mach.h>
 #include <sys/mman.h>
 
@@ -62,12 +63,20 @@ int check_frame(const std::uint32_t* out, std::uint32_t frame) {
     return bad;
 }
 
-void title_heap(Env& e) {
+// `in_file`: the title's pages are a file's, as on the phone (gta6rt/file_memory.hpp).
+void title_heap(Env& e, bool in_file) {
     const std::uint64_t page = e.dev->caps().host_page_size;
     void* want = reinterpret_cast<void*>(kHeapVa);
-    void* title = mmap(want, kHeapBytes, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE | MAP_FIXED, -1, 0);
+    void* title = MAP_FAILED;
+    if (in_file) {
+        const char* tmp = std::getenv("TMPDIR");
+        title = gta6rt::map_file_memory(tmp ? tmp : "/tmp", kHeapBytes);
+        if (!title) title = MAP_FAILED;
+    } else {
+        title = mmap(want, kHeapBytes, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE | MAP_FIXED, -1, 0);
+    }
     const bool low = title == want;
-    if (!low) title = mmap(nullptr, kHeapBytes, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+    if (!low && !in_file) title = mmap(nullptr, kHeapBytes, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
     CHECK(title != MAP_FAILED, "title heap mapping");
     if (title == MAP_FAILED) return;
     vm_address_t alias = 0;
@@ -77,7 +86,9 @@ void title_heap(Env& e) {
     CHECK(kr == KERN_SUCCESS, "host alias of the title pages (vm_remap %d)", kr);
     std::printf("title heap: %llu MiB at %p (%s), host alias at 0x%llx, page %llu B\n",
                 (unsigned long long)(kHeapBytes >> 20), title,
-                low ? "below 4 GiB at VIctory's 0x34310000" : "below-4-GiB placement refused in this process, anywhere",
+                in_file ? "in a file"
+                : low   ? "below 4 GiB at VIctory's 0x34310000"
+                        : "below-4-GiB placement refused in this process, anywhere",
                 (unsigned long long)alias, (unsigned long long)page);
     if (kr != KERN_SUCCESS) return;
     auto* tv = static_cast<std::uint8_t*>(title);
@@ -113,6 +124,7 @@ void title_heap(Env& e) {
     BufferDesc tsd{64, MemoryKind::readback, usage::copy, "ts"};
     auto tsb = e.dev->create_buffer(tsd);
 
+    const double before = test::footprint_mib();
     double inplace_frame = 0, copy_frame = 0, copy_cpu = 0, copy_gpu = 0, write_cpu = 0;
     int bad_inplace = 0, bad_copy = 0;
     for (std::uint32_t f = 0; f < kFrames; ++f) {
@@ -134,6 +146,8 @@ void title_heap(Env& e) {
         inplace_frame += since(t1);
         bad_inplace += check_frame(static_cast<const std::uint32_t*>(out->cpu_pointer()), f);
     }
+    std::printf("%.0f MiB of the title's pages written and read by the GPU: the footprint grew by %.1f MiB\n",
+                double(6) * kDraws * kBlock / (1 << 20), test::footprint_mib() - before);
     for (std::uint32_t f = 0; f < kFrames; ++f) {
         fill_frame(ring, f);
         const std::uint64_t slice = std::uint64_t(f % 6) * kDraws * kBlock;
@@ -350,7 +364,8 @@ int main() {
     e.bump = make("cs_bump", {64, 1, 1});
     e.ocean = make("cs_ocean", {16, 16, 1});
     if (test::failures) return test::finish("metal_test_hostmem");
-    title_heap(e);
+    title_heap(e, false);
+    title_heap(e, true);
     ocean(e);
     test::print_stats(dev->stats());
     return test::finish("metal_test_hostmem");
