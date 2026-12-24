@@ -1213,6 +1213,12 @@ std::string memory_detail(gpu::Device* device, unsigned max_labels) {
                   double(va.bump_used) / 1048576.0, double(va.bump_size) / 1048576.0, double(va.free_bytes) / 1048576.0,
                   (unsigned long long)va.reused, (unsigned long long)va.exhausted);
     out += t;
+    if (const TextLibraryStats tl = d->text_libraries().stats(); tl.kept || tl.dropped) {
+        std::snprintf(t, sizeof t, "; compiled text libraries kept %llu (%.1f MiB of text), let go %llu, compiled again %llu",
+                      (unsigned long long)tl.kept, double(tl.kept_bytes) / 1048576.0, (unsigned long long)tl.dropped,
+                      (unsigned long long)tl.compiled_again);
+        out += t;
+    }
     return out;
 }
 

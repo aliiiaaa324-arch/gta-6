@@ -384,21 +384,98 @@ static std::string library_error(const std::string& label, const std::string& me
     return out;
 }
 
+MetalLibrary::~MetalLibrary() { device_->text_libraries().forget(this); }
+
 id<MTLLibrary> MetalLibrary::mtl(std::string* error) {
-    std::lock_guard lock(mutex_);
-    if (!library_ && error_.empty()) {
-        double secs = 0;
-        std::string text;
-        if (!options_.read || options_.read(text, &error_))
-            library_ = device_->compile_msl(options_.read ? text : source_, options_.language_major, options_.language_minor,
-                                            options_.fast_math, &error_, &secs);
-        else if (error_.empty())
-            error_ = "the MSL text could not be read";
-        seconds_ = secs;
-        if (!library_ && error_.empty()) error_ = "MSL compile failed";
+    id<MTLLibrary> out = nil;
+    {
+        std::lock_guard lock(mutex_);
+        if (!library_ && error_.empty()) {
+            double secs = 0;
+            std::string text;
+            if (!options_.read || options_.read(text, &error_))
+                library_ = device_->compile_msl(options_.read ? text : source_, options_.language_major, options_.language_minor,
+                                                options_.fast_math, &error_, &secs);
+            else if (error_.empty())
+                error_ = "the MSL text could not be read";
+            seconds_ = secs;
+            if (!library_ && error_.empty()) error_ = "MSL compile failed";
+            if (library_ && let_go_) device_->text_libraries().compiled_again();
+        }
+        if (!library_ && error) *error = error_;
+        out = library_;
     }
-    if (!library_ && error) *error = error_;
-    return library_;
+    if (out && (options_.read || !source_.empty())) device_->text_libraries().used(this);
+    return out;
+}
+
+bool MetalLibrary::let_go(__strong id<MTLLibrary>& out) {
+    std::unique_lock lock(mutex_, std::try_to_lock);
+    if (!lock) return false;
+    out = library_;
+    library_ = nil;
+    let_go_ = true;
+    return true;
+}
+
+TextLibraries::TextLibraries() {
+    const char* v = std::getenv("GTA6RT_METAL_TEXT_LIBRARY_MB");
+    limit_ = (v && *v ? std::strtoull(v, nullptr, 10) : 64) << 20;
+}
+
+// `gone` holds what was let go until the caller is out of the lock: releasing a library can take a while.
+void TextLibraries::trim(std::uint64_t text_bytes, std::vector<id<MTLLibrary>>& gone) {
+    for (auto it = order_.end(); it != order_.begin() && bytes_ > text_bytes && order_.size() > kNewest;) {
+        --it;
+        MetalLibrary* library = *it;
+        id<MTLLibrary> compiled = nil;
+        if (!library->let_go(compiled)) continue;
+        if (compiled) gone.push_back(compiled);
+        bytes_ -= library->bytes();
+        ++dropped_;
+        at_.erase(library);
+        it = order_.erase(it);
+    }
+}
+
+void TextLibraries::used(MetalLibrary* library) {
+    std::vector<id<MTLLibrary>> gone;
+    std::lock_guard lock(mutex_);
+    if (auto it = at_.find(library); it != at_.end()) {
+        order_.splice(order_.begin(), order_, it->second);
+        return;
+    }
+    order_.push_front(library);
+    at_[library] = order_.begin();
+    bytes_ += library->bytes();
+    trim(limit_, gone);
+}
+
+void TextLibraries::forget(MetalLibrary* library) {
+    std::lock_guard lock(mutex_);
+    auto it = at_.find(library);
+    if (it == at_.end()) return;
+    bytes_ -= library->bytes();
+    order_.erase(it->second);
+    at_.erase(it);
+}
+
+void TextLibraries::set_limit(std::uint64_t text_bytes) {
+    std::vector<id<MTLLibrary>> gone;
+    std::lock_guard lock(mutex_);
+    limit_ = text_bytes;
+    trim(limit_, gone);
+}
+
+void TextLibraries::drop_idle() {
+    std::vector<id<MTLLibrary>> gone;
+    std::lock_guard lock(mutex_);
+    trim(0, gone);
+}
+
+TextLibraryStats TextLibraries::stats() const {
+    std::lock_guard lock(mutex_);
+    return {limit_, order_.size(), bytes_, dropped_, compiled_again_.load()};
 }
 
 std::string MetalLibrary::read_source() const {
@@ -2073,6 +2150,20 @@ bool archive_close_stats(gpu::Device* device, ArchiveCloseStats* out) {
     auto* d = dynamic_cast<MetalDevice*>(device);
     if (!d || !out) return false;
     d->archive_close_counts(&out->closed_now, &out->closed_total, &out->reopened_total);
+    return true;
+}
+
+bool text_library_stats(gpu::Device* device, TextLibraryStats* out) {
+    auto* d = dynamic_cast<MetalDevice*>(device);
+    if (!d || !out) return false;
+    *out = d->text_libraries().stats();
+    return true;
+}
+
+bool set_text_library_limit(gpu::Device* device, std::uint64_t text_bytes) {
+    auto* d = dynamic_cast<MetalDevice*>(device);
+    if (!d) return false;
+    d->text_libraries().set_limit(text_bytes);
     return true;
 }
 

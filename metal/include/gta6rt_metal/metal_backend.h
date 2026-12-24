@@ -34,6 +34,14 @@ struct ArchiveCloseStats {
 // Tests: shards closed now, and closed and reopened since the device was created.
 bool archive_close_stats(gpu::Device* device, ArchiveCloseStats* out);
 
+// The libraries compiled from MSL text that stay in memory (GTA6RT_METAL_TEXT_LIBRARY_MB, MiB of their text; 64). The least
+// recently used are let go over the limit, and compiled again when another pipeline names them.
+struct TextLibraryStats {
+    std::uint64_t limit_bytes = 0, kept = 0, kept_bytes = 0, dropped = 0, compiled_again = 0;
+};
+bool text_library_stats(gpu::Device* device, TextLibraryStats* out);
+bool set_text_library_limit(gpu::Device* device, std::uint64_t text_bytes);
+
 // A window whose content view is a CAMetalLayer, for tests and for hosts without their own window layer.
 // Created on the main thread; visible=false gives a layer without a window.
 class Window {

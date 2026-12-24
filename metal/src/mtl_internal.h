@@ -11,6 +11,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <deque>
+#include <list>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -273,13 +274,17 @@ private:
 class MetalLibrary final : public gpu::ShaderLibrary {
 public:
     MetalLibrary(MetalDevice* device, id<MTLLibrary> library, std::string source, double seconds, MslOptions options);
+    ~MetalLibrary() override;
     std::vector<std::string> function_names() const override;
     const std::string& source() const override { return source_; }
     std::string read_source() const override;
     double compile_seconds() const override { return seconds_; }
-    // Compiles a deferred library (once, on whichever thread asks first); nil and an error if it fails.
+    // The compiled library. A deferred one, and one TextLibraries let go, is compiled on whichever thread asks first; nil and
+    // an error if it fails.
     id<MTLLibrary> mtl(std::string* error = nullptr);
-    bool deferred_pending() const { return !library_ && error_.empty(); }
+    // TextLibraries: hands over the compiled library, to be compiled again when it is next asked for. False while another
+    // thread is in mtl().
+    bool let_go(__strong id<MTLLibrary>& out);
     const std::string& label() const { return label_; }
     // Size of what the device compiler is given (metallib bytes, else MSL text): the compile queue's cost estimate.
     void set_bytes(std::size_t n) { bytes_ = n; }
@@ -294,6 +299,31 @@ private:
     double seconds_;
     MslOptions options_;
     std::string label_, error_;
+    bool let_go_ = false;
+};
+
+// The libraries compiled from MSL text. Metal keeps a library's code in memory for as long as the object lives, and a pipeline
+// needs it only while it is built, so only the most recently used ones stay: GTA6RT_METAL_TEXT_LIBRARY_MB MiB of their text
+// (64), and the newest few whatever the limit. A metallib's code is a file mapping instead (create_library_metallib).
+class TextLibraries {
+public:
+    TextLibraries();
+    void used(MetalLibrary* library);
+    void forget(MetalLibrary* library);
+    void compiled_again() { ++compiled_again_; }
+    void set_limit(std::uint64_t text_bytes);
+    void drop_idle();  // a memory warning: only the newest few stay
+    TextLibraryStats stats() const;
+
+private:
+    using Order = std::list<MetalLibrary*>;  // the most recently used first
+    void trim(std::uint64_t text_bytes, std::vector<id<MTLLibrary>>& gone);
+    static constexpr std::size_t kNewest = 12;  // what the compile threads are using now
+    mutable std::mutex mutex_;                  // taken before a library's own, never while one is held
+    Order order_;
+    std::unordered_map<MetalLibrary*, Order::iterator> at_;
+    std::uint64_t limit_ = 0, bytes_ = 0, dropped_ = 0;
+    std::atomic<std::uint64_t> compiled_again_{0};
 };
 
 struct StagePlan {
@@ -868,6 +898,7 @@ public:
     VaSpace& va_space() { return va_; }
     ValuePump& pump() { return pump_; }
     CompileQueue& compiler() { return compiler_; }
+    TextLibraries& text_libraries() { return text_libraries_; }
     MTLSharedEventListener* listener() const { return listener_; }
     id<MTLRenderPipelineState> compose_pipeline(MTLPixelFormat format, PlaneBlend blend);
     id<MTLSamplerState> compose_sampler(Filter filter) const { return filter == Filter::linear ? compose_linear_ : compose_sampler_; }
@@ -929,6 +960,7 @@ private:
     MemoryLedger ledger_;
     VaSpace va_;
     ValuePump pump_;
+    TextLibraries text_libraries_;
     CompileQueue compiler_;
     MTLSharedEventListener* listener_ = nil;
     dispatch_queue_t listener_queue_ = nullptr;

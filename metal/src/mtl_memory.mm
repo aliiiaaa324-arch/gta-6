@@ -133,6 +133,7 @@ void MetalDevice::start_machine_guard() {
 void MetalDevice::dispatch_pressure(MemoryPressure level) {
     pressure_level_ = std::uint32_t(level);
     pressure_events_++;
+    if (level != MemoryPressure::normal) text_libraries_.drop_idle();
     std::vector<std::function<void(MemoryPressure)>> handlers;
     {
         std::lock_guard lock(pressure_mutex_);
