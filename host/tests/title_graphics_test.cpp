@@ -1,0 +1,111 @@
+// Host test of title_graphics.cpp: what a choice writes into the title's settings block, and that the title gets its own values back.
+#include "../src/title_graphics.h"
+
+#include <cstdio>
+#include <cstring>
+#include <vector>
+
+using namespace host::title;
+
+static int g_failed = 0, g_checks = 0;
+#define CHECK(c) do { ++g_checks; if (!(c)) { ++g_failed; std::printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
+
+namespace {
+
+constexpr int kSunShadows = 0x4A0, kGi = 0x4A8, kGrass = 0x518, kDetail = 0x524, kBlur = 0x56C, kLocalRays = 0x58C, kHeight = 0x658, kUpscaling = 0x594;
+
+struct Block {
+    std::vector<std::uint8_t> bytes = std::vector<std::uint8_t>(kSettingsBlock + 16, 0xEE);
+    std::uint8_t* data() { return bytes.data(); }
+    int word(int at) const { int v; std::memcpy(&v, &bytes[at], 4); return v; }
+    float real(int at) const { float v; std::memcpy(&v, &bytes[at], 4); return v; }
+    void word(int at, int v) { std::memcpy(&bytes[at], &v, 4); }
+    void real(int at, float v) { std::memcpy(&bytes[at], &v, 4); }
+};
+
+Block console() {
+    Block b;
+    b.word(kSunShadows, 1), b.word(kGi, 1), b.real(kGrass, 1), b.real(kDetail, 1), b.bytes[kBlur] = 1, b.word(kLocalRays, 0), b.word(kHeight, 1080), b.word(kUpscaling, 2);
+    return b;
+}
+
+}  // namespace
+
+int main() {
+    {  // the title's own: not a byte changes
+        Graphics g;
+        CHECK(g.choose("game").empty() && g.choose("").empty());
+        Block b = console();
+        const auto before = b.bytes;
+        g.put(b.data());
+        CHECK(b.bytes == before && g.kept().empty() && !g.detail_distance() && g.drawn_scale() == 0);
+        CHECK(g.summary() == "the title's own");
+    }
+    {  // the presets
+        for (const char* name : {"light", "lightest"}) {  // and "game": the names ios/App/Options.cpp hands over
+            Graphics g;
+            CHECK(g.choose(name).empty());
+            Block b = console();
+            g.put(b.data());
+            CHECK(b.word(kSunShadows) == 0 && b.word(kGi) == 0 && b.real(kGrass) == 0.25f && b.bytes[kBlur] == 0);
+            CHECK(b.bytes[kBlur + 1] == 0xEE && b.word(kHeight) == 1080 && b.word(kLocalRays) == 0 && b.word(kUpscaling) == 2);
+            for (std::size_t i = kSettingsBlock; i < b.bytes.size(); ++i) CHECK(b.bytes[i] == 0xEE);
+            CHECK(g.detail_distance() && *g.detail_distance() == b.real(kDetail) && b.real(kDetail) < 1);
+        }
+        Graphics light, lightest;
+        light.choose("light"), lightest.choose("lightest");
+        CHECK(lightest.drawn_scale() == 0.5 && light.drawn_scale() > 0.5 && light.drawn_scale() < 2.0 / 3);
+    }
+    {  // single values, after a preset and alone; what cannot be taken is named and leaves the rest as it is
+        Graphics g;
+        CHECK(g.choose("light; grass_lod = 0.75, motion_blur=on;render_scale=0.75") == "");
+        Block b = console();
+        g.put(b.data());
+        CHECK(b.real(kGrass) == 0.75f && b.bytes[kBlur] == 1 && b.word(kGi) == 0 && g.drawn_scale() == 0.75);
+        CHECK(g.choose("grass_lod=9;resolution=720;rt_local_shadows=high;global_illumination_quality=ultra;fast;render_scale=2;motion_blur=;decal_quality=1x;tree_quality=high") ==
+              "grass_lod=9; resolution=720; rt_local_shadows=high; global_illumination_quality=ultra; fast; render_scale=2; motion_blur=; decal_quality=1x");
+        CHECK(g.summary() == "tree_quality 2");
+    }
+    {  // back to the title's own while it runs
+        Graphics g;
+        g.choose("lightest");
+        Block b = console();
+        g.put(b.data());
+        CHECK(g.summary().find("grass_lod 0.25 (the title's 1)") != std::string::npos);
+        g.choose("game");
+        g.put(b.data());
+        CHECK(b.bytes == console().bytes && *g.detail_distance() == 1.0f);
+    }
+    {  // and at a later start, when the title has read our values back from its own file; what the player changed there since stays
+        Graphics first;
+        first.choose("lightest");
+        Block b = console();
+        first.put(b.data());
+        Graphics later;
+        later.recall(first.kept());
+        later.choose("game");
+        Block read = b;
+        read.bytes[kBlur] = 1;
+        later.put(read.data());
+        CHECK(read.bytes == console().bytes && later.kept() == first.kept());
+        Graphics again;
+        again.recall(first.kept());
+        again.choose("light");
+        Block second = b;
+        again.put(second.data());
+        again.choose("game");
+        again.put(second.data());
+        CHECK(second.real(kGrass) == 1.0f && second.real(kDetail) == 1.0f && second.bytes[kBlur] == 1);
+    }
+    {  // a file that is not ours
+        Graphics g;
+        g.recall("grass_lod\nnothing 1 2\ngrass_lod zz 3\n\x01\x02 3f800000 3f000000\ngrass_lod 3f800000 3e800000 and more\n");
+        CHECK(g.kept() == "grass_lod 3f800000 3e800000\n");
+    }
+    CHECK((drawn_size(0.5, 1920, 1080) == std::pair<std::int32_t, std::int32_t>{960, 544}));
+    CHECK((drawn_size(0.58, 1920, 1080) == std::pair<std::int32_t, std::int32_t>{1120, 624}));
+    CHECK((drawn_size(1, 1920, 1080) == std::pair<std::int32_t, std::int32_t>{1920, 1072}));
+    CHECK((drawn_size(0.25, 20, 1) == std::pair<std::int32_t, std::int32_t>{16, 16}));
+    std::printf("title_graphics_test: %d checks, %d failed\n", g_checks, g_failed);
+    return g_failed ? 1 : 0;
+}

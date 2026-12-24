@@ -152,5 +152,6 @@ MoltenVK dylib) and a shader corpus for Apple Vulkan drivers (`shaders_vk/`), an
 ## Credits and licence
 
 VIa is built on [leonida](https://github.com/ubiquitarianism/leonida) and takes findings from [VIctory](https://github.com/Marvisak/VIctory) and its forks; each ported file's
-origin is recorded in the `ORIGIN.md` next to it. Vendored third-party code under `third_party/` and `xma/` keeps its
+origin is recorded in the `ORIGIN.md` next to it. The repairs of the title's own faults and the places of its graphics settings come from
+Mandy and Victory-xmem, the numbers of the light presets from Leila (all GPL-3.0; named in `host/src/title_{fixes,graphics}.cpp`). Vendored third-party code under `third_party/` and `xma/` keeps its
 own licence. Everything else is GPL-3.0-or-later; see [LICENSE](LICENSE).

@@ -17,6 +17,7 @@
 #include "mac_window.h"
 #include "register.h"
 #include "window_shim.h"
+#include "title_fixes.h"
 #include "title_watch.h"
 #include "governor/governor.h"
 
@@ -1133,6 +1134,7 @@ int main(int argc, char** argv) {
             logf("null-PSO bind patch at RVA %#x: %s (a refused PSO leaves the previous one bound; counted as null_pso_skips)",
                  rva, gta6rt_status_name(gta6rt_loader_patch_rva(g_exe, rva, patch, sizeof patch)));
     }
+    if (rep.known_image && !g_args.marker) host::title::install_fixes(g_exe_info.base, g_args.run_dir);
     for (uint32_t rva : g_args.breaks) {
         const uint8_t int3 = 0xCC;
         logf("breakpoint at RVA %#x: %s", rva, gta6rt_status_name(gta6rt_loader_patch_rva(g_exe, rva, &int3, 1)));

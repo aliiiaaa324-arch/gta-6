@@ -1,0 +1,177 @@
+// title_fixes.cpp against an image of our own: small functions stand at the places it changes, begin with the bytes it expects there and
+// are called as guest code. Runs where guest code does (iOS and its Simulator: FEXCore). Nothing of the title is in it.
+#include "../src/title_fixes.h"
+#include "../src/title_graphics.h"
+
+#include <gta6rt/isa.h>
+
+#include <sys/mman.h>
+#include <unistd.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+namespace {
+
+int g_failed = 0, g_checks = 0;
+#define CHECK(c) do { ++g_checks; if (!(c)) { ++g_failed; std::printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
+
+using Bytes = std::vector<std::uint8_t>;
+
+constexpr std::uint32_t kImage = 0xA200000;
+constexpr std::uint32_t kLockObject = 0x76B8E70, kDetail = 0xA15E200, kPoolCaller = 0x5ADA15C, kSet = 0x1000, kPlain = 0x2000;
+std::uint8_t* g_image;
+
+std::uint64_t at(std::uint32_t rva) { return reinterpret_cast<std::uint64_t>(g_image) + rva; }
+
+void lay(std::uint32_t rva, std::initializer_list<Bytes> parts) {
+    for (const Bytes& p : parts) std::memcpy(g_image + rva, p.data(), p.size()), rva += p.size();
+}
+
+Bytes address(std::uint64_t v) {
+    Bytes b(8);
+    std::memcpy(b.data(), &v, 8);
+    return b;
+}
+
+std::uint64_t call(std::uint64_t target, std::initializer_list<std::uint64_t> arguments) {
+    gta6rt_guest_args a{};
+    for (std::uint64_t v : arguments) a.args[a.count++] = v;
+    gta6rt_guest_ret r{};
+    CHECK(gta6rt_isa_call_guest(target, &a, &r) == GTA6RT_OK);
+    return r.rax;
+}
+
+void build_the_image() {
+    // Every register a callee may change is changed: what stands in front of a function must not rely on them.
+    const Bytes kSpoil = {0x48, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF, 0x48, 0x89, 0xC1, 0x48, 0x89, 0xC2, 0x49, 0x89, 0xC0,
+                          0x49, 0x89, 0xC1, 0x49, 0x89, 0xC2, 0x49, 0x89, 0xC3, 0xC3};
+    lay(0x4B40, {{0xF0, 0xFF, 0x01}, kSpoil});     // lock: lock inc dword [rcx]
+    lay(0x4D9DAB0, {{0xF0, 0xFF, 0x09}, kSpoil});  // unlock: lock dec dword [rcx]
+    // slot_ensure(this, size, slot): 1,000,000 times the lock's depth + size + slot[1] + slot[0]
+    lay(0xBC0380, {{0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x41, 0x8B, 0x68, 0x04, 0x4C, 0x89, 0xC7},
+                   {0x48, 0xB8}, address(at(kLockObject)), {0x8B, 0x00, 0x69, 0xC0, 0x40, 0x42, 0x0F, 0x00},
+                   {0x01, 0xD0, 0x01, 0xE8, 0x03, 0x07, 0x48, 0x83, 0xC4, 0x28, 0x5B, 0x5D, 0x5F, 0x5E, 0xC3}});
+    lay(0xAD52DB, {{0x66, 0x39, 0x0D, 0x4E, 0x9D, 0x5B, 0x08, 0x74, 0x0A}});
+    lay(0x5267747, {{0x0F, 0x84, 0xAE, 0x05, 0x00, 0x00}});
+    lay(0x5267C7F, {{0x48, 0x89, 0xF9, 0x48, 0x81, 0xC4, 0x68, 0x04, 0x00, 0x00, 0x5B, 0x5D, 0x5F, 0x5E, 0x41, 0x5C,
+                     0x41, 0x5D, 0x41, 0x5E, 0x41, 0x5F, 0xC5, 0xF8, 0x77, 0xE9, 0x13, 0x5E, 0xB3, 0xFF}});
+    lay(kPoolCaller, {{0x48, 0x83, 0xEC, 0x28, 0xE8, 0xDB, 0x4D, 0x5F, 0xFF, 0x48, 0x83, 0xC4, 0x28, 0xC3}});
+    lay(0x50CEF40, {{0x41, 0x8D, 0x04, 0x11, 0xC3}});  // lookup(table, buckets, hash, default): default + buckets
+    // apply(manager, block, flag): copies the block to manager + 0x848, returns the flag
+    lay(0x1D70C40, {{0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53},
+                    {0x48, 0x89, 0xD6, 0x48, 0x8D, 0xB9, 0x48, 0x08, 0x00, 0x00, 0xB9, 0xF8, 0x06, 0x00, 0x00, 0xFC, 0xF3, 0xA4, 0x44, 0x89, 0xC0},
+                    {0x5B, 0x5D, 0x5F, 0x5E, 0x41, 0x5C, 0x41, 0x5D, 0x41, 0x5E, 0x41, 0x5F, 0xC3}});
+    lay(0x4F6C90, {{0x8B, 0x91, 0x40, 0x08, 0x00, 0x00, 0xB0, 0x01}, {0x89, 0xD0, 0x83, 0xC0, 0x05, 0xC3}});  // needs_update: manager[840h] + 5
+    lay(kSet, {{0x41, 0xB8, 0x01, 0x00, 0x00, 0x00, 0x48, 0xB8}, address(at(0x1D70C40)), {0xFF, 0xE0}});         // set: apply(…, 1)
+    lay(0x26192A0, {{0x56, 0x48, 0x81, 0xEC, 0x10, 0x02, 0x00, 0x00}, {0x48, 0x81, 0xC4, 0x10, 0x02, 0x00, 0x00, 0x5E, 0xC3}});
+    lay(0x28EF680, {{0x41, 0x56, 0x56, 0x57, 0x53}, {0x44, 0x89, 0x0A, 0x8B, 0x44, 0x24, 0x48, 0x41, 0x89, 0x00, 0x5B, 0x5F, 0x5E, 0x41, 0x5E, 0xC3}});
+}
+
+template <class T>
+T& in(void* p, std::uint32_t offset) { return *reinterpret_cast<T*>(static_cast<std::uint8_t*>(p) + offset); }
+
+void on_plain(gta6rt_guest_frame* f, void* user) { f->rax = gta6rt_isa_call_guest4(*static_cast<gta6rt_gva*>(user), f->rcx, f->rdx, 0, 0) + 1000; }
+
+// A detour whose moved bytes hold a RIP-relative operand, and one whose bytes are others.
+void test_detour() {
+    in<std::uint32_t>(g_image, kPlain + 0x100) = 7;
+    const Bytes entry = {0x8B, 0x05, 0xFA, 0x00, 0x00, 0x00};  // mov eax, [rip + 0FAh]; add eax, ecx; ret
+    lay(kPlain, {entry, {0x01, 0xC8, 0xC3}});
+    static gta6rt_gva original;
+    const gta6rt_thunk_desc d{GTA6RT_THUNK_FRAME, reinterpret_cast<const void*>(&on_plain), &original, "test!plain"};
+    gta6rt_gva target = 0;
+    CHECK(gta6rt_isa_make_thunk(&d, &target) == GTA6RT_OK && gta6rt_isa_is_stub(target) && !gta6rt_isa_is_stub(at(kPlain)));
+    const Bytes before(g_image + kPlain, g_image + kPlain + 16);
+    const Bytes other = {0x8B, 0x05, 0xFB, 0x00, 0x00, 0x00};
+    const std::uint8_t rip = 2;
+    CHECK(gta6rt_isa_detour(at(kPlain), other.data(), other.size(), &rip, 1, target, &original) == GTA6RT_E_BAD_FORMAT);
+    CHECK(!std::memcmp(before.data(), g_image + kPlain, before.size()));
+    CHECK(gta6rt_isa_detour(at(kPlain), entry.data(), entry.size(), &rip, 1, target, &original) == GTA6RT_OK);
+    CHECK(call(at(kPlain), {5}) == 1012 && call(original, {6}) == 13);
+}
+
+void test_faults() {
+    std::uint32_t slot[2] = {40, 2};
+    CHECK(call(at(0xBC0380), {0, 300, reinterpret_cast<std::uint64_t>(slot)}) == 1000342);  // held once while it runs
+    CHECK(in<std::uint32_t>(g_image, kLockObject) == 0);
+    CHECK(g_image[0xAD52DB + 7] == 0x76 && in<std::uint32_t>(g_image, 0x5267747 + 2) == 0x532);
+    CHECK(call(at(kPoolCaller), {0, 12, 0x2B868553, 500}) == 2048);
+    CHECK(call(at(kPoolCaller), {0, 0, 0x2B868553, 3000}) == 4096 && call(at(kPoolCaller), {0, 0, 0x2B868553, 5000}) == 5000);
+    CHECK(call(at(kPoolCaller), {0, 12, 0x2B868554, 500}) == 512);
+}
+
+void test_settings(const std::string& kept) {
+    alignas(16) static std::uint8_t manager[0x2500];
+    std::uint64_t vtable[16] = {};
+    vtable[8] = at(kSet);
+    in<std::uint64_t>(manager, 0) = reinterpret_cast<std::uint64_t>(vtable);
+    alignas(16) std::uint8_t block[host::title::kSettingsBlock] = {};
+    in<std::int32_t>(block, 0x4A8) = 1;    // global illumination
+    in<float>(block, 0x524) = 1;           // detail distance
+    in<std::int32_t>(block, 0x654) = 1920;
+    const auto current = [&](std::uint32_t offset) -> std::uint8_t* { return manager + 0x848 + offset; };
+    const auto drawn = [&] {
+        std::int32_t w = 0, h = 0;
+        const std::uint64_t r = call(at(0x28EF680), {0, reinterpret_cast<std::uint64_t>(&w), reinterpret_cast<std::uint64_t>(&h), 1920, 1080});
+        CHECK(static_cast<std::int32_t>(r) == h);
+        return std::pair(w, h);
+    };
+    const auto ask = [&] { return call(at(0x4F6C90), {reinterpret_cast<std::uint64_t>(manager)}); };
+
+    // At the start: what is chosen goes in, the rest and the flag through.
+    CHECK(call(at(0x1D70C40), {reinterpret_cast<std::uint64_t>(manager), reinterpret_cast<std::uint64_t>(block), 77}) == 77);
+    CHECK(in<std::int32_t>(current(0x4A8), 0) == 0 && in<float>(current(0x524), 0) < 1 && in<std::int32_t>(current(0x654), 0) == 1920);
+    CHECK(drawn() == std::pair(960, 544));
+    CHECK(access(kept.c_str(), R_OK) == 0);
+
+    // While it runs: the detail distance is held.
+    in<std::int32_t>(manager, 0x840) = 30;
+    in<float>(g_image, kDetail) = 1;
+    CHECK(ask() == 35 && in<float>(g_image, kDetail) == in<float>(current(0x524), 0));
+
+    // A change waits while the title has one of its own under way; the drawn size waits for the title's frame reset.
+    gta6rt_title_graphics_set("game");
+    manager[0x2488] = 1;
+    CHECK(ask() == 35 && in<std::int32_t>(current(0x4A8), 0) == 0);
+    manager[0x2488] = 0;
+    CHECK(ask() == 35 && in<std::int32_t>(current(0x4A8), 0) == 1 && in<float>(current(0x524), 0) == 1);
+    CHECK(ask() == 35 && in<float>(g_image, kDetail) == 1);
+    CHECK(drawn() == std::pair(960, 544));
+    call(at(0x26192A0), {});
+    CHECK(drawn() == std::pair(1920, 1080));  // the title's own answer
+}
+
+}  // namespace
+
+int main() {
+    gta6rt_isa_config cfg{};
+    CHECK(gta6rt_isa_init(&cfg) == GTA6RT_OK);
+#if defined(__x86_64__)
+    constexpr int kProt = PROT_READ | PROT_WRITE | PROT_EXEC;
+#else
+    constexpr int kProt = PROT_READ | PROT_WRITE;  // guest code is only read here
+#endif
+    void* p = mmap(nullptr, kImage, kProt, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0);
+    if (p == MAP_FAILED) return std::printf("title_fixes_test: FAIL, no memory\n"), 1;
+    g_image = static_cast<std::uint8_t*>(p);
+    build_the_image();
+    const char* tmp = std::getenv("TMPDIR");
+    std::string dir = std::string(tmp && *tmp ? tmp : "/tmp") + "/title-fixes-XXXXXX";
+    CHECK(mkdtemp(dir.data()) != nullptr);
+    const std::string kept = dir + "/title-graphics.txt";
+    setenv("GTA6RT_TITLE_GRAPHICS", "lightest", 1);
+
+    test_detour();
+    host::title::install_fixes(at(0), dir);
+    test_faults();
+    test_settings(kept);
+
+    unlink(kept.c_str());
+    rmdir(dir.c_str());
+    std::printf("title_fixes_test: %s, %d checks, %d failed\n", g_failed ? "FAIL" : "PASS", g_checks, g_failed);
+    return g_failed ? 1 : 0;
+}

@@ -1,5 +1,6 @@
 # The gta6rt executable. Owned by the integrator. verify.sh s1 reads build/macos/gta6rt (x86_64 tree).
-set(_gta6rt_host_sources src/main.cpp src/trace.cpp src/window_shim.cpp src/d3d12_trace_switch.cpp src/title_watch.cpp)
+set(_gta6rt_host_sources src/main.cpp src/trace.cpp src/window_shim.cpp src/d3d12_trace_switch.cpp src/title_watch.cpp
+  src/title_fixes.cpp src/title_graphics.cpp)
 list(APPEND _gta6rt_host_sources src/governor/governor.cpp src/governor/title_hooks.cpp src/governor/gpu_metal.mm)
 if(GTA6RT_ARCH STREQUAL "x86_64")
   list(APPEND _gta6rt_host_sources src/trace_x86_64.S)
@@ -79,6 +80,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
   target_compile_features(gta6rt_synth_title_test PRIVATE cxx_std_20)
   target_compile_options(gta6rt_synth_title_test PRIVATE -Wall -Wextra)
   target_link_libraries(gta6rt_synth_title_test PRIVATE gta6rt)
+  # What title_fixes.cpp changes in the title's code, on an image of small functions of our own.
+  add_executable(gta6rt_title_fixes_test tests/title_fixes_test.cpp src/title_fixes.cpp src/title_graphics.cpp)
+  target_compile_features(gta6rt_title_fixes_test PRIVATE cxx_std_20)
+  target_compile_options(gta6rt_title_fixes_test PRIVATE -Wall -Wextra)
+  target_link_libraries(gta6rt_title_fixes_test PRIVATE gta6rt_isa gta6rt_build_options)
   # A game folder played without the app, its frames kept as pictures (CI: the test title of tools/ios/test_title).
   add_executable(gta6rt_play_title src/ios_play_title.mm)
   set_source_files_properties(src/ios_play_title.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
