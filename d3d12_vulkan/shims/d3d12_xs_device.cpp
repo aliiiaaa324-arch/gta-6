@@ -6258,6 +6258,7 @@ HRESULT proxy_create_native_graphics(DeviceProxy* self, const void* raw, REFIID 
     }
     np::GraphicsDesc desc{};
     std::memcpy(&desc, raw, sizeof(desc));
+    desc.root_signature = host_root_signature(static_cast<ID3D12RootSignature*>(const_cast<void*>(desc.root_signature)));
     const auto readable_pair = [](const np::Pair& pair) {
         const auto state = np::pair_state(pair);
         return state == np::PairState::absent ||

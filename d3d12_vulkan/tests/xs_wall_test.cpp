@@ -33,6 +33,7 @@
 #include "d3d12_stubs.h"  // generated: the logging stubs of the D3D12 interfaces (the fakes derive from them)
 #include "d3d12_xs_device.h"
 #include "frame_pacer.h"
+#include "native_pso.h"
 #include "register.h"
 
 #include <gta6rt/com_proxy.hpp>
@@ -1349,6 +1350,14 @@ HRESULT STDMETHODCALLTYPE FakePso::GetDevice(REFIID riid, void** out) { return d
 
 // ---- calling a table entry the way the title does -----------------------------------------------------------------------
 
+// The device's factory for slot 57: what the description named as its root signature, and a pipeline state of the fake's.
+const void* g_native_root = nullptr;
+HRESULT native_graphics(ID3D12Device* device, const leonida::native_pso::GraphicsDesc& desc, REFIID riid, void** out) {
+    g_native_root = desc.root_signature;
+    const D3D12_COMPUTE_PIPELINE_STATE_DESC any{};
+    return device->CreateComputePipelineState(&any, riid, out);
+}
+
 // Slot `slot` of `object`'s table, entered as guest code: the backend builds the Win64 frame and the thunk runs the host
 // function behind it.
 template <class R, class... A>
@@ -1362,6 +1371,7 @@ constexpr unsigned kDeviceGetNodeCount = 7;
 constexpr unsigned kDeviceCreateRootSignature = 16;
 constexpr unsigned kDeviceCreateFence = 36;
 constexpr unsigned kDeviceCreateCommandSignature = 41;
+constexpr unsigned kDeviceDeserializeGraphicsPipelineState = 57;  // the Xbox slot: (desc, riid, out)
 constexpr unsigned kDeviceCreateComputePipelineState = 62;  // the Xbox slot: (desc, w2, w3, riid, out)
 constexpr unsigned kDeviceCreatePipelineState = 86;         // the Xbox slot: (stream, riid, out)
 constexpr unsigned kChildGetDevice = 7;                     // ID3D12DeviceChild::GetDevice, after IUnknown (3) and ID3D12Object (4)
@@ -1632,6 +1642,21 @@ int main() {
         check(fake->seen_stream_root == static_cast<ID3D12RootSignature*>(fake->last_root),
               "the fake saw the host root signature in the stream, not the proxy");
         check(stream.root == reinterpret_cast<ID3D12RootSignature*>(root), "the title's own stream was not written");
+    }
+
+    // ---- a root signature inside the console's own graphics description, which goes to the device's factory (slot 57) ----
+    {
+        leonida::native_pso::GraphicsDesc desc{};
+        desc.root_signature = root;
+        rt::d3d12_xs::set_device_native_graphics_factory(device, &native_graphics);
+        void* native = nullptr;
+        hr = vcall<HRESULT>(device, kDeviceDeserializeGraphicsPipelineState, &desc, &__uuidof(ID3D12PipelineState), &native);
+        check(SUCCEEDED(hr) && native != nullptr, "slot 57 (graphics pipeline from the console's description) returns an object");
+        check(g_native_root == static_cast<ID3D12RootSignature*>(fake->last_root),
+              "the factory saw the host root signature in the description, not the proxy");
+        check(desc.root_signature == root, "the title's own description was not written");
+        rt::d3d12_xs::set_device_native_graphics_factory(device, nullptr);
+        if (native) vcall<ULONG>(native, kRelease);
     }
 
     // ---- an object among the arguments of a slot this file handles (slot 41) ----
