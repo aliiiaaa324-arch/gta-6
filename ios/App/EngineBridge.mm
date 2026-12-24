@@ -90,7 +90,8 @@ static BOOL gRunning = NO;
     [h appendFormat:@"memory: %.2f GiB physical, this app holds %.2f GiB and may allocate %.2f GiB more\n",
                     [VIaDeviceInfo physicalMemory] / GiB, [VIaDeviceInfo residentMemory] / GiB, [VIaDeviceInfo availableMemory] / GiB];
     [h appendString:[VIaJit reportText]];
-    [h appendFormat:@"package: %@\nexe: %@\nshaders: %@\n", pkg, exe, shaderDir.length ? shaderDir : @"none found (no pipeline that needs a shader can be built)"];
+    [h appendFormat:@"package: %@\nexe: %@\nshaders: %@\ntexture profile: %@\n", pkg, exe, shaderDir.length ? shaderDir : @"none found (no pipeline that needs a shader can be built)",
+                    [VIaShaders.shared textureProfile] ?: @"none"];
     for (const auto& [name, value] : [VIaSettings.shared engineEnvironment])
         if (!value.empty()) [h appendFormat:@"env: %@=%@\n", NS(name), NS(value)];
     return h;
@@ -124,6 +125,9 @@ static BOOL gRunning = NO;
     // The translated shaders: the engine reads the folder from LEONIDA_SHADERS (it finds none by itself on a phone).
     if (shaderDir.length) setenv("LEONIDA_SHADERS", shaderDir.fileSystemRepresentation, 1);
     else unsetenv("LEONIDA_SHADERS");
+    // It looks for the texture profile beside them, but a game folder that brings its shaders can lack one.
+    if (NSString* profile = [VIaShaders.shared textureProfile]) setenv("LEONIDA_DSTORAGE_HISTORY", profile.fileSystemRepresentation, 1);
+    else unsetenv("LEONIDA_DSTORAGE_HISTORY");
     NSString* header = [self runLogHeaderForPackage:pkg executable:path shaderDir:shaderDir];
     // Last, so that what the developer set wins.
     if ([VIaDeveloperMode isDeveloperBuild]) header = [header stringByAppendingString:[VIaCodeDesk.shared prepareRunWithShaderFolder:shaderDir]];

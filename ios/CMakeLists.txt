@@ -19,7 +19,7 @@ target_include_directories(via_ios_surface PRIVATE ../metal/include ../include)
 target_compile_features(via_ios_surface PRIVATE cxx_std_20)
 set_target_properties(via_ios_surface PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED YES)
 
-# ---- The shader maker: ShaderMaker/maker.py in an embedded Python, with SPIRV-Cross as a function of the app. ----------------------------
+# ---- The shader maker: ShaderMaker/{maker,textures}.py in an embedded Python, with SPIRV-Cross as a function of the app. ------------------
 set(SPVC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/spirv-cross)
 add_library(via_ios_spirv_cross STATIC ShaderMaker/SpirvCross.cpp ${SPVC}/spirv_cross.cpp ${SPVC}/spirv_parser.cpp ${SPVC}/spirv_cross_parsed_ir.cpp
             ${SPVC}/spirv_cfg.cpp ${SPVC}/spirv_glsl.cpp ${SPVC}/spirv_msl.cpp ${SPVC}/spirv_cpp.cpp ${SPVC}/spirv_hlsl.cpp ${SPVC}/spirv_reflect.cpp
@@ -39,8 +39,18 @@ if(_via_sysroot_lower MATCHES "simulator")
 else()
   set(VIA_PYTHON_PART ${VIA_PYTHON}/ios-arm64)
 endif()
-add_library(via_ios_shader_maker STATIC ShaderMaker/PythonHost.cpp ShaderMaker/ShaderMaker.cpp)
-target_include_directories(via_ios_shader_maker PUBLIC ShaderMaker PRIVATE ${VIA_PYTHON_PART}/Python.framework/Headers)
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+set(VIA_TOOLS ${CMAKE_CURRENT_SOURCE_DIR}/../shaders_vk/translator/tools)
+set(VIA_TABLES ${CMAKE_CURRENT_BINARY_DIR}/generated)
+add_custom_command(OUTPUT ${VIA_TABLES}/bcpack_tables.inc
+  COMMAND ${CMAKE_COMMAND} -E make_directory ${VIA_TABLES}
+  COMMAND ${Python3_EXECUTABLE} -I -B ${VIA_TOOLS}/gen_bcpack_runtime_tables.py ${VIA_TABLES}/bcpack_tables.inc
+  DEPENDS ${VIA_TOOLS}/gen_bcpack_runtime_tables.py ${VIA_TOOLS}/bcpack.py ${VIA_TOOLS}/bcpack_tables.py ${VIA_TOOLS}/bcpack_tables_bptc.py
+  VERBATIM)
+add_library(via_ios_shader_maker STATIC ShaderMaker/PythonHost.cpp ShaderMaker/ShaderMaker.cpp ShaderMaker/BcpackVotes.cpp
+            ${VIA_TABLES}/bcpack_tables.inc)
+target_include_directories(via_ios_shader_maker PUBLIC ShaderMaker PRIVATE ${VIA_PYTHON_PART}/Python.framework/Headers
+                           ${CMAKE_CURRENT_SOURCE_DIR}/../portable/src ${VIA_TOOLS} ${VIA_TABLES})
 target_compile_features(via_ios_shader_maker PRIVATE cxx_std_20)
 target_link_libraries(via_ios_shader_maker PUBLIC via_ios_spirv_cross)
 
@@ -75,7 +85,6 @@ if(VIA_IOS_BUILD_APP)
   endif()
   # Python is linked weakly: an app whose frameworks a signing tool dropped still opens and says so.
   target_link_options(PortBeta PRIVATE "-F${VIA_PYTHON_PART}" "LINKER:-weak_framework,Python" "LINKER:-rpath,@executable_path/Frameworks")
-  find_package(Python3 COMPONENTS Interpreter REQUIRED)
   add_custom_command(TARGET PortBeta POST_BUILD
     COMMAND ${Python3_EXECUTABLE} -I -B ${CMAKE_CURRENT_SOURCE_DIR}/../tools/ios/bundle_python.py "$<TARGET_BUNDLE_DIR:PortBeta>"
             ${VIA_PYTHON} ${VIA_PYTHON_SIMULATOR}

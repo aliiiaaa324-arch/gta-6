@@ -29,7 +29,7 @@ struct Scan {
     uint64_t shader_index_bytes = 0;        // size of index.json
     // Beside shader_dir, where the engine looks (host/src/ios_metal_route.h, shims_gdk/src/dstorage.cpp):
     bool metal_texts = false;               // ../metal/runs/main/manifest.tsv: the run uses the Metal renderer, the one that draws the world on a Mac
-    bool texture_profile = false;           // ../bcpack/history.bcph: without it the BC7 and BC6H textures cannot be unpacked
+    bool texture_profile = false;           // ../bcpack/history.bcph: how packed BC7 and BC6H textures are unpacked. The app makes a missing one
     bool ready() const { return layout == Layout::XboxPackage && !executables.empty() && problems.empty(); }
     bool brings_shaders() const { return metal_texts && shader_native_hashes; }  // all that the Metal renderer needs
 };

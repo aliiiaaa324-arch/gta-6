@@ -76,7 +76,7 @@ class Bundle(unittest.TestCase):
     def test_scripts(self):
         names = [os.path.basename(p)[:-3] for p in bundle_python.scripts()]
         self.assertEqual(len(names), len(set(names)))
-        for name in ("maker", "rdna2spirv", "spirv_asm", "shaderc_msl", "mesh_split", "mesh_tg_pack"):  # the last: from inside a function
+        for name in ("maker", "rdna2spirv", "spirv_asm", "shaderc_msl", "mesh_split", "textures", "ttpf_mips", "mesh_tg_pack"):  # the last: from inside a function
             self.assertIn(name, names)
 
 

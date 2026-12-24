@@ -85,6 +85,22 @@ Check shader_check(const Scan& game, const OwnShaders& own) {
     return c;
 }
 
+Check texture_check(const OwnTextures& own) {
+    Check c{"textures", "Textures", "The app can unpack them.", State::Fine, false, Fix::None, ""};
+    if (own.state == OwnTextures::State::Making) {
+        c.state = State::Working;
+        c.needed = true;  // the engine reads the profile only once
+        c.detail = "Finding out how the game's textures are packed, " + std::to_string(static_cast<int>(own.part * 100)) + "% done. This is done once.";
+        c.button = "Preparing textures";
+    } else if (own.state == OwnTextures::State::Failed) {
+        c.state = State::Problem;
+        c.detail = "Many of them cannot be unpacked: " + own.error;
+        c.fix = Fix::PrepareShaders;
+        c.button = "Try again";
+    }
+    return c;
+}
+
 // StikDebug's universal.js prepares the pages in seconds; its older script does not know this app's break instruction and never lets the
 // app go on.
 constexpr double kSlowJitSeconds = 60;
@@ -142,12 +158,7 @@ std::vector<Check> setup_checks(const SetupFacts& f) {
     out.push_back(game_check(f));
     if (out.back().state == State::Fine) {
         out.push_back(shader_check(f.game, f.shaders));
-        if (f.game.brings_shaders() && !f.game.texture_profile)
-            out.push_back({"textures", "Texture profile", "apple/bcpack/history.bcph is missing, so many textures cannot be unpacked. The shader tool writes it (step textures).",
-                           State::Problem, false, Fix::None, ""});
-        else if (!f.game.texture_profile)
-            out.push_back({"textures", "Texture profile", "The app cannot make it yet, and without it many textures cannot be unpacked. A shader folder made on a computer has it.",
-                           State::Advice, false, Fix::None, ""});
+        if (!f.game.texture_profile && f.textures.state != OwnTextures::State::None) out.push_back(texture_check(f.textures));
     }
     if (f.jit.engine_linked) {
         out.push_back(jit_check(f));

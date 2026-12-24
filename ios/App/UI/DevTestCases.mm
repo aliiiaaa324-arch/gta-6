@@ -794,10 +794,16 @@ static dev::Result CheckGameShaders() {
         checks = [VIaSetup.shared checks];
         folder = [VIaShaders.shared folderFor:[VIaGame.shared scan]];
     });
-    const Check& shaders = *via::app::find_check(checks, "shaders");
-    std::string text = shaders.detail;
-    if (folder) AddLine(text, "folder: " + std_of(folder));
-    return shaders.state == Check::State::Fine ? dev::pass(text) : shaders.state == Check::State::Working ? dev::info(text) : dev::fail(text);
+    std::string text = folder ? "folder: " + std_of(folder) : "";
+    bool fine = true, working = false;
+    for (const char* key : {"shaders", "textures"}) {
+        const Check* c = via::app::find_check(checks, key);
+        if (!c) continue;  // no textures to unpack, or a profile in the game's folder
+        AddLine(text, c->title + ": " + c->detail);
+        fine = fine && c->state == Check::State::Fine;
+        working = working || c->state == Check::State::Working;
+    }
+    return fine ? dev::pass(text) : working ? dev::info(text) : dev::fail(text);
 }
 
 // ---- the list --------------------------------------------------------------------------------------------------------------

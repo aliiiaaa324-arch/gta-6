@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Puts the embedded Python into the app's bundle, for the shader maker (ios/ShaderMaker): the framework, its standard library, and
-maker.py with every script it can import.
+maker.py and textures.py with every script they can import.
 
 iOS loads compiled code from Frameworks/ only. So each compiled module of the standard library becomes Frameworks/NAME.framework, and a
 text file with that path (.fwork) takes its place in lib-dynload: PEP 730, and what the package's own build/utils.sh does.
@@ -26,9 +26,9 @@ NOT_COPIED = {"test", "idlelib", "tkinter", "turtledemo", "turtle.py", "ensurepi
 NO_MODULE = ("_ssl", "_hashlib", "_sqlite3", "_dbm", "_lsprof", "_codecs_", "_multibytecodec", "_test", "_ctypes_test", "_xx", "xx")
 
 
-def scripts(first="maker"):
-    """The files of `first` and of everything it can import, also from inside a function."""
-    found, todo = {}, [first]
+def scripts(first=("maker", "textures")):
+    """The files of these and of everything they can import, also from inside a function."""
+    found, todo = {}, list(first)
     while todo:
         name = todo.pop()
         path = next((p for p in (os.path.join(d, name + ".py") for d in SCRIPTS) if os.path.isfile(p)), None)

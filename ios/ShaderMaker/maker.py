@@ -66,6 +66,11 @@ MANIFEST_HEAD = "# shaderc_msl manifest v3 hash=fnv1a_fmix32 root=../..\n" + bat
 UNSUPPORTED_HEAD = "# shaders with no manifest row: name, stage, status, reason\n"
 
 
+# What textures.py makes the texture profile with. No shader depends on them.
+TEXTURE_SCRIPTS = {"bcpack.py", "bcpack_history_calib.py", "bcpack_tables.py", "bcpack_tables_bptc.py", "build_dstorage_history.py",
+                   "calibrated_texture.py", "gen_bcpack_runtime_tables.py", "tex_headers.py", "textures.py", "ttpf_mips.py"}
+
+
 class Stopped(Exception):
     """The caller of prepare() asked it to stop."""
 
@@ -91,11 +96,11 @@ def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def tools_digest():
-    """Of every script a result can depend on."""
+def tools_digest(textures=False):
+    """Of every script that a shader can depend on, or of those that the texture profile does."""
     h = hashlib.sha256()
     for folder in FOLDERS + ([HERE] if HERE not in FOLDERS else []):
-        for name in sorted(n for n in os.listdir(folder) if n.endswith(".py")):
+        for name in sorted(n for n in os.listdir(folder) if n.endswith(".py") and (n in TEXTURE_SCRIPTS) == textures):
             with open(os.path.join(folder, name), "rb") as f:
                 h.update(name.encode() + b"\0" + hashlib.sha256(f.read()).digest())
     return h.hexdigest()
@@ -316,14 +321,8 @@ def keep_made(store, index, new):
     write(store.reads, "".join(lines(store.reads)))
 
 
-def prepare(package, exe, folder, progress=None, stop=None):
-    """Lists the shaders of the game in `package` with the program file `exe`. What was made before and still fits stays. Returns
-    {"shaders", "made", "refused", "new"}, not counting geometry shaders, which Metal does not have. progress(step, done, total) hears
-    how far it is; stop() ends it with Stopped."""
-    store, files = Store(folder), game_files(package, exe)
-    os.makedirs(store.own, exist_ok=True)
-    state = {"files": stamps(files), "tools": tools_digest()}
-    before = read_json(store.state, {})
+def teller(progress, stop):
+    """tell(step, done, total) for a long work: asks stop() each time, raises Stopped when it says so, and passes ten calls a second on."""
     last = [0.0]
 
     def tell(step, done, total):
@@ -333,7 +332,18 @@ def prepare(package, exe, folder, progress=None, stop=None):
         if progress and (now - last[0] > 0.1 or done in (0, total)):
             last[0] = now
             progress(step, done, total)
+    return tell
 
+
+def prepare(package, exe, folder, progress=None, stop=None):
+    """Lists the shaders of the game in `package` with the program file `exe`. What was made before and still fits stays. Returns
+    {"shaders", "made", "refused", "new"}, not counting geometry shaders, which Metal does not have. progress(step, done, total) hears
+    how far it is; stop() ends it with Stopped."""
+    store, files = Store(folder), game_files(package, exe)
+    os.makedirs(store.own, exist_ok=True)
+    state = {"files": stamps(files), "tools": tools_digest()}
+    before = read_json(store.state, {})
+    tell = teller(progress, stop)
     new = before != state
     if new:
         if before.get("tools") != state["tools"]:

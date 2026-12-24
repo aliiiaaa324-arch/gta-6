@@ -46,9 +46,9 @@ The app has the page layout of [Vodka](https://github.com/skuza-oss/vodka)'s lau
 
 **Shaders**: the app lists the shaders in the game's files when the game is added, and translates them to Metal texts while it is open,
 those a running game asks for before all others (`App/UI/Shaders.h`, `ShaderMaker/`). They are kept in the app's storage and used by the
-Metal renderer (`host/src/ios_metal_route.h`), the one that draws the world on a Mac; never run on a phone. Not made there yet: the
-profile that unpacks the BC7 and BC6H textures (`history.bcph`). A folder `apple` in the game folder, made on a computer with
-`tools/ios/build_shader_corpus.py` or the Mac launcher (`tools/mac/README.md`), is used instead and has it.
+Metal renderer (`host/src/ios_metal_route.h`), the one that draws the world on a Mac; never run on a phone. Before the first start it also
+makes the profile that unpacks the BC7 and BC6H textures (`history.bcph`), from the game's texture pools. A folder `apple` in the game
+folder, made on a computer with `tools/ios/build_shader_corpus.py` or the Mac launcher (`tools/mac/README.md`), is used instead.
 
 ## Development
 

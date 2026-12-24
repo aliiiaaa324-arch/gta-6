@@ -2,6 +2,7 @@
 
 #include <mutex>
 
+#include "BcpackVotes.h"
 #include "PythonHost.h"
 #include "SpirvCross.h"
 
@@ -33,17 +34,44 @@ PyObject* run_spirv_cross(PyObject*, PyObject* given) {
     return Py_BuildValue("iy#y#", code, out.data(), Py_ssize_t(out.size()), err.data(), Py_ssize_t(err.size()));
 }
 
-int fill_module(PyObject* module) { return PyModule_AddStringConstant(module, "revision", spirv_cross_revision()); }
+// _via_bcpack.count(codec, size, packed, votes) -> whether the chunk is sound. votes: array("Q") of kBcpackVotes, added to.
+PyObject* count_votes(PyObject*, PyObject* given) {
+    unsigned codec = 0;
+    Py_ssize_t size = 0;
+    Py_buffer packed = {}, votes = {};
+    if (!PyArg_ParseTuple(given, "Iny*w*", &codec, &size, &packed, &votes)) return nullptr;
+    const bool fits = size_t(votes.len) == kBcpackVotes * sizeof(uint64_t);
+    bool sound = false, failed = false;
+    if (fits) {
+        Py_BEGIN_ALLOW_THREADS;
+        try {
+            sound = bcpack_votes(codec, size_t(size), {static_cast<const uint8_t*>(packed.buf), size_t(packed.len)}, static_cast<uint64_t*>(votes.buf));
+        } catch (...) {
+            failed = true;
+        }
+        Py_END_ALLOW_THREADS;
+    }
+    PyBuffer_Release(&packed);
+    PyBuffer_Release(&votes);
+    if (failed) return PyErr_NoMemory();
+    if (!fits) return PyErr_Format(PyExc_ValueError, "votes has another size than %zu numbers", kBcpackVotes);
+    return PyBool_FromLong(sound);
+}
 
-PyMethodDef methods[] = {{"run", run_spirv_cross, METH_O, nullptr}, {nullptr, nullptr, 0, nullptr}};
-PyModuleDef_Slot slots[] = {{Py_mod_exec, reinterpret_cast<void*>(fill_module)},
-                            {Py_mod_multiple_interpreters, Py_MOD_PER_INTERPRETER_GIL_SUPPORTED},
-                            {0, nullptr}};
-PyModuleDef definition = {PyModuleDef_HEAD_INIT, "_via_spirv_cross", nullptr, 0, methods, slots, nullptr, nullptr, nullptr};
-PyMODINIT_FUNC make_module() { return PyModuleDef_Init(&definition); }
+int fill_spirv_cross(PyObject* module) { return PyModule_AddStringConstant(module, "revision", spirv_cross_revision()); }
+
+PyMethodDef spirv_cross_methods[] = {{"run", run_spirv_cross, METH_O, nullptr}, {nullptr, nullptr, 0, nullptr}};
+PyMethodDef bcpack_methods[] = {{"count", count_votes, METH_VARARGS, nullptr}, {nullptr, nullptr, 0, nullptr}};
+PyModuleDef_Slot spirv_cross_slots[] = {{Py_mod_exec, reinterpret_cast<void*>(fill_spirv_cross)},
+                                        {Py_mod_multiple_interpreters, Py_MOD_PER_INTERPRETER_GIL_SUPPORTED},
+                                        {0, nullptr}};
+PyModuleDef_Slot bcpack_slots[] = {{Py_mod_multiple_interpreters, Py_MOD_PER_INTERPRETER_GIL_SUPPORTED}, {0, nullptr}};
+PyModuleDef spirv_cross_module = {PyModuleDef_HEAD_INIT, "_via_spirv_cross", nullptr, 0, spirv_cross_methods, spirv_cross_slots, nullptr, nullptr, nullptr};
+PyModuleDef bcpack_module = {PyModuleDef_HEAD_INIT, "_via_bcpack", nullptr, 0, bcpack_methods, bcpack_slots, nullptr, nullptr, nullptr};
 
 std::string start(const PythonSetup& setup) {
-    PyImport_AppendInittab("_via_spirv_cross", make_module);
+    PyImport_AppendInittab("_via_spirv_cross", [] { return PyModuleDef_Init(&spirv_cross_module); });
+    PyImport_AppendInittab("_via_bcpack", [] { return PyModuleDef_Init(&bcpack_module); });
     PyPreConfig before;
     PyPreConfig_InitIsolatedConfig(&before);
     before.utf8_mode = 1;

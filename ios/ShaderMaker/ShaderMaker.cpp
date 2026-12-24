@@ -26,8 +26,20 @@ struct Job {
     MadeShader result;
 };
 
-struct Listing {
-    std::string package, exe, error;
+// What the scripts call while they work.
+struct Ears {
+    std::function<void(const char* step, long long done, long long total)> progress;
+    Stop stop;
+};
+
+class Interpreter;
+
+// prepare() or textures(), for one of the workers.
+struct Errand {
+    const bool alone;  // nobody else works meanwhile, because it changes what the others read
+    const Stop& stop;
+    const std::function<std::string(Interpreter&, const Ears&)> run;  // the error, or nothing
+    std::string error;
     bool taken = false, done = false;
 };
 
@@ -62,42 +74,42 @@ struct ShaderMaker::State {
     std::unordered_map<std::string, std::shared_ptr<Job>> open;  // wanted or being made
     std::vector<std::string> rest;                               // the names make_rest() goes through, the next one last
     std::unordered_set<std::string> settled;                     // made on demand, also in `rest`
-    Listing* listing = nullptr;
-    int limit, alive = 0, busy = 0, generation = 0;
-    std::vector<bool> numbers;                                   // of the workers alive
-    bool quit = false, stopping = false;
+    Errand* errand = nullptr;
+    // A worker that ends counts as a thread until its Python is gone, but no longer as a worker: nobody may wait for it.
+    int limit, workers = 0, threads = 0, busy = 0, generation = 0;
+    std::vector<bool> numbers;                                   // of the threads
+    bool quit = false;
     MakerStatus status;
     std::vector<std::string> refusals;
 
     State(std::string folder, int workers) : store(std::move(folder)), limit(std::max(1, workers)) {}
 
     // ---- with the mutex held
-    bool something_to_do() const {
-        if (listing) return !listing->taken && busy == 0;  // it rewrites what the others read
-        return !wanted.empty() || (status.making && !rest.empty());
-    }
+    bool errand_waits() const { return errand && !errand->taken && !(errand->alone && busy); }
+    bool nobody_else() const { return errand && errand->alone; }
+    bool something_to_do() const { return errand_waits() || (!nobody_else() && (!wanted.empty() || (status.making && !rest.empty()))); }
 
     void start_workers(const std::shared_ptr<State>& self) {
-        const size_t waiting = listing ? 1 : wanted.size() + (status.making ? rest.size() : 0);
+        const size_t waiting = (errand && !errand->taken) + (nobody_else() ? 0 : wanted.size() + (status.making ? rest.size() : 0));
         const int needed = int(std::min<size_t>(size_t(limit), size_t(busy) + waiting));
-        while (alive < needed) {
+        while (workers < needed) {
             size_t number = size_t(std::find(numbers.begin(), numbers.end(), false) - numbers.begin());
             if (number == numbers.size()) numbers.push_back(false);
             if (!start_thread([self, number] { self->run(int(number)); })) {
-                if (alive == 0) fail_all("no thread for the shader maker");
+                if (workers == 0) fail_all("no thread for the shader maker");
                 return;
             }
             numbers[number] = true;
-            ++alive;
+            ++workers, ++threads;
         }
     }
 
     void fail_all(const std::string& why) {
         for (const auto& job : wanted) finish(job, {"stopped", {}, {}, why});
         wanted.clear();
-        if (listing && !listing->taken) {
-            listing->error = why;
-            listing->done = true;
+        if (errand && !errand->taken) {
+            errand->error = why;
+            errand->taken = errand->done = true;
         }
         status.making = false;
         status.error = why;
@@ -136,6 +148,8 @@ struct ShaderMaker::State {
     }
 
     void run(int number);
+    void run(Errand& mine, Interpreter& python);
+    std::string wait_for(const std::shared_ptr<State>& self, const char* step, Errand mine);
 };
 
 namespace {
@@ -198,13 +212,11 @@ public:
         return {text("status"), text("line"), text("row"), text("error")};
     }
 
-    // The error, or nothing. `heard`: a capsule for the two functions that maker.py calls.
-    std::string prepare(const Listing& listing, void* heard, PyMethodDef* progress, PyMethodDef* stop, MakerStatus& found,
-                        std::vector<std::string>& rest) {
-        const Ref capsule(PyCapsule_New(heard, nullptr, nullptr));
-        const Ref hear(PyCFunction_New(progress, capsule.get())), ask(PyCFunction_New(stop, capsule.get()));
-        const Ref result(PyObject_CallMethod(module_.get(), "prepare", "sssOO", listing.package.c_str(), listing.exe.c_str(),
-                                             store_.c_str(), hear.get(), ask.get()));
+    // The error, or nothing.
+    std::string prepare(const std::string& package, const std::string& exe, const Ears& ears, MakerStatus& found, std::vector<std::string>& rest) {
+        const Functions call(ears);
+        const Ref result(PyObject_CallMethod(module_.get(), "prepare", "sssOO", package.c_str(), exe.c_str(), store_.c_str(),
+                                             call.progress.get(), call.stop.get()));
         const Ref names(result ? PyObject_CallMethod(module_.get(), "remaining", "s", store_.c_str()) : nullptr);
         if (!names) return python_error();
         auto number = [&](const char* key) {
@@ -218,7 +230,36 @@ public:
         return PyErr_Occurred() ? python_error() : std::string();
     }
 
+    std::string textures(const std::string& package, const Ears& ears, int& pools) {
+        const Functions call(ears);
+        const Ref module(PyImport_ImportModule("textures"));
+        const Ref result(module ? PyObject_CallMethod(module.get(), "prepare", "ssOO", package.c_str(), store_.c_str(),
+                                                      call.progress.get(), call.stop.get()) : nullptr);
+        if (!result) return python_error();
+        pools = int(PyLong_AsLong(result.get()));
+        return {};
+    }
+
 private:
+    // The ears as Python functions.
+    struct Functions {
+        explicit Functions(const Ears& ears) : capsule(PyCapsule_New(const_cast<Ears*>(&ears), nullptr, nullptr)) {
+            static PyMethodDef hear = {"progress", [](PyObject* self, PyObject* arguments) -> PyObject* {
+                const char* step = nullptr;
+                long long done = 0, total = 0;
+                if (!PyArg_ParseTuple(arguments, "sLL", &step, &done, &total)) return nullptr;
+                static_cast<Ears*>(PyCapsule_GetPointer(self, nullptr))->progress(step, done, total);
+                Py_RETURN_NONE;
+            }, METH_VARARGS, nullptr};
+            static PyMethodDef ask = {"stop", [](PyObject* self, PyObject*) -> PyObject* {
+                return PyBool_FromLong(static_cast<Ears*>(PyCapsule_GetPointer(self, nullptr))->stop());
+            }, METH_NOARGS, nullptr};
+            progress = Ref(PyCFunction_New(&hear, capsule.get()));
+            stop = Ref(PyCFunction_New(&ask, capsule.get()));
+        }
+        Ref capsule, progress, stop;
+    };
+
     const std::string store_;
     const int number_;
     int generation_ = -1;
@@ -229,48 +270,39 @@ private:
 
 }  // namespace
 
+void ShaderMaker::State::run(Errand& mine, Interpreter& python) {
+    bool stopped = false;
+    const Ears ears{[this](const char* step, long long done, long long total) {
+        const std::lock_guard held(mutex);
+        status.step = step, status.done = done, status.total = total;
+    }, [&] {
+        const bool said = mine.stop();
+        const std::lock_guard held(mutex);
+        return stopped = stopped || said || quit;
+    }};
+    mine.error = mine.run(python, ears);
+    if (stopped && !mine.error.empty()) mine.error = "stopped";
+}
+
 void ShaderMaker::State::run(int number) {
     auto python = std::make_unique<Interpreter>(store, number);
     std::unique_lock lock(mutex);
     for (;;) {
         if (!python->trouble().empty()) {  // no memory for one more, most likely
-            if (alive == 1) fail_all(python->trouble());
-            else limit = alive - 1;
+            if (workers == 1) fail_all(python->trouble());
+            else limit = workers - 1;
             break;
         }
-        const bool woken = work.wait_for(lock, kIdle, [&] { return quit || alive > limit || something_to_do(); });
-        if (!woken || quit || alive > limit) break;
+        const bool woken = work.wait_for(lock, kIdle, [&] { return quit || workers > limit || something_to_do(); });
+        if (!woken || quit || workers > limit) break;
+        const bool waits = errand_waits();
         ++busy;
-        if (listing) {
-            Listing& mine = *listing;
+        if (waits) {
+            Errand& mine = *errand;
             mine.taken = true;
             lock.unlock();
-            static PyMethodDef progress = {"progress", [](PyObject* self, PyObject* arguments) -> PyObject* {
-                const char* step = nullptr;
-                long long done = 0, total = 0;
-                if (!PyArg_ParseTuple(arguments, "sLL", &step, &done, &total)) return nullptr;
-                auto* state = static_cast<State*>(PyCapsule_GetPointer(self, nullptr));
-                const std::lock_guard held(state->mutex);
-                state->status.step = step, state->status.done = done, state->status.total = total;
-                Py_RETURN_NONE;
-            }, METH_VARARGS, nullptr};
-            static PyMethodDef stop = {"stop", [](PyObject* self, PyObject*) -> PyObject* {
-                auto* state = static_cast<State*>(PyCapsule_GetPointer(self, nullptr));
-                const std::lock_guard held(state->mutex);
-                return PyBool_FromLong(state->stopping || state->quit);
-            }, METH_NOARGS, nullptr};
-            MakerStatus found;
-            std::vector<std::string> names;
-            std::string error = python->prepare(mine, this, &progress, &stop, found, names);
+            run(mine, *python);
             lock.lock();
-            mine.error = stopping && !error.empty() ? "stopped" : std::move(error);
-            status.step.clear();
-            if (mine.error.empty()) {
-                status.shaders = found.shaders, status.made = found.made, status.refused = found.refused;
-                rest = std::move(names);
-                settled.clear();
-                ++generation;
-            }
             mine.done = true;
             finished.notify_all();
         } else if (const std::shared_ptr<Job> job = next()) {
@@ -284,12 +316,30 @@ void ShaderMaker::State::run(int number) {
         --busy;
         work.notify_all();
     }
+    --workers;
     lock.unlock();
     python.reset();
     lock.lock();
     numbers[size_t(number)] = false;
-    --alive;
+    --threads;
     finished.notify_all();
+}
+
+// Returns the error, or nothing, when a worker has done it.
+std::string ShaderMaker::State::wait_for(const std::shared_ptr<State>& self, const char* step, Errand mine) {
+    std::unique_lock lock(mutex);
+    finished.wait(lock, [&] { return !errand; });
+    errand = &mine;
+    status.step = step, status.done = 0, status.total = 1;
+    start_workers(self);
+    work.notify_all();
+    finished.wait(lock, [&] { return mine.done || (quit && threads == 0); });
+    errand = nullptr;
+    status.step.clear();
+    start_workers(self);
+    work.notify_all();
+    finished.notify_all();
+    return mine.done ? mine.error : "the shader maker ended";
 }
 
 ShaderMaker::ShaderMaker(std::string store, int workers) : state_(std::make_shared<State>(std::move(store), workers)) {}
@@ -298,28 +348,32 @@ ShaderMaker::~ShaderMaker() {
     std::unique_lock lock(state_->mutex);
     state_->quit = true;
     state_->work.notify_all();
-    state_->finished.wait(lock, [&] { return state_->alive == 0; });
+    state_->finished.wait(lock, [&] { return state_->threads == 0; });
     state_->fail_all("the shader maker ended");
 }
 
-bool ShaderMaker::prepare(const std::string& package, const std::string& exe, std::string& error) {
+bool ShaderMaker::prepare(const std::string& package, const std::string& exe, const Stop& stop, std::string& error) {
     State& s = *state_;
-    std::unique_lock lock(s.mutex);
-    s.finished.wait(lock, [&] { return !s.listing; });
-    Listing mine{package, exe, {}};
-    s.listing = &mine;
-    s.stopping = false;
-    s.status.step = "list", s.status.done = 0, s.status.total = 1, s.status.error.clear();
-    s.start_workers(state_);
-    s.work.notify_all();
-    s.finished.wait(lock, [&] { return mine.done || (s.quit && s.alive == 0); });
-    s.listing = nullptr;
-    s.status.step.clear();
-    error = s.status.error = mine.error;
-    s.start_workers(state_);
-    s.work.notify_all();
-    s.finished.notify_all();
-    return mine.done && error.empty();
+    error = s.wait_for(state_, "list", {true, stop, [&](Interpreter& python, const Ears& ears) {
+        MakerStatus found;
+        std::vector<std::string> names;
+        std::string why = python.prepare(package, exe, ears, found, names);
+        if (!why.empty()) return why;
+        const std::lock_guard lock(s.mutex);
+        s.status.shaders = found.shaders, s.status.made = found.made, s.status.refused = found.refused;
+        s.rest = std::move(names);
+        s.settled.clear();
+        ++s.generation;
+        return why;
+    }, {}});
+    const std::lock_guard lock(s.mutex);
+    s.status.error = error;
+    return error.empty();
+}
+
+bool ShaderMaker::textures(const std::string& package, const Stop& stop, int& pools, std::string& error) {
+    error = state_->wait_for(state_, "textures", {false, stop, [&](Interpreter& python, const Ears& ears) { return python.textures(package, ears, pools); }, {}});
+    return error.empty();
 }
 
 MadeShader ShaderMaker::make(const std::string& name) {
@@ -348,13 +402,6 @@ void ShaderMaker::make_rest(bool on) {
     s.work.notify_all();
 }
 
-void ShaderMaker::stop() {
-    State& s = *state_;
-    const std::lock_guard lock(s.mutex);
-    s.stopping = true;
-    s.status.making = false;
-}
-
 void ShaderMaker::limit(int workers) {
     State& s = *state_;
     const std::lock_guard lock(s.mutex);
@@ -366,7 +413,7 @@ void ShaderMaker::limit(int workers) {
 MakerStatus ShaderMaker::status() const {
     const std::lock_guard lock(state_->mutex);
     MakerStatus now = state_->status;
-    now.workers = state_->alive;
+    now.workers = state_->workers;
     return now;
 }
 

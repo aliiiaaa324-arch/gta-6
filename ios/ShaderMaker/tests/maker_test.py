@@ -21,9 +21,11 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 sys.path[:0] = [HERE, os.path.dirname(HERE), os.path.join(ROOT, "tools", "ios"), os.path.join(ROOT, "shaders_vk", "translator")]
 import build_shader_corpus  # noqa: E402
+import bundle_python  # noqa: E402
 import maker  # noqa: E402
 from maker import batch  # noqa: E402
 import synth_game  # noqa: E402
+import synth_textures  # noqa: E402
 
 failures = 0
 
@@ -51,6 +53,16 @@ def by_computer(game, out):
         if r.returncode:
             raise SystemExit("the computer's step %s failed:\n%s%s" % (step, r.stdout[-3000:], r.stderr[-3000:]))
     return paths.base, paths.metal_work
+
+
+def profile_by_computer(game, out):
+    """The texture profile (step "textures")."""
+    paths = build_shader_corpus.Paths(out)
+    build_shader_corpus.copy_history_tools(paths)
+    r = subprocess.run(build_shader_corpus.commands(paths, sys.executable, 1, game)["textures"], capture_output=True, text=True)
+    check(r.returncode == 0, "the computer makes the texture profile", r.stdout + r.stderr)
+    with open(paths.history, "rb") as f:
+        return f.read()
 
 
 def entries_of(spirv):
@@ -106,6 +118,7 @@ def make_all(store):
 def compare(work):
     game = os.path.join(work, "game")
     expected = synth_game.write(game)
+    synth_textures.write(game)
     spirv, metal = by_computer(game, os.path.join(work, "computer"))
     store = maker.Store(os.path.join(work, "phone"))
     result = maker.prepare(game, os.path.join(game, synth_game.EXE), store.folder)
@@ -205,11 +218,22 @@ def in_the_app(work, done, program):
     paths = [p for p in sys.path if p.endswith("lib-dynload") or os.path.isfile(os.path.join(p, "os.py"))] + [os.path.dirname(HERE)]
     broken = os.path.join(work, "broken")
     synth_game.write(broken, broken=True)
-    r = subprocess.run([program, ":".join(paths), os.path.join(work, "app-cache"), game, os.path.join(game, synth_game.EXE), store.folder, "3", broken],
-                       capture_output=True, text=True, timeout=300)
+    for path, data in (("data/ttdb/no.ttpf", b"RDS5" + bytes(300)), ("good/no.ttpf", b""), ("good/a.ttpf", None)):
+        os.makedirs(os.path.dirname(os.path.join(broken, path)), exist_ok=True)
+        if data is None:
+            shutil.copyfile(os.path.join(game, "data", "ttdb", "a.ttpf"), os.path.join(broken, path))
+        else:
+            with open(os.path.join(broken, path), "wb") as f:
+                f.write(data)
+    with concurrent.futures.ThreadPoolExecutor(1) as beside:
+        profile = beside.submit(profile_by_computer, game, os.path.join(work, "computer"))
+        r = subprocess.run([program, ":".join(paths), os.path.join(work, "app-cache"), game, os.path.join(game, synth_game.EXE), store.folder, "3", broken],
+                           capture_output=True, text=True, timeout=300)
     print("".join("      " + line + "\n" for line in (r.stdout + r.stderr).splitlines()), end="")
     check(r.returncode == 0, "the maker works inside a program", r.returncode)
     check(rows_of(store.metal) == rows_of(done.metal) and entries_made(store) == entries_made(done), "and makes the same store")
+    with open(os.path.join(store.folder, "apple", "bcpack", "history.bcph"), "rb") as f:
+        check(f.read() == profile.result(), "and the same texture profile")
 
 
 def main():
@@ -220,6 +244,8 @@ def main():
     with contextlib.ExitStack() as stack:
         work = a.keep or stack.enter_context(tempfile.TemporaryDirectory())
         shutil.rmtree(work, ignore_errors=True)
+        names = [{os.path.basename(p) for p in bundle_python.scripts([first])} for first in ("maker", "textures")]
+        check(names[1] - names[0] == maker.TEXTURE_SCRIPTS, "maker.py knows the scripts that no shader depends on", (names[1] - names[0]) ^ maker.TEXTURE_SCRIPTS)
         store = compare(work)
         several_workers(work, store)
         if a.app:

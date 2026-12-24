@@ -71,6 +71,7 @@ VIaStatus VIaStatusOf(Check::State state) {
     f.unpack_unfinished = game.unpackUnfinished;
     f.game = [game scan];
     f.shaders = [VIaShaders.shared state];
+    f.textures = [VIaShaders.shared textures];
     f.jit = [VIaJit facts];
     f.jit_note = std_of(_jitNote);
     if (f.jit.arena != ArenaState::Working) _jitWorkingSince = nil;
@@ -168,7 +169,7 @@ VIaStatus VIaStatusOf(Check::State state) {
         if (last == Check::Fix::None || step.detail.empty()) [VIaGame.shared playFrom:page];
         return;
     }
-    const Check::Fix what = step.waits_for == "jit" ? Check::Fix::EnableJit : step.waits_for == "shaders" ? Check::Fix::PrepareShaders : step.fix;
+    const Check::Fix what = step.waits_for == "jit" ? Check::Fix::EnableJit : !step.waits_for.empty() ? Check::Fix::PrepareShaders : step.fix;
     if (what == Check::Fix::None || what == last) return [self stop];
     _going = YES;
     const NSUInteger walk = ++_walk;

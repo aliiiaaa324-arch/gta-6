@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Build the folder of translated shaders from your own copy of the game, on a computer.
 
-The iPhone app makes them itself while it is used (ios/ShaderMaker). A folder made here is ready at the first start, and has two things
-the app does not make: the SPIR-V modules of the Vulkan renderer and history.bcph. The result is OUT/apple:
+The iPhone app makes them itself while it is used (ios/ShaderMaker). A folder made here is ready at the first start, and also has the
+SPIR-V modules of the Vulkan renderer. The result is OUT/apple:
 
   apple/spirv    one SPIR-V module per shader with index.json, native_hashes.txt and wave64_emulate.txt: how both renderers
                  recognise the game's shaders (`LEONIDA_SHADERS`), and what the Vulkan one draws with

@@ -27,11 +27,20 @@ struct OwnShaders {
     std::string error;   // why it cannot make them, why the listing failed, or what stopped the making
 };
 
+// The texture profile it makes from them for a game folder without one, after the listing: how packed textures are to be unpacked.
+struct OwnTextures {
+    enum class State { None, Making, Ready, Failed };  // None: not needed, or the listing did not get that far
+    State state = State::None;
+    double part = 0;     // 0 to 1
+    std::string error;
+};
+
 struct SetupFacts {
     bool have_game = false;
     bool unpack_unfinished = false;  // into this game
     Scan game;
     OwnShaders shaders;
+    OwnTextures textures;
     JitFacts jit;                    // these also say whether the engine is in this build, and whether this is the Simulator
     std::string jit_note;            // why the last press of the JIT button came to nothing
     double jit_seconds = 0;          // for how long the debugger has been preparing the pages

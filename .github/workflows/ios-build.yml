@@ -933,8 +933,10 @@ jobs:
         run: |
           BID=com.portbeta.app
           mkdir -p shots fixture
-          # A folder like a copy of the game: a program and an archive of shaders. They are NOT game files but ours (tools/ios/test_title).
+          # A folder like a copy of the game: a program, an archive of shaders and three texture pools. They are NOT game files but ours
+          # (tools/ios/test_title, and random blocks).
           python3 -I -B tools/ios/test_title/more_shaders.py 3000 fixture/ExamplePackage
+          python3 -I -B ios/ShaderMaker/tests/synth_textures.py fixture/ExamplePackage
           # The same files in a ZIP, for the archive import shots below (/usr/bin/zip is part of macOS).
           (cd fixture && zip -qr ../ExamplePackage.zip ExamplePackage)
           ls -l ExamplePackage.zip
@@ -956,7 +958,9 @@ jobs:
           STORE="$(xcrun simctl get_app_container "$UDID" "$BID" data)/Library/Application Support/PortBeta/shaders"
           xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
           xcrun simctl launch "$UDID" "$BID" -via-fixture "$PWD/fixture" || true
-          for i in $(seq 60); do [ "$(grep -c '^Example' "$STORE/apple/metal/runs/main/manifest.tsv")" = 3000 ] && break; sleep 2; done
+          for i in $(seq 60); do
+            [ -f "$STORE/apple/bcpack/history.bcph" ] && [ "$(grep -c '^Example' "$STORE/apple/metal/runs/main/manifest.tsv")" = 3000 ] && break; sleep 2
+          done
           cp -R "$STORE" made-by-the-app || true
           shot 07-game-screen -via-page game
           shot 08-menu-over-the-game-screen -via-page menu
@@ -1030,10 +1034,13 @@ jobs:
           name: portbeta-ui-screenshots
           path: shots/*.png
 
-      - name: The shaders the app made in the Simulator are the ones a computer makes
+      - name: The shaders and the texture profile the app made in the Simulator are the ones a computer makes
         run: |
           python3 -I -B tools/ios/test_title/more_shaders.py --check made-by-the-app > made.txt 2>&1 && rc=0 || rc=$?
-          cat made.txt; { echo "### Shaders the app made in the Simulator"; echo '```'; tail -n 5 made.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          python3 -I -B tools/ios/build_shader_corpus.py --package fixture/ExamplePackage --out made-by-the-mac --only textures
+          cmp made-by-the-mac/apple/bcpack/history.bcph made-by-the-app/apple/bcpack/history.bcph 2>> made.txt &&
+            echo "The texture profile is the computer's, byte for byte" >> made.txt || rc=1
+          cat made.txt; { echo "### What the app made in the Simulator"; echo '```'; tail -n 5 made.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit $rc
 
       - name: Publish the screenshots to the ci-screenshots branch
@@ -1042,7 +1049,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           rm -rf /tmp/pub && mkdir /tmp/pub && cp shots/*.png /tmp/pub/
-          printf 'Screenshots of the GTA VI Port app running in the iOS Simulator (iPhone Pro Max) on a CI Mac, taken for commit %s. Nothing here ran on a phone.\nThis is the app without the engine, so its pages say that it cannot start a game. The files in the pictures are not game data but ours: a small program, 3000 copies of its seven shaders, and zeros.\n01 to 18 and 32 to 35: the normal build. 11 to 13 show a SIMULATED DualSense in a fixed pose; 09 shows the virtual gamepad the Simulator always has.\n20 to 31: the developer build, with its console, Code page and internal tests. The errors in them are real ones: a folder without the game files, a file that is no archive, what iOS logged about the app, and lines the internal tests print on purpose.\n32 to 35: an interrupted unpack (staged), the same ZIP imported again, a new ZIP imported, and the app started again after that.\n' "$GITHUB_SHA" > /tmp/pub/README.txt
+          printf 'Screenshots of the GTA VI Port app running in the iOS Simulator (iPhone Pro Max) on a CI Mac, taken for commit %s. Nothing here ran on a phone.\nThis is the app without the engine, so its pages say that it cannot start a game. The files in the pictures are not game data but ours: a small program, 3000 copies of its seven shaders, textures of random blocks, and zeros.\n01 to 18 and 32 to 35: the normal build. 11 to 13 show a SIMULATED DualSense in a fixed pose; 09 shows the virtual gamepad the Simulator always has.\n20 to 31: the developer build, with its console, Code page and internal tests. The errors in them are real ones: a folder without the game files, a file that is no archive, what iOS logged about the app, and lines the internal tests print on purpose.\n32 to 35: an interrupted unpack (staged), the same ZIP imported again, a new ZIP imported, and the app started again after that.\n' "$GITHUB_SHA" > /tmp/pub/README.txt
           git checkout --orphan ci-screenshots-new
           git rm -rf . -q
           cp /tmp/pub/* .

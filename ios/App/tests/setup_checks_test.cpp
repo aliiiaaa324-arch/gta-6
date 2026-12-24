@@ -137,7 +137,7 @@ static void test_the_shaders_the_app_makes() {
 
     f.shaders = listed(29277, 1204, 3);  // not all of them are needed to start
     s = play_step(setup_checks(f));
-    CHECK(state(f, "shaders") == State::Fine && s.starts_game && s.detail.empty() && state(f, "textures") == State::Advice);
+    CHECK(state(f, "shaders") == State::Fine && s.starts_game && s.detail.empty() && find_check(setup_checks(f), "textures") == nullptr);
     CHECK(has(find_check(setup_checks(f), "shaders")->detail, "1,204 of 29,277 are ready.") && has(find_check(setup_checks(f), "shaders")->detail, " 3 cannot"));
     f.shaders = listed(1000, 1000);
     CHECK(find_check(setup_checks(f), "shaders")->detail == "1,000 are ready.");
@@ -151,12 +151,36 @@ static void test_the_shaders_the_app_makes() {
     CHECK(state(f, "shaders") == State::Problem && s.starts_game && has(s.detail, "Shaders") && has(s.detail, "nothing is drawn"));
 }
 
+static void test_the_texture_profile_the_app_makes() {
+    using Own = OwnTextures::State;
+    SetupFacts f = ready();
+    f.game = game(false);
+    f.shaders = listed(29277, 40);
+    f.textures.state = Own::Making;
+    f.textures.part = 0.431;
+    PlayStep s = play_step(setup_checks(f));  // the engine reads it once, so the game waits for it
+    CHECK(s.headline == "Almost ready" && !s.starts_game && s.waits_for == "textures" && s.button == "Preparing textures" && has(s.detail, " 43% done"));
+    f.jit.arena = ArenaState::Idle;
+    CHECK(play_step(setup_checks(f)).fix == Fix::EnableJit);  // meanwhile there is something for a button
+
+    f = ready();
+    f.game.texture_profile = false;  // the game's folder brings the shaders only
+    f.textures.state = Own::Ready;
+    s = play_step(setup_checks(f));
+    CHECK(state(f, "textures") == State::Fine && s.starts_game && s.detail.empty());
+    f.textures.state = Own::Failed;
+    f.textures.error = "no texture pool can be read";
+    s = play_step(setup_checks(f));
+    CHECK(s.starts_game && has(s.detail, "Textures: ") && has(s.detail, "no texture pool"));
+    CHECK(next_fix(setup_checks(f))->key == "textures" && next_fix(setup_checks(f))->fix == Fix::PrepareShaders);
+    f.game.texture_profile = true;
+    CHECK(find_check(setup_checks(f), "textures") == nullptr);
+}
+
 static void test_the_shaders_a_game_folder_brings() {
     SetupFacts f = ready();
     f.shaders.state = OwnShaders::State::CannotMake;  // nobody asks for the app's own
     CHECK(state(f, "shaders") == State::Fine && play_step(setup_checks(f)).detail.empty());
-    f.game.texture_profile = false;
-    CHECK(state(f, "textures") == State::Problem && has(play_step(setup_checks(f)).detail, "Texture profile"));
 
     f = ready();
     f.game.metal_texts = false;  // only a part of them: the app makes its own
@@ -261,6 +285,7 @@ int main() {
     test_the_way_from_a_fresh_install();
     test_the_game();
     test_the_shaders_the_app_makes();
+    test_the_texture_profile_the_app_makes();
     test_the_shaders_a_game_folder_brings();
     test_jit();
     test_a_build_without_the_engine();

@@ -12,6 +12,7 @@ import sys
 import tempfile
 
 TOOLS = Path(__file__).resolve().parent
+VOTES = 2*256*(32+3)*16
 sys.path.insert(0, str(TOOLS))
 import bcpack_history_calib as calib
 import bcpack_tables_bptc as bptc
@@ -19,11 +20,17 @@ import gen_bcpack_runtime_tables as pack
 import ttpf_mips as ttpf
 
 
-def fit_slices(pools):
+def share(tell, start, end):
+    """The part from start to end of what `tell` hears."""
+    return tell and (lambda part: tell(start + (end-start) * part))
+
+
+def fit_slices(pools, tell=None):
     """Fit same-layer neighbors, including packed 2D mip tails missed by the 256-block scan."""
     arrays = {6: calib.Bc6hCalibrator(), 7: calib.Bc7Calibrator()}
     tails = {6: calib.Bc6hCalibrator(), 7: calib.Bc7Calibrator()}
-    for path in pools:
+    scanned = share(tell, 0, .5)
+    for number, path in enumerate(pools):
         with closing(ttpf.Pool(path)) as pool:
             if not any(chunk[4] in arrays for chunk in pool.chunks):
                 continue
@@ -33,6 +40,8 @@ def fit_slices(pools):
                 codec = next((c for c in fit if d["format"] in calib.CODEC_DXGI[c]), None)
                 if not codec or d["dimension"] not in (1, 2):
                     continue
+                if scanned:
+                    scanned((number + index/pool.textures) / len(pools))
                 a = ttpf.analyze(pool, index)
                 if not a.get("available") or a.get("blocked"):
                     continue
@@ -73,10 +82,15 @@ def fit_slices(pools):
                                                                   size, blocks*2)
                                 fit[codec].add_pool_chunk(lanes, blocks, inverse, relative, getter)
                             break
-    docs = {calib.CODEC_KEYS[c]: f.build_document()[0] for c, f in arrays.items()}
+    docs = documents(arrays, share(tell, .5, .75))
     # Existing array and cube fits keep precedence over supplemental 2D observations.
-    extend_missing(docs, {calib.CODEC_KEYS[c]: f.build_document()[0] for c, f in tails.items()})
+    extend_missing(docs, documents(tails, share(tell, .75, 1)))
     return docs
+
+
+def documents(fits, tell=None):
+    return {calib.CODEC_KEYS[c]: f.build_document(share(tell, n/len(fits), (n+1)/len(fits)))[0]
+            for n, (c, f) in enumerate(fits.items())}
 
 
 def extend_missing(base, extra):
@@ -93,6 +107,17 @@ def extend_missing(base, extra):
                     base["bc7"][value][k][j] = extra["bc7"][value][k][j]
 
 
+def bptc_chunks(pools, tell=None):
+    """The BC6H and BC7 chunks: (codec, size in memory, packed bytes)."""
+    for number, path in enumerate(pools):
+        with closing(ttpf.Pool(path)) as pool:
+            for index, (_, size, offset, packed, codec, _) in enumerate(pool.chunks):
+                if codec in (6, 7):
+                    if tell:
+                        tell((number + index/len(pool.chunks)) / len(pools))
+                    yield codec, size, pool.data[offset:offset+packed]
+
+
 def collect(pools, trainer, temporary):
     """The host trainer consumes framed chunks and returns violation counts per candidate."""
     output = temporary / "constraints"
@@ -100,13 +125,10 @@ def collect(pools, trainer, temporary):
     with output.open("wb") as sink, subprocess.Popen([str(trainer)], stdin=subprocess.PIPE, stdout=sink) as child:
         try:
             with child.stdin:
-                for path in pools:
-                    with closing(ttpf.Pool(path)) as pool:
-                        for _, size, offset, packed, codec, _ in pool.chunks:
-                            if codec in (6, 7):
-                                child.stdin.write(struct.pack("<III", codec, size, packed))
-                                child.stdin.write(pool.data[offset:offset+packed])
-                                n += 1
+                for codec, size, packed in bptc_chunks(pools):
+                    child.stdin.write(struct.pack("<III", codec, size, len(packed)))
+                    child.stdin.write(packed)
+                    n += 1
         finally:
             if child.wait():
                 raise ValueError("invalid BPTC stream or incomplete constraint pass")
@@ -114,7 +136,7 @@ def collect(pools, trainer, temporary):
     penalties.frombytes(output.read_bytes())
     if sys.byteorder != "little":
         penalties.byteswap()
-    if len(penalties) != 2*256*(32+3)*16:
+    if len(penalties) != VOTES:
         raise ValueError("truncated trainer output")
     print(f"Scanned {n} BPTC chunks in {len(pools)} pools.", flush=True)
     return penalties
@@ -181,7 +203,7 @@ def refine(docs, votes, history):
 
 def fingerprint(pools, base_history):
     digest = hashlib.sha256()
-    for name in ("build_dstorage_history.py", "bcpack_history_train.cpp", "bcpack_history_calib.py",
+    for name in ("build_dstorage_history.py", "bcpack_history_train.cpp", "bcpack_history_train.h", "bcpack_history_calib.py",
                  "bcpack.py", "bcpack_tables.py", "bcpack_tables_bptc.py", "gen_bcpack_runtime_tables.py",
                  "ttpf_mips.py", "tex_headers.py", "../runtime/src/bcpack_stream.h"):
         digest.update((TOOLS/name).read_bytes())
@@ -192,6 +214,23 @@ def fingerprint(pools, base_history):
         for name in ("bc6h.json", "bc7.json"):
             digest.update((base_history/name).read_bytes())
     return digest.hexdigest()
+
+
+def make(pools, count, folder, docs=None, tell=None):
+    """Fits the predictors to the pools and writes them to folder/history.bcph; returns the tables. count(pools, tell)
+    gives the votes of collect(). docs: tables fitted before. tell(part) hears how far this is, 0 to 1, and what it
+    raises ends it."""
+    if not docs:
+        fits = {6: calib.Bc6hCalibrator(), 7: calib.Bc7Calibrator()}
+        calib.calibrate_from_pools(pools, fits, tell=share(tell, 0, .3))
+        docs = documents(fits, share(tell, .3, .5))
+    extend_missing(docs, fit_slices(pools, share(tell, .5, .9)))
+    history = folder/"history.json"
+    history.write_text(json.dumps(docs), encoding="utf-8", newline="\n")
+    refine(docs, count(pools, share(tell, .9, 1)), history)
+    history.write_text(json.dumps(docs), encoding="utf-8", newline="\n")
+    pack.write_profile(str(history), folder/"history.bcph")
+    return docs
 
 
 def build(game, output, trainer, base_history=None, json_out=None, if_needed=False):
@@ -207,15 +246,7 @@ def build(game, output, trainer, base_history=None, json_out=None, if_needed=Fal
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         temp = Path(tmp)
         print(f"Fitting DirectStorage predictors from {len(pools)} local pools.", flush=True)
-        if base_history:
-            docs = {name: json.loads((base_history/(name+".json")).read_text(encoding="utf-8")) for name in ("bc6h", "bc7")}
-        else:
-            fits = {6: calib.Bc6hCalibrator(), 7: calib.Bc7Calibrator()}
-            calib.calibrate_from_pools(pools, fits)
-            docs = {calib.CODEC_KEYS[c]: f.build_document()[0] for c, f in fits.items()}
-        extend_missing(docs, fit_slices(pools))
-        history = temp/"history.json"
-        history.write_text(json.dumps(docs), encoding="utf-8", newline="\n")
+        docs = base_history and {name: json.loads((base_history/(name+".json")).read_text(encoding="utf-8")) for name in ("bc6h", "bc7")}
         if not trainer:
             # Cross-built PE helpers cannot run directly on Unix. Build the same small host tool locally.
             tables = temp/"bcpack_tables.inc"
@@ -228,15 +259,13 @@ def build(game, output, trainer, base_history=None, json_out=None, if_needed=Fal
                 trainer = temp/"bcpack_history_train"
                 command = [os.environ.get("CXX", "c++"), "-std=c++20", "-O3", "-I", str(temp), "-o", str(trainer)]
             subprocess.run([*command, str(TOOLS/"bcpack_history_train.cpp")], cwd=temp, check=True)
-        refine(docs, collect(pools, trainer, temp), history)
+        docs = make(pools, lambda pools, _: collect(pools, trainer, temp), temp, docs)
         ep6 = sum(bool(v) for v in docs["bc6h"]["endpointClass"])
         ix6 = sum(bool(v) for v in docs["bc6h"]["indexClass"])
         ep7 = sum(bool(v) for row in docs["bc7"]["historyEndpointBits"] for v in row)
         ix7 = sum(bool(v) for row in docs["bc7"]["historyIndexBits"] for v in row)
         print(f"Available predictors: BC6H endpoints {ep6}/256, indices {ix6}/256; "
               f"BC7 endpoint fields {ep7}/6144, index fields {ix7}/8192.", flush=True)
-        history.write_text(json.dumps(docs), encoding="utf-8", newline="\n")
-        pack.write_profile(str(history), temp/"history.bcph")
         signature += ":" + hashlib.sha256((temp/"history.bcph").read_bytes()).hexdigest()
         (temp/"signature").write_text(signature, encoding="utf-8", newline="\n")
         (temp/"history.bcph").replace(output)

@@ -23,6 +23,7 @@ NSNotificationName const VIaShadersDidChange = @"VIaShadersDidChange";
 
 using via::app::ns_of;
 using via::app::OwnShaders;
+using via::app::OwnTextures;
 using via::app::Scan;
 using via::app::std_of;
 
@@ -68,11 +69,13 @@ static void MakeForGame(void* maker, const char* name, gta6rt_shader_made answer
 @implementation VIaShaders {
     NSString* _store;
     std::unique_ptr<via::ShaderMaker> _maker;
-    dispatch_queue_t _work;             // Python's start, then one listing after the other
-    std::string _stamp;                 // of the game that is listed or being listed; "": none
+    dispatch_queue_t _work;             // Python's start, then one game after the other
+    std::string _stamp;                 // of the game that is prepared or being prepared; "": none
     std::atomic<NSUInteger> _listing;   // the newest one
+    BOOL _preparing;
     OwnShaders::State _state;
-    std::string _error;
+    OwnTextures::State _textures;
+    std::string _error, _texturesError;
     NSMutableArray<void (^)(BOOL)>* _waiting;
     NSTimer* _watch;
     BOOL _making, _playing, _tight;
@@ -122,66 +125,112 @@ static void MakeForGame(void* maker, const char* name, gta6rt_shader_made answer
     return s;
 }
 
-#pragma mark - the list
+- (OwnTextures)textures {
+    OwnTextures t;
+    t.state = _textures;
+    t.error = _texturesError;
+    const via::MakerStatus now = _maker->status();
+    if (now.step == "textures" && now.total > 0) t.part = static_cast<double>(now.done) / static_cast<double>(now.total);
+    return t;
+}
+
+#pragma mark - the list and the texture profile
 
 - (void)look {
     if (_playing) return;
     VIaGame* game = VIaGame.shared;
     const Scan& scan = [game scan];
-    const std::string stamp = scan.ready() && !game.unpackUnfinished && !scan.brings_shaders() ? Stamp(scan) : "";
+    const bool needed = scan.ready() && !game.unpackUnfinished && !(scan.brings_shaders() && scan.texture_profile);
+    const std::string stamp = needed ? Stamp(scan) : "";
     if (stamp == _stamp) {
         if (![[self folderFor:scan] ?: @"" isEqualToString:_codeFolder ?: @""]) [self listCode];
         return;
     }
     _stamp = stamp;
-    if (!stamp.empty()) return [self list];
-    ++_listing;
-    _maker->stop();
-    [self ended:OwnShaders::State::NotListed error:""];
+    if (needed) [self prepare];
+    else [self forget];
 }
 
-- (void)list {
+- (void)prepare {
     const Scan& game = [VIaGame.shared scan];
     const std::string package = game.package_dir, program = game.executables.front();
-    const NSUInteger mine = ++_listing;
-    _maker->stop();  // an earlier one
-    _state = OwnShaders::State::Listing;
-    NSDate* began = [NSDate date];
+    const bool shaders = !game.brings_shaders(), textures = !game.texture_profile;
+    const NSUInteger mine = ++_listing;  // ends an earlier one
+    const via::Stop stop = [self, mine] { return mine != self->_listing; };
+    _preparing = YES;
+    _state = shaders ? OwnShaders::State::Listing : OwnShaders::State::NotListed;
+    _textures = textures ? OwnTextures::State::Making : OwnTextures::State::None;
+    _error.clear();
+    _texturesError.clear();
     dispatch_async(_work, ^{
-        if (mine != self->_listing) return;
+        if (stop()) return;
+        NSDate* began = [NSDate date];
         std::string error = StartPython();
         const bool can = error.empty();
-        const bool listed = can && mine == self->_listing && self->_maker->prepare(package, program, error);
+        const bool listed = shaders && can && self->_maker->prepare(package, program, stop, error);
+        if (shaders)
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (!stop()) [self listed:listed ? OwnShaders::State::Listed : can ? OwnShaders::State::Failed : OwnShaders::State::CannotMake since:began error:error];
+            });
+        const bool go = textures && !(shaders && !listed);
+        int pools = 0;
+        NSDate* then = [NSDate date];
+        const bool made = go && can && self->_maker->textures(package, stop, pools, error);
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (mine != self->_listing) return;
-            if (listed) {
-                const OwnShaders now = [self state];
-                [VIaLog add:@"Shaders: listed %d in %.1f s, %d of them are ready", now.all, -began.timeIntervalSinceNow, now.made];
-            } else {
-                [VIaLog error:@"The game's shaders are not listed: %@", ns_of(error)];
-            }
-            [self ended:listed ? OwnShaders::State::Listed : can ? OwnShaders::State::Failed : OwnShaders::State::CannotMake error:error];
+            if (stop()) return;
+            if (go) [self texturesOf:made ? pools : -1 since:then error:error];
+            else self->_textures = OwnTextures::State::None;
+            [self ended:!shaders || listed];
         });
     });
     [self goOn];
     [self changed];
 }
 
-- (void)ended:(OwnShaders::State)state error:(const std::string&)error {
+- (void)listed:(OwnShaders::State)state since:(NSDate*)began error:(const std::string&)error {
     _state = state;
     _error = error;
+    if (state == OwnShaders::State::Listed) {
+        const OwnShaders now = [self state];
+        [VIaLog add:@"Shaders: listed %d in %.1f s, %d of them are ready", now.all, -began.timeIntervalSinceNow, now.made];
+    } else {
+        [VIaLog error:@"The game's shaders are not listed: %@", ns_of(error)];
+    }
     [self listCode];
+    [self goOn];
+    [self changed];
+}
+
+// pools: -1 when that failed.
+- (void)texturesOf:(int)pools since:(NSDate*)began error:(const std::string&)error {
+    _textures = pools < 0 ? OwnTextures::State::Failed : pools ? OwnTextures::State::Ready : OwnTextures::State::None;
+    _texturesError = pools < 0 ? error : "";
+    if (pools < 0) [VIaLog error:@"The texture profile is not made: %@", ns_of(error)];
+    else if (pools) [VIaLog add:@"Textures: the profile of %d pools is ready after %.1f s", pools, -began.timeIntervalSinceNow];
+}
+
+- (void)ended:(BOOL)ok {
+    _preparing = NO;
     [self goOn];
     NSArray<void (^)(BOOL)>* waiting = _waiting;
     _waiting = [NSMutableArray new];
     [self changed];
-    for (void (^done)(BOOL) in waiting) done(state == OwnShaders::State::Listed);
+    for (void (^done)(BOOL) in waiting) done(ok);
+}
+
+- (void)forget {
+    ++_listing;
+    _state = OwnShaders::State::NotListed;
+    _textures = OwnTextures::State::None;
+    [self listCode];
+    [self ended:NO];
 }
 
 - (void)prepareThen:(void (^)(BOOL))done {
-    if (_state == OwnShaders::State::Listed || _stamp.empty()) return done(_state == OwnShaders::State::Listed);
+    const bool failed = _state == OwnShaders::State::Failed || _textures == OwnTextures::State::Failed;
+    if (_stamp.empty() || (!_preparing && !failed)) return done(!_stamp.empty());
     [_waiting addObject:[done copy]];
-    if (_state != OwnShaders::State::Listing) [self list];
+    if (!_preparing) [self prepare];
 }
 
 #pragma mark - making them
@@ -190,10 +239,10 @@ static void MakeForGame(void* maker, const char* name, gta6rt_shader_made answer
 - (void)goOn {
     const NSInteger heat = [VIaDeviceInfo thermalLevel];
     _maker->limit(_tight ? 1 : _playing ? kWorkersInGame : heat >= 2 ? 2 : static_cast<int>([VIaDeviceInfo cpuCores]));
-    if (_state == OwnShaders::State::Listed) _maker->make_rest(!_paused && !_playing && heat < 3);
+    _maker->make_rest(_state == OwnShaders::State::Listed && !_paused && !_playing && heat < 3);
     _making = _maker->status().making;
     [self measureAgain];
-    const BOOL works = _making || _state == OwnShaders::State::Listing;
+    const BOOL works = _making || _preparing;
     [VIaDeviceInfo keepAwake:works for:@"shaders"];
     if (!works && !_playing) {
         [_watch invalidate];
@@ -270,6 +319,12 @@ static void MakeForGame(void* maker, const char* name, gta6rt_shader_made answer
     return game.shader_dir.empty() ? nil : ns_of(game.shader_dir);
 }
 
+- (NSString*)textureProfile {
+    const Scan& game = [VIaGame.shared scan];
+    if (game.texture_profile) return [ns_of(game.shader_dir).stringByDeletingLastPathComponent stringByAppendingPathComponent:@"bcpack/history.bcph"];
+    return _textures == OwnTextures::State::Ready ? [_store stringByAppendingPathComponent:@"apple/bcpack/history.bcph"] : nil;
+}
+
 - (void)gameStarts {
     _playing = YES;
     [self goOn];
@@ -285,15 +340,13 @@ static void MakeForGame(void* maker, const char* name, gta6rt_shader_made answer
 }
 
 - (void)deleteAll {
-    _maker->stop();
-    ++_listing;
     _stamp.clear();
+    [self forget];
     NSString* store = _store;
     dispatch_async(_work, ^{
         for (NSString* part in [NSFileManager.defaultManager contentsOfDirectoryAtPath:store error:nil])
             [NSFileManager.defaultManager removeItemAtPath:[store stringByAppendingPathComponent:part] error:nil];
     });
-    [self ended:OwnShaders::State::NotListed error:""];
 }
 
 @end

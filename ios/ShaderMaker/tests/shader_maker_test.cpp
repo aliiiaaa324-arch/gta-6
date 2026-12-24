@@ -1,10 +1,13 @@
 // The shader maker as the app runs it: Python in this process, SPIRV-Cross as a function, several workers. What it makes is read as the
 // engine reads it.
 // shader_maker_test PATHS CACHE PACKAGE EXE STORE WORKERS BROKEN   (PATHS: sys.path, with colons; BROKEN: a package with a shader that
-// cannot be made, BrokenPs). maker_test.py compares the store it makes.
+// cannot be made, BrokenPs, no texture pool that can be read, and in good/ one that can beside one that cannot). maker_test.py compares
+// the store it makes.
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <thread>
@@ -17,6 +20,8 @@
 #include "shader_library.h"
 
 namespace {
+namespace fs = std::filesystem;
+const via::Stop kGoOn = [] { return false; };
 int failed = 0;
 void check(bool good, const std::string& what, const std::string& why = {}) {
     std::printf("%s  %s%s%s\n", good ? "ok  " : "FAIL", what.c_str(), good || why.empty() ? "" : ": ", good ? "" : why.c_str());
@@ -76,7 +81,7 @@ int main(int argc, char** argv) {
     via::ShaderMaker maker(store, std::atoi(argv[6]));
     const auto early = maker.make("NoSuchShader");
     check(!early.ok() && !early.error.empty(), "a shader nobody listed is an error", early.status);
-    check(maker.prepare(package, exe, error), "the list is made", error);
+    check(maker.prepare(package, exe, kGoOn, error), "the list is made", error);
     const auto listed = maker.status();
     check(listed.shaders > 20 && listed.made == 0 && !listed.making, "and says how many there are", std::to_string(listed.shaders));
 
@@ -101,12 +106,24 @@ int main(int argc, char** argv) {
               gta6rt::shaderc_msl::Catalog::read_row(m.row, row) && row.name == names[i / 2] && row.stage == entry->stage, "and knows now");
     }
     maker.make_rest(true);
+    const fs::path profile = fs::path(store) / "apple/bcpack/history.bcph";
     const auto before = std::chrono::steady_clock::now();
-    while (maker.status().making && std::chrono::steady_clock::now() - before < std::chrono::seconds(120)) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
-    }
+    int pools = 0, beside = 0, halfway = 0;
+    std::thread watcher([&] {
+        for (auto now = maker.status(); now.making && std::chrono::steady_clock::now() - before < std::chrono::seconds(120); now = maker.status()) {
+            beside += now.step == "textures" && now.made > listed.made + 3;
+            halfway += now.step == "textures" && now.done > 0 && now.done < now.total;
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+    });
+    check(maker.textures(package, kGoOn, pools, error) && pools == 3, "the texture profile is made", error);
+    watcher.join();
+    check(beside > 0 && halfway > 0 && !maker.status().making, "while the other workers make shaders");
+    check(fs::exists(profile) && fs::file_size(profile) == 60936 && !fs::exists(store + "/maker/textures"), "and is where the engine looks");
+    const auto written = fs::last_write_time(profile);
     maker.limit(1);  // the others end after what they are making
-    check(maker.prepare(package, exe, error), "the list again", error);
+    check(maker.textures(package, kGoOn, pools, error) && pools == 3 && fs::last_write_time(profile) == written, "a second start keeps it", error);
+    check(maker.prepare(package, exe, kGoOn, error), "the list again", error);
     const auto end = maker.status();
     check(end.made + end.refused == end.shaders && end.error.empty(), "every shader is made or refused",
           std::to_string(end.made) + " + " + std::to_string(end.refused) + " of " + std::to_string(end.shaders) + " " + end.error);
@@ -115,21 +132,25 @@ int main(int argc, char** argv) {
 
     {
         via::ShaderMaker other(store + "-stopped", 1);
-        std::thread stopper([&] {
-            while (other.status().step.empty()) std::this_thread::yield();
-            other.stop();
-        });
-        check(!other.prepare(package, exe, error) && error == "stopped", "a stopped list says so", error);
-        stopper.join();
-        check(other.prepare(package, exe, error), "and can be made again", error);
+        std::atomic<int> asked = 0;
+        check(!other.prepare(package, exe, [&] { return ++asked > 3; }, error) && error == "stopped", "a stopped list says so", error);
+        check(other.prepare(package, exe, kGoOn, error), "and can be made again", error);
+        asked = 0;
+        check(!other.textures(package, [&] { return ++asked > 12; }, pools, error) && error == "stopped", "a stopped profile too", error);
+        check(!fs::exists(store + "-stopped/apple/bcpack/history.bcph") && !fs::exists(store + "-stopped/maker/textures"), "and leaves nothing");
         other.make_rest(true);
     }  // ends in the middle of the work
     {
         via::ShaderMaker other(store + "-broken", 1);
-        check(other.prepare(argv[7], exe, error), "a game with a broken shader is listed", error);
+        check(other.prepare(argv[7], exe, kGoOn, error), "a game with a broken shader is listed", error);
         check(!other.make("BrokenPs").ok() && other.make("BackgroundPs").ok() && other.status().refused == 1, "only that one is refused");
         const auto told = other.refusals();
         check(told.size() == 1 && told[0].rfind("BrokenPs: ", 0) == 0 && other.refusals().empty(), "and told once", told.empty() ? "" : told[0]);
+        check(!other.textures(argv[7], kGoOn, pools, error) && error.find("no texture pool can be read") != std::string::npos, "texture pools that cannot be read are an error", error);
+        const std::string good = std::string(argv[7]) + "/good";
+        const fs::path made_of_one = fs::path(store + "-broken") / "apple/bcpack/history.bcph";
+        check(other.textures(good, kGoOn, pools, error) && pools == 1 && fs::exists(made_of_one), "one that can be read is enough", error);
+        check(other.textures(fs::path(exe).parent_path() / "pack/one/data/none", kGoOn, pools, error) && pools == 0 && !fs::exists(made_of_one), "a game without any needs no profile, and an old one goes", error);
     }
     std::printf("%s\n", failed ? "FAILED" : "all checks pass");
     return failed != 0;

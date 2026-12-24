@@ -22,6 +22,7 @@ import json
 import os
 import struct
 import sys
+from collections import Counter
 
 _TOOLS_DIR = os.path.dirname(os.path.abspath(__file__))
 if _TOOLS_DIR not in sys.path:
@@ -1415,13 +1416,20 @@ class Bc6hCalibrator:
     @classmethod
     def _fit_w(cls, obs_list):
         cap = 8192.0
-        cands = []
-        for h in range(0, 65536, 1024):
+        # An observation sees only the bits of h that its first step keeps.
+        rows = [(16 - ops[0][0], ops, mode, tgt, wt, {}) for ops, mode, tgt, wt in obs_list]
+
+        def error(h):
             err = 0.0
-            for ops, mode, tgt, wt in obs_list:
-                d = abs(cls._eval_w_ops(ops, mode, h | 512) - tgt)
-                err += wt * (d if d < cap else cap)
-            cands.append((err, h))
+            for sh, ops, mode, tgt, wt, known in rows:
+                part = known.get(h >> sh)
+                if part is None:
+                    d = abs(cls._eval_w_ops(ops, mode, h) - tgt)
+                    known[h >> sh] = part = wt * (d if d < cap else cap)
+                err += part
+            return err
+
+        cands = [(error(h | 512), h) for h in range(0, 65536, 1024)]
         cands.sort()
         top = cands[:4]
         for step in (512, 256, 128, 64, 32, 16, 8, 4, 2, 1):
@@ -1430,13 +1438,8 @@ class Bc6hCalibrator:
             for _, b in top:
                 for off in (0, step):
                     h = (b + off) & 65535
-                    if h in nxt:
-                        continue
-                    err = 0.0
-                    for ops, mode, tgt, wt in obs_list:
-                        d = abs(cls._eval_w_ops(ops, mode, h | mid) - tgt)
-                        err += wt * (d if d < cap else cap)
-                    nxt[h] = err
+                    if h not in nxt:
+                        nxt[h] = error(h | mid)
             top = sorted((e, h) for h, e in nxt.items())[:4]
         return top[0][1]
 
@@ -1444,22 +1447,20 @@ class Bc6hCalibrator:
     def _fit_signed_delta(obs_list, total_bits):
         if not obs_list:
             return 1 << (total_bits - 1)
-        limit = 1 << total_bits
-        best_err = 1e30
-        best_r = 0
-        for r in range(limit):
-            err = 0.0
-            for dc, dz in obs_list:
-                sh = total_bits - dc if dc < total_bits else 0
-                mD = (1 << dc) - 1
-                v = ((r >> sh) + dz) & mD
-                err += abs(_sign_extend(v, dc)) / float(1 << (dc - 1))
-            if err < best_err:
-                best_err = err
-                best_r = r
-        return best_r
+        # The sum over the observations of |v| / 2**(dc-1), v the dc-bit value they give for r. No term is rounded,
+        # so the ones of the same dc and dz are counted together.
+        parts = []
+        for dc in {dc for dc, _ in obs_list}:
+            sh = max(0, total_bits - dc)
+            mD = (1 << dc) - 1
+            counts = Counter(dz for width, dz in obs_list if width == dc)
+            parts.append((sh, [sum(n * abs(_sign_extend((top + dz) & mD, dc)) for dz, n in counts.items()) / float(1 << (dc - 1))
+                               for top in range(1 << (total_bits - sh))]))
+        errors = [sum(part[r >> sh] for sh, part in parts) for r in range(1 << total_bits)]
+        return errors.index(min(errors))
 
-    def build_document(self):
+    def build_document(self, tell=None):
+        """Fits the tables. tell(part) as in calibrate_from_pools."""
         eh = [[[0, 0, 0, 0] for _ in range(3)] for _ in range(256)]
         ih = [[0] * 16 for _ in range(256)]
         ep_cb = [[[self.ref_ep[k][c][q][0] for q in range(4)] for c in range(3)] for k in range(256)]
@@ -1468,6 +1469,8 @@ class Bc6hCalibrator:
         ic = [0] * 256
 
         for k in range(256):
+            if tell:
+                tell(k / 256)
             # Endpoints
             if self.ref_ep_seen[k]:
                 defaults = (0x8000, 0x200, 0x20, 0x20)
@@ -1893,16 +1896,22 @@ class Bc7Calibrator:
 
     @staticmethod
     def _fit_ep_pair(obs_list):
-        cands = []
-        for h0 in range(0, 256, 16):
-            for h1 in range(0, 256, 16):
-                err = 0.0
-                for ops0, ops1, tgt, wt in obs_list:
-                    e0 = _eval_bc7_ops(ops0, h0 | 8)
-                    e1 = _eval_bc7_ops(ops1, h1 | 8)
-                    d = abs(0.5 * (e0 + e1) - tgt)
-                    err += wt * ((d if d < 40.0 else 40.0) + 0.01 * abs(e0 - e1))
-                cands.append((err, h0, h1))
+        chains0, chains1, targets, weights = zip(*obs_list)
+        ends0, ends1 = {}, {}
+
+        def ends(known, chains, h):
+            if h not in known:
+                known[h] = [_eval_bc7_ops(ops, h) for ops in chains]
+            return known[h]
+
+        def error(h0, h1):
+            err = 0.0
+            for e0, e1, tgt, wt in zip(ends(ends0, chains0, h0), ends(ends1, chains1, h1), targets, weights):
+                d = abs(0.5 * (e0 + e1) - tgt)
+                err += wt * ((d if d < 40.0 else 40.0) + 0.01 * abs(e0 - e1))
+            return err
+
+        cands = [(error(h0 | 8, h1 | 8), h0, h1) for h0 in range(0, 256, 16) for h1 in range(0, 256, 16)]
         cands.sort()
         top = cands[:4]
         for step in (8, 4, 2, 1):
@@ -1912,20 +1921,13 @@ class Bc7Calibrator:
                 for d0 in (0, step):
                     for d1 in (0, step):
                         h0, h1 = (b0 + d0) & 255, (b1 + d1) & 255
-                        key = (h0, h1)
-                        if key in nxt:
-                            continue
-                        err = 0.0
-                        for ops0, ops1, tgt, wt in obs_list:
-                            e0 = _eval_bc7_ops(ops0, h0 | mid)
-                            e1 = _eval_bc7_ops(ops1, h1 | mid)
-                            d = abs(0.5 * (e0 + e1) - tgt)
-                            err += wt * ((d if d < 40.0 else 40.0) + 0.01 * abs(e0 - e1))
-                        nxt[key] = err
+                        if (h0, h1) not in nxt:
+                            nxt[h0, h1] = error(h0 | mid, h1 | mid)
             top = sorted((e, a, b) for (a, b), e in nxt.items())[:4]
         return top[0][1], top[0][2]
 
-    def build_document(self):
+    def build_document(self, tell=None):
+        """Fits the tables. tell(part) as in calibrate_from_pools."""
         hist_ep = [[0] * 24 for _ in range(256)]
         hist_ep_b = [[0] * 24 for _ in range(256)]
         hist_ep_cb = [[0] * 24 for _ in range(256)]
@@ -1940,6 +1942,8 @@ class Bc7Calibrator:
         ix_prov_slots = 0
 
         for k in range(256):
+            if tell:
+                tell(k / 256)
             # Indices: exact reference beats algebraic/smoothness
             eff_masks = list(self.valid_ix[k])
             for p in range(32):
@@ -2299,8 +2303,9 @@ def _make_sibling_quads_getter(codec, lay, mip_z, ztiled, kind, signed=False):
     return get_quads
 
 
-def calibrate_from_pools(pools, calibrators, *, limit=0, max_blocks=256):
-    """Scan TTPF pools read-only to populate self-calibrated history tables."""
+def calibrate_from_pools(pools, calibrators, *, limit=0, max_blocks=256, tell=None):
+    """Scan TTPF pools read-only to populate self-calibrated history tables. tell(part) hears before each
+    texture how much is done, 0 to 1; what it raises ends the scan."""
     target_codecs = set(calibrators.keys())
     dxgi_to_codec = {}
     for cid in target_codecs:
@@ -2320,7 +2325,7 @@ def calibrate_from_pools(pools, calibrators, *, limit=0, max_blocks=256):
     alg_counts = {cid: 0 for cid in target_codecs}
     alg_limit = max(limit * 4, 256) if limit > 0 else 0
 
-    for pool_path in pools:
+    for number, pool_path in enumerate(pools):
         if limit > 0 and all(tex_counts[c] >= limit for c in target_codecs):
             break
         pool = _ttpf.Pool(pool_path)
@@ -2346,6 +2351,8 @@ def calibrate_from_pools(pools, calibrators, *, limit=0, max_blocks=256):
                 need_alg = cid in (6, 7) and (alg_limit == 0 or alg_counts[cid] < alg_limit)
                 if not need_mixed and not need_alg:
                     continue
+                if tell:
+                    tell((number + ti / pool.textures) / n_pools)
                 a = _ttpf.analyze(pool, ti, allow_bcpack=True)
                 if "layout" not in a or not a.get("available"):
                     continue
