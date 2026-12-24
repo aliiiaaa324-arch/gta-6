@@ -5,6 +5,7 @@
 
 #include <libkern/OSCacheControl.h>
 #include <mach/mach.h>
+#include <os/os_sync_wait_on_address.h>
 #include <TargetConditionals.h>
 #if TARGET_OS_IPHONE
 #include <mach/vm_map.h>
@@ -27,9 +28,6 @@
 #include <mutex>
 #include <string>
 
-#if !TARGET_OS_IPHONE
-#include <os/os_sync_wait_on_address.h>
-#endif
 #include <pthread.h>
 
 namespace gta6rt::isa {
@@ -232,8 +230,16 @@ int arena_store(uint64_t at, const void* code, size_t n) {
 // RX view plus a second RW view of the same pages (mach_vm_remap, shared). Never removes execute permission.
 // The alias is only correct for bytes that have not run yet: under Rosetta a write through it to code that has
 // already been translated is not seen (measured: 196 of 200 rewrites stale). Arena bytes are written once.
+// On arm64 the processor never runs an arena: FEX reads its x86 bytes. It is plain memory there, because an executable
+// page without a signature ends a hardened Mac program, and an iPhone may refuse one.
 bool arena_map(uint64_t hint, uint64_t* base, int64_t* wdelta) {
-#if defined(__x86_64__)
+#if !defined(__x86_64__)
+    void* p = mmap(reinterpret_cast<void*>(hint), kArenaSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (p == MAP_FAILED) return false;
+    *base = reinterpret_cast<uint64_t>(p);
+    *wdelta = 0;
+    return true;
+#else
     {
         void* p = mmap(reinterpret_cast<void*>(hint), kArenaSize, PROT_READ | PROT_WRITE | PROT_EXEC,
                        MAP_PRIVATE | MAP_ANON, -1, 0);
@@ -245,7 +251,6 @@ bool arena_map(uint64_t hint, uint64_t* base, int64_t* wdelta) {
         static std::atomic<bool> logged{false};
         if (!logged.exchange(true)) log_line("arena: RWX mapping refused (errno %d), using an RW alias", errno);
     }
-#endif
     void* p = mmap(reinterpret_cast<void*>(hint), kArenaSize, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0);
     if (p == MAP_FAILED) return false;
     mach_vm_address_t alias = 0;
@@ -264,9 +269,17 @@ bool arena_map(uint64_t hint, uint64_t* base, int64_t* wdelta) {
     *base = reinterpret_cast<uint64_t>(p);
     *wdelta = static_cast<int64_t>(alias - *base);
     return true;
+#endif
 }
 
 }  // namespace
+
+bool in_arena(uint64_t addr) {
+    std::lock_guard<std::mutex> lk(g_arena_mu);
+    for (const Arena& a : g_arenas)
+        if (addr >= a.base && addr < a.base + a.size) return true;
+    return false;
+}
 
 int code_write(uint64_t addr, const void* bytes, size_t n) {
     if (const int r = arena_store(addr, bytes, n)) return r > 0 ? 0 : -1;
@@ -319,11 +332,13 @@ uint64_t arena_reserve(uint64_t near, size_t size, uint64_t* out_zero32) {
             }
             Arena a{b, kArenaSize, 64 + size, b, wd};
             g_arenas.push_back(a);
+#if defined(__x86_64__)
             const int k = g_n_rwx.load(std::memory_order_relaxed);
             if (wd == 0 && k < kMaxRwxArenas) {
                 g_rwx_base[k].store(b, std::memory_order_relaxed);
                 g_n_rwx.store(k + 1, std::memory_order_release);
             }
+#endif
             if (out_zero32) *out_zero32 = a.zero32;
             return b + 64;
         }
@@ -357,8 +372,7 @@ uint64_t arena_fault_retries() {
 }
 
 bool arena_is_rwx() {
-    std::lock_guard<std::mutex> lk(g_arena_mu);
-    return !g_arenas.empty() && g_arenas.front().wdelta == 0;
+    return g_n_rwx.load(std::memory_order_acquire) != 0;
 }
 
 uint64_t arena_put(uint64_t near, const std::vector<uint8_t>& code, uint64_t* out_zero32) {
@@ -583,6 +597,8 @@ struct TitleSite {
 
 enum : uint8_t { kSiteChkstk = 1, kSiteSse4a = 2, kSiteVshiftPatch = 3, kSiteVshiftSafe = 4, kSiteCpuid = 5, kSiteXgetbv = 6 };
 
+constexpr size_t kMaxMoved = 19;  // the most bytes a branch replaces: 4 and an instruction's 15
+
 static bool readable(uint64_t addr, size_t n) {
     uint64_t cur = addr;
     while (cur < addr + n) {
@@ -656,15 +672,75 @@ gta6rt_status gta6rt_isa_patch_chkstk(gta6rt_gva fn) {
     return code_write(fn, &ret, 1) == 0 ? GTA6RT_OK : GTA6RT_E_ACCESS;
 }
 
-static gta6rt_status write_call(gta6rt_gva site, size_t len, uint64_t stub) {
-    const int64_t rel = static_cast<int64_t>(stub) - static_cast<int64_t>(site + 5);
+// `op` (E8 call, E9 jmp) at `site` to `to`, which is within rel32 reach; the rest of the len bytes becomes `fill`.
+static gta6rt_status write_branch(uint8_t op, gta6rt_gva site, size_t len, uint64_t to, uint8_t fill) {
+    const int64_t rel = static_cast<int64_t>(to) - static_cast<int64_t>(site + 5);
     if (rel != static_cast<int32_t>(rel)) return GTA6RT_E_UNSUPPORTED;
-    uint8_t b[16];
-    b[0] = 0xE8;
+    uint8_t b[kMaxMoved];
+    memset(b, fill, sizeof b);
+    b[0] = op;
     const int32_t r32 = static_cast<int32_t>(rel);
     memcpy(b + 1, &r32, 4);
-    for (size_t i = 5; i < len; ++i) b[i] = 0x90;
     return code_write(site, b, len) == 0 ? GTA6RT_OK : GTA6RT_E_ACCESS;
+}
+
+static gta6rt_status write_call(gta6rt_gva site, size_t len, uint64_t stub) {
+    return write_branch(0xE8, site, len, stub, 0x90);
+}
+
+// mov r11, target; jmp r11 (r11 carries nothing over a Win64 call)
+static void put_far_jump(std::vector<uint8_t>& out, uint64_t target) {
+    out.insert(out.end(), {0x49, 0xBB});
+    for (int k = 0; k < 8; ++k) out.push_back(static_cast<uint8_t>(target >> (8 * k)));
+    out.insert(out.end(), {0x41, 0xFF, 0xE3});
+}
+
+int gta6rt_isa_is_stub(gta6rt_gva addr) {
+    return in_arena(addr) ? 1 : 0;
+}
+
+gta6rt_status gta6rt_isa_put_code(gta6rt_gva near, const void* code, size_t size, gta6rt_gva* out) {
+    if (!near || !code || !size || !out) return GTA6RT_E_INVALID_ARG;
+    const uint64_t at = arena_reserve(near, size, nullptr);
+    if (!at) return GTA6RT_E_NO_MEMORY;
+    if (!arena_write(at, code, size)) return GTA6RT_E_ACCESS;
+    *out = at;
+    return GTA6RT_OK;
+}
+
+gta6rt_status gta6rt_isa_detour(gta6rt_gva fn, const uint8_t* expect, size_t len, const uint8_t* rip, size_t rip_count,
+                                gta6rt_gva target, gta6rt_gva* out_original) {
+    if (!fn || !expect || len < 5 || len > kMaxMoved || (rip_count && !rip) || !target || !out_original) return GTA6RT_E_INVALID_ARG;
+    if (!readable(fn, len) || memcmp(reinterpret_cast<const void*>(fn), expect, len) != 0) return GTA6RT_E_BAD_FORMAT;
+    std::vector<uint8_t> code(expect, expect + len);
+    const size_t back = code.size(), relay = back + 5;
+    const uint64_t at = arena_reserve(fn, relay + 13, nullptr);
+    if (!at) return GTA6RT_E_NO_MEMORY;
+    for (size_t i = 0; i < rip_count; ++i) {
+        int32_t disp;
+        if (rip[i] + sizeof disp > len) return GTA6RT_E_INVALID_ARG;
+        memcpy(&disp, &code[rip[i]], sizeof disp);
+        const int64_t moved = disp + static_cast<int64_t>(fn - at);
+        if (moved != static_cast<int32_t>(moved)) return GTA6RT_E_UNSUPPORTED;
+        disp = static_cast<int32_t>(moved);
+        memcpy(&code[rip[i]], &disp, sizeof disp);
+    }
+    const int32_t rel = static_cast<int32_t>(static_cast<int64_t>(fn + len) - static_cast<int64_t>(at + relay));
+    code.push_back(0xE9);
+    code.insert(code.end(), reinterpret_cast<const uint8_t*>(&rel), reinterpret_cast<const uint8_t*>(&rel) + sizeof rel);
+    put_far_jump(code, target);
+    if (!arena_write(at, code)) return GTA6RT_E_ACCESS;
+    *out_original = at;
+    return write_branch(0xE9, fn, len, at + relay, 0xCC);
+}
+
+gta6rt_status gta6rt_isa_retarget_call(gta6rt_gva site, const uint8_t* expect, gta6rt_gva target) {
+    if (!site || !expect || expect[0] != 0xE8 || !target) return GTA6RT_E_INVALID_ARG;
+    if (!readable(site, 5) || memcmp(reinterpret_cast<const void*>(site), expect, 5) != 0) return GTA6RT_E_BAD_FORMAT;
+    std::vector<uint8_t> code;
+    put_far_jump(code, target);
+    const uint64_t at = arena_put(site, code);
+    return at ? write_call(site, 5, at) : GTA6RT_E_NO_MEMORY;
 }
 
 gta6rt_status gta6rt_isa_patch_sse4a_site(gta6rt_gva site) {
@@ -813,10 +889,8 @@ void gta6rt_isa_vshift_check_report(void) {
 
 void gta6rt_isa_monitor_wake(const void* addr) {
     if (!addr || (reinterpret_cast<uintptr_t>(addr) & 7)) return;
-#if !TARGET_OS_IPHONE
-    if (__builtin_available(macOS 14.4, *))
+    if (__builtin_available(macOS 14.4, iOS 17.4, *))
         os_sync_wake_by_address_all(const_cast<void*>(addr), 8, OS_SYNC_WAKE_BY_ADDRESS_NONE);
-#endif
 }
 
 gta6rt_status gta6rt_isa_patch_cpuid_site(gta6rt_gva site) {

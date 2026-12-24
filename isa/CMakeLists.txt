@@ -16,6 +16,7 @@ add_library(gta6rt_isa STATIC
   common/sse4a.cpp
   common/x86_patch.cpp
   common/zen_insn.cpp
+  common/zen_wait.cpp
   $<TARGET_OBJECTS:gta6rt_isa_backend>)
 target_include_directories(gta6rt_isa PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/common")
 target_link_libraries(gta6rt_isa PUBLIC gta6rt_interfaces gta6rt_os PRIVATE gta6rt_build_options)

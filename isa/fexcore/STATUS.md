@@ -198,11 +198,9 @@ FEX's CPUID and XGETBV callbacks (`Pointers.CPUIDFunction`/`XCRFunction`) answer
 - **Host flags.** On arm64 the host passes `CHKSTK | ZEN` (0x11) for the exe; that is in `main.cpp.patch`. The report
   reads `chkstk=1 sse4a=0 vshift=0 cpuid=0 xgetbv=0 mismatched=0 vshift_safe=105 zen_nop=12 clzero_loops=10`. WinMain
   counts are identical to the run with the x86_64 flag set 0x17.
-- **MWAITX still spins.** fexcore has no `set_zen_wait_provider` entry yet, so the 4 MONITORX/MWAITX wait windows
-  become NOPs and that wait loop spins, as on Rosetta before API 5. This is not implemented because no arm64 run
-  reaches the frame loop where it executes (rule: do not tune unexercised code).
-  - Port when it does: `rosetta/zen_wait.cpp`'s monitorx/mwaitx as FRAME thunks, with `cntvct_el0` for `__rdtsc` and
-    `yield` for `_mm_pause`.
+- **MWAITX waits.** The 4 MONITORX/MWAITX windows call `common/zen_wait.cpp` through FRAME thunks; the guest's rdtsc scale
+  comes from CPUID leaf 0x15. `isa_zen_wait_test`: PASS, 27 checks, with this backend built for Linux under `qemu-aarch64`
+  (the waiter used 29-35% of a core, 99.9% with the NOP windows). Not measured on Apple hardware.
 
 ## 7. Faults -> seh
 
@@ -283,11 +281,10 @@ FEX's code buffers are `MAP_JIT`, with W^X toggled per thread (`JITWriteGuard`).
 | hardened + `allow-jit` + `allow-unsigned-executable-memory` (`sign/jit-arena.entitlements`) | | `isa_fex_test` PASS; `gta6rt_fexhost` reaches WinMain, 37062/36765/84/0 (`fexr3-arm-winmain-hardened-jit-arena.log`) |
 | hardened + `allow-jit` only, with the arena mapped RW (no RX view) on arm64 | scratch build of a modified `common/x86_patch.cpp` | `isa_fex_test` PASS; host reaches WinMain (`fexr3-arm-winmain-hardened-jit-rwarena.log`) |
 
-- **Where the RX view comes from.** The arena holds x86 bytes that only FEX reads, so the RX view on arm64 is what
-  forces the second entitlement. The fix is in common code; see "For the integrator".
-- **Side effect of the RW-arena variant.** It counted 36,647 exe calls and 763 wrapped. That is because host
-  `address_is_code()` uses `VM_PROT_EXECUTE` to decide whether a GetProcAddress result gets a trace stub, so 2 results
-  (118 `WakeAllConditionVariable` calls) were not traced. Title behaviour was the same.
+- **The arena is RW on arm64 since API 9.** It holds x86 bytes that only FEX reads; the RX view was what forced the second
+  entitlement, and iOS may refuse one. `allow-jit` alone is enough now.
+- The scratch build counted 36,647 exe calls and 763 wrapped, because host `address_is_code()` looked for execute
+  permission; it asks `gta6rt_isa_is_stub` too now.
 - `sign/sign_hardened.sh BINARY [ENTITLEMENTS]` signs a binary with the hardened runtime. Development builds need
   nothing.
 - **Not tested:** loading a third-party Vulkan/Metal driver dylib under the hardened runtime. Library validation would
@@ -373,13 +370,9 @@ iteration, two runs each, 11:25, load average about 9.5. Checksums match native.
    stay x86 code; the trampoline is the bytes of `trace_x86_64.S` with its call replaced by a FRAME thunk, and FEX runs
    it from RW memory.
 3. **`host/CMakeLists.txt`.** Nothing is needed for development builds. A hardened/notarized arm64 build needs a
-   post-build `codesign -s - -f -o runtime --entitlements isa/fexcore/sign/jit-arena.entitlements`, or `jit.entitlements`
-   after item 4. Also `include(src/win/win.cmake)`: the stock arm64 `gta6rt` in my tree does not link without it
+   post-build `codesign -s - -f -o runtime --entitlements isa/fexcore/sign/jit.entitlements`. Also `include(src/win/win.cmake)`: the stock arm64 `gta6rt` in my tree does not link without it
    (undefined `host::win::*`), which is why `host_integration/CMakeLists.txt` mirrors it.
-4. **`isa/common/x86_patch.cpp` (isa owner).** In `arena_map`, on `!__x86_64__`, map the arena
-   `mmap(hint, kArenaSize, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANON)` with `wdelta = 0` instead of the RX view plus
-   RW alias. With that, `allow-jit` alone is enough (section 9). If that lands, host `address_is_code()` must recognise
-   arena addresses another way on arm64, or the GetProcAddress trace stubs are skipped.
+4. **`isa/common/x86_patch.cpp`.** Done: the arena is RW on arm64 (section 9).
 5. **`isa/rosetta`.** Define `gta6rt_isa_make_native_thunk` (forward to `make_thunk`, signature ignored), and the API 7
    pair (return `GTA6RT_E_UNSUPPORTED` / abort). Today they are declared in isa.h but undefined on x86_64, which only
    matters if someone calls them.
@@ -411,6 +404,9 @@ iteration, two runs each, 11:25, load average about 9.5. Checksums match native.
 - API 7 (this session): `gta6rt_isa_capture_guest_context`, `gta6rt_isa_resume_guest_context`, and
   `GTA6RT_ISA_API_VERSION` 7. No existing declaration changed. The x86_64 isa, seh, loader and shims_core libraries
   compile with it, and the x86_64 `isa_unit_test` passes 343 checks.
+- API 9: `gta6rt_isa_detour`, `gta6rt_isa_retarget_call`, `gta6rt_isa_put_code`, `gta6rt_isa_is_stub`. Only for code that
+  has not run yet: a changed function that was translated before keeps its old translation (item 6).
+  `host/tests/title_fixes_test.cpp` runs them.
 
 ## Files
 

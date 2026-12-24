@@ -7,13 +7,16 @@
 #include "sse4a.h"
 #include "x86_patch.h"
 #include "zen_insn.h"
+#include "zen_wait.h"
 
 #include <mach-o/dyld.h>
 #include <pthread.h>
 #include <signal.h>
 #include <sys/sysctl.h>
 #include <sys/ucontext.h>
+#include <time.h>
 #include <unistd.h>
+#include <x86intrin.h>
 
 #include <cerrno>
 #include <cstdio>
@@ -26,7 +29,6 @@ bool cpuid_sites_trapped();
 uint64_t arena_reserve(uint64_t near, size_t size, uint64_t* out_zero32);
 bool arena_write(uint64_t at, const void* code, size_t n);
 bool arena_retry_write_fault(uint64_t addr);
-uint64_t rosetta_zen_wait_entry(ZenWaitKind kind);
 }  // namespace gta6rt::isa
 
 using namespace gta6rt::isa;
@@ -35,6 +37,12 @@ extern "C" {
 void gta6rt_rosetta_call_guest_asm(uint64_t target, const uint64_t* args, uint32_t count, gta6rt_guest_ret* out);
 void gta6rt_rosetta_native_entry(void);
 void gta6rt_rosetta_frame_entry(void);
+GTA6RT_GUEST_ABI void gta6rt_rosetta_monitorx(uint64_t addr) {
+    zen_monitorx(addr);
+}
+GTA6RT_GUEST_ABI void gta6rt_rosetta_mwaitx(uint64_t ecx, uint64_t, uint64_t ebx) {
+    zen_mwaitx(static_cast<uint32_t>(ecx), static_cast<uint32_t>(ebx));
+}
 }
 
 namespace {
@@ -351,9 +359,18 @@ gta6rt_status backend_init(const gta6rt_isa_config*) {
     int tr = 0;
     size_t n = sizeof tr;
     if (sysctlbyname("sysctl.proc_translated", &tr, &n, nullptr, 0) == 0) g_translated = tr == 1;
-    set_zen_wait_provider(&rosetta_zen_wait_entry);
+    use_zen_wait(GTA6RT_THUNK_NATIVE, reinterpret_cast<const void*>(&gta6rt_rosetta_monitorx),
+                 reinterpret_cast<const void*>(&gta6rt_rosetta_mwaitx));
     install_signals();
     return GTA6RT_OK;
+}
+
+double backend_ns_per_tick() {
+    const uint64_t c0 = __rdtsc(), t0 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    const timespec ts{0, 1000000};
+    nanosleep(&ts, nullptr);
+    const uint64_t c1 = __rdtsc(), t1 = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    return c1 > c0 && t1 > t0 ? double(t1 - t0) / double(c1 - c0) : 1.0;
 }
 
 gta6rt_status backend_plant(ThreadRec* rec, gta6rt_teb_mode preferred) {

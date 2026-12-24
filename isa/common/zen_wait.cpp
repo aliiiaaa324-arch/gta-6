@@ -1,5 +1,5 @@
 // MONITORX/MWAITX emulation for the title's patched wait loops (x86_patch.cpp, kZenWaitSites). The guest calls
-// these through NATIVE thunks from per-site stubs that keep every register and the flags.
+// these through thunks from per-site stubs that keep every register and the flags.
 //
 // MONITORX arms a per-thread monitor on the 64-byte line at rAX and snapshots it. MWAITX returns when that line
 // differs from the snapshot or the wait budget runs out: a short spin, then waits of `step` on the qword at rAX with
@@ -7,14 +7,19 @@
 // at the next step). The budget is the title's timer (EBX TSC ticks when ECX bit 1 is set) raised to `min` and
 // capped at `max`; the title loops back to MONITORX after each return, so a longer budget only lowers the loop rate.
 
+#include "zen_wait.h"
+
 #include "isa_internal.h"
 #include "x86_patch.h"
 
 #include <os/os_sync_wait_on_address.h>
 #include <mach/mach_time.h>
 #include <time.h>
-#include <x86intrin.h>
+#if defined(__x86_64__)
+#include <immintrin.h>
+#endif
 
+#include <array>
 #include <atomic>
 #include <cerrno>
 #include <cstdlib>
@@ -51,6 +56,14 @@ uint64_t now_ns() {
     return mach_absolute_time() * tb.numer / tb.denom;
 }
 
+void spin_pause() {
+#if defined(__x86_64__)
+    _mm_pause();
+#else
+    __asm__ volatile("yield");
+#endif
+}
+
 uint64_t env_us(const char* name, uint64_t def_ns) {
     if (const char* v = getenv(name)) {
         char* end = nullptr;
@@ -70,11 +83,7 @@ void init_params() {
     p.max_ns = env_us("GTA6RT_ISA_MWAITX_MAX_US", p.max_ns);
     if (p.step_ns == 0) p.step_ns = 1000;
     if (p.max_ns < p.min_ns) p.max_ns = p.min_ns;
-    const uint64_t c0 = __rdtsc(), t0 = now_ns();
-    timespec ts{0, 1000000};
-    nanosleep(&ts, nullptr);
-    const uint64_t c1 = __rdtsc(), t1 = now_ns();
-    if (c1 > c0 && t1 > t0) p.ns_per_tick = double(t1 - t0) / double(c1 - c0);
+    p.ns_per_tick = backend_ns_per_tick();
     g_p = p;
     g_ready.store(true, std::memory_order_release);
     log_line("mwaitx emulation: spin %llu us, step %llu us, budget %llu..%llu us, rdtsc %.4f ns/tick",
@@ -111,11 +120,7 @@ ZenWaitStats zen_wait_stats() {
                         g_sync_errors.load()};
 }
 
-}  // namespace gta6rt::isa
-
-using namespace gta6rt::isa;
-
-extern "C" GTA6RT_GUEST_ABI void gta6rt_rosetta_monitorx(uint64_t addr) {
+void zen_monitorx(uint64_t addr) {
     Monitor& m = t_mon;
     m.line = addr & ~uint64_t{63};
     m.word = addr & ~uint64_t{7};
@@ -124,8 +129,7 @@ extern "C" GTA6RT_GUEST_ABI void gta6rt_rosetta_monitorx(uint64_t addr) {
     g_monitors.fetch_add(1, std::memory_order_relaxed);
 }
 
-extern "C" GTA6RT_GUEST_ABI void gta6rt_rosetta_mwaitx(uint64_t ecx, uint64_t eax, uint64_t ebx) {
-    (void)eax;
+void zen_mwaitx(uint32_t ecx, uint32_t ebx) {
     Monitor& m = t_mon;
     if (!m.armed) {
         g_unarmed.fetch_add(1, std::memory_order_relaxed);
@@ -137,8 +141,8 @@ extern "C" GTA6RT_GUEST_ABI void gta6rt_rosetta_mwaitx(uint64_t ecx, uint64_t ea
     const uint64_t start = now_ns();
     uint64_t budget = g_p.max_ns;
     if (ecx & 2) {
-        g_last_timer.store(static_cast<uint32_t>(ebx), std::memory_order_relaxed);
-        budget = static_cast<uint64_t>(double(static_cast<uint32_t>(ebx)) * g_p.ns_per_tick);
+        g_last_timer.store(ebx, std::memory_order_relaxed);
+        budget = static_cast<uint64_t>(double(ebx) * g_p.ns_per_tick);
     }
     if (budget < g_p.min_ns) budget = g_p.min_ns;
     if (budget > g_p.max_ns) budget = g_p.max_ns;
@@ -149,7 +153,7 @@ extern "C" GTA6RT_GUEST_ABI void gta6rt_rosetta_mwaitx(uint64_t ecx, uint64_t ea
             g_woken.fetch_add(1, std::memory_order_relaxed);
             return;
         }
-        _mm_pause();
+        spin_pause();
     }
     uint64_t t = now_ns();
     bool use_sync = true;
@@ -157,7 +161,7 @@ extern "C" GTA6RT_GUEST_ABI void gta6rt_rosetta_mwaitx(uint64_t ecx, uint64_t ea
         const uint64_t step = deadline - t < g_p.step_ns ? deadline - t : g_p.step_ns;
         bool slept = false;
         if (use_sync) {
-            if (__builtin_available(macOS 14.4, *)) {
+            if (__builtin_available(macOS 14.4, iOS 17.4, *)) {
                 const uint64_t expect = m.snap[(m.word - m.line) / 8];
                 const int r = os_sync_wait_on_address_with_timeout(reinterpret_cast<void*>(m.word), expect, 8,
                                                                    OS_SYNC_WAIT_ON_ADDRESS_NONE,
@@ -185,36 +189,31 @@ extern "C" GTA6RT_GUEST_ABI void gta6rt_rosetta_mwaitx(uint64_t ecx, uint64_t ea
     g_timeouts.fetch_add(1, std::memory_order_relaxed);
 }
 
-namespace gta6rt::isa {
+namespace {
 
-uint64_t rosetta_zen_wait_entry(ZenWaitKind kind) {
-    static uint64_t entries[3];
-    static std::atomic<bool> made{false};
-    static std::atomic<int> lock{0};
-    if (!made.load(std::memory_order_acquire)) {
-        while (lock.exchange(1, std::memory_order_acquire)) {
-        }
+gta6rt_thunk_desc g_thunks[2];
+
+uint64_t zen_wait_entry(ZenWaitKind kind) {
+    static const std::array<gta6rt_gva, 2> entries = [] {
+        std::array<gta6rt_gva, 2> made{};
         const char* mode = getenv("GTA6RT_ISA_MWAITX");
-        if (!made.load(std::memory_order_relaxed) && mode && std::strcmp(mode, "nop") == 0) {
+        if (mode && std::strcmp(mode, "nop") == 0) {
             log_line("mwaitx emulation off (GTA6RT_ISA_MWAITX=nop): the title's MONITORX/MWAITX become NOPs and its wait loop spins");
-            made.store(true, std::memory_order_release);
+            return made;
         }
-        if (!made.load(std::memory_order_relaxed)) {
-            gta6rt_thunk_desc d{};
-            d.kind = GTA6RT_THUNK_NATIVE;
-            d.fn = reinterpret_cast<const void*>(&gta6rt_rosetta_monitorx);
-            d.debug_name = "isa!monitorx";
-            gta6rt_gva a = 0;
-            if (gta6rt_isa_make_thunk(&d, &a) == GTA6RT_OK) entries[1] = a;
-            d.fn = reinterpret_cast<const void*>(&gta6rt_rosetta_mwaitx);
-            d.debug_name = "isa!mwaitx";
-            a = 0;
-            if (gta6rt_isa_make_thunk(&d, &a) == GTA6RT_OK) entries[2] = a;
-            made.store(true, std::memory_order_release);
-        }
-        lock.store(0, std::memory_order_release);
-    }
-    return entries[static_cast<int>(kind)];
+        for (int i = 0; i < 2; ++i)
+            if (gta6rt_isa_make_thunk(&g_thunks[i], &made[i]) != GTA6RT_OK) made[i] = 0;
+        return made;
+    }();
+    return entries[kind == ZenWaitKind::MWaitX];
+}
+
+}  // namespace
+
+void use_zen_wait(gta6rt_thunk_kind kind, const void* monitorx, const void* mwaitx) {
+    g_thunks[0] = {kind, monitorx, nullptr, "isa!monitorx"};
+    g_thunks[1] = {kind, mwaitx, nullptr, "isa!mwaitx"};
+    set_zen_wait_provider(&zen_wait_entry);
 }
 
 }  // namespace gta6rt::isa

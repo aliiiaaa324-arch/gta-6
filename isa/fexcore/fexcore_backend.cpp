@@ -7,6 +7,7 @@
 #include "fexcore_internal.h"
 #include "x86_patch.h"
 #include "zen_insn.h"
+#include "zen_wait.h"
 
 #include <gta6rt/os.h>
 
@@ -716,6 +717,11 @@ gta6rt_status backend_init(const gta6rt_isa_config*) {
         return GTA6RT_E_NO_MEMORY;
     }
     g_cbret = at;
+    static constexpr gta6rt_frame_handler kMonitorX = [](gta6rt_guest_frame* f, void*) { zen_monitorx(f->rcx); };
+    static constexpr gta6rt_frame_handler kMWaitX = [](gta6rt_guest_frame* f, void*) {
+        zen_mwaitx(static_cast<uint32_t>(f->rcx), static_cast<uint32_t>(f->r8));
+    };
+    use_zen_wait(GTA6RT_THUNK_FRAME, reinterpret_cast<const void*>(kMonitorX), reinterpret_cast<const void*>(kMWaitX));
 
     auto hf = darwin_host_features();
     g_ctx = FEXCore::Context::Context::CreateNewContext(hf);
@@ -829,6 +835,12 @@ void backend_cpuid_raw(uint32_t leaf, uint32_t subleaf, gta6rt_cpuid_regs* o) {
     }
     const auto r = g_ctx->RunCPUIDFunction(leaf, subleaf);
     *o = {r.eax, r.ebx, r.ecx, r.edx};
+}
+
+double backend_ns_per_tick() {
+    if (!g_ctx) return 1.0;
+    const auto r = g_ctx->RunCPUIDFunction(0x15, 0);  // the counter's frequency is ecx * ebx / eax
+    return r.eax && r.ebx && r.ecx ? 1e9 * r.eax / (double(r.ecx) * r.ebx) : 1.0;
 }
 
 uint64_t backend_xcr0_raw() {

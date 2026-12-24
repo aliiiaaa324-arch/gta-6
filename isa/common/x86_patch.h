@@ -62,8 +62,9 @@ private:
 uint64_t arena_put(uint64_t near, const std::vector<uint8_t>& code, uint64_t* out_zero32 = nullptr);
 // Reserve `size` bytes in an arena near `near` (to emit position-dependent code there). 0 on failure.
 uint64_t arena_reserve(uint64_t near, size_t size, uint64_t* out_zero32);
-// Arena pages stay executable for their whole life (RWX, or RX plus a separate RW alias), so writing a new stub
-// never disturbs another thread running code on the same page. Fails if [at, at+n) is not inside one arena.
+// Arena pages stay executable for their whole life (RWX, or RX plus a separate RW alias; plain RW on arm64, where FEX
+// translates them), so writing a new stub never disturbs another thread running code on the same page. Fails if
+// [at, at+n) is not inside one arena.
 bool arena_write(uint64_t at, const std::vector<uint8_t>& code);
 bool arena_write(uint64_t at, const void* code, size_t n);
 // Signal-safe. Under Rosetta, once it has raised SIGILL for an instruction on a page (e.g. SSE4a), writes to that
@@ -72,8 +73,9 @@ bool arena_write(uint64_t at, const void* code, size_t n);
 // write fault: if `addr` is in an RWX arena it re-asserts RWX on that page and the write can be retried.
 bool arena_retry_write_fault(uint64_t addr);
 uint64_t arena_fault_retries();
-// True when arenas are mapped RWX (x86_64); false when they use the RW alias (arm64, or RWX refused).
+// True when arenas are mapped RWX (x86_64); false on arm64 or when RWX was refused.
 bool arena_is_rwx();
+bool in_arena(uint64_t addr);
 
 // Stub generators; `stub_addr` is where the code will live.
 std::vector<uint8_t> make_sse4a_stub(uint64_t stub_addr, uint8_t op, uint8_t dst, uint8_t src, uint8_t len,
@@ -93,7 +95,7 @@ int patch_zen_wait_window(uint64_t at, const uint8_t* expect, size_t len, size_t
 struct ZenWaitStats {
     uint64_t monitors, waits, woken, timeouts, unarmed, sync_errors;
 };
-ZenWaitStats zen_wait_stats();  // backend (zeros where the backend has no emulation)
+ZenWaitStats zen_wait_stats();
 
 // vpsrlvq/vpsllvq run-time check of the static verdicts (GTA6RT_ISA_VSHIFT_CHECK=1): the site becomes a call to a
 // stub that counts executions, counts executions with any count lane >= 2^32 (the static analysis says that never

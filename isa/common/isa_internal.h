@@ -74,6 +74,7 @@ void backend_publish(ThreadRec* rec, size_t teb_off, uint64_t v);
 bool cpuid_sites_trapped();
 void backend_cpuid_raw(uint32_t leaf, uint32_t subleaf, gta6rt_cpuid_regs* out);
 uint64_t backend_xcr0_raw();
+double backend_ns_per_tick();  // of the guest's rdtsc
 gta6rt_status backend_init(const gta6rt_isa_config* cfg);
 
 // ---- common ----------------------------------------------------------------------------------------------

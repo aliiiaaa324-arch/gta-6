@@ -1,7 +1,7 @@
 # isa/ status (S1.2 + X2/X5)
 
 `gta6rt_isa` = `common/` + one backend: `rosetta/` on x86_64 (real), `fexcore/` on arm64 (compiling stub with the
-same interface). Interface: `include/gta6rt/isa.h`, API version 7 (5: this module; 6/7: fexcore). All numbers below
+same interface). Interface: `include/gta6rt/isa.h`, API version 9 (5 and 9: this module; 6 to 8: fexcore). All numbers below
 were measured on 2026-11-26 on this machine (macOS 27, Rosetta, load average 7 to 24 from other workers during the
 runs). The S1 follow-up (MONITORX/MWAITX, thunks, vshift check) is in section 0.
 
@@ -46,7 +46,7 @@ or `GTA6RT_EXE`.
 New tests (x86_64 only, built in `rosetta/CMakeLists.txt`):
 
 ```sh
-isa/tools/run_timeout.sh 120 build/isa-x86_64/isa/rosetta/isa_zen_wait_test
+isa/tools/run_timeout.sh 120 build/isa-x86_64/isa/tests/isa_zen_wait_test
 isa/tools/run_timeout.sh 120 build/isa-x86_64/isa/rosetta/isa_vshift_check_test
 ```
 
@@ -74,7 +74,7 @@ Title runs below: `host/tools/run.sh` with `GTA6RT_BIN=build/os-host-x86_64/gta6
   instruction, no relocation, no branch target except the first byte) become `call stub` + NOPs. The stub replays the
   window's setup bytes, saves every GPR it touches, xmm0-5 and the flags, and calls a NATIVE thunk. The 8 CLWB sites
   stay NOPs (`zen_nop=8`; it was 12 when the MONITORX/MWAITX pairs were NOPs too).
-- **Emulation (`rosetta/zen_wait.cpp`).** MONITORX snapshots the 64-byte line at rAX for the thread. MWAITX returns
+- **Emulation (`common/zen_wait.cpp`, both backends).** MONITORX snapshots the 64-byte line at rAX for the thread. MWAITX returns
   when that line differs from the snapshot or its budget ends: a 2 µs spin, then 20 µs steps of
   `os_sync_wait_on_address_with_timeout` on the monitored qword. Budget = the title's EBX ticks (rdtsc measured at
   0.999 ns/tick under Rosetta) clamped to 200 µs..1 ms. `gta6rt_isa_monitor_wake(addr)` wakes it at once. Tunables:
@@ -432,7 +432,8 @@ So the largest count is 4·ceil(n/4)−1 ≤ 2^32−1, its high dword is always 
 The change is in `common/x86_patch.cpp`:
 - **Arenas are mapped once and never lose execute permission.**
   - On x86_64 an arena is mapped RWX.
-  - If RWX is refused, and always on arm64, an arena is an RX view plus an RW `mach_vm_remap` alias of the same pages.
+  - If RWX is refused, an arena is an RX view plus an RW `mach_vm_remap` alias of the same pages. On arm64 it is plain RW
+    memory that the translator reads.
   - `arena_write` is a plain `memcpy` plus an icache flush, with no `mprotect`.
   - `gta6rt_isa_make_thunk` now writes through `arena_write`. `code_write` sends arena addresses there too, so the
     SSE4a and vshift stubs and the call rewrites inside arenas also go through it.

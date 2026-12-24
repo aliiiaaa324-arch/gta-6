@@ -17,13 +17,14 @@
 
 GTA6RT_API_BEGIN
 
-#define GTA6RT_ISA_API_VERSION 8 /* 2: TLS images/slots, guest code ranges, image fixups, foreign threads;
+#define GTA6RT_ISA_API_VERSION 9 /* 2: TLS images/slots, guest code ranges, image fixups, foreign threads;
                                     3: advertised features, re-exec for Rosetta's cpuid;
                                     4: GTA6RT_ISA_FIXUP_ZEN and its report fields;
                                     5: MONITORX/MWAITX wait emulation (zen_wait), monitor wake, vshift check;
                                     6: NATIVE thunks with a signature (arm64/fexcore marshalling);
                                     7: guest context capture/resume inside a thunk (fexcore);
-                                    8: host->guest call boundaries for stack walks, resume into an outer call (fexcore) */
+                                    8: host->guest call boundaries for stack walks, resume into an outer call (fexcore);
+                                    9: detours of guest functions and calls */
 
 typedef enum gta6rt_isa_backend { GTA6RT_ISA_ROSETTA = 1, GTA6RT_ISA_FEXCORE = 2 } gta6rt_isa_backend;
 typedef enum gta6rt_teb_mode { GTA6RT_TEB_SHARE = 0, GTA6RT_TEB_SWAP = 1 } gta6rt_teb_mode;
@@ -326,5 +327,21 @@ void gta6rt_isa_resume_guest_context(const gta6rt_x64_context* ctx) __attribute_
 uint32_t gta6rt_isa_call_depth(void);
 uint64_t gta6rt_isa_call_return_address(void);
 uint64_t gta6rt_isa_call_boundary_rsp(uint32_t level);
+
+/* ==== API 9 (additive) ====================================================== */
+/* Changes to an image before any of its code runs (as gta6rt_isa_patch_code). `target` is any guest-callable address: a
+ * FRAME thunk, or code from put_code. GTA6RT_E_BAD_FORMAT: the bytes there are not `expect`, nothing was changed.
+ *
+ * detour: calls of the function at fn go to target. Its first len bytes (5..19, whole instructions that nothing jumps
+ * into) move into a stub near it, which goes on at fn + len and is *out_original: the function as it was. rip[] holds the
+ * offsets of the RIP-relative 32-bit displacements among those bytes.
+ * retarget_call: the direct call (E8, 5 bytes) at site goes to target. */
+gta6rt_status gta6rt_isa_detour(gta6rt_gva fn, const uint8_t* expect, size_t len, const uint8_t* rip, size_t rip_count,
+                                gta6rt_gva target, gta6rt_gva* out_original);
+gta6rt_status gta6rt_isa_retarget_call(gta6rt_gva site, const uint8_t* expect, gta6rt_gva target);
+/* x86-64 code of ours, copied to where guest code within 2 GiB of `near` reaches it. */
+gta6rt_status gta6rt_isa_put_code(gta6rt_gva near, const void* code, size_t size, gta6rt_gva* out);
+/* 1 if addr lies in the memory of thunks, stubs and put_code. On arm64 that is plain memory, not executable. */
+int gta6rt_isa_is_stub(gta6rt_gva addr);
 
 GTA6RT_API_END

@@ -650,6 +650,7 @@ bool address_is_code(gta6rt_gva a) {
         if (gta6rt_loader_info(img, &info) != GTA6RT_OK) return false;
         return gta6rt_loader_rva_section_flags(img, static_cast<uint32_t>(a - info.base)) & kScnMemExecute;
     }
+    if (gta6rt_isa_is_stub(a)) return true;
     mach_vm_address_t addr = a;
     mach_vm_size_t size = 0;
     vm_region_basic_info_data_64_t info{};
