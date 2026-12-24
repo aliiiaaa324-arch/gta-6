@@ -1,5 +1,9 @@
 #include "PythonCalls.h"
 
+#include <pthread.h>
+
+#include <future>
+#include <memory>
 #include <mutex>
 
 #include "BcpackVotes.h"
@@ -8,6 +12,7 @@
 
 namespace via {
 namespace {
+constexpr size_t kStack = size_t(64) << 20;  // address space only
 
 // _via_spirv_cross.run(arguments) -> (exit code, what it printed, what it complained about)
 PyObject* run_spirv_cross(PyObject*, PyObject* given) {
@@ -113,15 +118,119 @@ std::string python_error() {
     const Ref raised(PyErr_GetRaisedException());
     if (!raised) return "an error without a name";
     std::string text;
-    if (const Ref traceback{PyImport_ImportModule("traceback")}) {
-        if (const Ref lines{PyObject_CallMethod(traceback.get(), "format_exception", "O", raised.get())}) {
-            for (Py_ssize_t i = 0; PyList_Check(lines.get()) && i < PyList_GET_SIZE(lines.get()); ++i) {
-                if (const char* line = PyUnicode_AsUTF8(PyList_GET_ITEM(lines.get(), i))) text += line;
-            }
-        }
+    if (const Ref scripts{PyImport_ImportModule("scripts")}) {
+        const Ref told(PyObject_CallMethod(scripts.get(), "tell", "O", raised.get()));
+        if (const char* words = told ? PyUnicode_AsUTF8(told.get()) : nullptr) text = words;
     }
     PyErr_Clear();
     return text.empty() ? Py_TYPE(raised.get())->tp_name : text;
+}
+
+OwnPython::OwnPython() {
+    home_ = PyThreadState_New(PyInterpreterState_Main());
+    PyEval_RestoreThread(home_);
+    PyInterpreterConfig config = {};
+    config.allow_threads = 1;
+    config.check_multi_interp_extensions = 1;
+    config.gil = PyInterpreterConfig_OWN_GIL;
+    const PyStatus status = Py_NewInterpreterFromConfig(&own_, &config);
+    if (!PyStatus_Exception(status) && own_) {
+        PyEval_SaveThread();
+        return;
+    }
+    own_ = nullptr;
+    trouble_ = status.err_msg ? status.err_msg : "no Python interpreter for the shader maker";
+    PyThreadState_Clear(home_);
+    PyThreadState_DeleteCurrent();
+}
+
+OwnPython::~OwnPython() {
+    if (!own_) return;
+    PyEval_RestoreThread(own_);
+    Py_EndInterpreter(own_);
+    PyEval_RestoreThread(home_);
+    PyThreadState_Clear(home_);
+    PyThreadState_DeleteCurrent();
+}
+
+void OwnPython::interrupt() {
+    if (!own_) return;
+    PyThreadState* visitor = PyThreadState_New(PyThreadState_GetInterpreter(own_));
+    PyEval_RestoreThread(visitor);  // code that runs gives the lock away many times a second
+    if (used_) PyThreadState_SetAsyncExc(own_->thread_id, PyExc_KeyboardInterrupt);
+    PyThreadState_Clear(visitor);
+    PyThreadState_DeleteCurrent();
+}
+
+OwnPython::Use::Use(OwnPython& python) : python_(python) {
+    PyEval_RestoreThread(python_.own_);
+    python_.used_ = true;
+}
+
+OwnPython::Use::~Use() {
+    python_.used_ = false;
+    PyThreadState_SetAsyncExc(python_.own_->thread_id, nullptr);  // one that came too late
+    PyEval_SaveThread();
+}
+
+bool python_thread(const char* name, std::function<void()> body) {
+    struct Call {
+        const char* name;
+        std::function<void()> body;
+    };
+    pthread_attr_t attributes;
+    pthread_attr_init(&attributes);
+    pthread_attr_setstacksize(&attributes, kStack);
+    pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
+    auto call = std::make_unique<Call>(Call{name, std::move(body)});
+    pthread_t thread;
+    const int failed = pthread_create(&thread, &attributes, [](void* p) -> void* {
+        const std::unique_ptr<Call> held(static_cast<Call*>(p));
+#ifdef __APPLE__
+        pthread_setname_np(held->name);
+        pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
+#endif
+        held->body();
+        return nullptr;
+    }, call.get());
+    pthread_attr_destroy(&attributes);
+    if (!failed) static_cast<void>(call.release());
+    return !failed;
+}
+
+namespace {
+std::string check_script(const std::string& text, const std::string& name, std::vector<ScriptNote>& notes) {
+    const Ref module(PyImport_ImportModule("scripts"));
+    const Ref found(module ? PyObject_CallMethod(module.get(), "check", "s#s", text.data(), Py_ssize_t(text.size()), name.c_str()) : nullptr);
+    if (!found) return python_error();
+    for (Py_ssize_t i = 0; i < PyList_Size(found.get()); ++i) {
+        Py_ssize_t line = 0, column = 0;
+        int error = 0;
+        const char* words = nullptr;
+        if (!PyArg_ParseTuple(PyList_GET_ITEM(found.get(), i), "nnps", &line, &column, &error, &words)) break;
+        notes.push_back({size_t(line), size_t(column), error != 0, words});
+    }
+    return PyErr_Occurred() ? python_error() : std::string();
+}
+}  // namespace
+
+bool python_check(const std::string& text, const std::string& name, std::vector<ScriptNote>& notes, std::string& error) {
+    notes.clear();
+    const auto answer = std::make_shared<std::promise<std::string>>();
+    const bool began = python_thread("script check", [&, answer] {
+        std::string trouble;
+        {
+            OwnPython python;
+            trouble = python.trouble();
+            if (trouble.empty()) {
+                const OwnPython::Use inside(python);
+                trouble = check_script(text, name, notes);
+            }
+        }
+        answer->set_value(trouble);
+    });
+    error = began ? answer->get_future().get() : "no thread for Python";
+    return error.empty();
 }
 
 }  // namespace via

@@ -34,7 +34,7 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 # In the app every tool lies beside this file; in the repository they are where a computer uses them.
 FOLDERS = [d for d in (os.path.join(REPO, *p) for p in (("shaderc_msl", "tools"), ("d3d12_metal", "tools"),
                                                       ("shaders_vk", "translator", "tools"))) if os.path.isdir(d)] or [HERE]
-sys.path[:0] = [d for d in FOLDERS if d not in sys.path]
+sys.path[:0] = [d for d in FOLDERS + [HERE] if d not in sys.path]
 import batch  # noqa: E402
 import fspx_unpack  # noqa: E402
 import fssm_unpack  # noqa: E402
@@ -44,6 +44,7 @@ import native_pso_hashes  # noqa: E402
 import pe_shader_containers  # noqa: E402
 import pipelines  # noqa: E402
 import rdna2spirv  # noqa: E402
+import scripts  # noqa: E402
 import shader_carve  # noqa: E402
 import shader_disasm  # noqa: E402
 import shader_library  # noqa: E402
@@ -63,7 +64,10 @@ SHARED_BYTES = {"bvh": 32768}                # cap on a compute shader's group m
 UNTRANSLATED = (rdna2spirv.Unsupported, IndexError, KeyError, ValueError, AssertionError, TypeError, AttributeError,
                 ZeroDivisionError, RecursionError)
 MANIFEST_HEAD = "# shaderc_msl manifest v3 hash=fnv1a_fmix32 root=../..\n" + batch.MANIFEST_COLUMNS
-UNSUPPORTED_HEAD = "# shaders with no manifest row: name, stage, status, reason\n"
+UNSUPPORTED_HEAD = "# shaders with no manifest row: name, stage, status, reason, where the scripts gave up\n"
+# Raised when what an older app made is wrong or slow. An app with other scripts and the same number keeps it and only tries the refused
+# shaders again, because making all of them takes a phone very long. tests/results.txt tells when the results change.
+EDITION = 1
 
 
 # What textures.py makes the texture profile with. No shader depends on them.
@@ -104,6 +108,11 @@ def tools_digest(textures=False):
             with open(os.path.join(folder, name), "rb") as f:
                 h.update(name.encode() + b"\0" + hashlib.sha256(f.read()).digest())
     return h.hexdigest()
+
+
+def made_with(textures=False):
+    """The same, and the changed scripts that run in the place of some (scripts.py). What was made before such a change stays."""
+    return tools_digest(textures) + scripts.digest(lambda file: (file in TEXTURE_SCRIPTS) == textures)
 
 
 def write(path, text):
@@ -299,9 +308,10 @@ def mesh_pairs(pairs):
     return {ms: sorted(p for p in ps if p) for ms, ps in drawn_with.items()}
 
 
-def keep_made(store, index, new):
-    """The shaders made before stay when the list still has the same program under the same name. Whole lines only. A `new` list gives
-    the refused ones another try."""
+def keep_made(store, index, new, again, drawn_before, drawn):
+    """The shaders made before stay when the list still has the same program under the same name, and a mesh shader when that is so for the
+    pixel shaders it is `drawn` with. Whole lines only. A `new` list and a changed script (`again`) give the refused ones another try.
+    Returns those that get it, and the mesh shaders that were made without knowing them."""
     keys = ("fssm_sha256", "fspx_code_sha256", "fspx_state_sha256")
     program = lambda e: [e.get(k) for k in keys]
     made = {}
@@ -312,13 +322,25 @@ def keep_made(store, index, new):
     rows = {line.split("\t")[0]: line for line in lines(store.manifest) if not line.startswith("#")}
     rows = {n: line for n, line in rows.items() if n in made and os.path.isfile(os.path.join(store.metal, line.split("\t")[4]))}
     refused = {line.split("\t")[0]: line for line in lines(store.unsupported) if not line.startswith("#")}
-    refused = {} if new else {n: line for n, line in refused.items() if n not in rows}
+    refused = {n: line for n, line in refused.items() if n in index and n not in rows and index[n]["stage"] != "gs"}
+    reads = {row["name"]: (row, line) for line in lines(store.reads) for row in [json.loads(line)]}
+    first = []
+    if new or again:
+        unknown = {n for n, (row, _) in reads.items() if n not in rows and (new or n in refused or "refused" in row)}
+        blind = [ms for ms, pixels in drawn.items()
+                 if ms in rows and (drawn_before.get(ms, pixels) != pixels or not unknown.isdisjoint(pixels))]
+        first, refused = list(refused) + blind, {}
+        for name in blind:
+            del rows[name]
+        for name in unknown:
+            del reads[name]
     for name in sorted(n for n, e in index.items() if e["stage"] == "gs"):
         refused[name] = "\t".join([name, "gs", "cross_fail", batch.NO_GEOMETRY_STAGE]) + "\n"
     write(store.made, "".join(made[n] for n in made if n in rows))
     write(store.manifest, MANIFEST_HEAD + "".join(rows.values()))
     write(store.unsupported, UNSUPPORTED_HEAD + "".join(refused.values()))
-    write(store.reads, "".join(lines(store.reads)))
+    write(store.reads, "".join(line for _, line in reads.values()))
+    return first
 
 
 def teller(progress, stop):
@@ -335,23 +357,24 @@ def teller(progress, stop):
     return tell
 
 
-def prepare(package, exe, folder, progress=None, stop=None):
-    """Lists the shaders of the game in `package` with the program file `exe`. What was made before and still fits stays. Returns
-    {"shaders", "made", "refused", "new"}, not counting geometry shaders, which Metal does not have. progress(step, done, total) hears
-    how far it is; stop() ends it with Stopped."""
+def prepare(package, exe, folder, progress=None, stop=None, again=False):
+    """Lists the shaders of the game in `package` with the program file `exe`. What was made before and still fits stays; `again`: a script
+    was changed, so what could not be made gets another try. Returns {"shaders", "made", "refused", "new", "first": those to make before
+    others}, not counting geometry shaders, which Metal does not have. progress(step, done, total) hears how far it is; stop() ends it
+    with Stopped."""
     store, files = Store(folder), game_files(package, exe)
     os.makedirs(store.own, exist_ok=True)
-    state = {"files": stamps(files), "tools": tools_digest()}
-    before = read_json(store.state, {})
-    tell = teller(progress, stop)
+    state = {"files": stamps(files), "edition": EDITION, "scripts": tools_digest()}
+    before, drawn_before = read_json(store.state, {}), read_json(store.pairs, {})
+    tell, drawn = teller(progress, stop), drawn_before
     new = before != state
     if new:
-        if before.get("tools") != state["tools"]:
+        if before.get("edition") != EDITION:
             for path in (store.state, store.made, store.reads):
                 with contextlib.suppress(FileNotFoundError):
                     os.unlink(path)
             shutil.rmtree(store.metal, ignore_errors=True)
-        write(store.state, json.dumps({"tools": state["tools"]}))         # what made the shaders; without files: no whole list
+        write(store.state, json.dumps({"edition": EDITION}))              # of what is made; without files: no whole list
         shutil.rmtree(store.parts, ignore_errors=True)
         parts = {}
         with open(files[0][0], "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as archive:
@@ -371,22 +394,33 @@ def prepare(package, exe, folder, progress=None, stop=None):
         write(os.path.join(store.spirv, "wave64_emulate.txt"), "on\n")
         write(store.index, json.dumps(entries))
         index = store.entries()
-        write(store.pairs, json.dumps(mesh_pairs(pairs)))
+        drawn = mesh_pairs(pairs)
         write(store.order, "".join(n + "\n" for n in batch.order(index, pairs)[0] if index[n]["stage"] != "gs"))
     index = store.entries()
-    keep_made(store, index, new)
+    first = keep_made(store, index, new, again, drawn_before, drawn)
     if new:
+        write(store.pairs, json.dumps(drawn))
         write(store.state, json.dumps(state))
     count = lambda path: sum(not line.startswith("#") for line in lines(path))
     geometry = sum(entry["stage"] == "gs" for entry in index.values())
-    return {"shaders": len(index) - geometry, "made": count(store.manifest), "refused": count(store.unsupported) - geometry, "new": new}
+    return {"shaders": len(index) - geometry, "made": count(store.manifest), "refused": count(store.unsupported) - geometry, "new": new, "first": first}
 
 
-def remaining(folder):
-    """The shaders that wait to be made, in the order of order.txt."""
-    store = Store(folder)
+def remaining(folder, first=()):
+    """The shaders that wait to be made: `first`, then the others in the order of order.txt."""
+    store, first = Store(folder), set(first)
     settled = {line.split("\t")[0] for path in (store.manifest, store.unsupported) for line in lines(path)}
-    return [name for name in (line.rstrip("\n") for line in lines(store.order)) if name not in settled]
+    return sorted((name for name in (line.rstrip("\n") for line in lines(store.order)) if name not in settled), key=lambda name: name not in first)
+
+
+def refusals(folder):
+    """What cannot be made, one line for each reason: "NAME (and 3 more): why (SCRIPT.py, line N)"."""
+    names = {}
+    for line in lines(Store(folder).unsupported):
+        name, *facts = line.rstrip("\n").split("\t")
+        if facts and facts[0] != "gs":
+            names.setdefault("".join(facts[2:]), []).append(name)
+    return ["%s%s: %s" % (same[0], " (and %d more)" % (len(same) - 1) if same[1:] else "", why) for why, same in names.items()]
 
 
 # ---- one shader
@@ -411,16 +445,16 @@ class Reads(dict):
             try:
                 self.learn(name, self.maker.translate(name)[0])
             except UNTRANSLATED:
-                self.keep(name, {})
+                self.keep(name, {}, refused=True)
         return self[name]
 
     def learn(self, name, module):
         if name not in self:
             self.keep(name, mesh_fit.ps_reads(module))
 
-    def keep(self, name, reads):
+    def keep(self, name, reads, **more):
         self[name] = reads
-        append(self.maker.store.reads, json.dumps({"name": name, "reads": reads}) + "\n")
+        append(self.maker.store.reads, json.dumps({"name": name, "reads": reads, **more}) + "\n")
 
 
 class Maker:
@@ -430,7 +464,7 @@ class Maker:
         self.store = Store(folder)
         self.tmp = os.path.join(self.store.own, "tmp", str(number))
         shutil.rmtree(self.tmp, ignore_errors=True)
-        self.translator = {"translator": tools_digest()}
+        self.translator = {"translator": made_with()}
         self.reads, self.stages, self.pairs = Reads(self), {}, None
 
     def stage(self, name):
@@ -535,7 +569,7 @@ class Maker:
             return {"name": name, "stage": stage, "status": "stopped", "error": "%s: %s" % (type(e).__name__, e)}
         except UNTRANSLATED + (RuntimeError,) as e:
             why = str(e) if isinstance(e, rdna2spirv.Unsupported) else "%s: %s" % (type(e).__name__, e)
-            return self.refuse(name, stage, "untranslated" if entry is None else "driver_error", why)
+            return self.refuse(name, stage, "untranslated" if entry is None else "driver_error", why, scripts.place(e))
         finally:
             shutil.rmtree(self.tmp, ignore_errors=True)
 
@@ -547,10 +581,10 @@ class Maker:
             f.write(program)
         os.replace(f.name, os.path.join(folder, sha256(program)))
 
-    def refuse(self, name, stage, status, why):
+    def refuse(self, name, stage, status, why, place=""):
         why = re.sub(r"\s+", " ", why).strip()[:160] or status
-        append(self.store.unsupported, "\t".join([name, stage, status, why]) + "\n")
-        return {"name": name, "stage": stage, "status": status, "error": why}
+        append(self.store.unsupported, "\t".join([name, stage, status, why, place]) + "\n")
+        return {"name": name, "stage": stage, "status": status, "error": why + place}
 
 
 def main():
@@ -560,7 +594,7 @@ def main():
     ap.add_argument("--exe", default="")
     ap.add_argument("--make", nargs="*", default=[], help="shaders to make, or all")
     a = ap.parse_args()
-    print(prepare(a.package, a.exe, a.store, lambda *p: print("%s: %d of %d" % p)))
+    print({**prepare(a.package, a.exe, a.store, lambda *p: print("%s: %d of %d" % p)), "first": ()})
     names = remaining(a.store) if a.make == ["all"] else a.make
     maker = Maker(a.store)
     for name in names:

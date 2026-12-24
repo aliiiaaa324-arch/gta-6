@@ -47,7 +47,7 @@ def prepare(package, folder, progress=None, stop=None):
     tell = maker.teller(progress, stop)
     tell("textures", 0, 1000)
     pools = pools_of(package)
-    now = {"files": maker.stamps([(p, os.path.relpath(p, package)) for p in pools]), "tools": maker.tools_digest(textures=True)}
+    now = {"files": maker.stamps([(p, os.path.relpath(p, package)) for p in pools]), "tools": maker.made_with(textures=True)}
     if pools and os.path.isfile(profile) and maker.read_json(state, {}) == now:
         return len(pools)
     for path in (state, profile):       # that of another game would unpack the textures wrongly

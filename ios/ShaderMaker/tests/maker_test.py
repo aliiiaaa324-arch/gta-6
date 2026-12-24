@@ -3,11 +3,13 @@
 folder of our own programs (synth_game.py): the same shaders, the same index entries, the same Metal texts. Then what a phone does to
 it: stops in the middle, damaged last lines, another version of the game, several workers.
 
-  LLVM_MC=llvm-mc-18 SHADERC_SPIRV_CROSS=/path/to/spirv-cross python3 -B ios/ShaderMaker/tests/maker_test.py [--app PROGRAM] [--keep FOLDER]
-Needs llvm-mc and llvm-objcopy, SPIRV-Tools and a SPIRV-Cross that writes Metal mesh shaders. PROGRAM is shader_maker_test.cpp built."""
+  LLVM_MC=llvm-mc-18 SHADERC_SPIRV_CROSS=/path/to/spirv-cross python3 -B ios/ShaderMaker/tests/maker_test.py [--app PROGRAMS] [--keep FOLDER]
+Needs llvm-mc and llvm-objcopy, SPIRV-Tools and a SPIRV-Cross that writes Metal mesh shaders. PROGRAMS is the folder with
+shader_maker_test.cpp and scripts_test.cpp built."""
 import argparse
 import concurrent.futures
 import contextlib
+import hashlib
 import json
 import os
 import shutil
@@ -179,6 +181,15 @@ def after_a_stop(game, store):
     check(result["new"] and result["made"] == len(names) and rows_of(store.metal)[0] == rows, "the next start finishes it and keeps every shader", result)
 
 
+def results(store):
+    """A shader that an older app made is kept on the phone until maker.EDITION is raised (results.txt)."""
+    rows, _ = rows_of(store.metal)
+    made = [[name, rows[name][0], [hashlib.sha256(t).hexdigest() for t in rows[name][1]], entry] for name, entry in sorted(entries_made(store).items())]
+    now = "%d %s" % (maker.EDITION, hashlib.sha256(json.dumps(made, sort_keys=True).encode()).hexdigest())
+    check(now == text_of(os.path.join(HERE, "results.txt")).strip(), "the shaders come out as they did. If they should not: raise EDITION in maker.py "
+          "when those that phones have made are to be made again, and write this into results.txt", now)
+
+
 def another_version(work, store):
     """The user puts in an update of the game: only what changed is made again."""
     game = os.path.join(work, "update")
@@ -196,9 +207,13 @@ def another_version(work, store):
 
     with open(store.state) as f:
         state = json.load(f)
-    maker.write(store.state, json.dumps({**state, "tools": "older"}))
+    maker.write(store.state, json.dumps({**state, "scripts": "older"}))
     result = maker.prepare(game, os.path.join(game, synth_game.EXE), store.folder)
-    check(result["made"] == 0 and result["refused"] == 0, "a newer app makes every shader again", result)
+    check(result["made"] == again["made"] and result["refused"] == 0 and maker.remaining(store.folder, result["first"])[0] == "BrokenPs",
+          "a newer app keeps the shaders and tries the refused one again, first", result)
+    maker.write(store.state, json.dumps({**state, "edition": 0}))
+    result = maker.prepare(game, os.path.join(game, synth_game.EXE), store.folder)
+    check(result["made"] == 0 and result["refused"] == 0, "one that makes them better makes every shader again", result)
 
 
 def several_workers(work, done):
@@ -212,10 +227,12 @@ def several_workers(work, done):
     check(rows_of(store.metal) == rows_of(done.metal), "three workers make the same store")
 
 
-def in_the_app(work, done, program):
-    """tests/shader_maker_test.cpp: the same maker inside a program, as the app has it."""
-    game, store = os.path.join(work, "game"), maker.Store(os.path.join(work, "app"))
-    paths = [p for p in sys.path if p.endswith("lib-dynload") or os.path.isfile(os.path.join(p, "os.py"))] + [os.path.dirname(HERE)]
+def in_the_app(work, done, programs):
+    """tests/shader_maker_test.cpp and scripts_test.cpp: the same maker inside a program, as the app has it."""
+    game, store, other = os.path.join(work, "game"), maker.Store(os.path.join(work, "app")), maker.Store(os.path.join(work, "scripts"))
+    paths = ":".join([p for p in sys.path if p.endswith("lib-dynload") or os.path.isfile(os.path.join(p, "os.py"))] + [os.path.dirname(HERE)])
+    exe = os.path.join(game, synth_game.EXE)
+    run = lambda name, *more: subprocess.run([os.path.join(programs, name), paths, os.path.join(work, name + "-cache"), *more], capture_output=True, text=True, timeout=300)
     broken = os.path.join(work, "broken")
     synth_game.write(broken, broken=True)
     for path, data in (("data/ttdb/no.ttpf", b"RDS5" + bytes(300)), ("good/no.ttpf", b""), ("good/a.ttpf", None)):
@@ -225,15 +242,26 @@ def in_the_app(work, done, program):
         else:
             with open(os.path.join(broken, path), "wb") as f:
                 f.write(data)
-    with concurrent.futures.ThreadPoolExecutor(1) as beside:
+    with concurrent.futures.ThreadPoolExecutor(3) as beside:
         profile = beside.submit(profile_by_computer, game, os.path.join(work, "computer"))
-        r = subprocess.run([program, ":".join(paths), os.path.join(work, "app-cache"), game, os.path.join(game, synth_game.EXE), store.folder, "3", broken],
-                           capture_output=True, text=True, timeout=300)
-    print("".join("      " + line + "\n" for line in (r.stdout + r.stderr).splitlines()), end="")
-    check(r.returncode == 0, "the maker works inside a program", r.returncode)
-    check(rows_of(store.metal) == rows_of(done.metal) and entries_made(store) == entries_made(done), "and makes the same store")
+        translator = os.path.join(ROOT, "shaders_vk", "translator", "tools", "rdna2spirv.py")
+        changes = beside.submit(run, "scripts_test", translator, game, exe, other.folder)
+        r = run("shader_maker_test", game, exe, store.folder, "3", broken)
+    for what, r, made in ("the maker works inside a program", r, store), ("so does one whose scripts are changed", changes.result(), other):
+        print("".join("      " + line + "\n" for line in (r.stdout + r.stderr).splitlines()), end="")
+        check(r.returncode == 0, what, r.returncode)
+        check(rows_of(made.metal) == rows_of(done.metal) and entries_made(made) == entries_made(done), "and makes the same store")
     with open(os.path.join(store.folder, "apple", "bcpack", "history.bcph"), "rb") as f:
         check(f.read() == profile.result(), "and the same texture profile")
+
+
+def changed_texture_script(work):
+    """What the profile was made with says so, and the shaders do not."""
+    table = os.path.join(work, "table")
+    maker.write(table, "ttpf_mips.py\tabc/ttpf_mips.py\n")
+    code = "import scripts; scripts.use(%r); import maker; print(maker.made_with() == maker.tools_digest(), maker.made_with(True)[len(maker.tools_digest(True)):])"
+    r = subprocess.run([sys.executable, "-B", "-c", code % table], capture_output=True, text=True, env={**os.environ, "PYTHONPATH": os.path.dirname(HERE)})
+    check(r.stdout.split() == ["True", "+ttpf_mips:abc"], "a changed texture script makes the profile anew, and no shader", r.stdout, r.stderr)
 
 
 def main():
@@ -247,7 +275,9 @@ def main():
         names = [{os.path.basename(p) for p in bundle_python.scripts([first])} for first in ("maker", "textures")]
         check(names[1] - names[0] == maker.TEXTURE_SCRIPTS, "maker.py knows the scripts that no shader depends on", (names[1] - names[0]) ^ maker.TEXTURE_SCRIPTS)
         store = compare(work)
+        results(store)
         several_workers(work, store)
+        changed_texture_script(work)
         if a.app:
             in_the_app(work, store, os.path.abspath(a.app))
         after_a_stop(os.path.join(work, "game"), store)

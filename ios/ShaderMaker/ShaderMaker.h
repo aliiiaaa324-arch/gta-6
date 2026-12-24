@@ -20,6 +20,7 @@ struct MakerStatus {
     std::string step;               // of prepare(), or "textures"; empty when neither runs
     long long done = 0, total = 0;  // of that step
     int shaders = 0, made = 0, refused = 0;
+    int trying = 0, tried_made = 0, tried_refused = 0;  // those that the last prepare() gave another try: to come, made, refused again
     bool making = false;            // make_rest() is at work
     int workers = 0;
     std::string error;              // what stopped it last
@@ -35,8 +36,9 @@ public:
     ShaderMaker(const ShaderMaker&) = delete;
     ShaderMaker& operator=(const ShaderMaker&) = delete;
 
-    // Lists the shaders of the game (maker.py, prepare). Returns when it is done; on false `error` says why.
-    bool prepare(const std::string& package, const std::string& exe, const Stop& stop, std::string& error);
+    // Lists the shaders of the game (maker.py, prepare). Returns when it is done; on false `error` says why. `again`: those that could not
+    // be made get another try, before the others.
+    bool prepare(const std::string& package, const std::string& exe, const Stop& stop, std::string& error, bool again = false);
     // Makes the texture profile (textures.py, prepare), while the other workers make shaders. The same way; `pools` is how many texture
     // pools the game has, and without any there is no profile.
     bool textures(const std::string& package, const Stop& stop, int& pools, std::string& error);
@@ -45,8 +47,11 @@ public:
     // Makes the others too, in the order of order.txt, until all are made or this is called with false.
     void make_rest(bool on);
     void limit(int workers);
+    // From now on the scripts that the file `changed` names run in the place of the app's own (scripts.py, use); "": none does. Work that is
+    // under way starts anew. Returns when no worker runs the scripts from before.
+    void scripts(const std::string& changed);
     MakerStatus status() const;
-    std::vector<std::string> refusals();  // "NAME: why", those since the last call
+    std::vector<std::string> refusals();  // "NAME: why (SCRIPT.py, line N)", those since the last call; prepare() tells the older ones
 
 private:
     struct State;

@@ -15,10 +15,12 @@ tools=$root/shaders_vk/translator/tools
 "$python" -I -B "$tools/gen_bcpack_runtime_tables.py" bcpack_tables.inc
 {
   for f in "$spvc"/main.cpp "$spvc"/spirv_*.cpp "$maker"/SpirvCross.cpp; do echo "-std=c++17 -w -I$spvc -DHAVE_SPIRV_CROSS_GIT_VERSION $f"; done
-  for f in "$maker"/PythonHost.cpp "$maker"/ShaderMaker.cpp "$maker"/BcpackVotes.cpp "$maker"/tests/shader_maker_test.cpp "$root"/shaderc_msl/src/catalog.cpp; do
+  for f in "$maker"/PythonHost.cpp "$maker"/ShaderMaker.cpp "$maker"/BcpackVotes.cpp "$maker"/tests/{shader_maker,scripts}_test.cpp "$root"/shaderc_msl/src/catalog.cpp; do
     echo "-std=c++20 -Wall -Wextra -Werror -Wno-missing-field-initializers -I$include -I$maker -isystem $root/portable/src -isystem $tools -isystem $build -I$root/shaderc_msl/include $f"
   done
 } | xargs -P "$(getconf _NPROCESSORS_ONLN)" -I{} sh -c 'g++ -O1 -g -c {} -o "$(basename "$(echo "{}" | sed "s/.* //")" .cpp).o"'
 g++ main.o spirv_*.o -o spirv-cross
-g++ shader_maker_test.o catalog.o ShaderMaker.o PythonHost.o BcpackVotes.o SpirvCross.o spirv_*.o -L"$lib" "-lpython$version" -lpthread "-Wl,-rpath,$lib" -o shader_maker_test
-SHADERC_SPIRV_CROSS=$build/spirv-cross PATH=$build:$PATH "$python" -B "$maker/tests/maker_test.py" --app "$build/shader_maker_test" --keep "$build/stores"
+for test in shader_maker_test scripts_test; do
+  g++ $test.o catalog.o ShaderMaker.o PythonHost.o BcpackVotes.o SpirvCross.o spirv_*.o -L"$lib" "-lpython$version" -lpthread "-Wl,-rpath,$lib" -o $test
+done
+SHADERC_SPIRV_CROSS=$build/spirv-cross PATH=$build:$PATH "$python" -B "$maker/tests/maker_test.py" --app "$build" --keep "$build/stores"
