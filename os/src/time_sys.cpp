@@ -103,13 +103,11 @@ uint64_t sysctl_u64(const char* name, uint64_t def) {
 
 // ---- environment ----
 
-struct EnvEntry {
-    std::string name;
-    std::unique_ptr<std::string> value;
-};
-
+// The values are the process's own: the iPhone app applies its settings with setenv() when Play is pressed, long after a static
+// initializer has asked for the first one. Kept here are only the names as they are spelled, by their upper-case form, since Windows does
+// not tell the two apart.
 pthread_mutex_t g_env_mx = PTHREAD_MUTEX_INITIALIZER;
-std::map<std::string, EnvEntry>* g_env;
+std::map<std::string, std::string>* g_env;
 
 std::string env_key(const char* n) {
     std::string k(n);
@@ -117,15 +115,21 @@ std::string env_key(const char* n) {
     return k;
 }
 
-void env_init_locked() {
-    if (g_env) return;
-    g_env = new std::map<std::string, EnvEntry>();
+void env_names_locked() {
+    if (!g_env) g_env = new std::map<std::string, std::string>();
     for (char** e = *_NSGetEnviron(); e && *e; e++) {
         const char* eq = strchr(*e, '=');
         if (!eq || eq == *e) continue;
         std::string n(*e, eq - *e);
-        (*g_env)[env_key(n.c_str())] = EnvEntry{n, std::make_unique<std::string>(eq + 1)};
+        (*g_env)[env_key(n.c_str())] = n;
     }
+}
+
+const char* env_value_locked(const char* name) {
+    if (const char* v = getenv(name)) return v;
+    if (!g_env) env_names_locked();
+    auto it = g_env->find(env_key(name));
+    return it == g_env->end() ? nullptr : getenv(it->second.c_str());
 }
 
 // ---- command line ----
@@ -512,9 +516,7 @@ BOOL WINAPI IsProcessorFeaturePresent(DWORD f) {
 const char* gta6rt_env_get(const char* name) {
     if (!name) return nullptr;
     pthread_mutex_lock(&g_env_mx);
-    env_init_locked();
-    auto it = g_env->find(env_key(name));
-    const char* r = it == g_env->end() ? nullptr : it->second.value->c_str();
+    const char* r = env_value_locked(name);
     pthread_mutex_unlock(&g_env_mx);
     return r;
 }
@@ -522,34 +524,23 @@ const char* gta6rt_env_get(const char* name) {
 gta6rt_status gta6rt_env_set(const char* name, const char* value_or_null) {
     if (!name || !*name || strchr(name, '=')) return GTA6RT_E_INVALID_ARG;
     pthread_mutex_lock(&g_env_mx);
-    env_init_locked();
-    std::string k = env_key(name);
-    if (value_or_null) {
-        auto it = g_env->find(k);
-        if (it == g_env->end()) (*g_env)[k] = EnvEntry{name, std::make_unique<std::string>(value_or_null)};
-        else it->second.value = std::make_unique<std::string>(value_or_null);
-        setenv(name, value_or_null, 1);
-    } else {
-        auto it = g_env->find(k);
-        if (it != g_env->end()) {
-            unsetenv(it->second.name.c_str());
-            g_env->erase(it);
-        }
-    }
+    if (!g_env) env_names_locked();
+    const std::string& spelled = g_env->try_emplace(env_key(name), name).first->second;
+    if (value_or_null) setenv(spelled.c_str(), value_or_null, 1);
+    else unsetenv(spelled.c_str());
     pthread_mutex_unlock(&g_env_mx);
     return GTA6RT_OK;
 }
 
 DWORD WINAPI GetEnvironmentVariableA(LPCSTR lpName, LPSTR lpBuffer, DWORD nSize) {
     pthread_mutex_lock(&g_env_mx);
-    env_init_locked();
-    auto it = lpName ? g_env->find(env_key(lpName)) : g_env->end();
-    if (it == g_env->end()) {
+    const char* value = lpName ? env_value_locked(lpName) : nullptr;
+    if (!value) {
         pthread_mutex_unlock(&g_env_mx);
         set_error(ERROR_ENVVAR_NOT_FOUND);
         return 0;
     }
-    std::string v = *it->second.value;
+    std::string v = value;
     pthread_mutex_unlock(&g_env_mx);
     return copy_out_a(v, lpBuffer, nSize);
 }
@@ -557,14 +548,13 @@ DWORD WINAPI GetEnvironmentVariableA(LPCSTR lpName, LPSTR lpBuffer, DWORD nSize)
 DWORD WINAPI GetEnvironmentVariableW(LPCWSTR lpName, LPWSTR lpBuffer, DWORD nSize) {
     std::string n = u16_to_utf8(lpName);
     pthread_mutex_lock(&g_env_mx);
-    env_init_locked();
-    auto it = lpName ? g_env->find(env_key(n.c_str())) : g_env->end();
-    if (it == g_env->end()) {
+    const char* value = lpName ? env_value_locked(n.c_str()) : nullptr;
+    if (!value) {
         pthread_mutex_unlock(&g_env_mx);
         set_error(ERROR_ENVVAR_NOT_FOUND);
         return 0;
     }
-    std::u16string v = utf8_to_u16(it->second.value->c_str());
+    std::u16string v = utf8_to_u16(value);
     pthread_mutex_unlock(&g_env_mx);
     return copy_out_w(v, lpBuffer, nSize);
 }
@@ -609,10 +599,12 @@ DWORD WINAPI ExpandEnvironmentStringsW(LPCWSTR lpSrc, LPWSTR lpDst, DWORD nSize)
 
 LPWCH WINAPI GetEnvironmentStringsW(void) {
     pthread_mutex_lock(&g_env_mx);
-    env_init_locked();
+    env_names_locked();
     std::u16string block;
-    for (auto& kv : *g_env) {
-        block += utf8_to_u16((kv.second.name + "=" + *kv.second.value).c_str());
+    for (auto& [key, name] : *g_env) {
+        const char* value = getenv(name.c_str());
+        if (!value) continue;
+        block += utf8_to_u16((name + "=" + value).c_str());
         block += u'\0';
     }
     pthread_mutex_unlock(&g_env_mx);

@@ -205,6 +205,14 @@ static void test_env() {
     CHECK_EQ(GetLastError(), ERROR_ENVVAR_NOT_FOUND);
     CHECK(gta6rt_env_get("GTA6RT_TEST_VAR") == nullptr);
     CHECK_EQ(gta6rt_env_set("A=B", "x"), GTA6RT_E_INVALID_ARG);
+    // A setting the host gives with setenv() after the first question (the iPhone app does at Play), changes and takes back.
+    setenv("GTA6RT_TEST_LATER", "first", 1);
+    CHECK(gta6rt_env_get("GTA6RT_TEST_LATER") && !strcmp(gta6rt_env_get("GTA6RT_TEST_LATER"), "first"));
+    setenv("GTA6RT_TEST_LATER", "second", 1);
+    CHECK_EQ(GetEnvironmentVariableA("GTA6RT_TEST_LATER", abuf, 64), 6);
+    CHECK(!strcmp(abuf, "second"));
+    unsetenv("GTA6RT_TEST_LATER");
+    CHECK(gta6rt_env_get("GTA6RT_TEST_LATER") == nullptr);
 
     CHECK(strstr(GetCommandLineA(), "os_test_misc") != nullptr);
     CHECK_EQ(gta6rt_process_set_command_line("game.exe -arg \"x y\""), GTA6RT_OK);
