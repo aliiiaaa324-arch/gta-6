@@ -43,6 +43,9 @@
 // presents are shown one per 33,333 us at most. It limits the rate; it does not make a slow frame quicker, and a title that asks
 // for a longer period keeps it.
 //
+// Chosen period (set_chosen_period_us; the steady rate of steady_rate.h): it is the period, shorter or longer than the one the title
+// asked for, until it is taken back.
+//
 // Uncapped (set_uncapped; LEONIDA_PRESENT_UNCAP in the shim): the registration calls keep working and waits keep
 // handing out one token each, but a wait never blocks — no vblank grid, no latency throttle — and a presented
 // frame counts as shown at once. The frame rate is then the title's own; the error surface (nothing registered,
@@ -271,7 +274,7 @@ public:
         if (suspended_) return pacer_hr::invalid_state;
         latency_ = std::max(latency, 1u);
         asked_period_us_ = period_us;
-        rebase_locked(std::max(period_us, min_period_us_));
+        rebase_locked(wanted_period_locked());
         return pacer_hr::ok;
     }
 
@@ -280,8 +283,13 @@ public:
     void set_min_period_us(std::uint32_t period_us) {
         std::lock_guard guard(mutex_);
         min_period_us_ = period_us;
-        const std::uint32_t wanted = std::max(asked_period_us_, period_us);
-        if (interval_set_ && wanted != period_us_) rebase_locked(wanted);
+        if (interval_set_ && wanted_period_locked() != period_us_) rebase_locked(wanted_period_locked());
+    }
+    // The period from now on, whatever the title asks for (see "Chosen period" at the top); 0: as the title asks again.
+    void set_chosen_period_us(std::uint32_t period_us) {
+        std::lock_guard guard(mutex_);
+        chosen_period_us_ = period_us;
+        if (interval_set_ && wanted_period_locked() != period_us_) rebase_locked(wanted_period_locked());
     }
     std::uint32_t min_period_us() const { std::lock_guard guard(mutex_); return min_period_us_; }
 
@@ -291,7 +299,8 @@ public:
         if (event >= frame_event_count) return pacer_hr::invalid_arg;
         std::lock_guard guard(mutex_);
         if (suspended_ || !interval_set_) return pacer_hr::invalid_state;
-        if (offset_us >= period_us_) return pacer_hr::invalid_arg;
+        if (offset_us >= std::max(period_us_, asked_period_us_)) return pacer_hr::invalid_arg;
+        offset_us = std::min(offset_us, period_us_ - 1);  // a chosen period can be shorter than the title's
         event_offset_us_[event] = offset_us;
         event_armed_[event] = true;
         // The first event is the next one that has not come yet: tick n is due at epoch + n * period + offset.
@@ -747,6 +756,10 @@ private:
         return pacer_hr::ok;
     }
 
+    std::uint32_t wanted_period_locked() const {
+        return chosen_period_us_ ? chosen_period_us_ : std::max(asked_period_us_, min_period_us_);
+    }
+
     bool any_armed_locked() const {
         return event_armed_[0] || event_armed_[1] || event_armed_[2];
     }
@@ -826,6 +839,7 @@ private:
     std::uint32_t period_us_ = 0;
     std::uint32_t asked_period_us_ = 0;  // the title's own interval
     std::uint32_t min_period_us_ = 0;    // the floor of period_us_ (the target frame rate); 0: none
+    std::uint32_t chosen_period_us_ = 0; // counts instead of both; 0: none
     std::uint32_t latency_ = 1;
     std::uint32_t event_offset_us_[frame_event_count] = {0, 0, 0};
     std::uint64_t epoch_us_ = 0;

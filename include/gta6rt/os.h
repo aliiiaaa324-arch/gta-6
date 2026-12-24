@@ -170,8 +170,10 @@ gta6rt_status gta6rt_random_bytes(void* buf, size_t size);
 
 /* ---- frame rate limit --------------------------------------------------- */
 
-/* What the person chose while the title runs: frames per second, or 0 for no limit. -1, which it is until then: as the run was
- * started (PORTBETA_TARGET_FPS, LEONIDA_PRESENT_UNCAP). Read by d3d12_vulkan/shims/xbox_present.cpp, which is in both renderers. */
+/* What the person chose while the title runs: frames per second, 0 for no limit, or GTA6RT_FRAME_LIMIT_STEADY for the rate the title keeps
+ * up with (d3d12_vulkan/src/steady_rate.h). -1, which it is until then: as the run was started (PORTBETA_TARGET_FPS, LEONIDA_PRESENT_UNCAP).
+ * Read by d3d12_vulkan/shims/xbox_present.cpp, which is in both renderers. */
+#define GTA6RT_FRAME_LIMIT_STEADY 1
 void gta6rt_frame_limit_set(int fps);
 int gta6rt_frame_limit(void);
 

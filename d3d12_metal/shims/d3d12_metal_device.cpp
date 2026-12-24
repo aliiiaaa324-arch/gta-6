@@ -23456,6 +23456,8 @@ bool WindowPresenter::present_splash(ID3D12Resource* image) {
     return image && SUCCEEDED(presenter_->present(resource_id(image), 1, nullptr));
 }
 
+double WindowPresenter::display_refresh_hz() const { return presenter_->display_refresh_hz(); }
+std::uint64_t WindowPresenter::display_wait_us() const { return presenter_->display_wait_us(); }
 bool WindowPresenter::tear_supported() const { return false; }
 bool WindowPresenter::last_present_tore() const { return false; }
 std::uint64_t WindowPresenter::tear_presents() const { return 0; }

@@ -769,6 +769,8 @@ public:
     std::uint64_t presented() const override { return presented_; }
     Status read_last_frame(std::vector<std::uint8_t>& bgra, std::uint32_t& width, std::uint32_t& height) override;
     FrameStats frame_stats() const override;
+    double display_refresh_hz() const override;
+    std::uint64_t display_wait_us() const override { return display_wait_us_; }
     Status wait_frame_event(std::uint64_t timeout_ns) override;
     Status encode_present(MetalQueue* queue, const PresentDesc& desc, bool advance);
 
@@ -780,6 +782,7 @@ private:
     std::vector<std::unique_ptr<MetalTexture>> buffers_;
     std::uint32_t index_ = 0;
     std::uint64_t presented_ = 0;
+    std::atomic<std::uint64_t> display_wait_us_{0};
     id<MTLBuffer> last_frame_ = nil;
     std::uint32_t last_w_ = 0, last_h_ = 0;
     id<MTLCommandBuffer> last_cb_ = nil;

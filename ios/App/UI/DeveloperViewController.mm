@@ -221,9 +221,9 @@ static const std::vector<DevProject>& DevProjects() {
 
     // ---- frame rate
     VIaCardView* fps = [[VIaCardView alloc] initWithTitle:@"Frame rate" symbol:@"speedometer"];
-    [fps.stack addArrangedSubview:[VIaRows key:@"Limit" value:ns_of(label_of(via::app::option("fps"), [VIaSettings.shared valueOf:"fps"]))]];
+    [fps.stack addArrangedSubview:[VIaRows key:@"Setting" value:ns_of(label_of(via::app::option("fps"), [VIaSettings.shared valueOf:"fps"]))]];
     [fps.stack addArrangedSubview:[VIaRows key:@"Screen" value:[VIaDeviceInfo screenDescription]]];
-    [fps.stack addArrangedSubview:[VIaRows caption:@"The setting is handed to the engine, whose frame pacer reads it (tested on a manual clock, never with a title). With a limit the title still picks its own interval (33,333 microseconds, which is 30 fps, in the one measured run) and keeps a longer one; without one its waits return at once. The pacing checks measure whether this phone's display path holds 30 fps and its highest rate; they do not measure the game, which draws no frame yet because the translated shaders are missing."]];
+    [fps.stack addArrangedSubview:[VIaRows caption:@"The setting is handed to the engine, whose frame pacer reads it (tested on a manual clock, never with the game). Steady holds the highest of 60, 40, 30, 24, 20, 17 and 15 frames a second at which the game keeps its turns, and the engine log says when it changes. With 30 the game keeps a longer interval of its own (it asked for 33,333 microseconds, 30 a second, in the one measured run). With Max its waits return at once. The pacing checks measure whether this phone's display path holds 30 fps and its highest rate; they do not measure the game."]];
     [c addArrangedSubview:fps];
 
     // ---- the quality and speed projects

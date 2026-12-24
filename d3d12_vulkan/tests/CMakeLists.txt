@@ -20,6 +20,11 @@ add_executable(d3d12vk_frame_pacer_cap_test frame_pacer_cap_test.cpp)
 target_compile_features(d3d12vk_frame_pacer_cap_test PRIVATE cxx_std_20)
 target_include_directories(d3d12vk_frame_pacer_cap_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../src")
 
+# The steady frame rate, alone and with the pacer around a made-up title, on a manual clock.
+add_executable(d3d12vk_steady_rate_test steady_rate_test.cpp)
+target_compile_features(d3d12vk_steady_rate_test PRIVATE cxx_std_20)
+target_include_directories(d3d12vk_steady_rate_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../src")
+
 add_executable(d3d12vk_pso_accounting_test pso_accounting_test.cpp)
 target_compile_features(d3d12vk_pso_accounting_test PRIVATE cxx_std_20)
 

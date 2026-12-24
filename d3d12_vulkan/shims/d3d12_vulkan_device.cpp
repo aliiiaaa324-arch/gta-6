@@ -20000,6 +20000,8 @@ bool WindowPresenter::present_splash(ID3D12Resource* image) {
     return presenter_->present_splash(resource_id(image), std::move(owner));
 }
 
+double WindowPresenter::display_refresh_hz() const { return 0; }
+std::uint64_t WindowPresenter::display_wait_us() const { return 0; }
 bool WindowPresenter::tear_supported() const { return presenter_->tear_supported(); }
 bool WindowPresenter::last_present_tore() const { return presenter_->last_present_tore(); }
 std::uint64_t WindowPresenter::tear_presents() const { return presenter_->tear_presents(); }

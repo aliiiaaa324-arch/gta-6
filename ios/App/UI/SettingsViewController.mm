@@ -74,7 +74,7 @@ UIView* VIaProgrammingMenuChoice(BOOL hint) {
     if (changed && !_quick)
         [self.content addArrangedSubview:[VIaGradientButton buttonWithTitle:@"Use the recommended settings" symbol:@"arrow.counterclockwise" style:VIaButtonStyleSecondary
                                                                      tapped:^(UIView*) { [VIaSettings.shared setUsual]; }]];
-    [self.content addArrangedSubview:[VIaRows caption:@"A running game takes the frame rate limit and the statistics at once. The others count from its next start."]];
+    [self.content addArrangedSubview:[VIaRows caption:@"A running game takes the frame rate, its own graphics and the statistics at once. The others count from its next start."]];
 }
 
 - (NSString*)symbolOf:(const std::string&)group {

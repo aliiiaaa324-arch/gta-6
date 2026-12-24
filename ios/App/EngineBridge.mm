@@ -21,7 +21,7 @@ static BOOL gRunning = NO;
 
 + (void)setting:(const std::string&)key changedTo:(const std::string&)value {
     if (!gRunning) return;
-    if (key == "fps" && gta6rt_frame_limit_set) gta6rt_frame_limit_set(value == "max" ? 0 : atoi(value.c_str()));
+    if (key == "fps" && gta6rt_frame_limit_set) gta6rt_frame_limit_set(value == "max" ? 0 : value == "steady" ? 1 : atoi(value.c_str()));
     if (key == "graphics" && gta6rt_title_graphics_set) gta6rt_title_graphics_set(value.c_str());
     if (key == "hud" && gta6rt_hud_set_mode) gta6rt_hud_set_mode(value == "off" ? 0 : value == "fps" ? 1 : 2);
 }

@@ -41,9 +41,10 @@ The app has the page layout of [Vodka](https://github.com/skuza-oss/vodka)'s lau
   (`host/src/governor/budget.h`). While 11 GiB of storage are free, the title's own memory and the renderer's address arena are files,
   which by Apple's kernel source that limit leaves out (`../include/gta6rt/file_memory.hpp`); a developer check measures it on the phone.
   Whether the title fits is unknown until it runs.
-* **Settings**: the table in `App/Options.h`. The frame limit (30, 60 or none, the default: the title never waits for the display, up to
-  its 120 Hz), the game's own graphics settings (`../host/src/title_graphics.cpp`; the lightest is the default) and the statistics also
-  change while a game runs, from the menu over it. The pacer is tested on a manual clock only, the graphics settings never with the title.
+* **Settings**: the table in `App/Options.h`. The frame rate (steady, the default: the highest rate the title keeps up with, every frame
+  shown equally long, `../d3d12_vulkan/src/steady_rate.h`; at most 30; or every frame as soon as it is ready), the game's own graphics
+  settings (`../host/src/title_graphics.cpp`; the lightest is the default) and the statistics also change while a game runs, from the menu
+  over it. The pacer is tested on a manual clock only, the graphics settings never with the title.
 * **Controls**: touch layout and game controllers (GameController framework); DualSense mapping, battery, light bar and haptics.
 * **Code** (developer build): the errors with the file and line they name; an editor for the engine's GPU code, the game's shader texts and
   the scripts that translate the shaders, which checks while one types; what was changed, in green and red, each file back to its original

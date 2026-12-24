@@ -900,7 +900,7 @@ struct PresentPlane {
 struct PresentDesc {
     std::array<PresentPlane, 8> planes{};
     std::uint32_t plane_count = 0;
-    std::uint32_t sync_interval = 1;  // vblanks per frame: presentDrawable afterMinimumDuration interval / refresh
+    std::uint32_t sync_interval = 1;  // above 1: the frame before stays up for at least so many refreshes
 };
 
 struct ClockCalibration {
@@ -956,6 +956,8 @@ public:
     virtual FrameStats frame_stats() const = 0;
     // Blocks until the next display-link tick after the call (frame_events), or times out.
     virtual Status wait_frame_event(std::uint64_t timeout_ns) = 0;
+    virtual double display_refresh_hz() const = 0;     // now
+    virtual std::uint64_t display_wait_us() const = 0;  // presents have waited for a picture of the display's, in all
 };
 
 // ---- pipeline cache (MTLBinaryArchive) and compile queue ----

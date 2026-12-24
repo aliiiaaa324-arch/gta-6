@@ -3,7 +3,7 @@
 // hands out in one second of that clock, which is the frame rate the title is given; the waits poll (timeout 0) so one thread does it all.
 //
 // What this proves: the pacer never hands out frames faster than the floor, whatever interval the title asks for, and a title that
-// asks for a longer interval keeps it. What it does not: that a slow frame gets faster (it cannot), or what a phone's display does.
+// asks for a longer interval keeps it; a period that is chosen for the title (steady_rate.h) replaces its own. What it does not: that a slow frame gets faster (it cannot), or what a phone's display does.
 #include "frame_pacer.h"
 
 #include <cstdint>
@@ -253,6 +253,31 @@ void uncapped_still_wins() {
     check_equal(r.tokens_in(kSecond), kSecond / kStep, "LEONIDA_PRESENT_UNCAP: a frame per wait, the floor does not apply");
 }
 
+void a_chosen_period() {
+    Rig r;
+    r.title_asks(33333);
+    r.pacer.set_chosen_period_us(16666);
+    check_equal(r.pacer.period_us(), 16666, "shorter than what the title asked for");
+    check_equal(r.tokens_in(kSecond), 60, "60 frames in a second for a title that asks for 30");
+    check_equal(static_cast<std::uint32_t>(r.pacer.schedule_frame_event(frame_event_origin, 20000, 0)), 0,
+                "an offset the title's own period has room for is taken");
+    check_equal(static_cast<std::uint32_t>(r.pacer.schedule_frame_event(frame_event_origin, 33333, 0)),
+                static_cast<std::uint32_t>(pacer_hr::invalid_arg), "one it has no room for is not");
+    r.pacer.set_chosen_period_us(41666);
+    r.title_asks(33333);
+    check_equal(r.pacer.period_us(), 41666, "longer; it stays when the title asks again");
+    check_equal(r.tokens_in(kSecond), 24, "24 frames in a second");
+    r.pacer.set_min_period_us(66666);
+    check_equal(r.pacer.period_us(), 41666, "and whatever the floor is");
+    r.pacer.set_min_period_us(0);
+    r.pacer.set_chosen_period_us(0);
+    check_equal(r.pacer.period_us(), 33333, "taken back: as the title asked");
+    Rig before;
+    before.pacer.set_chosen_period_us(25000);
+    before.title_asks(33333);
+    check_equal(before.tokens_in(kSecond), 40, "chosen before the title asks: 40 frames in a second");
+}
+
 }  // namespace
 
 int main() {
@@ -270,6 +295,7 @@ int main() {
     floor_keeps_the_latency_the_title_asked_for();
     the_setting_as_the_shim_applies_it();
     uncapped_still_wins();
+    a_chosen_period();
     std::printf("frame_pacer_cap_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

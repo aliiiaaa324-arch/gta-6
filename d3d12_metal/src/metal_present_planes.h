@@ -53,6 +53,8 @@ public:
     std::uint32_t height() const { return height_; }
     std::uint64_t presented() const { return presented_; }
     std::uint64_t composed() const { return composed_; }
+    double display_refresh_hz() const { return swapchain_ ? swapchain_->display_refresh_hz() : 0; }
+    std::uint64_t display_wait_us() const { return swapchain_ ? swapchain_->display_wait_us() : 0; }
 
 private:
     bool ensure_swapchain();

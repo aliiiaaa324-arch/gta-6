@@ -204,6 +204,14 @@ void MetalSwapchain::on_presented(double t) {
     ++displayed_;
 }
 
+double MetalSwapchain::display_refresh_hz() const {
+    const double hz = device_->caps().display_refresh_hz > 0 ? device_->caps().display_refresh_hz : 60.0;
+#if TARGET_OS_IPHONE
+    if (hz > 60 && NSProcessInfo.processInfo.lowPowerModeEnabled) return 60;  // no faster in Low Power Mode
+#endif
+    return hz;
+}
+
 FrameStats MetalSwapchain::frame_stats() const {
     FrameStats s;
     std::lock_guard lock(stats_mutex_);
@@ -226,7 +234,9 @@ Status MetalSwapchain::encode_present(MetalQueue* queue, const PresentDesc& desc
 #if !TARGET_OS_IPHONE
         layer_.displaySyncEnabled = desc.sync_interval > 0;  // iOS always presents on the display link's vsync
 #endif
+        const double asked = CACurrentMediaTime();
         id<CAMetalDrawable> drawable = [layer_ nextDrawable];
+        display_wait_us_ += std::uint64_t((CACurrentMediaTime() - asked) * 1e6);
         if (!drawable) return Status::timeout;
         id<MTLTexture> target = drawable.texture;
         const double W = double(target.width), H = double(target.height);
@@ -311,9 +321,9 @@ Status MetalSwapchain::encode_present(MetalQueue* queue, const PresentDesc& desc
           auto a = alive.lock();
           if (a && a->load()) self->on_presented(d.presentedTime);
         }];
-        const double hz = device_->caps().display_refresh_hz > 0 ? device_->caps().display_refresh_hz : 60.0;
+        // A quarter of a refresh less than it is meant to be shown for: which refresh that is does not hang on rounding.
         if (desc.sync_interval > 1)
-            [cb presentDrawable:drawable afterMinimumDuration:double(desc.sync_interval) / hz];
+            [cb presentDrawable:drawable afterMinimumDuration:(desc.sync_interval - 0.25) / display_refresh_hz()];
         else
             [cb presentDrawable:drawable];
 #endif

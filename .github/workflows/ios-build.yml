@@ -77,11 +77,13 @@ jobs:
             clang++ -std=c++20 -O1 $v d3d12_vulkan/tests/jthread_compat_test.cpp -o jthread_test
             ./jthread_test
           done
-      - name: Frame pacer tests (30 fps lock on a manual clock, in both renderers' copies; the Metal copy's console statistics)
+      - name: Frame pacer tests (30 fps lock and the steady rate on a manual clock, in both renderers' copies; the Metal copy's console statistics)
         run: |
           for r in d3d12_vulkan d3d12_metal; do
-            clang++ -std=c++20 -O1 -Wall -Wextra -I$r/src d3d12_vulkan/tests/frame_pacer_cap_test.cpp -o /tmp/frame_pacer_cap_test
-            /tmp/frame_pacer_cap_test
+            for t in frame_pacer_cap_test steady_rate_test; do
+              clang++ -std=c++20 -O1 -Wall -Wextra -I$r/src -Id3d12_vulkan/src d3d12_vulkan/tests/$t.cpp -o /tmp/$t
+              /tmp/$t
+            done
           done
           clang++ -std=c++20 -O1 -Id3d12_metal/src d3d12_metal/tests/frame_pacer_console_test.cpp -o /tmp/frame_pacer_console_test
           env -u GTA6RT_FRAME_STATS /tmp/frame_pacer_console_test

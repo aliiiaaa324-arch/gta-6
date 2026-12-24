@@ -476,6 +476,8 @@ public:
     // it cannot be read (no window, no display config, not Windows). Only meaningful while hdr_active().
     float display_sdr_white_nits() const;
     void set_window(HWND window) { window_ = window; }
+    double display_refresh_hz() const;      // 0: not known
+    std::uint64_t display_wait_us() const;  // presents have waited for the display, in all
     bool tear_supported() const;
     bool last_present_tore() const;
     std::uint64_t tear_presents() const;

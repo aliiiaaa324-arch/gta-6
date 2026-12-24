@@ -29,6 +29,7 @@
 
 #include "d3d12_com.h"
 #include "../src/frame_pacer.h"
+#include "../src/steady_rate.h"
 #include "../src/vulkan_present.h"
 
 #include <atomic>
@@ -180,12 +181,20 @@ private:
     // PresentX without its `[d3d12-trace]` line.
     HRESULT present_x(UINT plane_count, const XboxPresentPlaneParameters* planes, const XboxPresentParameters* params);
     void follow_frame_limit();         // gta6rt_frame_limit: the person can change it while the title runs
+    UINT refreshes_a_frame() const;    // for how many of the display's refreshes a paced frame is shown
+    void keep_steady();                // after a frame was presented, with present_mutex_ held: the rate it is held at (steady_rate.h)
     float effective_sdr_white_nits();  // override, else the cached Windows setting while HDR10, else 203
     void display_white_worker();       // refreshes display_white_ off the present path
     std::unique_ptr<WindowPresenter> presenter_;
     std::unique_ptr<leonida::FrameClock> own_clock_;
+    leonida::FrameClock& clock_;
     leonida::FramePacer pacer_;
     std::atomic<int> followed_limit_{-1};
+    std::atomic<bool> steady_{false};           // the title is held at a steady rate
+    std::atomic<std::uint64_t> waited_us_{0};   // since the last present, in WaitFrameEventX
+    leonida::SteadyRate steady_rate_;
+    std::uint32_t steady_period_us_ = 0;        // the one the pacer has from it; 0: none
+    std::uint64_t last_present_us_ = 0, display_wait_us_ = 0;
     std::mutex present_mutex_;  // PresentX, SuspendX and ResumeX one at a time
     std::atomic<std::uint64_t> presents_{0};
     bool logged_planes_ = false, logged_threshold_ = false, logged_display_ = false, logged_color_space_ = false,

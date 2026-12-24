@@ -8,12 +8,14 @@
 
 #include <gta6rt/os.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 
 namespace rt::d3d12 {
 
@@ -37,7 +39,8 @@ XboxPresentation::XboxPresentation(std::unique_ptr<WindowPresenter> presenter, l
                                    std::shared_ptr<leonida::FrameTokenSource> tokens, bool current_origin_poll)
     : presenter_(std::move(presenter)),
       own_clock_(clock ? nullptr : std::make_unique<leonida::SteadyFrameClock>()),
-      pacer_(clock ? *clock : *own_clock_, std::move(tokens), current_origin_poll) {
+      clock_(clock ? *clock : *own_clock_),
+      pacer_(clock_, std::move(tokens), current_origin_poll) {
     // A present waiting for a swapchain image gives up once SuspendX has been called.
     presenter_->set_abort([this] { return pacer_.suspended(); });
     // LEONIDA_SDR_EOTF=gamma22 (or 2.2, any case) decodes SDR with a pure power of 2.2 instead of piecewise sRGB; "srgb" or
@@ -70,19 +73,22 @@ XboxPresentation::XboxPresentation(std::unique_ptr<WindowPresenter> presenter, l
     }
     // PORTBETA_TARGET_FPS ("30": a whole number from 15 to 240) is the frame rate limit chosen in the app. It is a floor on the pacer's
     // period: the title keeps asking for its own interval with SetFrameIntervalX, and the waits are released one per 33,333 us at most,
-    // so the frame rate cannot go above it. It limits; it does not make a slow frame faster.
+    // so the frame rate cannot go above it. It limits; it does not make a slow frame faster. "steady" holds the title at the highest rate
+    // it keeps up with (steady_rate.h), above its own interval too.
     // Anything else is logged once and ignored (the title's interval is used as asked), and LEONIDA_PRESENT_UNCAP above still wins.
     {
         char* value = nullptr;
         std::size_t length = 0;
         if (_dupenv_s(&value, &length, "PORTBETA_TARGET_FPS") == 0 && value) {
             bool ignored = false;
-            const std::uint32_t period = leonida::apply_target_fps(pacer_, value, &ignored);
+            const bool steady = std::strcmp(value, "steady") == 0;
+            const std::uint32_t period = steady ? 0 : leonida::apply_target_fps(pacer_, value, &ignored);
+            if (steady && !pacer_.uncapped()) steady_ = true;
             if (period != 0)
                 std::fprintf(stderr, "[rt] present: PORTBETA_TARGET_FPS=%s: the frame interval is never shorter than %u us\n", value,
                              static_cast<unsigned>(period));
             else if (ignored)
-                std::fprintf(stderr, "[rt] present: PORTBETA_TARGET_FPS=%s is not a whole number from 15 to 240: ignored\n", value);
+                std::fprintf(stderr, "[rt] present: PORTBETA_TARGET_FPS=%s is neither steady nor a whole number from 15 to 240: ignored\n", value);
             std::free(value);
         }
     }
@@ -158,15 +164,45 @@ HRESULT XboxPresentation::ScheduleFrameEventX(UINT event, UINT offset_us, UINT f
 void XboxPresentation::follow_frame_limit() {
     const int fps = gta6rt_frame_limit();
     if (fps < 0 || followed_limit_.exchange(fps) == fps) return;
+    const bool steady = fps == GTA6RT_FRAME_LIMIT_STEADY;
+    steady_ = steady;
     pacer_.set_uncapped(fps == 0);
-    pacer_.set_min_period_us(fps ? 1000000u / std::uint32_t(fps) : 0u);
-    if (fps) std::fprintf(stderr, "[rt] present: the frame rate limit is %d from now on\n", fps);
+    pacer_.set_min_period_us(fps && !steady ? 1000000u / std::uint32_t(fps) : 0u);
+    if (steady) std::fprintf(stderr, "[rt] present: a steady frame rate from now on\n");
+    else if (fps) std::fprintf(stderr, "[rt] present: the frame rate limit is %d from now on\n", fps);
     else std::fprintf(stderr, "[rt] present: no frame rate limit from now on\n");
+}
+
+UINT XboxPresentation::refreshes_a_frame() const {
+    const double refreshes = presenter_->display_refresh_hz() * pacer_.period_us() / 1e6;
+    return UINT(std::max(1.0, refreshes + 0.1));
+}
+
+// The title waits for the flip before each present (and only asks for the origin), other titles for the origin before each frame, and a
+// present waits when the display has not given a picture back: all are waits for the frame's turn.
+void XboxPresentation::keep_steady() {
+    const std::uint64_t display = presenter_->display_wait_us(), waited = waited_us_.exchange(0) + display - std::exchange(display_wait_us_, display);
+    const std::uint64_t now = clock_.now_us();
+    const std::uint64_t interval = last_present_us_ ? now - last_present_us_ : 0;
+    last_present_us_ = now;
+    if (steady_) {
+        steady_rate_.set_refresh(presenter_->display_refresh_hz());
+        if (interval) steady_rate_.frame(interval, waited);
+    }
+    const std::uint32_t period = steady_ ? steady_rate_.period_us() : 0;
+    if (period == steady_period_us_) return;
+    pacer_.set_chosen_period_us(steady_period_us_ = period);
+    if (period)
+        std::fprintf(stderr, "[rt] present: steady at %.1f frames a second, each shown for %u refreshes of %.0f Hz\n", steady_rate_.rate(),
+                     static_cast<unsigned>(steady_rate_.refreshes()), steady_rate_.refresh_hz());
 }
 
 HRESULT XboxPresentation::WaitFrameEventX(UINT event, DWORD timeout_ms, UINT flags, std::uint64_t* token) {
     follow_frame_limit();
-    return from_pacer(pacer_.wait_frame_event(event, timeout_ms, flags, token));
+    const std::uint64_t called = clock_.now_us();
+    const HRESULT result = from_pacer(pacer_.wait_frame_event(event, timeout_ms, flags, token));
+    if (event != xbox_frame_event_vblank) waited_us_ += clock_.now_us() - called;
+    return result;
 }
 
 HRESULT XboxPresentation::GetFrameStatisticsX(std::uint64_t token, UINT type_mask, UINT* count,
@@ -216,8 +252,9 @@ HRESULT XboxPresentation::present_x(UINT plane_count, const XboxPresentPlanePara
                  "no VK_KHR/EXT_swapchain_maintenance1, or no IMMEDIATE/FIFO_RELAXED mode the surface can switch to): "
                  "a late frame waits for the next vblank");
 
-    // Unpaced (no interval registered, or uncapped): do not hold the queue for vblanks.
-    const UINT sync_interval = pacer_.registered() && !pacer_.uncapped() ? 1 : 0;
+    // Unpaced (no interval registered, or uncapped): do not hold the queue for vblanks. Paced: the frame before stays up for its whole
+    // interval, so that one that is ready early does not cut it short (Metal; the Vulkan presenter only looks for a zero).
+    const UINT sync_interval = pacer_.registered() && !pacer_.uncapped() ? refreshes_a_frame() : 0;
 
     if (plane_count == 0) {
         const HRESULT result = presenter_->present_blank(sync_interval);
@@ -369,6 +406,7 @@ HRESULT XboxPresentation::present_x(UINT plane_count, const XboxPresentPlanePara
         pacer_.commit_present_token(token, plane_count,
                                     tear && presenter_->last_present_tore() ? leonida::PresentSync::immediate
                                                                             : leonida::PresentSync::vblank);
+        keep_steady();
         ++presents_;
         return S_OK;
     }
@@ -400,6 +438,7 @@ HRESULT XboxPresentation::present_x(UINT plane_count, const XboxPresentPlanePara
     pacer_.commit_present_token(token, plane_count,
                                 tear && presenter_->last_present_tore() ? leonida::PresentSync::immediate
                                                                         : leonida::PresentSync::vblank);
+    keep_steady();
     ++presents_;
     return S_OK;
 }

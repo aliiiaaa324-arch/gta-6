@@ -12,9 +12,9 @@ constexpr size_t kNameLength = 15;  // of a player's name (shims_gdk/src/xgameru
 
 const std::vector<Option>& options() {
     static const std::vector<Option> table = {
-        {.key = "fps", .group = "Picture", .title = "Frame rate limit",
-         .hint = "Max shows every frame as soon as it is ready. 30 or 60 spaces the frames evenly and keeps the phone cooler. No limit makes a slow frame faster.",
-         .values = {{"30", "30"}, {"60", "60"}, {"max", "Max"}}, .usual = "max", .quick = true, .live = true},
+        {.key = "fps", .group = "Picture", .title = "Frame rate",
+         .hint = "Steady finds the highest rate the phone keeps up with, from 15 to 60, and shows every frame equally long. 30 never goes above it and keeps the phone cooler. Max shows a frame as soon as it is ready: more of them, but uneven. None makes a slow frame faster.",
+         .values = {{"steady", "Steady"}, {"30", "30"}, {"max", "Max"}}, .usual = "steady", .quick = true, .live = true},
         {.key = "graphics", .group = "Picture", .title = "Game graphics",
          .hint = "The game's own settings. Lightest is the fastest and freezes least: half the picture's size before it is scaled up, short distances, low shadows, light and water. Light cuts only what costs most. If something looks or runs wrong, try Own.",
          .values = {{"lightest", "Lightest"}, {"light", "Light"}, {"game", "Own"}}, .usual = "lightest", .quick = true, .live = true},

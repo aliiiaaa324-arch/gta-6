@@ -59,7 +59,7 @@ int gta6rt_d3d12_metal_shaders_waiting(void) __attribute__((weak_import));  // h
 int gta6rt_d3d12_metal_ask_refused_again(void) __attribute__((weak_import));
 
 // Settings a running game takes (include/gta6rt/os.h, hud/include/gta6rt_hud.h, host/src/title_fixes.h). Weak like the entry point.
-void gta6rt_frame_limit_set(int fps) __attribute__((weak_import));  // 0: no limit
+void gta6rt_frame_limit_set(int fps) __attribute__((weak_import));  // 0: no limit, 1: steady
 void gta6rt_hud_set_mode(int mode) __attribute__((weak_import));    // 0 nothing, 1 the frame rate, 2 everything
 void gta6rt_title_graphics_set(const char* choice) __attribute__((weak_import));  // "lightest", "light", "game"
 
