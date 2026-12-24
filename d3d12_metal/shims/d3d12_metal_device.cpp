@@ -11374,7 +11374,25 @@ public:
     // the backend's threads. False while there is nothing to draw with yet (the draw is skipped and counted).
     static bool ensure_built_thunk(void* self) { return static_cast<PipelineState*>(self)->ensure_built(); }
 
-    // In the context's registry without a Metal pipeline: the next replay that names this PSO makes one.
+    // The title names this PSO in a list it records. An unbuilt one starts to compile here, beside those the title's other
+    // threads name, so that the replay does not come to them one at a time and wait for each.
+    // GTA6RT_METAL_START_AT_RECORD=0: at the replay only.
+    void recorded() {
+        if (native_owner_) return native_owner_->recorded();
+        static const bool on = [] {
+            const char* v = std::getenv("GTA6RT_METAL_START_AT_RECORD");
+            return !(v && *v == '0');
+        }();
+        if (!on || !unstarted_.load(std::memory_order_relaxed) || !unstarted_.exchange(false)) return;
+        if (gta6rt::pcache::refused_reason(label_.c_str()) || !make_shaders(false) || !ensure_built()) return;
+        static std::atomic<std::uint64_t> started{0};
+        const std::uint64_t n = started.fetch_add(1) + 1;
+        if (!(n & (n - 1)))
+            std::fprintf(stderr, "[rt] d3d12-metal: %llu pipelines started while the title recorded the lists that use them\n",
+                         static_cast<unsigned long long>(n));
+    }
+
+    // In the context's registry without a Metal pipeline: the next recording or replay that names this PSO makes one.
     void publish_unbuilt() {
         if (stage_kinds_[0][0] == 'c') {
             leonida::MetalComputePipeline e;
@@ -11398,6 +11416,7 @@ public:
             e.left_out = &left_out_;
             device_.context->add_graphics_pipeline(id(), e);
         }
+        unstarted_.store(true);
     }
     // The Metal pipelines off this PSO, once the registry no longer names them; a replay may still do.
     void take_pipelines(std::vector<std::shared_ptr<void>>& retired) {
@@ -11899,6 +11918,7 @@ private:
     leonida::gpu::ComputePipelineDesc& compute_desc() { return desc_of(compute_); }
     std::mutex build_mutex_;
     bool built_ = false, failed_ = false, released_ = false, demand_listed_ = false;
+    std::atomic<bool> unstarted_{false};
     std::atomic<std::uint32_t> used_ms_{0};
     std::shared_ptr<leonida::gpu::ShaderLibrary> libraries_[2];
     std::unique_ptr<leonida::gpu::RenderPipeline> render_pipeline_;
@@ -13916,6 +13936,7 @@ public:
                 // Written every 20 s while it grows, so a run that ends in a crash keeps what it compiled.
                 if (st == leonida::gpu::Status::ok)
                     state_.archive_flusher = std::thread([this] {
+                        pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
                         std::unique_lock lock(state_.archive_flush_mutex);
                         while (!state_.archive_flush_cv.wait_for(lock, std::chrono::seconds(20),
                                                                  [this] { return state_.archive_flush_stop; })) {
@@ -23197,6 +23218,10 @@ std::uintptr_t compute_pipeline_id(ID3D12PipelineState* pipeline) {
 std::uintptr_t graphics_pipeline_id(ID3D12PipelineState* pipeline) {
     auto* p = PipelineState::from<PipelineState>(pipeline);
     return p && p->resolve_type(true) ? p->id() : 0;
+}
+
+void pipeline_recorded(ID3D12PipelineState* pipeline) {
+    if (auto* p = PipelineState::from<PipelineState>(pipeline)) p->recorded();
 }
 
 const std::vector<leonida::SubgroupRequest>* pipeline_subgroup_requests(ID3D12PipelineState* pipeline) {

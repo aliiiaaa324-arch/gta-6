@@ -1701,6 +1701,7 @@ private:
         // or one from another device. Its draws resolve to nothing in replay; its dispatches are no-ops too
         // (record_dispatch), so the list still closes.
         unregistered_pipeline_ = state && !compute_pipeline_ && !graphics_pipeline_;
+        if (compute_pipeline_ || graphics_pipeline_) pipeline_recorded(state);
         if (unregistered_pipeline_)
             stub("ID3D12GraphicsCommandList::SetPipelineState(pipeline from another device)");
     }

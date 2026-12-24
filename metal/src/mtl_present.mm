@@ -125,6 +125,7 @@ void FramePacer::start() {
     std::condition_variable started;
     bool ready = false;
     thread_ = std::thread([&, this] {
+        pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);  // on time also beside the title's busy threads
         @autoreleasepool {
             CADisplayLink* link = nil;
             GTA6RTLinkTarget* target = [GTA6RTLinkTarget new];

@@ -1023,9 +1023,67 @@ void CompileQueue::enqueue(PipelineCore* p, Priority priority) {
             p->queued = true;
         }
         publish_pending_locked();
-        while (threads_.size() < threads_n_) threads_.emplace_back([this] { run(); });
+        start_threads_locked();
     }
     cv_.notify_one();
+}
+
+void CompileQueue::start_threads_locked() {
+    while (threads_.size() < threads_n_) threads_.emplace_back([this] { run(); });
+}
+
+void CompileQueue::store(std::function<void()> work) {
+    {
+        std::lock_guard lock(mutex_);
+        stores_.push_back(std::move(work));
+        ++stores_queued_;
+        start_threads_locked();
+    }
+    cv_.notify_one();
+}
+
+// With many waiting (each keeps its shaders' libraries in memory) stores go before every build.
+bool CompileQueue::store_first_locked(bool build, std::size_t priority) const {
+    if (stores_.size() > 32) return true;
+    return !stores_.empty() && !storing_ && (!build || priority == std::size_t(Priority::background));
+}
+
+void CompileQueue::run_store_locked(std::unique_lock<std::mutex>& lock) {
+    {
+        const std::function<void()> work = std::move(stores_.front());
+        stores_.pop_front();
+        ++storing_;
+        lock.unlock();
+        @autoreleasepool {
+            work();
+        }
+    }
+    lock.lock();
+    --storing_;
+    ++stores_done_;
+    done_cv_.notify_all();
+}
+
+void CompileQueue::finish_stores() {
+    std::unique_lock lock(mutex_);
+    const std::uint64_t until = stores_queued_;
+    while (stores_done_ < until) {
+        if (stores_.empty()) done_cv_.wait(lock);
+        else run_store_locked(lock);
+    }
+}
+
+void CompileQueue::drop_stores() {
+    std::deque<std::function<void()>> dropped;
+    std::unique_lock lock(mutex_);
+    stores_done_ += stores_.size();
+    dropped.swap(stores_);
+    done_cv_.wait(lock, [&] { return !storing_; });
+}
+
+std::uint64_t CompileQueue::stores_waiting() const {
+    std::lock_guard lock(mutex_);
+    return stores_queued_ - stores_done_;
 }
 
 bool CompileQueue::steal(PipelineCore* p) {
@@ -1047,10 +1105,25 @@ void CompileQueue::run() {
     pthread_setname_np("gta6rt pipeline compile");
     std::unique_lock lock(mutex_);
     int qos_now = -1;
+    const auto set_qos = [&](std::size_t pr) {
+        if (qos_[pr] == qos_now) return;
+        qos_now = qos_[pr];
+        pthread_set_qos_class_self_np(qos_class_t(qos_now), 0);
+    };
     while (true) {
         std::size_t pr = 0, index = 0;
-        cv_.wait(lock, [&] { return stop_ || runnable_locked(&pr, &index); });
+        bool store = false;
+        cv_.wait(lock, [&] {
+            const bool build = runnable_locked(&pr, &index);
+            store = store_first_locked(build, pr);
+            return stop_ || build || store;
+        });
         if (stop_) return;
+        if (store) {
+            set_qos(std::size_t(Priority::background));
+            run_store_locked(lock);
+            continue;
+        }
         if (index) ++large_deferred_;
         PipelineCore* p = queues_[pr][index];
         queues_[pr].erase(queues_[pr].begin() + std::ptrdiff_t(index));
@@ -1063,10 +1136,7 @@ void CompileQueue::run() {
         if (large) ++running_large_;
         publish_pending_locked();
         lock.unlock();
-        if (qos_[pr] != qos_now) {
-            qos_now = qos_[pr];
-            pthread_set_qos_class_self_np(qos_class_t(qos_now), 0);
-        }
+        set_qos(pr);
         p->run_build();
         lock.lock();
         running_.erase(p);
@@ -1659,10 +1729,10 @@ void MetalDevice::set_archive_tag(const std::string& tag) {
     archive_tag_ = clean_tag(tag);
 }
 
-// Lookup in every shard (a hit costs no compile), else compile and add to the writable shard. The add holds only
-// archive_add_mutex_, which a flush takes just long enough to swap in a new writable shard.
-template <class P, class Make, class Add>
-P MetalDevice::archive_build(id descriptor, bool* hit, NSError** error, Make&& make, Add&& add) {
+// Lookup in every shard (a hit costs no compile), else compile. The add to the writable shard comes after the pipeline is
+// in use (CompileQueue::store).
+template <class P, class Make>
+P MetalDevice::archive_build(id descriptor, bool* hit, NSError** error, Make&& make, ArchiveAdd add) {
     NSArray* lookup = nil;
     if (archive_close_s_ > 0) archive_last_lookup_.store(now_seconds());
     for (;;) {
@@ -1699,14 +1769,19 @@ P MetalDevice::archive_build(id descriptor, bool* hit, NSError** error, Make&& m
         std::lock_guard lock(archive_mutex_);
         archive_stats_.compile_seconds += compile_dt;
     }
-    if (!p) return p;
+    if (p) compiler_.store([this, add = std::move(add)] { add_to_archive(add); });
+    return p;
+}
+
+// Holds only archive_add_mutex_, which a flush takes just long enough to swap in a new writable shard.
+void MetalDevice::add_to_archive(const ArchiveAdd& add) {
     std::lock_guard add_lock(archive_add_mutex_);
     id<MTLBinaryArchive> writable = nil;
     {
         std::lock_guard lock(archive_mutex_);
         writable = archive_;
     }
-    if (!writable) return p;
+    if (!writable) return;
     NSError* ae = nil;
     const double t2 = now_seconds();
     const BOOL added = add(writable, &ae);
@@ -1720,7 +1795,6 @@ P MetalDevice::archive_build(id descriptor, bool* hit, NSError** error, Make&& m
         archive_stats_.add_failures++;
         archive_stats_.last_error = ns_error(ae, "add to archive failed");
     }
-    return p;
 }
 
 id<MTLRenderPipelineState> MetalDevice::build_render(MTLRenderPipelineDescriptor* pd, MTLRenderPipelineReflection** refl,
@@ -1730,7 +1804,7 @@ id<MTLRenderPipelineState> MetalDevice::build_render(MTLRenderPipelineDescriptor
         [&](MTLPipelineOption o, NSError** e) {
             return [device_ newRenderPipelineStateWithDescriptor:pd options:o reflection:refl error:e];
         },
-        [&](id<MTLBinaryArchive> a, NSError** e) { return [a addRenderPipelineFunctionsWithDescriptor:pd error:e]; });
+        [pd](id<MTLBinaryArchive> a, NSError** e) { return [a addRenderPipelineFunctionsWithDescriptor:pd error:e]; });
 }
 
 id<MTLRenderPipelineState> MetalDevice::build_mesh(MTLMeshRenderPipelineDescriptor* pd, MTLRenderPipelineReflection** refl,
@@ -1740,7 +1814,7 @@ id<MTLRenderPipelineState> MetalDevice::build_mesh(MTLMeshRenderPipelineDescript
         [&](MTLPipelineOption o, NSError** e) {
             return [device_ newRenderPipelineStateWithMeshDescriptor:pd options:o reflection:refl error:e];
         },
-        [&](id<MTLBinaryArchive> a, NSError** e) { return [a addMeshRenderPipelineFunctionsWithDescriptor:pd error:e]; });
+        [pd](id<MTLBinaryArchive> a, NSError** e) { return [a addMeshRenderPipelineFunctionsWithDescriptor:pd error:e]; });
 }
 
 id<MTLComputePipelineState> MetalDevice::build_compute(MTLComputePipelineDescriptor* pd, MTLComputePipelineReflection** refl,
@@ -1750,7 +1824,7 @@ id<MTLComputePipelineState> MetalDevice::build_compute(MTLComputePipelineDescrip
         [&](MTLPipelineOption o, NSError** e) {
             return [device_ newComputePipelineStateWithDescriptor:pd options:o reflection:refl error:e];
         },
-        [&](id<MTLBinaryArchive> a, NSError** e) { return [a addComputePipelineFunctionsWithDescriptor:pd error:e]; });
+        [pd](id<MTLBinaryArchive> a, NSError** e) { return [a addComputePipelineFunctionsWithDescriptor:pd error:e]; });
 }
 
 void MetalDevice::reopen_archive_shards() {
@@ -1994,6 +2068,7 @@ Status MetalDevice::open_pipeline_cache(const PipelineCacheDesc& desc, std::stri
 }
 
 Status MetalDevice::flush_pipeline_cache(std::string* error) {
+    compiler_.finish_stores();
     std::lock_guard flush_lock(archive_flush_mutex_);
     id<MTLBinaryArchive> sealed = nil;
     std::uint64_t n = 0;
@@ -2077,8 +2152,10 @@ Status MetalDevice::flush_pipeline_cache(std::string* error) {
 }
 
 PipelineCacheStats MetalDevice::pipeline_cache_stats() const {
+    const std::uint64_t waiting = compiler_.stores_waiting();
     std::lock_guard lock(archive_mutex_);
     PipelineCacheStats s = archive_stats_;
+    s.pending += waiting;
     s.pending_bytes = s.pending * archive_bytes_per_pipeline_;
     return s;
 }

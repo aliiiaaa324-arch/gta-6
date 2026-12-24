@@ -825,10 +825,19 @@ public:
     void forget(PipelineCore* p);  // destruction: drop it, or wait while a worker builds it
     CompileQueueStats stats() const;
     void set_limits(std::uint32_t active, std::uint32_t background);
+    // A compiled pipeline's way into the archive, which may cost as much as the compile. A worker does it when no demanded
+    // build waits, one at a time and before background builds, so that no picture and no build waits for it.
+    void store(std::function<void()> work);
+    void finish_stores();  // those queued so far, on the calling thread as well
+    void drop_stores();    // those not begun
+    std::uint64_t stores_waiting() const;
 
 private:
     void run();
     bool runnable_locked(std::size_t* priority, std::size_t* index) const;
+    bool store_first_locked(bool build, std::size_t priority) const;
+    void run_store_locked(std::unique_lock<std::mutex>& lock);
+    void start_threads_locked();
     void erase_locked(PipelineCore* p);
     void publish_pending_locked() const;
     std::uint32_t threads_n_ = 3, active_limit_ = 3, background_limit_ = 2;
@@ -843,6 +852,9 @@ private:
     std::vector<std::thread> threads_;
     std::array<std::uint64_t, 3> completed_{};
     std::uint64_t stolen_ = 0;
+    std::deque<std::function<void()>> stores_;
+    std::uint64_t stores_queued_ = 0, stores_done_ = 0;
+    std::uint32_t storing_ = 0;
     bool stop_ = false;
 };
 
@@ -1007,8 +1019,10 @@ private:
     void close_idle_archive();
     void archive_close_loop();
     std::string next_shard_path_locked();
-    template <class P, class Make, class Add>
-    P archive_build(id descriptor, bool* hit, NSError** error, Make&& make, Add&& add);
+    using ArchiveAdd = std::function<BOOL(id<MTLBinaryArchive>, NSError**)>;
+    template <class P, class Make>
+    P archive_build(id descriptor, bool* hit, NSError** error, Make&& make, ArchiveAdd add);
+    void add_to_archive(const ArchiveAdd& add);
     mutable std::mutex archive_mutex_;
     std::mutex archive_add_mutex_, archive_flush_mutex_;
     id<MTLBinaryArchive> archive_ = nil;

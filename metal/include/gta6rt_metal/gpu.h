@@ -983,7 +983,7 @@ struct PipelineCacheStats {
     std::uint32_t shards = 0;             // loaded at open + written since
     std::uint32_t shards_unreadable = 0;  // moved aside to .unreadable at open
     std::uint32_t load_threads = 0;       // threads that read and opened the shards at open
-    std::uint64_t pending = 0;            // added since the last write (in memory only)
+    std::uint64_t pending = 0;            // compiled since the last write (in memory only)
     std::uint64_t pending_bytes = 0;      // estimate of what the next shard would take
     std::uint64_t written = 0, flushes = 0, flush_failures = 0;
     double serialize_longest = 0;

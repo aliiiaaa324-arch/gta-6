@@ -282,6 +282,7 @@ MetalDevice::~MetalDevice() {
         archive_closer_cv_.notify_all();
         archive_closer_.join();
     }
+    compiler_.drop_stores();
     if (machine_guard_) dispatch_source_cancel(machine_guard_);
     if (pressure_source_) dispatch_source_cancel(pressure_source_);
     collect_retired(true);

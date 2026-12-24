@@ -1080,6 +1080,7 @@ std::uint64_t MetalQueue::run(Deferred& op, Waits& waits) {
 // after_held) until it has run; then the worker pumps, since a Signal it submitted may release other queues' work.
 void MetalQueue::worker_main() {
     pthread_setname_np("gta6rt metal release");
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);  // every frame passes here: before the title's job threads
     for (;;) {
         Deferred op;
         {
