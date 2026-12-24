@@ -73,6 +73,9 @@ public:
     // With Config::make: whether the shader is made, is being made (it is asked for now, like by find() without `ready`), or cannot be.
     enum class Making { made, running, refused };
     Making ask(const std::string& name, const std::string& stage, std::string* error);
+    // With Config::make, when what it could not make may work now: the next ask() or find() of those shaders tries again. Their names,
+    // sorted.
+    std::vector<std::string> forget_refusals();
     // Returns once the build of shader `name` has ended that find() or ask() queued, or at once when there is none.
     void wait(const std::string& name);
     std::size_t being_built() const;

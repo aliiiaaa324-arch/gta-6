@@ -22971,6 +22971,20 @@ extern "C" __attribute__((visibility("default"))) void gta6rt_d3d12_metal_set_sh
     app_shader_maker() = {make, context, threads};
 }
 
+// After a script of the app's shader maker was changed (ios/App/UI/Shaders.h): what it could not make before is asked for again when the
+// title uses it next. Returns how many shaders those are. Their pipelines are found only with GTA6RT_METAL_LIVE_SHADERS=1.
+extern "C" __attribute__((visibility("default"))) int gta6rt_d3d12_metal_ask_refused_again() {
+    std::lock_guard lock(live_devices_mutex);
+    std::size_t n = 0;
+    for (DeviceState* d : live_devices) {
+        if (!d->shaders || !d->context) continue;
+        const std::vector<std::string> names = d->shaders->forget_refusals();
+        PipelineState::remake_all(*d, names);
+        n += names.size();
+    }
+    return int(n);
+}
+
 // How many shaders the title uses and still has to wait for, for the iPhone app's game screen.
 extern "C" __attribute__((visibility("default"))) int gta6rt_d3d12_metal_shaders_waiting() {
     std::lock_guard lock(live_devices_mutex);

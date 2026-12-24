@@ -312,6 +312,15 @@ MetalShaders::Making MetalShaders::ask(const std::string& name, const std::strin
     return Making::running;
 }
 
+std::vector<std::string> MetalShaders::forget_refusals() {
+    std::lock_guard lock(mutex_);
+    std::vector<std::string> names;
+    if (!config_.make) return names;
+    for (const auto& [name, why] : failed_) names.push_back(name);
+    failed_.clear();
+    return names;
+}
+
 void MetalShaders::queue_locked(const std::string& job_key, const std::string& name, const std::string& stage,
                                 const std::string& variant, std::function<void()> ready) {
     auto [it, fresh] = jobs_.try_emplace(job_key);
