@@ -500,9 +500,9 @@ static NSString* Count(uint64_t n) { return n > 9999 ? @"9999+" : [NSString stri
         case Command::Unknown: [VIaLog warn:@"\"%@\" is not a command: help lists them", ns_of(c.name)]; break;
         default:
             for (NSString* line in @[
-                     @"code NAME: open a shader or a program to change it; code alone opens the list", @"set NAME value: set one of the engine's settings (NAME = value does the same)",
+                     @"code NAME: open a script, a program or a shader to change it; code alone opens the list", @"set NAME value: set one of the engine's settings (NAME = value does the same)",
                      @"unset NAME: leave it to the engine again", @"settings: the settings that are set", @"names TEXT: the settings the engine reads with TEXT in their name",
-                     @"check: ask the Metal compiler about everything you changed", @"missing: what the running game leaves out of the picture right now", @"clear, copy: empty or copy this list"
+                     @"check: look for mistakes in everything you changed", @"missing: what the running game leaves out of the picture right now", @"clear, copy: empty or copy this list"
                  ])
                 [VIaLog add:@"%@", line];
     }
@@ -529,10 +529,9 @@ static NSString* Count(uint64_t n) { return n > 9999 ? @"9999+" : [NSString stri
 }
 
 - (void)openCode:(const std::string&)name {
-    const KnownCode known = [VIaCodeDesk.shared known];
+    const CodeRef ref = [VIaCodeDesk.shared codeNamed:name];
     [_command resignFirstResponder];
-    if (known.program(name)) [VIaCodeScreens openCode:{CodeRef::Kind::Program, name, 0}];
-    else if (known.shader(name)) [VIaCodeScreens openCode:{CodeRef::Kind::Shader, name, 0}];
+    if (ref.kind != CodeRef::Kind::None) [VIaCodeScreens openCode:ref];
     else [VIaCodeScreens openList:ns_of(name)];
 }
 

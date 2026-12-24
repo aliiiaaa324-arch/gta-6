@@ -11,10 +11,15 @@
 #include <set>
 
 #import "DeviceFacts.h"
+#import "DeviceInfo.h"
 #import "EngineBridge.h"
 #import "LogBuffer.h"
+#import "Shaders.h"
+
+#include "PythonHost.h"
 
 using namespace via::app;
+using Kind = CodeRef::Kind;
 
 NSNotificationName const VIaCodeDeskDidChange = @"VIaCodeDeskDidChange";
 
@@ -44,6 +49,47 @@ constexpr const char kSettingsHelp[] =
 NSString* EditsFolder() {
     NSString* support = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject;
     return [support stringByAppendingPathComponent:@"PortBeta/code"];
+}
+
+struct Script {
+    std::string about, id;  // read when they are asked for
+};
+
+using Texts = std::vector<std::pair<CodeRef, std::string>>;
+
+NSString* ScriptPath(const std::string& name) { return [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:[@"python/tools" stringByAppendingPathComponent:ns_of(name)]]; }
+
+bool ReadScript(const std::string& name, std::string* text) {
+    NSData* file = [NSData dataWithContentsOfFile:ScriptPath(name)];
+    text->assign(static_cast<const char*>(file.bytes), file.length);
+    return file != nil;
+}
+
+// The first line of its own description.
+std::string AboutScript(const std::string& text) {
+    constexpr std::string_view kQuotes = "\"\"\"";
+    const size_t begin = text.find(kQuotes), from = begin + kQuotes.size();
+    if (begin == std::string::npos || begin > 400) return "";
+    return text.substr(from, std::min(text.find('\n', from), text.find(kQuotes, from)) - from);
+}
+
+CodeKind KindOf(const CodeRef& ref) { return ref.kind == Kind::Program ? CodeKind::Program : ref.kind == Kind::Script ? CodeKind::Script : CodeKind::Shader; }
+Kind RefKind(CodeKind k) { return k == CodeKind::Program ? Kind::Program : k == CodeKind::Script ? Kind::Script : Kind::Shader; }
+const std::string& FileName(const CodeRef& ref) {  // in a letter and in a fix
+    static const std::string settings = "settings";
+    return ref.kind == Kind::Setting ? settings : ref.name;
+}
+
+CodeCheck check_script(const std::string& text, const std::string& name) {
+    CodeCheck out;
+    out.problem = VIaStartPython();
+    const CFTimeInterval started = CACurrentMediaTime();
+    std::vector<via::ScriptNote> notes;
+    if (!out.problem.empty() || !via::python_check(text, name, notes, out.problem)) return out;
+    for (const via::ScriptNote& n : notes) out.notes.push_back({n.line, n.column, n.error, n.text});
+    out.ok = std::none_of(notes.begin(), notes.end(), [](const via::ScriptNote& n) { return n.error; });
+    out.millis = (CACurrentMediaTime() - started) * 1000;
+    return out;
 }
 
 // Where the engine looks for the texts (host/src/ios_metal_route.h, metal_manifest).
@@ -101,7 +147,9 @@ CodeCheck via::app::compile_code(const std::string& text, int language, bool fas
 @implementation VIaCodeDesk {
     std::unique_ptr<CodeFolder> _folder;
     std::map<std::string, Program> _programs;
-    std::vector<std::string> _settingNames, _programNames, _shaderNames;
+    std::map<std::string, Script> _scripts;
+    std::map<std::pair<Kind, std::string>, CodeChanges> _changes;
+    std::vector<std::string> _settingNames, _programNames, _shaderNames, _scriptNames;
     std::shared_ptr<const ShaderStore> _store;  // null: none, or not read yet
     NSString* _shaderDir;
     NSString* _shaderNote;
@@ -131,6 +179,10 @@ CodeCheck via::app::compile_code(const std::string& text, int language, bool fas
         }
         for (const auto& [n, _] : _programs) _programNames.push_back(n);
     }
+    // scripts.py runs before the changed texts are looked at, so it is always the app's own.
+    for (NSString* file in [NSFileManager.defaultManager contentsOfDirectoryAtPath:ScriptPath("") error:nil])
+        if ([file.pathExtension isEqualToString:@"py"] && ![file isEqualToString:@"scripts.py"]) _scripts[std_of(file)] = {};
+    for (const auto& [n, _] : _scripts) _scriptNames.push_back(n);
     dispatch_async(_work, ^{
         NSData* file = [NSData dataWithContentsOfFile:NSBundle.mainBundle.executablePath options:NSDataReadingMappedAlways error:nil];
         const std::vector<std::string> names = setting_names({static_cast<const char*>(file.bytes), file.length});
@@ -142,7 +194,10 @@ CodeCheck via::app::compile_code(const std::string& text, int language, bool fas
     return self;
 }
 
-- (void)changed { [NSNotificationCenter.defaultCenter postNotificationName:VIaCodeDeskDidChange object:nil]; }
+- (void)changed {
+    _changes.clear();
+    [NSNotificationCenter.defaultCenter postNotificationName:VIaCodeDeskDidChange object:nil];
+}
 
 // ---- the shader folder
 
@@ -197,24 +252,38 @@ static std::shared_ptr<const ShaderStore> OpenStore(NSString* shaderDir, std::st
 - (const std::vector<std::string>&)settingNames { return _settingNames; }
 - (const std::vector<std::string>&)programNames { return _programNames; }
 - (const std::vector<std::string>&)shaderNames { return _shaderNames; }
+- (const std::vector<std::string>&)scriptNames { return _scriptNames; }
 - (std::vector<std::string>)codeNames {
-    std::vector<std::string> all = _programNames;
-    all.insert(all.end(), _shaderNames.begin(), _shaderNames.end());
+    std::vector<std::string> all = _scriptNames;
+    for (const auto* names : {&_programNames, &_shaderNames}) all.insert(all.end(), names->begin(), names->end());
     return all;
 }
 
 - (KnownCode)known {
     return {[self](std::string_view w) { return std::binary_search(self->_settingNames.begin(), self->_settingNames.end(), w); },
             [self](std::string_view w) { return self->_programs.count(std::string(w)) != 0; },
-            [self](std::string_view w) { return self->_store && (self->_store->find(w) || self->_store->has_shader(w)); }};
+            [self](std::string_view w) { return self->_store && (self->_store->find(w) || self->_store->has_shader(w)); },
+            [self](std::string_view w) { return self->_scripts.count(std::string(w)) != 0; }};
+}
+
+- (CodeRef)codeNamed:(const std::string&)name {
+    if (name == FileName({Kind::Setting, "", 0})) return {Kind::Setting, "", 0};
+    const KnownCode known = [self known];
+    for (const std::string& n : {name, name.substr(name.rfind('/') + 1)}) {
+        if (known.script(n)) return {Kind::Script, n, 0};
+        if (known.program(n)) return {Kind::Program, n, 0};
+        if (known.shader(n)) return {Kind::Shader, n, 0};
+    }
+    return {};
 }
 
 - (std::string)aboutCode:(const CodeRef&)ref {
-    if (ref.kind == CodeRef::Kind::Program) {
+    if (ref.kind == Kind::Program) {
         const auto p = _programs.find(ref.name);
         return p == _programs.end() ? "" : p->second.about;
     }
-    const ShaderText* t = ref.kind == CodeRef::Kind::Shader && _store ? _store->find(ref.name) : nullptr;
+    if (ref.kind == Kind::Script) return [self script:ref.name].about;
+    const ShaderText* t = ref.kind == Kind::Shader && _store ? _store->find(ref.name) : nullptr;
     if (!t) return "";
     static const std::map<std::string, const char*> kStages = {{"cs", "Compute shader"}, {"vs", "Vertex shader"}, {"ps", "Pixel shader"},
                                                                {"ms", "Mesh shader"},    {"as", "Object shader"}, {"gs", "Geometry shader"}};
@@ -224,36 +293,57 @@ static std::shared_ptr<const ShaderStore> OpenStore(NSString* shaderDir, std::st
 
 // ---- texts
 
-static CodeKind KindOf(const CodeRef& ref) { return ref.kind == CodeRef::Kind::Program ? CodeKind::Program : CodeKind::Shader; }
+- (Script)script:(const std::string&)name {
+    const auto s = _scripts.find(name);
+    if (s == _scripts.end()) return {};
+    std::string text;
+    if (s->second.id.empty() && ReadScript(name, &text)) s->second = {AboutScript(text), original_id(text)};
+    return s->second;
+}
 
-- (CodeFolder::ProgramText)programText {
-    return [self](const std::string& name) -> const char* {
-        const auto p = self->_programs.find(name);
-        return p == self->_programs.end() ? nullptr : p->second.text;
-    };
+- (Originals)originals {
+    return {_store.get(),
+            [self](const std::string& name) -> const char* {
+                const auto p = self->_programs.find(name);
+                return p == self->_programs.end() ? nullptr : p->second.text;
+            },
+            [self](const std::string& name) { return [self script:name].id; }};
 }
 
 - (CodeState)stateOf:(const CodeRef&)ref {
-    if (ref.kind == CodeRef::Kind::Setting) return {!self.settings.empty(), ""};
+    if (ref.kind == Kind::Setting) return {!self.settings.empty(), ""};
     const CodeEdit* e = _folder->find(KindOf(ref), ref.name);
-    return e ? CodeState{true, _folder->left_out(*e, _store.get(), self.programText)} : CodeState{};
+    return e ? CodeState{true, _folder->left_out(*e, self.originals)} : CodeState{};
 }
 
 - (std::vector<CodeRef>)changedCode {
     std::vector<CodeRef> out;
-    for (const CodeEdit& e : _folder->edits()) out.push_back({e.kind == CodeKind::Program ? CodeRef::Kind::Program : CodeRef::Kind::Shader, e.name, 0});
+    for (const CodeEdit& e : _folder->edits()) out.push_back({RefKind(e.kind), e.name, 0});
+    std::stable_partition(out.begin(), out.end(), [](const CodeRef& r) { return r.kind == Kind::Script; });
     return out;
+}
+
+- (const CodeChanges&)changesOf:(const CodeRef&)ref {
+    const auto [at, fresh] = _changes.try_emplace({ref.kind, ref.name});
+    std::string before, now, error;
+    if (fresh && [self readOriginal:ref text:&before error:&error] && [self readCurrent:ref text:&now error:&error]) at->second = changes_between(before, now);
+    return at->second;
 }
 
 - (std::vector<Setting>)settings { return parse_settings(_folder->settings(), {}).settings; }
 
 - (BOOL)readOriginal:(const CodeRef&)ref text:(std::string*)text error:(std::string*)error {
-    if (ref.kind == CodeRef::Kind::Setting) {
+    if (ref.kind == Kind::Setting) {
         *text = kSettingsHelp;
         return YES;
     }
-    if (ref.kind == CodeRef::Kind::Program) {
-        const char* own = self.programText(ref.name);
+    if (ref.kind == Kind::Script) {
+        const bool ok = _scripts.count(ref.name) && ReadScript(ref.name, text);
+        if (!ok) *error = "this app has no script " + ref.name;
+        return ok;
+    }
+    if (ref.kind == Kind::Program) {
+        const char* own = self.originals.program(ref.name);
         if (own) *text = own;
         else *error = "the engine in this app has no program " + ref.name;
         return own != nullptr;
@@ -264,7 +354,7 @@ static CodeKind KindOf(const CodeRef& ref) { return ref.kind == CodeRef::Kind::P
 }
 
 - (BOOL)readCurrent:(const CodeRef&)ref text:(std::string*)text error:(std::string*)error {
-    if (ref.kind == CodeRef::Kind::Setting) {
+    if (ref.kind == Kind::Setting) {
         *text = _folder->settings();
         return !text->empty() || [self readOriginal:ref text:text error:error];
     }
@@ -275,14 +365,15 @@ static CodeKind KindOf(const CodeRef& ref) { return ref.kind == CodeRef::Kind::P
 - (void)check:(const CodeRef&)ref text:(std::string)text done:(void (^)(const CodeCheck&))done {
     CodeCheck out;
     std::string original;
-    if (ref.kind == CodeRef::Kind::Setting) {
+    if (ref.kind == Kind::Setting) {
         out.notes = parse_settings(text, _settingNames).notes;
         out.ok = std::none_of(out.notes.begin(), out.notes.end(), [](const CodeNote& n) { return n.error; });
     } else if ([self readOriginal:ref text:&original error:&out.problem]) {
         // The engine compiles the shaders of the folder with these two (d3d12_metal/src/metal_shaders.cpp, load_text_locked).
-        const Program p = ref.kind == CodeRef::Kind::Program ? _programs[ref.name] : Program{nullptr, nullptr, 31, 1};
+        const Program p = ref.kind == Kind::Program ? _programs[ref.name] : Program{nullptr, nullptr, 31, 1};
+        const CodeRef code = ref;
         dispatch_async(_work, ^{
-            const CodeCheck result = compile_code(text, p.language, p.fast_math != 0, original);
+            const CodeCheck result = code.kind == Kind::Script ? check_script(text, code.name) : compile_code(text, p.language, p.fast_math != 0, original);
             dispatch_async(dispatch_get_main_queue(), ^{ done(result); });
         });
         return;
@@ -291,10 +382,11 @@ static CodeKind KindOf(const CodeRef& ref) { return ref.kind == CodeRef::Kind::P
 }
 
 - (void)logCheck:(const CodeCheck&)c of:(const CodeRef&)ref {
-    NSString* what = ref.kind == CodeRef::Kind::Program ? @"program" : @"library";
+    NSString* what = ref.kind == Kind::Program ? @"program" : ref.kind == Kind::Script ? @"script" : @"library";
     for (const CodeNote& n : c.notes) {
-        NSString* text = ref.kind == CodeRef::Kind::Setting ? [NSString stringWithFormat:@"engine settings, line %zu: %@", n.line, ns_of(n.text)]
-                                                             : [NSString stringWithFormat:@"%@ %@: program_source:%zu:%zu: %@: %@", what, ns_of(ref.name), n.line, n.column, n.error ? @"error" : @"warning", ns_of(n.text)];
+        NSString* text = ref.kind == Kind::Setting ? [NSString stringWithFormat:@"engine settings, line %zu: %@", n.line, ns_of(n.text)]
+                       : ref.kind == Kind::Script  ? [NSString stringWithFormat:@"%@ (%@, line %zu)", ns_of(n.text), ns_of(ref.name), n.line]
+                                                   : [NSString stringWithFormat:@"%@ %@: program_source:%zu:%zu: %@: %@", what, ns_of(ref.name), n.line, n.column, n.error ? @"error" : @"warning", ns_of(n.text)];
         if (n.error) [VIaLog error:@"%@", text];
         else [VIaLog warn:@"%@", text];
     }
@@ -313,7 +405,7 @@ static CodeKind KindOf(const CodeRef& ref) { return ref.kind == CodeRef::Kind::P
         const CodeRef checked = ref;
         [self check:ref text:text done:^(const CodeCheck& c) {
             [self logCheck:c of:checked];
-            if (c.ok) [VIaLog add:@"%@ compiles on this device (%.0f ms)", ns_of(checked.name), c.millis];
+            if (c.ok) [VIaLog add:checked.kind == Kind::Script ? @"%@ can run (%.0f ms)" : @"%@ compiles on this device (%.0f ms)", ns_of(checked.name), c.millis];
             std::string why;
             if (![self markChecked:checked compiles:c.ok error:&why]) [VIaLog error:@"%@: %@", ns_of(checked.name), ns_of(why)];
         }];
@@ -328,16 +420,17 @@ static CodeKind KindOf(const CodeRef& ref) { return ref.kind == CodeRef::Kind::P
     std::string text;
     const bool ok = _folder->read(now, &text, error) && _folder->save(now, text, error);
     [self changed];
+    if (ref.kind == Kind::Script) [self useNow:ref.kind said:nil];
     return ok;
 }
 
 - (BOOL)save:(const CodeRef&)ref text:(const std::string&)text compiles:(BOOL)compiles error:(std::string*)error {
     bool ok = false;
     std::string original;
-    if (ref.kind == CodeRef::Kind::Setting) {
+    if (ref.kind == Kind::Setting) {
         ok = _folder->save_settings(text, error);
-    } else if (ref.kind == CodeRef::Kind::Program) {
-        ok = [self readOriginal:ref text:&original error:error] && _folder->save({CodeKind::Program, ref.name, original_id(original), !!compiles}, text, error);
+    } else if (ref.kind == Kind::Program || ref.kind == Kind::Script) {
+        ok = [self readOriginal:ref text:&original error:error] && _folder->save({KindOf(ref), ref.name, original_id(original), !!compiles}, text, error);
     } else if (const ShaderText* t = _store ? _store->find(ref.name) : nullptr) {
         ok = _folder->save({CodeKind::Shader, ref.name, _store->key(*t), !!compiles}, text, error);
     } else {
@@ -348,15 +441,86 @@ static CodeKind KindOf(const CodeRef& ref) { return ref.kind == CodeRef::Kind::P
 }
 
 - (BOOL)takeBack:(const CodeRef&)ref error:(std::string*)error {
-    const bool ok = ref.kind == CodeRef::Kind::Setting ? _folder->save_settings("", error) : _folder->remove(KindOf(ref), ref.name, error);
+    const bool ok = ref.kind == Kind::Setting ? _folder->save_settings("", error) : _folder->remove(KindOf(ref), ref.name, error);
     [self changed];
     return ok;
 }
 
+- (std::string)scriptTable {
+    std::string error;
+    const std::string table = _folder->script_table(self.originals, &error);
+    if (!error.empty()) [VIaLog error:@"A changed script cannot be used: %@", ns_of(error)];
+    return table;
+}
+
+- (void)takeFixes:(NSString*)message said:(void (^)(NSString*, BOOL))said {
+    auto texts = std::make_shared<Texts>();
+    for (const CodeFix& fix : fixes_in(std_of(message))) {
+        const CodeRef ref = [self codeNamed:fix.name];
+        if (ref.kind == Kind::None) return said(fix.name.empty() ? @"The fix does not say which text it is for" : [@"There is no code of this name here: " stringByAppendingString:ns_of(fix.name)], NO);
+        const auto same = std::find_if(texts->begin(), texts->end(), [&](const auto& t) { return t.first.kind == ref.kind && t.first.name == ref.name; });
+        std::string now, fixed, error;
+        if (same != texts->end()) now = same->second;
+        else if (![self readCurrent:ref text:&now error:&error]) return said(ns_of(error), NO);
+        if (!apply_fix(now, fix, &fixed, &error)) return said([NSString stringWithFormat:@"The fix does not fit into %@: %@", ns_of(FileName(ref)), ns_of(error)], NO);
+        if (same != texts->end()) same->second = fixed;
+        else texts->emplace_back(ref, fixed);
+    }
+    if (texts->empty()) return said(@"The copied text has no fix in it. A fix is a block of lines that begin with + and -, under the name of the file.", NO);
+    [self checkTexts:texts from:0 said:said];
+}
+
+- (void)checkTexts:(std::shared_ptr<const Texts>)texts from:(size_t)i said:(void (^)(NSString*, BOOL))said {
+    if (i == texts->size()) return [self saveTexts:*texts said:said];
+    const auto& [ref, text] = (*texts)[i];
+    const CodeRef checked = ref;
+    [self check:ref text:text done:^(const CodeCheck& c) {
+        if (c.ok) return [self checkTexts:texts from:i + 1 said:said];
+        [self logCheck:c of:checked];
+        said([NSString stringWithFormat:@"%@ would not work with this fix, so nothing was changed: %@", ns_of(FileName(checked)),
+                                        ns_of(c.problem.empty() && !c.notes.empty() ? c.notes.front().text : c.problem)], NO);
+    }];
+}
+
+- (void)saveTexts:(const Texts&)texts said:(void (^)(NSString*, BOOL))said {
+    NSMutableArray<NSString*>* names = [NSMutableArray new];
+    std::set<Kind> kinds;
+    std::string error;
+    for (const auto& [ref, text] : texts) {
+        if (![self save:ref text:text compiles:YES error:&error]) return said([NSString stringWithFormat:@"%@ was not saved: %@", ns_of(FileName(ref)), ns_of(error)], NO);
+        [names addObject:ns_of(FileName(ref))];
+        kinds.insert(ref.kind);
+    }
+    NSString* saved = [NSString stringWithFormat:@"The fix is in %@, used %@", [names componentsJoinedByString:@", "], [self whenUsed:texts.front().first.kind]];
+    [VIaLog add:@"%@", saved];
+    said(saved, YES);
+    for (const Kind kind : kinds) [self useNow:kind said:said];
+}
+
+- (NSString*)letterAbout:(const CodeRef&)ref text:(NSString*)text saying:(NSString*)message {
+    constexpr size_t kAround = 15, kFirst = 120, kLongest = 12000;  // lines, and characters of the changes
+    NSString* version = NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"];
+    NSMutableString* letter = [NSMutableString stringWithFormat:@"GTA VI Port %@ (" @__DATE__ @" " @__TIME__ @"), %@, iOS %@\n\n%@\n", version, [VIaDeviceInfo modelIdentifier], [VIaDeviceInfo systemVersion], message];
+    if (ref.kind == Kind::None) return letter;
+    const std::string& name = FileName(ref);
+    std::string now = std_of(text), before, error;
+    if (!text && ![self readCurrent:ref text:&now error:&error]) return [letter stringByAppendingFormat:@"\n%@: %@\n", ns_of(name), ns_of(error)];
+    if (ref.line) [letter appendFormat:@"\n%@, line %zu:\n%@", ns_of(name), ref.line, ns_of(excerpt(now, ref.line, kAround))];
+    else [letter appendFormat:@"\n%@, from its first line:\n%@", ns_of(name), ns_of(excerpt(now, 0, kFirst))];
+    if (![self readOriginal:ref text:&before error:&error]) return letter;
+    const CodeChanges changes = changes_between(before, now);
+    if (changes.parts.empty()) return letter;
+    std::string diff = as_diff(name, before, now, changes);
+    if (diff.size() > kLongest) diff = diff.substr(0, diff.rfind('\n', kLongest)) + "\n...\n";
+    [letter appendFormat:@"\nChanged on this phone (%zu lines new, %zu gone):\n%@", changes.added, changes.removed, ns_of(diff)];
+    return letter;
+}
+
 // ---- a run
 
-- (NSString*)whenUsed:(CodeRef::Kind)kind {
-    if (_running && kind == CodeRef::Kind::Shader && gta6rt_d3d12_metal_reload_shaders) return @"in the running game";
+- (NSString*)whenUsed:(Kind)kind {
+    if (kind == Kind::Script) return @"for the shaders that are made from now on";
+    if (_running && kind == Kind::Shader && gta6rt_d3d12_metal_reload_shaders) return @"in the running game";
     return _ran ? @"after the app is closed and opened again" : @"from the next start of the game";
 }
 
@@ -365,8 +529,9 @@ static CodeKind KindOf(const CodeRef& ref) { return ref.kind == CodeRef::Kind::P
     [self changed];
 }
 
-- (void)useShadersNow:(void (^)(NSString*, BOOL))done {
-    if (!_running || !_store || !gta6rt_d3d12_metal_reload_shaders) return done(@"The game is not running", NO);
+- (void)useNow:(Kind)kind said:(void (^)(NSString*, BOOL))said {
+    if (kind == Kind::Script) return [VIaShaders.shared useScripts:said];
+    if (kind != Kind::Shader || !_running || !_store || !gta6rt_d3d12_metal_reload_shaders) return;
     const CodeFolder folder = *_folder;
     const std::shared_ptr<const ShaderStore> store = _store;
     dispatch_async(_work, ^{
@@ -378,11 +543,16 @@ static CodeKind KindOf(const CodeRef& ref) { return ref.kind == CodeRef::Kind::P
             pipelines = gta6rt_d3d12_metal_reload_shaders(overlay.c_str(), &shaders, why, sizeof why);
             if (pipelines < 0) error = why;
         }
-        NSString* said = pipelines < 0   ? [@"The running game did not take it: " stringByAppendingString:ns_of(error)]
-                         : shaders == 0  ? @"The running game has this text already"
-                         : pipelines == 0 ? @"In the running game now. Nothing was drawn with it so far."
-                                          : [NSString stringWithFormat:@"In the running game now: %d pipeline%@ made again at the next use", pipelines, pipelines == 1 ? @" is" : @"s are"];
-        dispatch_async(dispatch_get_main_queue(), ^{ done(said, pipelines >= 0); });
+        const BOOL ok = pipelines >= 0;
+        NSString* sentence = !ok             ? [@"The running game did not take it: " stringByAppendingString:ns_of(error)]
+                             : shaders == 0  ? @"The running game has this text already"
+                             : pipelines == 0 ? @"In the running game now. Nothing was drawn with it so far."
+                                              : [NSString stringWithFormat:@"In the running game now: %d pipeline%@ made again at the next use", pipelines, pipelines == 1 ? @" is" : @"s are"];
+        if (ok) [VIaLog add:@"Changed shaders: %@", sentence];
+        else [VIaLog error:@"Changed shaders: %@", sentence];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (said) said(sentence, ok);
+        });
     });
 }
 
@@ -404,7 +574,7 @@ static CodeKind KindOf(const CodeRef& ref) { return ref.kind == CodeRef::Kind::P
         if (access(ManifestBeside(shaderDir).c_str(), R_OK) == 0) [self tookStore:OpenStore(shaderDir, &error) error:error];
     }
     error.clear();
-    const CodeFolder::Run run = _folder->prepare_run(_store.get(), self.programText, &error);
+    const CodeFolder::Run run = _folder->prepare_run(self.originals, &error);
     if (!error.empty()) [VIaLog error:@"A change cannot be handed to the engine: %@", ns_of(error)];
     NSMutableString* lines = [NSMutableString new];
     std::set<std::string> given;

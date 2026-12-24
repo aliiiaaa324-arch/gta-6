@@ -24,16 +24,17 @@ private:
     size_t size_ = 0;
 };
 
-enum class CodeLanguage : uint8_t { Metal, Settings };
+enum class CodeLanguage : uint8_t { Metal, Settings, Python };
 enum class CodeColor : uint8_t { Remark, Word, Type, Number, String, Directive, Name };
 struct ColorSpan {
     size_t at = 0, size = 0;
     CodeColor color = CodeColor::Remark;
 };
-// The coloured parts of text[from, to), which begins at the start of a line. The text before it says whether it begins in a comment.
+// The coloured parts of text[from, to), which begins at the start of a line. The text before it says whether it begins inside a comment or
+// a string of several lines.
 std::vector<ColorSpan> color_spans(std::u16string_view text, size_t from, size_t to, CodeLanguage language);
 
-// The spaces and tabs a line begins with, up to `offset`: a new line typed there begins with them too.
-std::u16string_view indent_at(std::u16string_view text, size_t offset);
+// What a new line that is typed at `offset` begins with: the spaces and tabs of the line before it, and more after the start of a block.
+std::u16string indent_at(std::u16string_view text, size_t offset, CodeLanguage language);
 
 }  // namespace via::app

@@ -1,10 +1,13 @@
 #import "RootViewController.h"
 
+#import "CodeDesk.h"
 #import "CodePageViewController.h"
+#import "CodeViewController.h"
 #import "Components.h"
 #import "Console.h"
 #import "ControlsViewController.h"
 #import "DeveloperMode.h"
+#import "DeviceFacts.h"
 #import "Game.h"
 #import "GameViewController.h"
 #import "LogBuffer.h"
@@ -104,6 +107,8 @@ static UIViewController* Tab(UIViewController* vc, NSString* title, NSString* sy
 //   -via-developer 1           the developer options on for this launch
 //   -via-devtests 1            the internal tests opened and run in full; 2: only opened, with the results of the last run
 //   -via-ask-developer-code 1  the question for the code
+//   -via-do "STEP; STEP"       in the code screens, a second after each other: code NAME:LINE, changes NAME, problem (the newest one that has
+//                              code opens it), type TEXT, typefile PATH, press BUTTON, fix PATH (that text is pasted), wait SECONDS
 - (void)followLaunchArguments {
     NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
     if (NSString* folder = [d stringForKey:@"via-fixture"]; folder.length) [VIaGame.shared useFolderAtPath:folder];
@@ -136,6 +141,40 @@ static UIViewController* Tab(UIViewController* vc, NSString* title, NSString* sy
     const NSInteger tests = [d integerForKey:@"via-devtests"];
     if (tests) [_code openTestsOver:self running:tests == 1 done:^{ scrollAfter(0.6); }];
     if (tests != 1) scrollAfter(1.5);
+    if (NSString* steps = [d stringForKey:@"via-do"]; steps.length) [self doSteps:[steps componentsSeparatedByString:@"; "] from:0];
+}
+
+- (void)doSteps:(NSArray<NSString*>*)steps from:(NSUInteger)i {
+    if (i == steps.count) return;
+    NSString* step = steps[i];
+    const NSRange space = [step rangeOfString:@" "];
+    NSString* verb = space.length ? [step substringToIndex:space.location] : step;
+    NSString* rest = space.length ? [step substringFromIndex:NSMaxRange(space)] : @"";
+    NSString* file = [verb isEqualToString:@"typefile"] || [verb isEqualToString:@"fix"] ? [NSString stringWithContentsOfFile:rest encoding:NSUTF8StringEncoding error:nil] : nil;
+    VIaCodeDesk* desk = VIaCodeDesk.shared;
+    if ([verb isEqualToString:@"code"]) {
+        NSArray<NSString*>* name = [rest componentsSeparatedByString:@":"];
+        via::app::CodeRef ref = [desk codeNamed:via::app::std_of(name.firstObject)];
+        ref.line = static_cast<size_t>(name.lastObject.integerValue);
+        [VIaCodeScreens openCode:ref];
+    } else if ([verb isEqualToString:@"changes"]) {
+        [VIaCodeScreens openChanges:[desk codeNamed:via::app::std_of(rest)]];
+    } else if ([verb isEqualToString:@"problem"]) {
+        const std::vector<via::app::LogEntry> newest = VIaLogStore().newest(via::app::LogLevel::Warning, 50);
+        for (auto e = newest.rbegin(); e != newest.rend(); ++e)
+            if (const via::app::CodeRef ref = code_ref(e->text, [desk known]); ref.kind != via::app::CodeRef::Kind::None) {
+                [VIaCodeScreens openCode:ref];
+                break;
+            }
+    } else if ([verb isEqualToString:@"press"]) {
+        [VIaCodeScreens press:rest];
+    } else if ([verb isEqualToString:@"fix"]) {
+        [_code takeFixes:file ?: @""];
+    } else if ([verb hasPrefix:@"type"]) {
+        [VIaCodeScreens typeText:file ?: rest];
+    }
+    const double seconds = [verb isEqualToString:@"wait"] ? rest.doubleValue : 1;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self doSteps:steps from:i + 1]; });
 }
 
 - (void)openPage:(NSString*)name {

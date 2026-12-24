@@ -44,7 +44,10 @@ The app has the page layout of [Vodka](https://github.com/skuza-oss/vodka)'s lau
 * **Settings**: the table in `App/Options.h`. The frame limit (30, 60 or none, the default: the title never waits for the display, up to
   its 120 Hz) and the statistics also change while a game runs, from the menu over it. The pacer is tested on a manual clock only.
 * **Controls**: touch layout and game controllers (GameController framework); DualSense mapping, battery, light bar and haptics.
-* **Code** (developer build): the errors with the file and line they name, the code editor and the internal tests; it can be hidden.
+* **Code** (developer build): the errors with the file and line they name; an editor for the engine's GPU code, the game's shader texts and
+  the scripts that translate the shaders, which checks while one types; what was changed, in green and red, each file back to its original
+  with one tap; a fix in the form of `diff -u` can be pasted; the internal tests. A changed script is used at once, and what the app could
+  not make before is tried again (`App/UI/CodeDesk.h`, `ShaderMaker/scripts.py`). The page can be hidden.
 
 **Shaders**: the app lists the shaders in the game's files when the game is added, and translates them to Metal texts while it is open,
 those a running game asks for before all others (`App/UI/Shaders.h`, `ShaderMaker/`). They are kept in the app's storage and used by the

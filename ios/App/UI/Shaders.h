@@ -12,6 +12,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 extern NSNotificationName const VIaShadersDidChange;  // another state; the counts change without it
 
+std::string VIaStartPython();  // the first call takes about a second; from any thread; "": it runs
+
 @interface VIaShaders : NSObject
 + (instancetype)shared;
 - (via::app::OwnShaders)state;
@@ -30,6 +32,10 @@ extern NSNotificationName const VIaShadersDidChange;  // another state; the coun
 - (void)gameStarts;  // before the engine does
 - (void)gameEnded;
 - (void)deleteAll;   // to get the space back
+
+// The changed scripts of the code pages (CodeDesk.h, scriptTable) run from now on. The shaders that could not be made get another try, those
+// that a running game asked for at once. `said`: -[VIaCodeDesk useNow:said:].
+- (void)useScripts:(nullable void (^)(NSString* sentence, BOOL ok))said;
 @end
 
 NS_ASSUME_NONNULL_END

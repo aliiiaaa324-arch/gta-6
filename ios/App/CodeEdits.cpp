@@ -123,7 +123,7 @@ std::string file_name(std::string_view name) {
     return safe == name ? safe : safe + "-" + original_id(name).substr(0, 8);
 }
 
-constexpr const char* kKindNames[] = {"program", "shader"};
+constexpr const char* kKindNames[] = {"program", "shader", "script"};
 const char* kind_name(CodeKind k) { return kKindNames[static_cast<int>(k)]; }
 
 }  // namespace
@@ -280,7 +280,7 @@ CodeFolder::CodeFolder(std::string dir) : dir_(std::move(dir)) {
     each_line(index, [&](std::string_view line) {
         const std::vector<std::string> c = columns_of(line);
         if (c.size() != 4) return;
-        for (CodeKind k : {CodeKind::Program, CodeKind::Shader})
+        for (CodeKind k : {CodeKind::Program, CodeKind::Shader, CodeKind::Script})
             if (c[0] == kind_name(k)) edits_.push_back({k, c[1], c[2], c[3] == "1"});
     });
 }
@@ -294,7 +294,7 @@ std::string CodeFolder::settings() const {
 bool CodeFolder::save_settings(std::string_view text, std::string* error) { return write_file(dir_ + "/settings.txt", text, error); }
 
 std::string CodeFolder::text_path(CodeKind kind, std::string_view name) const {
-    return dir_ + "/" + kind_name(kind) + "s/" + file_name(name) + ".metal";
+    return dir_ + "/" + kind_name(kind) + "s/" + file_name(name) + (kind == CodeKind::Script ? ".txt" : ".metal");
 }
 
 const CodeEdit* CodeFolder::find(CodeKind kind, std::string_view name) const {
@@ -335,38 +335,63 @@ bool CodeFolder::remove(CodeKind kind, std::string_view name, std::string* error
     return write_index(error);
 }
 
-std::string CodeFolder::left_out(const CodeEdit& e, const ShaderStore* store, const ProgramText& program_text) const {
-    constexpr const char* kOther = "it was made from another version of this code; open it and save it again";
-    if (!e.compiles) return "the Metal compiler does not take it as it is";
+std::string CodeFolder::left_out(const CodeEdit& e, const Originals& now) const {
+    const auto other = [&](const std::string& base) {
+        return std::string(base == e.base ? "" : "it was made from another version of this code; open it and save it again");
+    };
+    if (!e.compiles) return e.kind == CodeKind::Script ? "it cannot run as it is" : "the Metal compiler does not take it as it is";
     std::error_code ec;
     if (!fs::exists(text_path(e.kind, e.name), ec)) return "its text is gone";
     if (e.kind == CodeKind::Program) {
-        const char* now = program_text ? program_text(e.name) : nullptr;
-        return !now ? "the engine in this app has no such program" : original_id(now) != e.base ? kOther : "";
+        const char* text = now.program ? now.program(e.name) : nullptr;
+        return text ? other(original_id(text)) : "the engine in this app has no such program";
     }
-    const ShaderText* t = store ? store->find(e.name) : nullptr;
-    if (!t) return store ? "the shader folder has no such shader" : "there is no shader folder with Metal texts";
-    return store->key(*t) != e.base ? kOther : "";
+    if (e.kind == CodeKind::Script) {
+        const std::string base = now.script ? now.script(e.name) : "";
+        return base.empty() ? "this app has no such script" : other(base);
+    }
+    const ShaderText* t = now.store ? now.store->find(e.name) : nullptr;
+    if (!t) return now.store ? "the shader folder has no such shader" : "there is no shader folder with Metal texts";
+    return other(now.store->key(*t));
 }
 
-CodeFolder::Run CodeFolder::prepare_run(const ShaderStore* store, const ProgramText& program_text, std::string* error) const {
+CodeFolder::Run CodeFolder::prepare_run(const Originals& now, std::string* error) const {
     Run run;
     for (Setting& s : parse_settings(settings(), {}).settings) run.env.emplace_back(std::move(s.name), std::move(s.value));
     const std::string dir = dir_ + "/run";
     std::error_code ec;
     fs::remove_all(dir, ec);
     for (const CodeEdit& e : edits_) {
-        std::string text, why = left_out(e, store, program_text);
+        std::string text, why = left_out(e, now);
         if (!why.empty()) run.left_out.push_back(e.name + ": " + why);
         else if (e.kind == CodeKind::Program && read(e, &text, error) && write_file(dir + "/programs/" + e.name + ".metal", text, error)) ++run.programs;
     }
     if (run.programs) run.env.emplace_back("GTA6RT_METAL_PROGRAM_DIR", dir + "/programs");
-    if (store) {
-        const std::string text = overlay(*store, &run.shaders, error), path = dir + "/overlay.tsv";
+    if (now.store) {
+        const std::string text = overlay(*now.store, &run.shaders, error), path = dir + "/overlay.tsv";
         if (run.shaders && write_file(path, text, error)) run.env.emplace_back("GTA6RT_METAL_SHADER_OVERLAY", path);
         else run.shaders = 0;
     }
     return run;
+}
+
+std::string CodeFolder::script_table(const Originals& now, std::string* error) const {
+    const std::string dir = dir_ + "/scripts-in-use", path = dir + "/table.tsv";
+    std::string table;
+    std::error_code ec;
+    for (const CodeEdit& e : edits_) {
+        std::string text;
+        if (e.kind != CodeKind::Script || !left_out(e, now).empty() || !read(e, &text, error)) continue;
+        // Its compiled form is kept by the time and size of the file, so another text gets another file, and the same one is left alone.
+        const std::string file = original_id(text) + "/" + e.name;
+        if (fs::exists(dir + "/" + file, ec) || write_file(dir + "/" + file, text, error)) table += e.name + "\t" + file + "\n";
+    }
+    if (!table.empty() && !write_file(path, table, error)) table.clear();
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code ignored;
+        if (table.empty() || (it->path() != path && table.find("\t" + it->path().filename().string() + "/") == std::string::npos)) fs::remove_all(it->path(), ignored);
+    }
+    return table.empty() ? "" : path;
 }
 
 std::string CodeFolder::update_overlay(const ShaderStore& store, std::string* error) const {
@@ -380,7 +405,7 @@ std::string CodeFolder::overlay(const ShaderStore& store, size_t* shaders, std::
     std::vector<std::pair<size_t, std::vector<std::string>>> rows;  // by their place in the store's manifest
     for (const CodeEdit& e : edits_) {
         std::string text;
-        if (e.kind != CodeKind::Shader || !left_out(e, &store, nullptr).empty() || !read(e, &text, error)) continue;
+        if (e.kind != CodeKind::Shader || !left_out(e, {&store}).empty() || !read(e, &text, error)) continue;
         const ShaderText* t = store.find(e.name);
         // The engine keeps compiled pipelines by the row's key and by the names of the split texts, so both follow the content.
         const std::string file = dir_ + "/run/shaders/" + file_name(e.name) + "." + original_id(text) + ".msl";
@@ -409,6 +434,23 @@ size_t number_and_colon(std::string_view& s) {
     s.remove_prefix(static_cast<size_t>(end - s.data()) + 1);
     return n;
 }
+
+// The last place in a script that the text names, as "(NAME.py, line 12)" or as a traceback does: File ".../NAME.py", line 12.
+CodeRef script_place(std::string_view text, const KnownCode& known) {
+    constexpr std::string_view kEnd = ".py", kLine = ", line ";
+    const auto part = [&](size_t at) { return at < text.size() && (std::isalnum(static_cast<unsigned char>(text[at])) || text[at] == '_'); };
+    CodeRef out;
+    for (size_t at = text.find(kEnd); known.script && at != std::string_view::npos; at = text.find(kEnd, at + 1)) {
+        size_t begin = at, end = at + kEnd.size(), line = 0;
+        while (begin && part(begin - 1)) --begin;
+        const std::string_view name = text.substr(begin, end - begin);
+        if (part(end) || !known.script(name)) continue;
+        if (end < text.size() && text[end] == '"') ++end;
+        if (text.substr(end).starts_with(kLine)) std::from_chars(text.data() + end + kLine.size(), text.data() + text.size(), line);
+        if (line || !out.line) out = {CodeRef::Kind::Script, std::string(name), line};
+    }
+    return out;
+}
 }  // namespace
 
 std::vector<CodeNote> compiler_notes(std::string_view message) {
@@ -429,7 +471,8 @@ std::vector<CodeNote> compiler_notes(std::string_view message) {
 }
 
 CodeRef code_ref(std::string_view line, const KnownCode& known) {
-    CodeRef setting, program, shader;
+    CodeRef setting, program, shader, script = script_place(line, known);
+    if (script.line) return script;
     const size_t source = line.find(kSource);
     std::string_view text = line.substr(0, source), after_library;
     size_t at_line = 0;
@@ -462,7 +505,9 @@ CodeRef code_ref(std::string_view line, const KnownCode& known) {
         for (size_t comma = word.find(','); comma != std::string_view::npos; comma = word.find(',', comma + 1))
             if (shader_named(word.substr(0, comma)) || shader_named(word.substr(comma + 1))) break;
     }
-    return shader.kind != CodeRef::Kind::None ? shader : program.kind != CodeRef::Kind::None ? program : setting;
+    for (CodeRef* found : {&shader, &program, &script})
+        if (found->kind != CodeRef::Kind::None) return *found;
+    return setting;
 }
 
 namespace {

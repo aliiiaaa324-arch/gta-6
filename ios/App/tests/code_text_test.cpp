@@ -1,6 +1,7 @@
-// Host test of CodeText.cpp: the lines of a text, the coloured parts of Metal code and of the settings, the indent of a new line.
+// Host test of CodeText.cpp: the lines of a text, the coloured parts of Metal and Python code and of the settings, the indent of a new line.
 #include "../CodeText.h"
 
+#include <chrono>
 #include <cstdio>
 #include <string>
 
@@ -54,6 +55,31 @@ static void metal() {
     CHECK(color_spans(t, 5, 5, CodeLanguage::Metal).empty() && color_spans(t, 99, 200, CodeLanguage::Metal).empty());
 }
 
+static void python() {
+    const auto p = [](std::u16string_view t) { return shown(t, CodeLanguage::Python); };
+    CHECK(p(u"def made(name, why=None):  # note\n    return f\"{name}: 'x'\"") == "W[def] n[made] W[None] R[# note] W[return] S[f\"{name}: 'x'\"]");
+    CHECK(p(u"class A(B):\n  @a.b\n  x = y @ z") == "W[class] n[A] D[@a.b]" && p(u"defx = classy; undef made").empty());
+    CHECK(p(u"x = 0x1F + 1_000 - 2.5e-3 + .5 if y else 'a\\'b'") == "N[0x1F] N[1_000] N[2.5e-3] N[.5] W[if] W[else] S['a\\'b']");
+    CHECK(p(u"'open\nx = 'b' # '") == "S['open] S['b'] R[# ']" && p(u"rb'\\'' + Rx'c'") == "S[rb'\\''] S['c']");
+    CHECK(p(u"\"\"\"a 'b'\n# c \"\" \"\"\" or ''") == "S[\"\"\"a 'b'|# c \"\" \"\"\"] W[or] S['']");
+    CHECK(p(u"''' never ' closed '' \nx") == "S[''' never ' closed '' |x]" && p(u"\"") == "S[\"]" && p(u"'''") == "S[''']" && p(u"'\\") == "S['\\]");
+    CHECK(p(u"'''a''") == "S['''a'']" && p(u"'''a''''b'") == "S['''a'''] S['b']" && p(u"").empty() && p(u"\u0645 x").empty());
+    // A part of a text: what stands above it says whether it begins in a string.
+    const std::u16string t = u"# it's\nx = '''a\nb # c\nif'''\nif y:\n";
+    const size_t b = t.find(u"b #"), in_string = t.find(u"if'"), code = t.find(u"if y");
+    CHECK(shown(t, CodeLanguage::Python, b, in_string) == "S[b # c|if''']" && shown(t, CodeLanguage::Python, b) == "S[b # c|if'''] W[if]");
+    CHECK(shown(t, CodeLanguage::Python, in_string) == "S[if'''] W[if]" && shown(t, CodeLanguage::Python, code) == "W[if]");
+    CHECK(shown(t, CodeLanguage::Python, 7) == "S['''a|b # c|if'''] W[if]");
+    CHECK(color_spans(t, 5, 5, CodeLanguage::Python).empty() && color_spans(t, 99, 200, CodeLanguage::Python).empty());
+    // A screen at the end of a text as long as the longest script of the app.
+    std::u16string script;
+    while (script.size() < 1200000) script += u"def a(b, c):\n    '''It's one.'''\n    return {\"x\": b, 'y': c}  # don't\n";
+    const auto began = std::chrono::steady_clock::now();
+    const size_t spans = color_spans(script, script.size() - 79 * 40, script.size(), CodeLanguage::Python).size();
+    std::printf("a screen at the end of 1.2 million characters of Python: %.1f ms\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count());
+    CHECK(spans > 200);
+}
+
 static void settings() {
     const auto s = [](std::u16string_view t) { return shown(t, CodeLanguage::Settings); };
     CHECK(s(u"# note\nGTA6RT_GPU = metal # why\nGTA6RT_X=a#b") == "R[# note] n[GTA6RT_GPU ] S[ metal ] R[# why] n[GTA6RT_X] S[a#b]");
@@ -61,14 +87,17 @@ static void settings() {
 }
 
 static void indents() {
-    const auto in = [](std::u16string_view t, size_t at) { return std::u16string(indent_at(t, at)); };
+    const auto in = [](std::u16string_view t, size_t at, CodeLanguage language = CodeLanguage::Metal) { return indent_at(t, at, language); };
     CHECK(in(u"    x = 1;", 10) == u"    " && in(u"a\n\t  b", 6) == u"\t  " && in(u"a\n  b", 1).empty() && in(u"      x", 3) == u"   ");
     CHECK(in(u"", 0).empty() && in(u"  \n", 3).empty() && in(u"  x", 99) == u"  ");
+    CHECK(in(u"  if (x) {  ", 11) == u"      " && in(u"  a: ", 5) == u"  " && in(u"  {", 1) == u" " && in(u"{", 1, CodeLanguage::Settings).empty());
+    CHECK(in(u"  def f():", 10, CodeLanguage::Python) == u"      " && in(u"  x = {", 7, CodeLanguage::Python) == u"  " && in(u"  :", 2, CodeLanguage::Python) == u"  ");
 }
 
 int main() {
     lines();
     metal();
+    python();
     settings();
     indents();
     std::printf("code_text_test: %d checks, %d failed\n", g_checks, g_failed);

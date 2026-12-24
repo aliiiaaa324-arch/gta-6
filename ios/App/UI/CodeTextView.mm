@@ -257,7 +257,7 @@ static NSDictionary<NSAttributedStringKey, id>* PlainStyle() {
 - (BOOL)textView:(UITextView*)view shouldChangeTextInRange:(NSRange)range replacementText:(NSString*)text {
     _editLine = _index.line_at(range.location);
     if (_inserting || ![text isEqualToString:@"\n"]) return YES;
-    const std::u16string indent(indent_at(_characters, range.location));  // a new line starts below the one before it
+    const std::u16string indent = indent_at(_characters, range.location, _language);
     if (indent.empty()) return YES;
     _inserting = YES;
     [_field insertText:[@"\n" stringByAppendingString:[NSString stringWithCharacters:reinterpret_cast<const unichar*>(indent.data()) length:indent.size()]]];
@@ -296,7 +296,8 @@ static NSDictionary<NSAttributedStringKey, id>* PlainStyle() {
         return b;
     };
     [keys addArrangedSubview:key(nil, @"arrow.right.to.line", @"Indent", ^{ [weak.field insertText:@"    "]; })];
-    for (NSString* c in [@"; ( ) { } [ ] = . , _ + - * / < > & | ! : \" # 0 1" componentsSeparatedByString:@" "])
+    NSString* characters = _language == CodeLanguage::Python ? @"( ) [ ] : = . , _ ' \" + - * / % < > ! { } # | & 0 1" : @"; ( ) { } [ ] = . , _ + - * / < > & | ! : \" # 0 1";
+    for (NSString* c in [characters componentsSeparatedByString:@" "])
         [keys addArrangedSubview:key(c, nil, c, ^{ [weak.field insertText:c]; })];
     UIScrollView* scroll = [UIScrollView new];
     scroll.showsHorizontalScrollIndicator = NO;

@@ -17,6 +17,8 @@
 #include <cstdarg>
 #include <cstring>
 
+#import "CodeDesk.h"
+#import "CodeTextView.h"
 #import "DeviceFacts.h"
 #import "DeviceInfo.h"
 #import "EngineBridge.h"
@@ -31,6 +33,7 @@
 #include "GpuProbe.h"
 #include "JitBridge.h"
 #include "MemoryProbe.h"
+#include "PythonHost.h"
 
 #include "DevTestArchives.inc"  // kDevTestZip, kDevTestRar5: tools/ios/make_devtest_archives.py
 
@@ -815,6 +818,63 @@ static dev::Result CheckControllers() {
     return dev::info(text);
 }
 
+// ---- the code pages: a mistake is found at its line, before anything is saved ------------------------------------------------
+
+static dev::Result CheckMetalMistakes() {
+    if (!MTLCreateSystemDefaultDevice()) return NoMetalDevice();
+    const std::string good = "kernel void own(device float* x [[buffer(0)]]) {\n    x[0] = 1;\n}\n", bad = "kernel void own(device float* x [[buffer(0)]]) {\n    x[0] = one;\n}\n";
+    const via::app::CodeCheck right = via::app::compile_code(good, 31, true, good), wrong = via::app::compile_code(bad, 31, true, good);
+    if (!right.ok) return dev::fail("A text without a mistake was refused: " + right.problem);
+    if (wrong.ok || wrong.notes.empty() || wrong.notes[0].line != 2) return dev::fail("The mistake in line 2 was not found there.");
+    return dev::pass("line 2: " + wrong.notes[0].text + "\n" + F(@"compiled in %.0f ms", right.millis));
+}
+
+static const char* const kLongestScript = "rdna2spirv.py";
+
+static std::string LongestScript() {
+    __block std::string text, error;
+    OnMain(^{ [VIaCodeDesk.shared readOriginal:{via::app::CodeRef::Kind::Script, kLongestScript, 0} text:&text error:&error]; });
+    return text;
+}
+
+static dev::Result CheckScriptMistakes() {
+    std::string error = VIaStartPython();
+    if (!error.empty()) return dev::fail(error);
+    const std::string text = LongestScript();
+    const size_t lines = static_cast<size_t>(std::count(text.begin(), text.end(), '\n'));
+    std::vector<via::ScriptNote> notes;
+    if (!lines || !via::python_check(text, kLongestScript, notes, error) || !notes.empty()) return dev::fail("The script of this app has a mistake: " + (notes.empty() ? error : notes[0].text));
+    const double began = CACurrentMediaTime();
+    if (!via::python_check(text + "def broken(:\n", kLongestScript, notes, error) || notes.size() != 1 || !notes[0].error || notes[0].line != lines + 1)
+        return dev::fail(F(@"The mistake in line %zu was not found there. ", lines + 1) + error);
+    return dev::pass(F(@"line %zu: ", notes[0].line) + notes[0].text + "\n" + F(@"%zu lines read in %.0f ms", lines + 1, (CACurrentMediaTime() - began) * 1000));
+}
+
+static dev::Result CheckEditor(VIaWindowBlock windowBlock) {
+    const std::string text = LongestScript();
+    __block std::string result;
+    __block bool ok = false;
+    OnMain(^{
+        VIaCodeTextView* v = [[VIaCodeTextView alloc] initWithLanguage:via::app::CodeLanguage::Python];
+        v.frame = CGRectMake(0, 0, 400, 600);
+        v.alpha = 0.02;  // in a window, so that everything a person would see is really made
+        [windowBlock() addSubview:v];
+        const auto timed = [](void (^work)(void)) {
+            const double began = CACurrentMediaTime();
+            work();
+            return (CACurrentMediaTime() - began) * 1000;
+        };
+        const double opened = timed(^{ v.text = ns_of(text); [v layoutIfNeeded]; });
+        const double shown = timed(^{ [v goToLine:v.lineCount - 1 column:0]; });
+        const bool there = v.lineCount > 1 && v.line == v.lineCount - 1;
+        const double typed = timed(^{ [v.field insertText:@"x"]; });
+        ok = there && v.text.length == ns_of(text).length + 1;
+        result = F(@"%zu lines: opened in %.0f ms, the end of the text shown in %.0f ms, one key in %.1f ms", v.lineCount, opened, shown, typed);
+        [v removeFromSuperview];
+    });
+    return ok ? dev::pass(result) : dev::fail(result);
+}
+
 // ---- the game --------------------------------------------------------------------------------------------------------------
 
 struct GameFacts {
@@ -879,6 +939,9 @@ std::vector<dev::Case> VIaDeviceCases(VIaWindowBlock window) {
         make("memory.file", "Memory", "The game's memory in a file: what iOS counts, and the GPU in it", [] { return CheckFileMemory(); }),
         make("engine.jit", "Engine", "Code memory (JIT)", [] { return CheckJit(); }),
         make("engine.selftest", "Engine", "x86-64 code through FEXCore", [] { return CheckEngineSelfTest(); }),
+        make("code.metal", "Code pages", "A mistake in a Metal text is found", [] { return CheckMetalMistakes(); }),
+        make("code.scripts", "Code pages", "A mistake in the shader translator is found", [] { return CheckScriptMistakes(); }),
+        make("code.editor", "Code pages", "The editor with the longest script", [window_of] { return CheckEditor(window_of); }),
         make("gpu.metal_device", "Graphics", "Metal device", [] { return CheckMetalDevice(); }),
         make("gpu.metal_compute", "Graphics", "Metal compute round trip", [] { return CheckMetalCompute(); }),
         make("gpu.metalfx", "Graphics", "MetalFX upscaling", [] { return CheckMetalFX(); }),

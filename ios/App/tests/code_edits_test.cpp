@@ -176,7 +176,7 @@ static void changes(const fs::path& manifest) {
 
     CodeFolder empty(own);
     CHECK(empty.edits().empty() && empty.settings().empty() && !fs::exists(own));
-    CHECK(empty.prepare_run(&store, program_text, &error).env.empty() && !fs::exists(own));
+    CHECK(empty.prepare_run({&store, program_text}, &error).env.empty() && !fs::exists(own));
 
     CodeFolder folder(own);
     CHECK(folder.save_settings("GTA6RT_GPU = metal\nHOME = /tmp\n", &error));
@@ -194,7 +194,7 @@ static void changes(const fs::path& manifest) {
     CHECK(water && !water->compiles && again.read(*water, &text, &error) && text == "does not compile");
     CHECK(!again.find(CodeKind::Program, "ps_water") && !again.find(CodeKind::Shader, "builtin"));
 
-    const CodeFolder::Run run = again.prepare_run(&store, program_text, &error);
+    const CodeFolder::Run run = again.prepare_run({&store, program_text}, &error);
     CHECK(run.programs == 1 && run.shaders == 3 && run.left_out.size() == 1 && has(run.left_out, "ps_water: the Metal compiler"));
     CHECK(value_of(run, "GTA6RT_GPU") == "metal" && value_of(run, "HOME").empty());
     CHECK(slurp(value_of(run, "GTA6RT_METAL_PROGRAM_DIR") + "/builtin.metal") == "kernel void fill() { }\n");
@@ -221,17 +221,17 @@ static void changes(const fs::path& manifest) {
     CHECK(again.save({CodeKind::Shader, "cs_light", "aaaa1111", true}, "light 2", &error) && again.edits().size() == 5);
     CHECK(again.save({CodeKind::Shader, "ms_tree/mesh", "cccc3333", true}, "mesh 2", &error));
     Catalog second;
-    CHECK(second.load(value_of(again.prepare_run(&store, program_text, &error), "GTA6RT_METAL_SHADER_OVERLAY"), &error));
+    CHECK(second.load(value_of(again.prepare_run({&store, program_text}, &error), "GTA6RT_METAL_SHADER_OVERLAY"), &error));
     const auto* light2 = second.find("cs_light");
     CHECK(light2 && light2->key != key && light2->metallib != file && engine_reads(engine, light2->metallib) == "light 2");
     CHECK(second.find("ms_tree") && second.find("ms_tree")->split.mesh_metallib != mesh_file);
     CHECK(again.save({CodeKind::Shader, "cs_light", "aaaa1111", true}, "light 1", &error));
     Catalog third;
-    CHECK(third.load(value_of(again.prepare_run(&store, program_text, &error), "GTA6RT_METAL_SHADER_OVERLAY"), &error));
+    CHECK(third.load(value_of(again.prepare_run({&store, program_text}, &error), "GTA6RT_METAL_SHADER_OVERLAY"), &error));
     CHECK(third.find("cs_light") && third.find("cs_light")->key == key && third.find("cs_light")->metallib == file);
 
     // While the engine runs: the same file with the changes as they are now, down to none, and the texts of before are still there.
-    const std::string running = value_of(again.prepare_run(&store, program_text, &error), "GTA6RT_METAL_SHADER_OVERLAY");
+    const std::string running = value_of(again.prepare_run({&store, program_text}, &error), "GTA6RT_METAL_SHADER_OVERLAY");
     CHECK(again.save({CodeKind::Shader, "cs_light", "aaaa1111", true}, "light 3", &error) && again.update_overlay(store, &error) == running);
     Catalog live;
     CHECK(live.load(running, &error) && live.size() == 2 && live.find("cs_light") && engine_reads(engine, live.find("cs_light")->metallib) == "light 3");
@@ -249,10 +249,10 @@ static void changes(const fs::path& manifest) {
     put(manifest.parent_path() / "new.tsv", text_of_manifest);
     ShaderStore made_again;
     CHECK(made_again.open((manifest.parent_path() / "new.tsv").string(), &error));
-    const CodeFolder::Run other = again.prepare_run(&made_again, program_text, &error);
+    const CodeFolder::Run other = again.prepare_run({&made_again, program_text}, &error);
     CHECK(other.programs == 0 && other.shaders == 2 && has(other.left_out, "builtin: it was made from another") && has(other.left_out, "cs_light: it was made from another"));
     CHECK(value_of(other, "GTA6RT_METAL_PROGRAM_DIR").empty() && !fs::exists(fs::path(own) / "run" / "programs"));
-    const CodeFolder::Run bare = again.prepare_run(nullptr, nullptr, &error);
+    const CodeFolder::Run bare = again.prepare_run({}, &error);
     CHECK(bare.env.size() == 1 && bare.left_out.size() == 5 && has(bare.left_out, "there is no shader folder") && has(bare.left_out, "no such program"));
     fs::remove(manifest.parent_path() / "new.tsv");
 
@@ -270,6 +270,36 @@ static void changes(const fs::path& manifest) {
     CodeFolder blocked((g_dir / "file" / "code").string());
     error.clear();
     CHECK(!blocked.save_settings("GTA6RT_GPU = metal\n", &error) && !error.empty());
+}
+
+static void scripts() {
+    const std::string own = (g_dir / "app" / "scripts").string(), use = own + "/scripts-in-use";
+    std::map<std::string, std::string> app = {{"maker.py", "print('app')\n"}, {"spv.py", "x = 1\n"}};
+    const Originals now = {nullptr, nullptr, [&](const std::string& name) { return app.count(name) ? original_id(app[name]) : std::string(); }};
+    std::string error;
+    CodeFolder folder(own);
+    CHECK(folder.script_table(now, &error).empty() && !fs::exists(own));
+    CHECK(folder.save({CodeKind::Script, "maker.py", original_id(app["maker.py"]), true}, "print('mine')\n", &error));
+    CHECK(folder.save({CodeKind::Script, "spv.py", original_id(app["spv.py"]), false}, "x = (\n", &error));
+    const std::string table = folder.script_table(now, &error), first = "maker.py\t" + original_id("print('mine')\n") + "/maker.py\n";
+    CHECK(slurp(table) == first && slurp(fs::path(use) / original_id("print('mine')\n") / "maker.py") == "print('mine')\n");
+    CHECK(folder.left_out(*folder.find(CodeKind::Script, "spv.py"), now) == "it cannot run as it is");
+
+    // The same text keeps its file, another one gets another, and the old one goes.
+    const auto written = fs::last_write_time(fs::path(use) / original_id("print('mine')\n") / "maker.py");
+    CHECK(CodeFolder(own).script_table(now, &error) == table && fs::last_write_time(fs::path(use) / original_id("print('mine')\n") / "maker.py") == written);
+    CHECK(folder.save({CodeKind::Script, "maker.py", original_id(app["maker.py"]), true}, "print('two')\n", &error));
+    CHECK(folder.save({CodeKind::Script, "spv.py", original_id(app["spv.py"]), true}, "x = 2\n", &error));
+    CHECK(folder.script_table(now, &error) == table);
+    std::map<std::string, std::string> files = contents(use);
+    CHECK(files.size() == 3 && files[use + "/" + original_id("print('two')\n") + "/maker.py"] == "print('two')\n" && files[use + "/" + original_id("x = 2\n") + "/spv.py"] == "x = 2\n");
+
+    // A new app with another maker.py and without spv.py.
+    app = {{"maker.py", "print('new app')\n"}};
+    CHECK(folder.script_table(now, &error).empty() && contents(use).empty());
+    const CodeFolder::Run run = folder.prepare_run(now, &error);
+    CHECK(run.left_out.size() == 2 && has(run.left_out, "maker.py: it was made from another") && has(run.left_out, "spv.py: this app has no such script"));
+    CHECK(folder.remove(CodeKind::Script, "maker.py", &error) && CodeFolder(own).edits().size() == 1);
 }
 
 static void compiler_messages() {
@@ -290,7 +320,8 @@ static void compiler_messages() {
 
 static void console_lines() {
     const KnownCode known = {[](std::string_view w) { return w == "GTA6RT_METAL_FOOTPRINT_CAP_MB"; }, [](std::string_view w) { return w == "builtin" || w == "upscaler"; },
-                             [](std::string_view w) { return w == "cs_light" || w == "ps_water" || w == "vs_old" || w == ",odd" || w == "ms_tree/mesh"; }};
+                             [](std::string_view w) { return w == "cs_light" || w == "ps_water" || w == "vs_old" || w == ",odd" || w == "ms_tree/mesh"; },
+                             [](std::string_view w) { return w == "maker.py" || w == "rdna2spirv.py"; }};
     struct {
         const char* line;
         CodeRef::Kind kind;
@@ -312,6 +343,17 @@ static void console_lines() {
          CodeRef::Kind::Shader, "ps_water", 12},
         {"[rt] warning: not drawn yet: vs_none,ps_water (mesh): pipeline compiling", CodeRef::Kind::Shader, "ps_water", 0},
         {"[rt] error: still not run: cs_light (dispatch): PSO refused: no Metal library: not in the shader store (3 times)", CodeRef::Kind::Shader, "cs_light", 0},
+        // ios/ShaderMaker: maker.py (refuse), and Python's own words with the changed text of a script (scripts.py).
+        {"A shader cannot be translated: ps_new: v_interp_mov_f32 (rdna2spirv.py, line 4120)", CodeRef::Kind::Script, "rdna2spirv.py", 4120},
+        {"[rt] d3d12-metal: on-demand build of cs_light failed: KeyError: 3 (maker.py, line 7)", CodeRef::Kind::Script, "maker.py", 7},
+        {"The game's shaders are not listed: Traceback (most recent call last):\n  File \"/a/tools/maker.py\", line 30, in prepare\n    x()\n"
+         "  File \"/c/scripts-in-use/0123/rdna2spirv.py\", line 9, in x\n  File \"/a/lib/python3.13/json/decoder.py\", line 355, in raw\nValueError: no",
+         CodeRef::Kind::Script, "rdna2spirv.py", 9},
+        {"rdna2spirv.py is changed; old_maker.py, line 3, maker.pyc, line 4", CodeRef::Kind::Script, "rdna2spirv.py", 0},
+        {"cs_light was made by maker.py", CodeRef::Kind::Shader, "cs_light", 0},
+        {"maker.py, line x", CodeRef::Kind::Script, "maker.py", 0},
+        {"maker.py, line 99999999999999999999999", CodeRef::Kind::Script, "maker.py", 0},
+        {".py, line 1", CodeRef::Kind::None, "", 0},
         {"[rt] the builtin library is there; GTA6RT_NOT_KNOWN is not read", CodeRef::Kind::None, "", 0},
         {"program_source:5:5: error: x", CodeRef::Kind::None, "", 0},
         {"library ", CodeRef::Kind::None, "", 0},
@@ -391,6 +433,7 @@ int main(int argc, char** argv) {
     const fs::path manifest = shader_folder();
     shader_store(manifest);
     changes(manifest);
+    scripts();
     compiler_messages();
     console_lines();
     commands();

@@ -17,6 +17,8 @@ static const size_t kLongestProblem = 300;  // characters; the console has the w
 
 @implementation VIaCodePageViewController {
     VIaDeveloperViewController* _tests;  // kept, so that its results and a run in progress stay
+    NSString* _said;                     // about a fix that was pasted
+    BOOL _saidOk;
 }
 
 - (void)viewDidLoad {
@@ -28,8 +30,8 @@ static const size_t kLongestProblem = 300;  // characters; the console has the w
 - (NSString*)watched {
     const LogStore::Counts n = VIaLogStore().counts();
     VIaCodeDesk* desk = VIaCodeDesk.shared;
-    NSMutableString* s = [NSMutableString stringWithFormat:@"%llu|%llu|%zu|%@|%ld|%d", n.errors, n.warnings, desk.settings.size(), desk.shaderNote, (long)VIaConsole.state, [VIaDeveloperMode enabled]];
-    for (const CodeRef& r : [desk changedCode]) [s appendFormat:@"|%@%@", ns_of(r.name), ns_of([desk stateOf:r].left_out)];
+    NSMutableString* s = [NSMutableString stringWithFormat:@"%llu|%llu|%@|%ld|%d|%@", n.errors, n.warnings, desk.shaderNote, (long)VIaConsole.state, [VIaDeveloperMode enabled], _said];
+    for (const CodeRef& r : [self changed]) [s appendFormat:@"|%@", Standing(r)];
     return s;
 }
 
@@ -38,7 +40,8 @@ static const size_t kLongestProblem = 300;  // characters; the console has the w
     [self resetContentWithTitle:@"Code" subtitle:[NSString stringWithFormat:@"%llu error%@  ·  %llu warning%@", n.errors, n.errors == 1 ? @"" : @"s",
                                                                             n.warnings, n.warnings == 1 ? @"" : @"s"] logo:NO];
     [self.content addArrangedSubview:[self problemsCard]];
-    [self.content addArrangedSubview:[self codeCard]];
+    [self.content addArrangedSubview:[self changesCard]];
+    [self.content addArrangedSubview:[self filesCard]];
 
     VIaCardView* menu = [[VIaCardView alloc] initWithTitle:@"Programming menu" symbol:@"eye"];
     [menu.stack addArrangedSubview:VIaProgrammingMenuChoice(YES)];
@@ -58,29 +61,89 @@ static const size_t kLongestProblem = 300;  // characters; the console has the w
     [self.content addArrangedSubview:tests];
 }
 
+// `content` as one large button, with what is in `end` beside it.
+static UIView* TapRow(UIView* content, NSArray<UIView*>* end, NSString* label, void (^tapped)(void)) {
+    UIControl* row = [UIControl new];
+    content.userInteractionEnabled = NO;
+    UIStackView* all = [[UIStackView alloc] initWithArrangedSubviews:[@[ content ] arrayByAddingObjectsFromArray:end]];
+    all.alignment = UIStackViewAlignmentCenter;
+    all.spacing = 8;
+    all.translatesAutoresizingMaskIntoConstraints = NO;
+    [row addSubview:all];
+    [NSLayoutConstraint activateConstraints:@[
+        [all.topAnchor constraintEqualToAnchor:row.topAnchor], [all.bottomAnchor constraintEqualToAnchor:row.bottomAnchor],
+        [all.leadingAnchor constraintEqualToAnchor:row.leadingAnchor], [all.trailingAnchor constraintEqualToAnchor:row.trailingAnchor]
+    ]];
+    [content setContentHuggingPriority:UILayoutPriorityDefaultLow - 1 forAxis:UILayoutConstraintAxisHorizontal];
+    content.isAccessibilityElement = YES;
+    content.accessibilityTraits = UIAccessibilityTraitButton;
+    content.accessibilityLabel = label;
+    [row addAction:[UIAction actionWithHandler:^(UIAction*) { tapped(); }] forControlEvents:UIControlEventTouchUpInside];
+    __weak UIView* dimmed = content;
+    [row addAction:[UIAction actionWithHandler:^(UIAction*) { dimmed.alpha = 0.5; }] forControlEvents:UIControlEventTouchDown];
+    [row addAction:[UIAction actionWithHandler:^(UIAction*) { dimmed.alpha = 1; }] forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
+    return row;
+}
+
+static UIView* Chevron() {
+    UIImageView* i = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.right" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:13 weight:UIImageSymbolWeightSemibold]]];
+    i.tintColor = VIaTheme.textSecondary;
+    [i setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [i setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    return i;
+}
+
+static UIStackView* Column(NSArray<UIView*>* views) {
+    UIStackView* v = [[UIStackView alloc] initWithArrangedSubviews:views];
+    v.axis = UILayoutConstraintAxisVertical;
+    v.spacing = 3;
+    return v;
+}
+
+static UILabel* Title(NSString* text) {
+    UILabel* t = [UILabel new];
+    t.text = text;
+    t.font = [VIaTheme font:16 weight:UIFontWeightSemibold];
+    t.textColor = VIaTheme.textPrimary;
+    t.numberOfLines = 0;
+    return t;
+}
+
 #pragma mark - problems
 
 static UIView* ProblemRow(const LogEntry& e, const KnownCode& known) {
+    const std::string line = e.text.substr(0, std::min(e.text.find('\n'), kLongestProblem));
     UILabel* text = [UILabel new];
-    text.text = ns_of(e.text.size() > kLongestProblem ? e.text.substr(0, kLongestProblem) : e.text);
+    text.text = ns_of(line);
     if (!text.text.length) text.text = @"(not text)";
     text.numberOfLines = 6;
     text.font = [VIaTheme mono:12];
     text.textColor = e.level == LogLevel::Error ? VIaTheme.bad : VIaTheme.warn;
-    NSString* source = e.source == LogSource::App ? @"app" : e.source == LogSource::Engine ? @"engine" : @"iOS";
-    UILabel* where = [VIaRows caption:[NSString stringWithFormat:@"%@  ·  %@%@", ns_of(clock_text(e.time_ms)), source, e.repeats > 1 ? [NSString stringWithFormat:@"  ·  %u times", e.repeats] : @""]];
-    UIStackView* v = [[UIStackView alloc] initWithArrangedSubviews:@[ text, where ]];
-    v.axis = UILayoutConstraintAxisVertical;
-    v.spacing = 4;
     const CodeRef ref = code_ref(e.text, known);
-    if (ref.kind == CodeRef::Kind::None) return v;
-    NSString* line = ref.line ? [NSString stringWithFormat:@", line %zu", ref.line] : @"";
-    UIStackView* end = [[UIStackView alloc] initWithArrangedSubviews:@[
-        where, [VIaRows link:[NSString stringWithFormat:@"Open %@%@", ns_of(ref.name), line] tapped:^(UIView*) { [VIaCodeScreens openCode:ref]; }]
-    ]];
-    end.alignment = UIStackViewAlignmentFirstBaseline;
-    [v addArrangedSubview:end];
-    return v;
+    const bool has_code = ref.kind != CodeRef::Kind::None;
+    NSString* source = e.source == LogSource::App ? @"app" : e.source == LogSource::Engine ? @"engine" : @"iOS";
+    NSString* times = e.repeats > 1 ? [NSString stringWithFormat:@"  ·  %u times", e.repeats] : @"";
+    NSString* place = !has_code ? @"" : [NSString stringWithFormat:@"\nOpen %@%@", ns_of(ref.name), ref.line ? [NSString stringWithFormat:@", line %zu", ref.line] : @""];
+    UILabel* where = [VIaRows caption:@""];
+    NSMutableAttributedString* s = [[NSMutableAttributedString alloc] initWithString:[NSString stringWithFormat:@"%@  ·  %@%@", ns_of(clock_text(e.time_ms)), source, times]
+                                                                          attributes:@{NSForegroundColorAttributeName : VIaTheme.textSecondary}];
+    [s appendAttributedString:[[NSAttributedString alloc] initWithString:place attributes:@{NSForegroundColorAttributeName : VIaTheme.accentB, NSFontAttributeName : [VIaTheme font:14 weight:UIFontWeightSemibold]}]];
+    where.attributedText = s;
+    NSString* whole = ns_of(e.text);
+    UIButton* copy = [VIaRows link:@"Copy" tapped:^(UIView* b) {
+        UIPasteboard.generalPasteboard.string = [VIaCodeDesk.shared letterAbout:ref text:nil saying:whole];
+        UIButtonConfiguration* c = ((UIButton*)b).configuration;
+        c.title = @"Copied";
+        ((UIButton*)b).configuration = c;
+    }];
+    copy.accessibilityLabel = @"Copy the problem with its code";
+    if (!has_code) {
+        UIStackView* row = [[UIStackView alloc] initWithArrangedSubviews:@[ Column(@[ text, where ]), copy ]];
+        row.alignment = UIStackViewAlignmentCenter;
+        row.spacing = 8;
+        return row;
+    }
+    return TapRow(Column(@[ text, where ]), @[ copy, Chevron() ], [text.text stringByAppendingString:place], ^{ [VIaCodeScreens openCode:ref]; });
 }
 
 - (UIView*)problemsCard {
@@ -107,41 +170,85 @@ static UIView* ProblemRow(const LogEntry& e, const KnownCode& known) {
     return card;
 }
 
-#pragma mark - code
+#pragma mark - changes
 
-static UIView* CodeRow(NSString* title, NSString* detail, NSString* button, void (^tapped)(UIView*)) {
-    UILabel* t = [UILabel new];
-    t.text = title;
-    t.font = [VIaTheme font:16 weight:UIFontWeightSemibold];
-    t.textColor = VIaTheme.textPrimary;
-    t.numberOfLines = 0;
-    UIStackView* texts = [[UIStackView alloc] initWithArrangedSubviews:@[ t, [VIaRows caption:detail] ]];
-    texts.axis = UILayoutConstraintAxisVertical;
-    texts.spacing = 3;
-    UIStackView* row = [[UIStackView alloc] initWithArrangedSubviews:@[ texts, [VIaRows link:button tapped:tapped] ]];
-    row.alignment = UIStackViewAlignmentCenter;
-    row.spacing = 8;
-    return row;
+- (std::vector<CodeRef>)changed {
+    VIaCodeDesk* desk = VIaCodeDesk.shared;
+    std::vector<CodeRef> all = [desk changedCode];
+    if (!desk.settings.empty()) all.insert(all.begin(), {CodeRef::Kind::Setting, "", 0});
+    return all;
 }
 
-- (UIView*)codeCard {
+// What is changed in a text, and whether it is used.
+static NSString* Standing(const CodeRef& ref) {
     VIaCodeDesk* desk = VIaCodeDesk.shared;
-    VIaCardView* card = [[VIaCardView alloc] initWithTitle:@"Change the code" symbol:@"chevron.left.forwardslash.chevron.right"];
-    const size_t set = desk.settings.size();
-    [card.stack addArrangedSubview:CodeRow(@"Engine settings", set ? [NSString stringWithFormat:@"%zu set", set] : @"None set: the engine uses its own values", @"Open", ^(UIView*) {
-        [VIaCodeScreens openCode:{CodeRef::Kind::Setting, "", 0}];
-    })];
-    [card.stack addArrangedSubview:[VIaRows separator]];
-    [card.stack addArrangedSubview:CodeRow(@"GPU code and shaders", [NSString stringWithFormat:@"%zu of the engine  ·  %@", desk.programNames.size(), desk.shaderNote], @"Open", ^(UIView*) {
-        [VIaCodeScreens openList:nil];
-    })];
-    for (const CodeRef& r : [desk changedCode]) {
-        const std::string left_out = [desk stateOf:r].left_out;
-        const CodeRef ref = r;
+    const CodeChanges& c = [desk changesOf:ref];
+    const std::string left_out = [desk stateOf:ref].left_out;
+    return [NSString stringWithFormat:@"%@ +%zu \u2212%zu, %@%@", ns_of(ref.name), c.added, c.removed, left_out.empty() ? @"used " : @"not used: ",
+                                      left_out.empty() ? [desk whenUsed:ref.kind] : ns_of(left_out)];
+}
+
+static UIView* ChangedRow(const CodeRef& ref) {
+    VIaCodeDesk* desk = VIaCodeDesk.shared;
+    const CodeChanges& c = [desk changesOf:ref];
+    const std::string left_out = [desk stateOf:ref].left_out;
+    NSString* name = ref.kind == CodeRef::Kind::Setting ? @"Engine settings" : ns_of(ref.name);
+    UILabel* counts = [UILabel new];
+    NSMutableAttributedString* s = [[NSMutableAttributedString alloc] initWithString:[NSString stringWithFormat:@"+%zu ", c.added] attributes:@{NSForegroundColorAttributeName : VIaTheme.ok}];
+    [s appendAttributedString:[[NSAttributedString alloc] initWithString:[NSString stringWithFormat:@"\u2212%zu", c.removed] attributes:@{NSForegroundColorAttributeName : VIaTheme.bad}]];
+    counts.font = [VIaTheme mono:14];
+    counts.attributedText = s;
+    [counts setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [counts setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    UILabel* state = [VIaRows caption:left_out.empty() ? [@"Used " stringByAppendingString:[desk whenUsed:ref.kind]] : [@"Not used: " stringByAppendingString:ns_of(left_out)]];
+    if (!left_out.empty()) state.textColor = VIaTheme.warn;
+    const CodeRef opened = ref;
+    return TapRow(Column(@[ Title(name), state ]), @[ counts, Chevron() ], [name stringByAppendingString:@", the changes"], ^{ [VIaCodeScreens openChanges:opened]; });
+}
+
+- (UIView*)changesCard {
+    VIaCardView* card = [[VIaCardView alloc] initWithTitle:@"Changes" symbol:@"plus.forwardslash.minus"];
+    const std::vector<CodeRef> changed = [self changed];
+    if (changed.empty()) [card.stack addArrangedSubview:[VIaRows caption:@"Nothing is changed. The app and the engine run their own code."]];
+    for (const CodeRef& ref : changed) {
+        [card.stack addArrangedSubview:ChangedRow(ref)];
         [card.stack addArrangedSubview:[VIaRows separator]];
-        [card.stack addArrangedSubview:CodeRow(ns_of(r.name), left_out.empty() ? [@"Changed, used " stringByAppendingString:[desk whenUsed:r.kind]] : [@"Changed, not used: " stringByAppendingString:ns_of(left_out)],
-                                               @"Edit", ^(UIView*) { [VIaCodeScreens openCode:ref]; })];
     }
+    __weak VIaCodePageViewController* weak = self;
+    [card.stack addArrangedSubview:[VIaGradientButton buttonWithTitle:@"Paste a fix" symbol:@"doc.on.clipboard" style:VIaButtonStyleSecondary tapped:^(UIView*) {
+        [weak takeFixes:UIPasteboard.generalPasteboard.string];
+    }]];
+    UILabel* note = [VIaRows caption:_said ?: @"Copy the answer that has the fix in it, then press this. The app checks the fix, puts it in its place and uses it."];
+    if (_said) note.textColor = _saidOk ? VIaTheme.ok : VIaTheme.warn;
+    [card.stack addArrangedSubview:note];
+    return card;
+}
+
+- (void)takeFixes:(NSString*)message {
+    __weak VIaCodePageViewController* weak = self;
+    [VIaCodeDesk.shared takeFixes:message ?: @"" said:^(NSString* sentence, BOOL ok) {
+        VIaCodePageViewController* me = weak;
+        if (!me) return;
+        me->_said = sentence;
+        me->_saidOk = ok;
+        [me lookNow];
+    }];
+}
+
+#pragma mark - files
+
+- (UIView*)filesCard {
+    VIaCodeDesk* desk = VIaCodeDesk.shared;
+    VIaCardView* card = [[VIaCardView alloc] initWithTitle:@"Files" symbol:@"folder"];
+    const auto row = [&](NSString* title, NSString* detail, void (^open)(void)) {
+        if (card.stack.arrangedSubviews.count > 1) [card.stack addArrangedSubview:[VIaRows separator]];
+        [card.stack addArrangedSubview:TapRow(Column(@[ Title(title), [VIaRows caption:detail] ]), @[ Chevron() ], title, open)];
+    };
+    const size_t set = desk.settings.size(), programs = desk.programNames.size();
+    row(@"Engine settings", set ? [NSString stringWithFormat:@"%zu set", set] : @"None set: the engine uses its own values", ^{ [VIaCodeScreens openCode:{CodeRef::Kind::Setting, "", 0}]; });
+    row(@"Shader translator", [NSString stringWithFormat:@"%zu scripts that make the game's shaders on this phone", desk.scriptNames.size()], ^{ [VIaCodeScreens openGroup:CodeRef::Kind::Script]; });
+    row(@"The engine's GPU code", programs ? [NSString stringWithFormat:@"%zu programs", programs] : @"This build of the app has no engine", ^{ [VIaCodeScreens openGroup:CodeRef::Kind::Program]; });
+    row(@"The game's shaders", desk.shaderNote, ^{ [VIaCodeScreens openGroup:CodeRef::Kind::Shader]; });
     return card;
 }
 

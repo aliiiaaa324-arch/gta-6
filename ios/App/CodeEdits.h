@@ -3,14 +3,15 @@
 // The code a person can change on the phone in the developer build, and the folder that keeps the changes (UI/CodeDesk.h is the app's
 // side of it).
 //
-// iOS runs only machine code that was signed with the app, so the app's and the engine's own C++ cannot be replaced there. What the engine
-// reads as text when it starts can be:
-//   settings   its environment variables, one "NAME = value" per line
+// iOS runs only machine code that was signed with the app, so the app's and the engine's own C++ cannot be replaced there. What is read as
+// text can be:
+//   settings   the engine's environment variables, one "NAME = value" per line
 //   programs   the Metal code the engine brings itself (metal/include/gta6rt_metal/own_programs.h)
 //   shaders    the Metal texts of the translated-shader folder (shaderc_msl/tools/batch.py --text), replaced through an overlay manifest
+//   scripts    the app's shader translator (ios/ShaderMaker), which makes those texts from the game's shaders
 //
-// A changed text belongs to the original it was made from. A run leaves it out when that original is a different one by now (a new app, a
-// shader folder made again) or when the phone's Metal compiler refused it. The game folder is only read.
+// A changed text belongs to the original it was made from. It is left out when that original is a different one by now (a new app, a shader
+// folder made again) or when it cannot be used as it is. The game folder is only read.
 //
 // Plain C++ and POSIX, no Foundation: tests/code_edits_test.cpp runs on Linux and macOS and in the Simulator.
 
@@ -82,16 +83,23 @@ private:
 
 // ---- the changes
 
-enum class CodeKind : uint8_t { Program, Shader };
+enum class CodeKind : uint8_t { Program, Shader, Script };
 
 struct CodeEdit {
     CodeKind kind = CodeKind::Shader;
     std::string name;
-    std::string base;      // of the original: a shader's key in the manifest, original_id() of a program's text
-    bool compiles = false; // this phone's Metal compiler took the text
+    std::string base;      // of the original: a shader's key in the manifest, else original_id() of its text
+    bool compiles = false; // this phone's Metal compiler took the text; a script can run
 };
 
 std::string original_id(std::string_view text);
+
+// The originals as this app and this shader folder have them.
+struct Originals {
+    const ShaderStore* store = nullptr;                                // null without a shader folder
+    std::function<const char*(const std::string&)> program = nullptr;  // the engine's own text, null when it has none of that name
+    std::function<std::string(const std::string&)> script = nullptr;   // original_id() of the app's text, "" when it has none of that name
+};
 
 class CodeFolder {
 public:
@@ -106,20 +114,21 @@ public:
     bool save(const CodeEdit& e, std::string_view text, std::string* error);  // in place of an earlier change of the same original
     bool remove(CodeKind kind, std::string_view name, std::string* error);
 
-    // The engine's own text of a program, null when it has none of that name.
-    using ProgramText = std::function<const char*(const std::string&)>;
-    // Why a run leaves a change out, or "" when it takes it. `store` is null without a shader folder.
-    std::string left_out(const CodeEdit& e, const ShaderStore* store, const ProgramText& program_text) const;
+    // Why a change is not used, or "" when it is.
+    std::string left_out(const CodeEdit& e, const Originals& now) const;
     // Writes the texts a run takes, and says which variables tell the engine about them.
     struct Run {
         std::vector<std::pair<std::string, std::string>> env;
         size_t programs = 0, shaders = 0;
         std::vector<std::string> left_out;  // one line for each change that is not taken, with the reason
     };
-    Run prepare_run(const ShaderStore* store, const ProgramText& program_text, std::string* error) const;
+    Run prepare_run(const Originals& now, std::string* error) const;
     // While the engine runs: the overlay of the changed shaders as they are now, written in place of the one the run began with. Returns
     // its path, or "" after an error. The texts written before stay, the engine may still read them.
     std::string update_overlay(const ShaderStore& store, std::string* error) const;
+    // Writes the changed scripts for the shader maker. Returns the file that names them (ShaderMaker/scripts.py, use), or "" when there are
+    // none or after an error.
+    std::string script_table(const Originals& now, std::string* error) const;
 
 private:
     std::string dir_;
@@ -136,12 +145,12 @@ std::vector<CodeNote> compiler_notes(std::string_view message);
 
 // The code a line of the console is about, so that it can be opened there.
 struct CodeRef {
-    enum class Kind : uint8_t { None, Setting, Program, Shader } kind = Kind::None;
+    enum class Kind : uint8_t { None, Setting, Program, Shader, Script } kind = Kind::None;
     std::string name;
     size_t line = 0;  // 0: not said
 };
 struct KnownCode {
-    std::function<bool(std::string_view)> setting, program, shader;
+    std::function<bool(std::string_view)> setting = nullptr, program = nullptr, shader = nullptr, script = nullptr;
 };
 CodeRef code_ref(std::string_view console_line, const KnownCode& known);
 

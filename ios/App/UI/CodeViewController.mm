@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#import "CodeChangesViewController.h"
 #import "CodeDesk.h"
 #import "CodeTextView.h"
 #import "Console.h"
@@ -17,15 +18,21 @@ static const size_t kNamesShown = 200;
 
 static NSString* TitleOf(const CodeRef& ref) { return ref.kind == Kind::Setting ? @"Engine settings" : ns_of(ref.name); }
 
+// The way out of a screen that was opened directly.
+static void Close(UIViewController* screen) { [screen.navigationController.presentingViewController dismissViewControllerAnimated:YES completion:nil]; }
+
 @interface VIaCodeListViewController : UITableViewController <UISearchResultsUpdating>
+@property(nonatomic) Kind kind;  // the only one that is listed; None: all
 @property(nonatomic, copy, nullable) NSString* search;
 @end
 
 @interface VIaCodeEditorViewController : UIViewController <UITableViewDataSource, UITableViewDelegate>
 - (instancetype)initWithCode:(const CodeRef&)ref;
 @property(nonatomic, readonly) VIaCodeTextView* editor;
+@property(nonatomic, readonly) BOOL unsaved;
 - (void)checkTapped;
 - (void)saveTapped;
+- (void)changesTapped;
 @end
 
 @interface VIaCodeNavigationController : UINavigationController
@@ -58,52 +65,83 @@ static NSString* TitleOf(const CodeRef& ref) { return ref.kind == Kind::Setting 
 
 @implementation VIaCodeScreens
 
-+ (nullable VIaCodeNavigationController*)navigation {  // the screens that are open, or new ones
+// The controller above all others.
++ (nullable UIViewController*)top {
     UIWindow* window = nil;
     for (UIWindow* w in ((UIWindowScene*)UIApplication.sharedApplication.connectedScenes.anyObject).windows)
         if ([w isKindOfClass:VIaConsoleWindow.class]) window = w;
     UIViewController* top = window.rootViewController;
-    if (!top) return nil;
-    for (;; top = top.presentedViewController) {
-        if ([top isKindOfClass:VIaCodeNavigationController.class]) return (VIaCodeNavigationController*)top;
-        if (!top.presentedViewController || top.presentedViewController.beingDismissed) break;
+    while (top.presentedViewController && !top.presentedViewController.beingDismissed && ![top isKindOfClass:VIaCodeNavigationController.class]) top = top.presentedViewController;
+    return top;
+}
+
++ (void)open:(UIViewController*)screen {
+    UIViewController* top = [self top];
+    if (![VIaDeveloperMode isDeveloperBuild] || !top) return;
+    if ([top isKindOfClass:VIaCodeNavigationController.class]) {
+        VIaCodeNavigationController* nav = (VIaCodeNavigationController*)top;
+        for (UIViewController* open in nav.viewControllers)
+            if ([open isKindOfClass:VIaCodeEditorViewController.class] && ((VIaCodeEditorViewController*)open).unsaved)
+                return [VIaLog warn:@"%@ has changes that are not saved: save or discard those first", open.title];
+        if (nav.presentedViewController) [nav dismissViewControllerAnimated:NO completion:nil];
+        return [nav setViewControllers:@[ screen ] animated:NO];
     }
-    VIaCodeNavigationController* nav = [[VIaCodeNavigationController alloc] initWithRootViewController:[[VIaCodeListViewController alloc] initWithStyle:UITableViewStyleInsetGrouped]];
+    VIaCodeNavigationController* nav = [[VIaCodeNavigationController alloc] initWithRootViewController:screen];
     nav.modalPresentationStyle = UIModalPresentationOverFullScreen;  // a game underneath stays on the screen and goes on
     nav.modalPresentationCapturesStatusBarAppearance = YES;
     [top presentViewController:nav animated:YES completion:nil];
-    return nav;
 }
 
 + (void)openList:(NSString*)search {
-    if (![VIaDeveloperMode isDeveloperBuild]) return;
-    VIaCodeNavigationController* nav = [self navigation];
-    if (nav.viewControllers.count > 1) return;  // an open text may hold unsaved changes: it stays
-    ((VIaCodeListViewController*)nav.viewControllers.firstObject).search = search;
+    VIaCodeListViewController* list = [[VIaCodeListViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    list.search = search;
+    [self open:list];
+}
+
++ (void)openGroup:(Kind)kind {
+    VIaCodeListViewController* list = [[VIaCodeListViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    list.kind = kind;
+    [self open:list];
 }
 
 + (void)openCode:(const CodeRef&)wanted {
-    if (![VIaDeveloperMode isDeveloperBuild]) return;
     CodeRef ref = wanted;
     VIaCodeDesk* desk = VIaCodeDesk.shared;
     if (ref.kind == Kind::Shader) {  // a shader that is drawn with two texts opens at the first
         const auto& names = [desk shaderNames];
         if (std::find(names.begin(), names.end(), ref.name) == names.end()) ref.name += "/mesh";
     }
-    VIaCodeNavigationController* nav = [self navigation];
-    if (nav.viewControllers.count > 1) return [VIaLog warn:@"Close the text that is open first"];
-    [nav pushViewController:[[VIaCodeEditorViewController alloc] initWithCode:ref] animated:NO];
+    [self open:[[VIaCodeEditorViewController alloc] initWithCode:ref]];
+}
+
++ (void)openChanges:(const CodeRef&)wanted {
+    const CodeRef ref = wanted;
+    __block __weak UIViewController* screen = nil;
+    VIaCodeChangesViewController* changes = [[VIaCodeChangesViewController alloc] initWithCode:ref text:nil openLine:^(size_t line) {
+        [screen.navigationController pushViewController:[[VIaCodeEditorViewController alloc] initWithCode:{ref.kind, ref.name, line}] animated:YES];
+    }];
+    screen = changes;
+    changes.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone primaryAction:[UIAction actionWithHandler:^(UIAction*) { Close(screen); }]];
+    [self open:changes];
 }
 
 #if TARGET_OS_SIMULATOR
-+ (VIaCodeEditorViewController*)editorOnTop {
-    UIViewController* top = [self navigation].topViewController;
-    return [top isKindOfClass:VIaCodeEditorViewController.class] ? (VIaCodeEditorViewController*)top : nil;
++ (UIViewController*)screenOnTop {
+    UIViewController* top = [self top];
+    return [top isKindOfClass:VIaCodeNavigationController.class] ? ((VIaCodeNavigationController*)top).topViewController : nil;
 }
-+ (void)typeText:(NSString*)text { [[self editorOnTop].editor replaceText:text]; }
++ (void)typeText:(NSString*)text {
+    VIaCodeEditorViewController* editor = (VIaCodeEditorViewController*)[self screenOnTop];
+    if ([editor isKindOfClass:VIaCodeEditorViewController.class]) [editor.editor.field insertText:text];
+}
 + (void)press:(NSString*)button {
-    if ([button isEqualToString:@"check"]) [[self editorOnTop] checkTapped];
-    if ([button isEqualToString:@"save"]) [[self editorOnTop] saveTapped];
+    UIViewController* screen = [self screenOnTop];
+    if ([button isEqualToString:@"original"]) {
+        if ([screen isKindOfClass:VIaCodeChangesViewController.class]) [(VIaCodeChangesViewController*)screen backTapped];
+        return;
+    }
+    SEL press = [button isEqualToString:@"check"] ? @selector(checkTapped) : [button isEqualToString:@"save"] ? @selector(saveTapped) : @selector(changesTapped);
+    if ([screen respondsToSelector:press]) [UIApplication.sharedApplication sendAction:press to:screen from:nil forEvent:nil];
 }
 #endif
 @end
@@ -130,7 +168,7 @@ struct Section {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"Code";
+    self.title = _kind == Kind::Script ? @"Shader translator" : _kind == Kind::Program ? @"The engine's GPU code" : _kind == Kind::Shader ? @"The game's shaders" : @"Code";
     self.definesPresentationContext = YES;
     self.view.backgroundColor = VIaTheme.background;
     self.tableView.separatorColor = VIaTheme.stroke;
@@ -140,7 +178,7 @@ struct Section {
     _searching.searchResultsUpdater = self;
     _searching.obscuresBackgroundDuringPresentation = NO;
     _searching.hidesNavigationBarDuringPresentation = NO;
-    _searching.searchBar.placeholder = @"Settings and shaders by name";
+    _searching.searchBar.placeholder = _kind == Kind::None ? @"Settings and code by name" : @"By name";
     _searching.searchBar.autocapitalizationType = UITextAutocapitalizationTypeNone;
     _searching.searchBar.autocorrectionType = UITextAutocorrectionTypeNo;
     _searching.searchBar.text = _search;
@@ -157,7 +195,7 @@ struct Section {
 
 - (void)doneTapped {
     _searching.active = NO;
-    [self.navigationController.presentingViewController dismissViewControllerAnimated:YES completion:nil];
+    Close(self);
 }
 
 - (void)setSearch:(NSString*)search {
@@ -175,22 +213,28 @@ struct Section {
     VIaCodeDesk* desk = VIaCodeDesk.shared;
     const CodeState state = [desk stateOf:ref];
     NSString* about = ns_of([desk aboutCode:ref]);
-    if (!state.changed) return {ref, TitleOf(ref), about, ref.kind == Kind::Program ? @"cpu" : @"curlybraces", VIaTheme.textSecondary};
-    if (state.left_out.empty()) return {ref, TitleOf(ref), [NSString stringWithFormat:@"%@  ·  changed, used %@", about, [desk whenUsed:ref.kind]], @"checkmark.circle.fill", VIaTheme.ok};
-    return {ref, TitleOf(ref), [@"Changed, not used: " stringByAppendingString:ns_of(state.left_out)], @"exclamationmark.triangle.fill", VIaTheme.warn};
+    if (!state.changed) return {ref, TitleOf(ref), about, ref.kind == Kind::Program ? @"cpu" : ref.kind == Kind::Script ? @"wand.and.rays" : @"curlybraces", VIaTheme.textSecondary};
+    const CodeChanges& changes = [desk changesOf:ref];
+    NSString* counts = [NSString stringWithFormat:@"+%zu \u2212%zu", changes.added, changes.removed];
+    if (state.left_out.empty()) return {ref, TitleOf(ref), [NSString stringWithFormat:@"%@  ·  used %@", counts, [desk whenUsed:ref.kind]], @"checkmark.circle.fill", VIaTheme.ok};
+    return {ref, TitleOf(ref), [NSString stringWithFormat:@"%@  ·  not used: %@", counts, ns_of(state.left_out)], @"exclamationmark.triangle.fill", VIaTheme.warn};
 }
 
 - (void)reload {
     VIaCodeDesk* desk = VIaCodeDesk.shared;
     const std::string part = std_of([_search stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet]);
-    const auto rows = [&](Kind kind, const std::vector<std::string>& names) {
+    // Without a search a group shows up also when it has nothing in it.
+    const auto add = [&](Kind kind, NSString* title, NSString* note, const std::vector<std::string>& names) {
+        if (_kind != Kind::None && _kind != kind) return;
         std::vector<Row> out;
         for (const std::string& n : matching(names, part, kNamesShown)) out.push_back([self rowFor:{kind, n, 0}]);
-        return out;
+        if (out.size() == kNamesShown) note = [NSString stringWithFormat:@"%@. The first %zu are listed: search for the one you need.", note, kNamesShown];
+        if (part.empty() || !out.empty()) _sections.push_back({_kind == Kind::None ? title : nil, note, std::move(out)});
     };
     _sections.clear();
     const std::vector<Setting> set = desk.settings;
-    if (part.empty()) {
+    if (_kind != Kind::None) {
+    } else if (part.empty()) {
         NSString* detail = set.empty() ? @"None set: the engine uses its own values" : [NSString stringWithFormat:@"%zu set", set.size()];
         _sections.push_back({@"Settings", nil, {{{Kind::Setting, "", 0}, @"Engine settings", detail, @"slider.horizontal.3", set.empty() ? VIaTheme.textSecondary : VIaTheme.ok}}});
         std::vector<Row> changed;
@@ -206,14 +250,11 @@ struct Section {
         }
         if (!found.empty()) _sections.push_back({@"Settings", nil, std::move(found)});
     }
-    std::vector<Row> programs = rows(Kind::Program, desk.programNames);
-    if (part.empty() || !programs.empty())
-        _sections.push_back({@"The engine's GPU code", desk.programNames.empty() ? @"This build of the app has no engine, so there is none here." : nil, std::move(programs)});
-    std::vector<Row> shaders = rows(Kind::Shader, desk.shaderNames);
-    NSString* note = desk.shaderNote;
-    if (shaders.size() == kNamesShown) note = [NSString stringWithFormat:@"%@. The first %zu are listed: search for the one you need.", note, kNamesShown];
-    if (part.empty() || !shaders.empty()) _sections.push_back({@"The game's shaders", note, std::move(shaders)});
-    _sections.push_back({nil, @"The compiled code of the app and the engine cannot be changed on an iPhone: iOS runs only what was signed. A mistake in it takes a new IPA.", {}});
+    add(Kind::Script, @"Shader translator", @"The scripts that make the game's shaders for Metal on this phone.", desk.scriptNames);
+    add(Kind::Program, @"The engine's GPU code", desk.programNames.empty() ? @"This build of the app has no engine, so there is none here." : nil, desk.programNames);
+    add(Kind::Shader, @"The game's shaders", desk.shaderNote, desk.shaderNames);
+    if (_kind == Kind::None)
+        _sections.push_back({nil, @"The compiled code of the app and the engine cannot be changed on an iPhone: iOS runs only what was signed. A mistake in it takes a new IPA.", {}});
     [self.tableView reloadData];
 }
 
@@ -237,7 +278,7 @@ struct Section {
     c.imageProperties.tintColor = r.colour;
     c.imageProperties.reservedLayoutSize = CGSizeMake(24, 24);
     cell.contentConfiguration = c;
-    UIBackgroundConfiguration* b = [UIBackgroundConfiguration listGroupedCellConfiguration];
+    UIBackgroundConfiguration* b = [UIBackgroundConfiguration listCellConfiguration];
     b.backgroundColor = VIaTheme.card;
     cell.backgroundConfiguration = b;
     cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
@@ -263,7 +304,9 @@ struct Section {
     UIBarButtonItem *_check, *_save;
     NSString* _stored;    // the text as it was read or saved last
     std::vector<size_t> _shownLines;
-    BOOL _busy;
+    BOOL _busy;           // Check or Save is at work
+    BOOL _reading;        // the check that comes by itself is
+    NSTimer* _soon;       // the next one
     BOOL _toFill;         // the line to open at is a setting that has no value yet
 }
 
@@ -285,7 +328,7 @@ struct Section {
     self.navigationItem.rightBarButtonItems = @[ [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"ellipsis.circle"] menu:[self menu]], _save, _check ];
     self.navigationItem.rightBarButtonItems.firstObject.accessibilityLabel = @"More";
 
-    _editor = [[VIaCodeTextView alloc] initWithLanguage:_ref.kind == Kind::Setting ? CodeLanguage::Settings : CodeLanguage::Metal];
+    _editor = [[VIaCodeTextView alloc] initWithLanguage:_ref.kind == Kind::Setting ? CodeLanguage::Settings : _ref.kind == Kind::Script ? CodeLanguage::Python : CodeLanguage::Metal];
     _notes = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
     _notes.dataSource = self;
     _notes.delegate = self;
@@ -293,7 +336,7 @@ struct Section {
     _notes.separatorColor = VIaTheme.stroke;
     _state = [UILabel new];
     _state.font = [VIaTheme font:12 weight:UIFontWeightSemibold];
-    _state.numberOfLines = 2;
+    _state.numberOfLines = 3;
     _place = [UILabel new];
     _place.font = [VIaTheme mono:11];
     _place.textColor = VIaTheme.textSecondary;
@@ -327,6 +370,11 @@ struct Section {
     __weak VIaCodeEditorViewController* weak = self;
     _editor.onChange = ^(BOOL edited) { [weak changed:edited]; };
     [self load];
+}
+
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    [_soon invalidate];
 }
 
 - (void)viewDidAppear:(BOOL)animated {
@@ -382,11 +430,22 @@ struct Section {
     else [self say:[@"Changed, not used: " stringByAppendingString:ns_of(state.left_out)] colour:VIaTheme.warn];
 }
 
+// Of a check: a few words, and their colour.
+- (std::pair<NSString*, UIColor*>)verdict:(const CodeCheck&)c {
+    const auto errors = std::count_if(c.notes.begin(), c.notes.end(), [](const CodeNote& n) { return n.error; });
+    if (!c.problem.empty()) return {ns_of(c.problem.substr(0, c.problem.find('\n'))), VIaTheme.bad};
+    if (!c.ok) return {[NSString stringWithFormat:@"%ld error%@", (long)errors, errors == 1 ? @"" : @"s"], VIaTheme.bad};
+    if (_ref.kind == Kind::Setting) return {@"The engine takes these settings", VIaTheme.ok};
+    if (_ref.kind == Kind::Script) return {c.notes.empty() ? @"No mistake was found" : @"It can run, but see the notes above", c.notes.empty() ? VIaTheme.ok : VIaTheme.warn};
+    return {[NSString stringWithFormat:@"Compiles on this device (%.0f ms)", c.millis], VIaTheme.ok};
+}
+
 - (void)changed:(BOOL)edited {
     _place.text = [NSString stringWithFormat:@"line %zu of %zu, column %zu", _editor.line, _editor.lineCount, _editor.column];
     if (edited && !_busy) {
         if (self.unsaved) [self say:@"Not saved" colour:VIaTheme.warn];
         else [self showStanding];
+        [self checkSoon];
     }
     std::vector<size_t> lines;
     for (const CodeNote& n : _editor.notes) lines.push_back(n.line);
@@ -398,8 +457,48 @@ struct Section {
 - (void)showNotes {
     [_notes reloadData];
     [_notes layoutIfNeeded];
-    _notesHeight.constant = _editor.notes.empty() ? 0 : std::min<CGFloat>(_notes.contentSize.height, self.view.bounds.size.height * 0.28);
+    [self fitNotes];
     [self.view layoutIfNeeded];
+}
+
+- (void)fitNotes {  // above the keyboard too the text keeps most of the room
+    const CGFloat room = CGRectGetMinY(self.view.keyboardLayoutGuide.layoutFrame) - self.view.safeAreaInsets.top;
+    const CGFloat height = _editor.notes.empty() ? 0 : std::min<CGFloat>(_notes.contentSize.height, std::max<CGFloat>(room, 0) * 0.28);
+    if (_notesHeight.constant != height) _notesHeight.constant = height;
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    [self fitNotes];
+}
+
+- (void)mark:(const CodeCheck&)c {
+    [_editor setNotes:c.notes];
+    _shownLines.clear();
+    for (const CodeNote& n : c.notes) _shownLines.push_back(n.line);
+    [self showNotes];
+}
+
+// While the person types: the mistakes show up before anything is saved, a moment after the last key.
+- (void)checkSoon {
+    [_soon invalidate];
+    __weak VIaCodeEditorViewController* weak = self;
+    _soon = [NSTimer scheduledTimerWithTimeInterval:0.8 repeats:NO block:^(NSTimer*) { [weak checkQuietly]; }];
+}
+
+- (void)checkQuietly {
+    if (_busy) return;
+    if (_reading) return [self checkSoon];
+    _reading = YES;
+    NSString* text = [_editor.text copy];
+    [VIaCodeDesk.shared check:_ref text:std_of(text) done:^(const CodeCheck& c) {
+        self->_reading = NO;
+        if (self->_busy) return;
+        if (![text isEqualToString:self->_editor.text]) return [self checkSoon];
+        [self mark:c];
+        const auto [words, colour] = [self verdict:c];
+        if (self.unsaved) [self say:[@"Not saved. " stringByAppendingString:words] colour:c.ok ? VIaTheme.warn : colour];
+    }];
 }
 
 - (void)checkThen:(void (^)(const CodeCheck&))next {
@@ -407,7 +506,7 @@ struct Section {
     _busy = YES;
     _check.enabled = _save.enabled = NO;
     NSString* text = [_editor.text copy];
-    [self say:_ref.kind == Kind::Setting ? @"Checking..." : @"The Metal compiler is reading it..." colour:VIaTheme.textSecondary];
+    [self say:_ref.kind == Kind::Setting || _ref.kind == Kind::Script ? @"Checking..." : @"The Metal compiler is reading it..." colour:VIaTheme.textSecondary];
     [VIaCodeDesk.shared check:_ref text:std_of(text) done:^(const CodeCheck& c) {
         self->_busy = NO;
         self->_check.enabled = self->_save.enabled = YES;
@@ -418,19 +517,12 @@ struct Section {
 }
 
 - (void)took:(const CodeCheck&)c {
-    [_editor setNotes:c.notes];
-    _shownLines.clear();
-    for (const CodeNote& n : c.notes) _shownLines.push_back(n.line);
-    [self showNotes];
-    const auto errors = std::count_if(c.notes.begin(), c.notes.end(), [](const CodeNote& n) { return n.error; });
-    if (!c.problem.empty()) [self say:ns_of(c.problem) colour:VIaTheme.bad];
-    else if (!c.ok) [self say:[NSString stringWithFormat:@"%ld error%@", (long)errors, errors == 1 ? @"" : @"s"] colour:VIaTheme.bad];
-    else if (_ref.kind == Kind::Setting) [self say:@"The engine takes these settings" colour:VIaTheme.ok];
-    else [self say:[NSString stringWithFormat:@"Compiles on this device (%.0f ms)", c.millis] colour:VIaTheme.ok];
+    [self mark:c];
+    const auto [words, colour] = [self verdict:c];
+    [self say:words colour:colour];
     [VIaCodeDesk.shared logCheck:c of:_ref];
-    if (errors)
-        for (const CodeNote& n : c.notes)
-            if (n.error) return [_editor goToLine:n.line column:n.column];
+    for (const CodeNote& n : c.notes)
+        if (n.error) return [_editor goToLine:n.line column:n.column];
 }
 
 // ---- buttons
@@ -451,20 +543,37 @@ struct Section {
     _stored = [text copy];
     if (_ref.kind == Kind::Setting && !c.ok) [self say:@"Saved. The lines with an error are left out." colour:VIaTheme.warn];
     else if (c.ok) [self say:[NSString stringWithFormat:@"Saved, used %@", [VIaCodeDesk.shared whenUsed:_ref.kind]] colour:VIaTheme.ok];
-    else [self say:[NSString stringWithFormat:@"%@. Saved as a draft: the engine keeps the original.", _state.text] colour:VIaTheme.warn];
+    else [self say:[NSString stringWithFormat:@"%@. Saved as a draft: the original stays in use.", _state.text] colour:VIaTheme.warn];
     [VIaLog add:@"%@: %@", self.title, _state.text];
     [self useNow:c.ok];
 }
 
-// A shader goes to the running game at once. After a draft, or back at the original, that is the original's text.
+// After a draft, or back at the original, that is the original's text.
 - (void)useNow:(BOOL)changed {
-    if (_ref.kind != Kind::Shader || !VIaCodeDesk.shared.running) return;
-    NSString* title = self.title;
-    [VIaCodeDesk.shared useShadersNow:^(NSString* said, BOOL ok) {
-        if (ok) [VIaLog add:@"%@: %@", title, said];
-        else [VIaLog error:@"%@: %@", title, said];
-        if (!self.unsaved && (changed || !ok)) [self say:said colour:ok ? VIaTheme.ok : VIaTheme.bad];
+    __weak VIaCodeEditorViewController* weak = self;
+    [VIaCodeDesk.shared useNow:_ref.kind said:^(NSString* sentence, BOOL ok) {
+        if (weak && !weak.unsaved && (changed || !ok)) [weak say:sentence colour:ok ? VIaTheme.ok : VIaTheme.warn];
     }];
+}
+
+- (void)changesTapped {
+    __weak VIaCodeEditorViewController* weak = self;
+    [self.navigationController pushViewController:[[VIaCodeChangesViewController alloc] initWithCode:_ref text:_editor.text openLine:^(size_t line) {
+        [weak.navigationController popToViewController:weak animated:YES];
+        [weak.editor goToLine:line column:0];
+    }] animated:YES];
+}
+
+- (void)letterTapped {
+    const std::vector<CodeNote>& notes = _editor.notes;
+    const auto note = std::min_element(notes.begin(), notes.end(), [&](const CodeNote& a, const CodeNote& b) {  // the one nearest to the cursor
+        const auto away = [&](const CodeNote& n) { return n.line > _editor.line ? n.line - _editor.line : _editor.line - n.line; };
+        return away(a) < away(b);
+    });
+    const size_t line = note == notes.end() ? _editor.line : note->line;
+    NSString* message = note == notes.end() ? _state.text : [NSString stringWithFormat:@"%@, line %zu: %@", self.title, line, ns_of(note->text)];
+    UIPasteboard.generalPasteboard.string = [VIaCodeDesk.shared letterAbout:{_ref.kind, _ref.name, line} text:_editor.text saying:message ?: @""];
+    [self say:@"Copied, with the code around the line. Send it to whoever helps you." colour:VIaTheme.ok];
 }
 
 - (void)backTapped {
@@ -480,7 +589,10 @@ struct Section {
     [a addAction:[UIAlertAction actionWithTitle:@"Keep editing" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:a animated:YES completion:nil];
 }
-- (void)leave { [self.navigationController popViewControllerAnimated:YES]; }
+- (void)leave {
+    if (self.navigationController.viewControllers.count > 1) [self.navigationController popViewControllerAnimated:YES];
+    else Close(self);
+}
 
 - (UIMenu*)menu {
     __weak VIaCodeEditorViewController* weak = self;
@@ -490,6 +602,8 @@ struct Section {
     UIAction* restore = item(@"Back to the original", @"arrow.counterclockwise", ^{ [weak restoreTapped]; });
     restore.attributes = UIMenuElementAttributesDestructive;
     return [UIMenu menuWithChildren:@[
+        item(@"Show the changes", @"plus.forwardslash.minus", ^{ [weak changesTapped]; }),
+        item(@"Copy the mistake with its code", @"envelope", ^{ [weak letterTapped]; }),
         item(@"Find", @"magnifyingglass", ^{ [weak.editor.field.findInteraction presentFindNavigatorShowingReplace:NO]; }),
         item(@"Find and replace", @"arrow.left.arrow.right", ^{ [weak.editor.field.findInteraction presentFindNavigatorShowingReplace:YES]; }),
         item(@"Go to line", @"arrow.turn.down.right", ^{ [weak goToLineTapped]; }),

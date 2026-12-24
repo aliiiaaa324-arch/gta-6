@@ -37,8 +37,12 @@ static NSString* Folder(NSSearchPathDirectory place, NSString* name) {
     return path;
 }
 
-// The first call takes about a second. "": it runs.
-static std::string StartPython() {
+// Of a message of Python: the lines below tell the way there.
+static std::string FirstLine(const std::string& text) { return text.substr(0, text.find('\n')); }
+
+static NSString* Shaders(int n) { return [NSString stringWithFormat:@"%d shader%@", n, n == 1 ? @"" : @"s"]; }
+
+std::string VIaStartPython() {
     if (!dlsym(RTLD_DEFAULT, "Py_InitializeFromConfig")) return "its Python framework is missing, so the tool that signed the app has to keep the frameworks";
     NSBundle* bundle = NSBundle.mainBundle;
     NSString* library = [bundle.bundlePath stringByAppendingPathComponent:kPython];
@@ -70,6 +74,12 @@ static void MakeForGame(void* maker, const char* name, gta6rt_shader_made answer
     NSString* _store;
     std::unique_ptr<via::ShaderMaker> _maker;
     dispatch_queue_t _work;             // Python's start, then one game after the other
+    dispatch_queue_t _scripts;          // hands them over: beside _work, which a script without an end keeps busy
+    std::atomic<NSUInteger> _handing;   // the newest ones
+    void (^_said)(NSString*, BOOL);     // hears how it goes with them
+    BOOL _trying;                       // until every shader had its other try
+    int _triedMade, _triedRefused;      // of those, when it was said last
+    BOOL _texturesWait;                 // for the game's end: the scripts were changed while it ran
     std::string _stamp;                 // of the game that is prepared or being prepared; "": none
     std::atomic<NSUInteger> _listing;   // the newest one
     BOOL _preparing;
@@ -101,6 +111,8 @@ static void MakeForGame(void* maker, const char* name, gta6rt_shader_made answer
     [[NSURL fileURLWithPath:_store isDirectory:YES] setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
     _maker = std::make_unique<via::ShaderMaker>(std_of(_store), static_cast<int>([VIaDeviceInfo cpuCores]));
     _work = dispatch_queue_create("via.shaders", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
+    _scripts = dispatch_queue_create("via.scripts", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
+    if ([VIaDeveloperMode isDeveloperBuild]) _maker->scripts([VIaCodeDesk.shared scriptTable]);
     _paused = [NSUserDefaults.standardUserDefaults boolForKey:kPausedKey];
     _state = OwnShaders::State::NotListed;
     _waiting = [NSMutableArray new];
@@ -118,7 +130,7 @@ static void MakeForGame(void* maker, const char* name, gta6rt_shader_made answer
     const via::MakerStatus now = _maker->status();
     OwnShaders s;
     s.state = _state;
-    s.error = _state == OwnShaders::State::Listed ? now.error : _error;
+    s.error = FirstLine(_state == OwnShaders::State::Listed ? now.error : _error);
     // The archive takes about three quarters of the time.
     if (_state == OwnShaders::State::Listing) s.part = now.step != "list" ? 0.75 : now.total > 0 ? 0.75 * static_cast<double>(now.done) / static_cast<double>(now.total) : 0;
     s.all = now.shaders, s.made = now.made, s.refused = now.refused, s.making = now.making;
@@ -128,7 +140,7 @@ static void MakeForGame(void* maker, const char* name, gta6rt_shader_made answer
 - (OwnTextures)textures {
     OwnTextures t;
     t.state = _textures;
-    t.error = _texturesError;
+    t.error = FirstLine(_texturesError);
     const via::MakerStatus now = _maker->status();
     if (now.step == "textures" && now.total > 0) t.part = static_cast<double>(now.done) / static_cast<double>(now.total);
     return t;
@@ -147,27 +159,30 @@ static void MakeForGame(void* maker, const char* name, gta6rt_shader_made answer
         return;
     }
     _stamp = stamp;
-    if (needed) [self prepare];
+    if (needed) [self prepareAgain:NO];
     else [self forget];
 }
 
-- (void)prepare {
+// `again`: with other scripts, for the same game.
+- (void)prepareAgain:(BOOL)again {
     const Scan& game = [VIaGame.shared scan];
     const std::string package = game.package_dir, program = game.executables.front();
-    const bool shaders = !game.brings_shaders(), textures = !game.texture_profile;
+    const bool shaders = !game.brings_shaders(), textures = !game.texture_profile && !_playing;  // the engine reads the profile only when it starts
+    _texturesWait = _playing;
     const NSUInteger mine = ++_listing;  // ends an earlier one
     const via::Stop stop = [self, mine] { return mine != self->_listing; };
     _preparing = YES;
     _state = shaders ? OwnShaders::State::Listing : OwnShaders::State::NotListed;
-    _textures = textures ? OwnTextures::State::Making : OwnTextures::State::None;
+    if (textures) _textures = OwnTextures::State::Making;
+    else if (!_playing) _textures = OwnTextures::State::None;
     _error.clear();
     _texturesError.clear();
     dispatch_async(_work, ^{
         if (stop()) return;
         NSDate* began = [NSDate date];
-        std::string error = StartPython();
+        std::string error = VIaStartPython();
         const bool can = error.empty();
-        const bool listed = shaders && can && self->_maker->prepare(package, program, stop, error);
+        const bool listed = shaders && can && self->_maker->prepare(package, program, stop, error, again);
         if (shaders)
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (!stop()) [self listed:listed ? OwnShaders::State::Listed : can ? OwnShaders::State::Failed : OwnShaders::State::CannotMake since:began error:error];
@@ -179,7 +194,7 @@ static void MakeForGame(void* maker, const char* name, gta6rt_shader_made answer
         dispatch_async(dispatch_get_main_queue(), ^{
             if (stop()) return;
             if (go) [self texturesOf:made ? pools : -1 since:then error:error];
-            else self->_textures = OwnTextures::State::None;
+            else if (textures) self->_textures = OwnTextures::State::None;
             [self ended:!shaders || listed];
         });
     });
@@ -193,6 +208,7 @@ static void MakeForGame(void* maker, const char* name, gta6rt_shader_made answer
     if (state == OwnShaders::State::Listed) {
         const OwnShaders now = [self state];
         [VIaLog add:@"Shaders: listed %d in %.1f s, %d of them are ready", now.all, -began.timeIntervalSinceNow, now.made];
+        [self tellRefusals];  // those of earlier days
     } else {
         [VIaLog error:@"The game's shaders are not listed: %@", ns_of(error)];
     }
@@ -230,7 +246,59 @@ static void MakeForGame(void* maker, const char* name, gta6rt_shader_made answer
     const bool failed = _state == OwnShaders::State::Failed || _textures == OwnTextures::State::Failed;
     if (_stamp.empty() || (!_preparing && !failed)) return done(!_stamp.empty());
     [_waiting addObject:[done copy]];
-    if (!_preparing) [self prepare];
+    if (!_preparing) [self prepareAgain:NO];
+}
+
+#pragma mark - other scripts
+
+- (void)useScripts:(void (^)(NSString*, BOOL))said {
+    const std::string table = [VIaCodeDesk.shared scriptTable];
+    const NSUInteger mine = ++_handing;
+    _said = said ?: ^(NSString*, BOOL) {};
+    _trying = NO;
+    __weak VIaShaders* weak = self;
+    dispatch_async(_scripts, ^{
+        if (mine != self->_handing) return;
+        self->_maker->scripts(table);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (mine != self->_handing) return;
+            self->_paused = [NSUserDefaults.standardUserDefaults boolForKey:kPausedKey];  // not for an error any more
+            if (self->_stamp.empty()) return [self say:@"In use. There is no game here whose shaders the app makes." ok:YES];
+            [self->_waiting addObject:^(BOOL ok) { [weak listedAgain:ok with:mine]; }];
+            [self prepareAgain:YES];
+        });
+    });
+}
+
+- (void)say:(NSString*)sentence ok:(BOOL)ok {
+    if (ok) [VIaLog add:@"Changed scripts: %@", sentence];
+    else [VIaLog warn:@"Changed scripts: %@", sentence];
+    _said(sentence, ok);
+}
+
+- (void)listedAgain:(BOOL)ok with:(NSUInteger)scripts {
+    if (scripts != _handing) return;
+    const std::string error = [self state].error;
+    if (!ok) return [self say:error.empty() ? @"The game is gone" : ns_of(error) ok:NO];
+    const int trying = _maker->status().trying;
+    _trying = trying > 0;
+    _triedMade = _triedRefused = 0;
+    if (!trying) return [self say:@"In use. No shader waits for another try." ok:YES];
+    if (!_playing) return [self say:[Shaders(trying) stringByAppendingString:_making ? @" get another try now" : @" get another try when the making goes on"] ok:YES];
+    [self say:[Shaders(trying) stringByAppendingString:@" get another try: now where the game asks for them, the others after it"] ok:YES];
+    if (gta6rt_d3d12_metal_ask_refused_again)
+        dispatch_async(_scripts, ^{ [VIaLog add:@"The running game asks again for %@", Shaders(gta6rt_d3d12_metal_ask_refused_again())]; });
+}
+
+- (void)tellTries:(const via::MakerStatus&)now {
+    if (!_trying || (now.tried_made == _triedMade && now.tried_refused == _triedRefused)) return;
+    _triedMade = now.tried_made, _triedRefused = now.tried_refused;
+    _trying = now.trying > 0;
+    NSMutableString* s = [NSMutableString stringWithFormat:@"%@ made now", Shaders(now.tried_made)];
+    if (now.tried_refused) [s appendFormat:@", %d still cannot be", now.tried_refused];
+    if (now.trying) [s appendFormat:@", %d to come", now.trying];
+    if (_trying) _said(s, now.tried_refused == 0);
+    else [self say:s ok:now.tried_refused == 0];
 }
 
 #pragma mark - making them
@@ -256,9 +324,11 @@ static void MakeForGame(void* maker, const char* name, gta6rt_shader_made answer
 - (void)watch {
     [self tellRefusals];
     const via::MakerStatus now = _maker->status();
+    [self tellTries:now];
     if (_making && !now.making) {
         if (now.error.empty()) [VIaLog add:@"Shaders: all %d are made", now.made];
         else [VIaLog error:@"The making of the shaders stopped: %@", ns_of(now.error)];
+        if (_trying && !now.error.empty()) _said([@"The making of the shaders stopped: " stringByAppendingString:ns_of(FirstLine(now.error))], NO);
         _paused = _paused || !now.error.empty();  // it would stop again at once
         [self goOn];
         [self changed];
@@ -337,6 +407,7 @@ static void MakeForGame(void* maker, const char* name, gta6rt_shader_made answer
     [self tellRefusals];
     [self goOn];
     [self look];
+    if (_texturesWait && !_preparing && !_stamp.empty()) [self prepareAgain:YES];
 }
 
 - (void)deleteAll {

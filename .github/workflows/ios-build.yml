@@ -212,6 +212,8 @@ jobs:
           /tmp/code_edits_test
           clang++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined ios/App/tests/code_text_test.cpp ios/App/CodeText.cpp -o /tmp/code_text_test
           /tmp/code_text_test
+          clang++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined ios/App/tests/code_diff_test.cpp ios/App/CodeDiff.cpp -o /tmp/code_diff_test
+          /tmp/code_diff_test
       - name: Archive import test (ZIP and RAR through the system libarchive; hostile names, links, encryption, multi-part sets, cancel)
         run: |
           python3 -I -B tools/ios/make_archive_fixtures.py "$RUNNER_TEMP/archive-fixtures"
@@ -1026,6 +1028,22 @@ jobs:
           SHOT_WAIT=45 shot 30-console-after-internal-tests -via-developer 1 -via-devtests 1
           # The question for the code, as seven taps on the Play page's title bring it up. CI has no code, so the shot ends there.
           shot 31-developer-code-prompt -via-ask-developer-code 1 $OFF
+          # The coding menu, from a mistake to its cure, with -via-do (ios/App/UI/RootViewController.mm). A script of the shader translator is
+          # changed so that it gives up on ten of sixty shaders; its line comes up as a problem; the fix that takes the line out is pasted.
+          python3 -I -B tools/ios/test_title/more_shaders.py 60 fixture_small/ExampleSmall
+          SMALL="$PWD/fixture_small"
+          printf '\n\n_own_translate = translate\n\n\ndef translate(path):\n    if "Example_001" in path:\n        raise Unsupported("a mistake of ours, on purpose")\n    return _own_translate(path)\n' > mistake.py
+          printf 'Take these two lines out:\n\n```diff\n--- rdna2spirv.py\n+++ rdna2spirv.py\n@@ @@\n def translate(path):\n-    if "Example_001" in path:\n-        raise Unsupported("a mistake of ours, on purpose")\n     return _own_translate(path)\n```\n' > answer.txt
+          SHOT_WAIT=12 shot 36-mistake-shown-while-typing $BUTTON -via-do "code rdna2spirv.py:99999; type def broken(:; wait 5"
+          SHOT_WAIT=18 shot 37-changed-script-saved $BUTTON -via-do "code rdna2spirv.py:99999; typefile $PWD/mistake.py; wait 3; press save; wait 5"
+          SHOT_WAIT=30 shot 38-problems-with-their-code -via-tab 4 -via-fixture "$SMALL" $BUTTON
+          SMALLSTORE="$(xcrun simctl get_app_container "$UDID" "$BID" data)/Library/Application Support/PortBeta/shaders/apple/metal/runs/main"
+          cp "$SMALLSTORE/unsupported.tsv" refused-by-the-changed-script.tsv || true
+          SHOT_WAIT=16 shot 39-problem-opened-at-its-line -via-fixture "$SMALL" $BUTTON -via-do "wait 6; problem; wait 5"
+          SHOT_WAIT=10 shot 40-changes-in-green $BUTTON -via-do "changes rdna2spirv.py; wait 5"
+          SHOT_WAIT=30 shot 41-pasted-fix-used -via-tab 4 -via-fixture "$SMALL" $BUTTON -via-scroll-card Changes -via-do "wait 6; fix $PWD/answer.txt; wait 9"
+          cp "$SMALLSTORE/manifest.tsv" made-after-the-fix.tsv || true
+          SHOT_WAIT=14 shot 42-back-to-the-original $BUTTON -via-do "changes rdna2spirv.py; press original; wait 5"
           # Back to the normal build for the archive import shots.
           xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
           xcrun simctl install "$UDID" "$APP"
@@ -1067,13 +1085,20 @@ jobs:
           cat made.txt; { echo "### What the app made in the Simulator"; echo '```'; tail -n 5 made.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           exit $rc
 
+      - name: The coding menu found the mistake that was put into a script, and the pasted fix cured it
+        run: |
+          refused=$(grep -c 'a mistake of ours, on purpose.*(rdna2spirv.py, line [0-9]*)' refused-by-the-changed-script.tsv || true)
+          made=$(grep -c '^Example' made-after-the-fix.tsv || true)
+          echo "refused by the changed script: $refused of 60, made after the pasted fix: $made of 60" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$refused" = 10 ] && [ "$made" = 60 ]
+
       - name: Publish the screenshots to the ci-screenshots branch
         if: ${{ !cancelled() && hashFiles('shots/*.png') != '' }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           rm -rf /tmp/pub && mkdir /tmp/pub && cp shots/*.png /tmp/pub/
-          printf 'Screenshots of the GTA VI Port app running in the iOS Simulator (iPhone Pro Max) on a CI Mac, taken for commit %s. Nothing here ran on a phone.\nThis is the app without the engine, so its pages say that it cannot start a game. The files in the pictures are not game data but ours: a small program, 3000 copies of its seven shaders, textures of random blocks, and zeros.\n01 to 18 and 32 to 35: the normal build. 11 to 13 show a SIMULATED DualSense in a fixed pose; 09 shows the virtual gamepad the Simulator always has.\n20 to 31: the developer build, with its console, Code page and internal tests. The errors in them are real ones: a folder without the game files, a file that is no archive, what iOS logged about the app, and lines the internal tests print on purpose.\n32 to 35: an interrupted unpack (staged), the same ZIP imported again, a new ZIP imported, and the app started again after that.\n' "$GITHUB_SHA" > /tmp/pub/README.txt
+          printf 'Screenshots of the GTA VI Port app running in the iOS Simulator (iPhone Pro Max) on a CI Mac, taken for commit %s. Nothing here ran on a phone.\nThis is the app without the engine, so its pages say that it cannot start a game. The files in the pictures are not game data but ours: a small program, 3000 copies of its seven shaders, textures of random blocks, and zeros.\n01 to 18 and 32 to 35: the normal build. 11 to 13 show a SIMULATED DualSense in a fixed pose; 09 shows the virtual gamepad the Simulator always has.\n20 to 31: the developer build, with its console, Code page and internal tests. The errors in them are real ones: a folder without the game files, a file that is no archive, what iOS logged about the app, and lines the internal tests print on purpose.\n36 to 42: the coding menu of the developer build. A script of the shader translator was changed on purpose so that it refuses ten of sixty shaders; the problem opens the script at its line, and a pasted fix takes the change out again.\n32 to 35: an interrupted unpack (staged), the same ZIP imported again, a new ZIP imported, and the app started again after that.\n' "$GITHUB_SHA" > /tmp/pub/README.txt
           git checkout --orphan ci-screenshots-new
           git rm -rf . -q
           cp /tmp/pub/* .
