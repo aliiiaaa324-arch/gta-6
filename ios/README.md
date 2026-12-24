@@ -24,9 +24,9 @@ on a phone, and the title itself.
    apps with `get-task-allow`, which development profiles grant and distribution or enterprise profiles do not.
 3. JIT: both target phones have TXM, where an attached debugger alone is not enough. The engine prepares one code arena
    through StikDebug's `universal.js` script, writes code through one mapping and runs it through another
-   (`isa/fexcore/jit_arena.h`, `jit_split_ios.cpp`). StikDebug must be installed and paired, its loopback VPN on and Developer
-   Mode enabled; the Setup page shows the next step and starts the request. Designed from StikDebug's public source and run in
-   the Simulator with a stand-in; never on a phone.
+   (`isa/fexcore/jit_arena.h`, `jit_split_ios.cpp`). StikDebug must be installed and paired (from iOS 27 on it pairs the phone
+   itself, before that a computer does it once), its loopback VPN on and Developer Mode enabled; the Setup page shows the next
+   step and starts the request. Designed from StikDebug's public source and run in the Simulator with a stand-in; never on a phone.
 
 ## Use
 

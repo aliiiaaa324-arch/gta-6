@@ -12,7 +12,7 @@
 
 using namespace via::app;
 
-static const size_t kProblemsShown = 12;
+static const size_t kProblemsShown = 12, kProblemsRead = 100;
 static const size_t kLongestProblem = 300;  // characters; the console has the whole line
 
 @implementation VIaCodePageViewController {
@@ -111,7 +111,14 @@ static UILabel* Title(NSString* text) {
 
 #pragma mark - problems
 
-static UIView* ProblemRow(const LogEntry& e, const KnownCode& known) {
+struct Problem {
+    LogEntry entry;  // the newest
+    CodeRef ref;
+    size_t times = 1;  // that line of code was named
+};
+
+static UIView* ProblemRow(const Problem& p) {
+    const LogEntry& e = p.entry;
     const std::string line = e.text.substr(0, std::min(e.text.find('\n'), kLongestProblem));
     UILabel* text = [UILabel new];
     text.text = ns_of(line);
@@ -119,10 +126,10 @@ static UIView* ProblemRow(const LogEntry& e, const KnownCode& known) {
     text.numberOfLines = 6;
     text.font = [VIaTheme mono:12];
     text.textColor = e.level == LogLevel::Error ? VIaTheme.bad : VIaTheme.warn;
-    const CodeRef ref = code_ref(e.text, known);
+    const CodeRef ref = p.ref;
     const bool has_code = ref.kind != CodeRef::Kind::None;
     NSString* source = e.source == LogSource::App ? @"app" : e.source == LogSource::Engine ? @"engine" : @"iOS";
-    NSString* times = e.repeats > 1 ? [NSString stringWithFormat:@"  ·  %u times", e.repeats] : @"";
+    NSString* times = p.times > 1 ? [NSString stringWithFormat:@"  ·  %zu times", p.times] : @"";
     NSString* place = !has_code ? @"" : [NSString stringWithFormat:@"\nOpen %@%@", ns_of(ref.name), ref.line ? [NSString stringWithFormat:@", line %zu", ref.line] : @""];
     UILabel* where = [VIaRows caption:@""];
     NSMutableAttributedString* s = [[NSMutableAttributedString alloc] initWithString:[NSString stringWithFormat:@"%@  ·  %@%@", ns_of(clock_text(e.time_ms)), source, times]
@@ -148,15 +155,24 @@ static UIView* ProblemRow(const LogEntry& e, const KnownCode& known) {
 
 - (UIView*)problemsCard {
     VIaCardView* card = [[VIaCardView alloc] initWithTitle:@"Problems" symbol:@"exclamationmark.triangle"];
-    const std::vector<LogEntry> newest = VIaLogStore().newest(LogLevel::Warning, kProblemsShown);
+    const std::vector<LogEntry> newest = VIaLogStore().newest(LogLevel::Warning, kProblemsRead);
     if (newest.empty()) {
         [card.stack addArrangedSubview:[VIaRows status:VIaStatusOK text:@"No errors and no warnings" detail:nil]];
         return card;
     }
     const KnownCode known = [VIaCodeDesk.shared known];
+    std::vector<Problem> problems;
     for (auto e = newest.rbegin(); e != newest.rend(); ++e) {
-        if (e != newest.rbegin()) [card.stack addArrangedSubview:[VIaRows separator]];
-        [card.stack addArrangedSubview:ProblemRow(*e, known)];
+        const CodeRef ref = code_ref(e->text, known);
+        const auto same = std::find_if(problems.begin(), problems.end(), [&](const Problem& p) {
+            return ref.line && p.ref.kind == ref.kind && p.ref.name == ref.name && p.ref.line == ref.line && p.entry.level == e->level;
+        });
+        if (same != problems.end()) same->times += e->repeats;
+        else if (problems.size() < kProblemsShown) problems.push_back({*e, ref, e->repeats});
+    }
+    for (size_t i = 0; i < problems.size(); ++i) {
+        if (i) [card.stack addArrangedSubview:[VIaRows separator]];
+        [card.stack addArrangedSubview:ProblemRow(problems[i])];
     }
     UIStackView* buttons = [[UIStackView alloc] initWithArrangedSubviews:@[
         [VIaGradientButton buttonWithTitle:@"Copy all" symbol:@"doc.on.doc" style:VIaButtonStyleSecondary tapped:^(UIView*) {

@@ -127,7 +127,7 @@ VIaStatus VIaStatusOf(Check::State state) {
 
 - (void)openStikDebug {
     [VIaJit openStikDebug:^(BOOL opened) {
-        if (!opened) [self jitEnded:@"StikDebug did not open. Install it and set it up first (its pairing file and the loopback VPN), then try again."];
+        if (!opened) [self jitEnded:@"StikDebug did not open. Install it, then in its settings use Pair a Device and Set Up Loopback VPN (from iOS 27 on no computer is needed for that), and try again."];
     }];
 }
 

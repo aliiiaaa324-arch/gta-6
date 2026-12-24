@@ -149,13 +149,23 @@ static NSDictionary<NSAttributedStringKey, id>* PlainStyle() {
 
 - (void)goToLine:(size_t)line column:(size_t)column {
     const size_t start = _index.start_of(line), at = std::min(start + (column ? column - 1 : 0), _index.end_of(line));
+    _field.selectedRange = NSMakeRange(at, 0);
+    [self showLineAt:at];
+    __weak VIaCodeTextView* weak = self;
+    dispatch_async(dispatch_get_main_queue(), ^{ [weak showLineAt:at]; });  // the field may have measured its text anew by then
+}
+
+// The line of that character a third down the field, so that what stands above it is there to read.
+- (void)showLineAt:(size_t)at {
+    const size_t size = _characters.size();
+    if (at > size || !size) return;
     [self layoutIfNeeded];
     NSLayoutManager* lm = _field.layoutManager;
-    const NSRange glyphs = [lm glyphRangeForCharacterRange:NSMakeRange(at, 0) actualCharacterRange:nil];
-    [lm ensureLayoutForGlyphRange:NSMakeRange(0, std::min(glyphs.location + 1, lm.numberOfGlyphs))];
-    const CGRect r = [lm boundingRectForGlyphRange:glyphs inTextContainer:_field.textContainer];
-    _field.selectedRange = NSMakeRange(at, 0);
-    // A third down the field, so that what stands above the line is there to read.
+    [lm ensureLayoutForCharacterRange:NSMakeRange(0, std::min(at + 1, size))];  // in a long text only what was on the screen has its place
+    const BOOL after = at == size && lm.extraLineFragmentTextContainer;
+    const CGRect r = after ? lm.extraLineFragmentRect : [lm lineFragmentRectForGlyphAtIndex:[lm glyphIndexForCharacterAtIndex:std::min(at, size - 1)] effectiveRange:nil];
+    const CGFloat height = CGRectGetMaxY(r) + _field.textContainerInset.top + _field.textContainerInset.bottom;
+    if (_field.contentSize.height < height) _field.contentSize = CGSizeMake(_field.contentSize.width, height);
     const CGFloat last = std::max<CGFloat>(0, _field.contentSize.height - _field.bounds.size.height);
     _field.contentOffset = CGPointMake(0, std::clamp<CGFloat>(CGRectGetMinY(r) + kTop - _field.bounds.size.height / 3, 0, last));
     [self colour];
