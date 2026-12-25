@@ -19,6 +19,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 @property(nonatomic, readonly) size_t line, column, lineCount;  // of the cursor, from 1
 - (void)goToLine:(size_t)line column:(size_t)column;            // column 0: the line's start
+- (BOOL)showsLine:(size_t)line;                                 // it is on the screen
 
 // The lines to mark. They follow their text while lines are added and taken out above them.
 - (void)setNotes:(const std::vector<via::app::CodeNote>&)notes;

@@ -854,8 +854,12 @@ static dev::Result CheckEditor(VIaWindowBlock windowBlock) {
     const std::string text = LongestScript();
     __block std::string result;
     __block bool ok = false;
+    __block VIaCodeTextView* v;
+    std::string (^place)(void) = ^{
+        return F(@"  ·  the screen at %.0f of %.0f, line %zu %@", v.field.contentOffset.y, v.field.contentSize.height, v.line, [v showsLine:v.line] ? @"on it" : @"not on it");
+    };
     OnMain(^{
-        VIaCodeTextView* v = [[VIaCodeTextView alloc] initWithLanguage:via::app::CodeLanguage::Python];
+        v = [[VIaCodeTextView alloc] initWithLanguage:via::app::CodeLanguage::Python];
         v.frame = CGRectMake(0, 0, 400, 600);
         v.alpha = 0.02;  // in a window, so that everything a person would see is really made
         [windowBlock() addSubview:v];
@@ -865,12 +869,20 @@ static dev::Result CheckEditor(VIaWindowBlock windowBlock) {
             return (CACurrentMediaTime() - began) * 1000;
         };
         const double opened = timed(^{ v.text = ns_of(text); [v layoutIfNeeded]; });
-        const double shown = timed(^{ [v goToLine:v.lineCount - 1 column:0]; });
-        const bool there = v.lineCount > 1 && v.line == v.lineCount - 1;
+        const size_t wanted = v.lineCount - 1;
+        const double shown = timed(^{ [v goToLine:wanted column:0]; });
+        ok = v.lineCount > 1 && v.line == wanted && [v showsLine:wanted];
+        result = F(@"%zu lines: opened in %.0f ms, the end of the text shown in %.0f ms", v.lineCount, opened, shown) + place();
         const double typed = timed(^{ [v.field insertText:@"x"]; });
-        ok = there && v.text.length == ns_of(text).length + 1;
-        result = F(@"%zu lines: opened in %.0f ms, the end of the text shown in %.0f ms, one key in %.1f ms", v.lineCount, opened, shown, typed);
+        ok = ok && v.text.length == ns_of(text).length + 1;
+        AddLine(result, F(@"one key in %.1f ms", typed) + place());
+    });
+    usleep(400'000);  // what the field does to itself in the next turns must leave the line where it is
+    OnMain(^{
+        ok = ok && [v showsLine:v.line];
+        AddLine(result, "a moment later" + place());
         [v removeFromSuperview];
+        v = nil;
     });
     return ok ? dev::pass(result) : dev::fail(result);
 }

@@ -8,8 +8,7 @@
 using namespace via::app;
 
 static const CGFloat kTop = 8;
-static const size_t kLinesBeyond = 60;                 // coloured above and below what is on the screen
-static const NSUInteger kLaidOutWhole = 200 * 1024;    // a longer text is laid out as it is scrolled to
+static const size_t kLinesBeyond = 60;  // coloured above and below what is on the screen
 
 @interface VIaCodeGutter : UIView
 @property(nonatomic, weak) VIaCodeTextView* owner;
@@ -42,6 +41,7 @@ static const NSUInteger kLaidOutWhole = 200 * 1024;    // a longer text is laid 
     self.backgroundColor = [VIaTheme hex:0x05070C alpha:1];
 
     _field = [UITextView textViewUsingTextLayoutManager:NO];  // TextKit 1: it says where each line stands
+    _field.layoutManager.allowsNonContiguousLayout = NO;      // else the text's height, and the place scrolled to, change with each part laid out
     _field.backgroundColor = UIColor.clearColor;
     _field.font = [VIaTheme mono:13];
     _field.textColor = VIaTheme.textPrimary;
@@ -110,7 +110,6 @@ static NSDictionary<NSAttributedStringKey, id>* PlainStyle() {
 
 - (NSString*)text { return _field.text; }
 - (void)setText:(NSString*)text {
-    _field.layoutManager.allowsNonContiguousLayout = text.length > kLaidOutWhole;
     _field.attributedText = [[NSAttributedString alloc] initWithString:text attributes:PlainStyle()];
     _field.typingAttributes = PlainStyle();
     _field.selectedRange = NSMakeRange(0, 0);
@@ -150,26 +149,43 @@ static NSDictionary<NSAttributedStringKey, id>* PlainStyle() {
 - (void)goToLine:(size_t)line column:(size_t)column {
     const size_t start = _index.start_of(line), at = std::min(start + (column ? column - 1 : 0), _index.end_of(line));
     _field.selectedRange = NSMakeRange(at, 0);
-    [self showLineAt:at];
-    __weak VIaCodeTextView* weak = self;
-    dispatch_async(dispatch_get_main_queue(), ^{ [weak showLineAt:at]; });  // the field may have measured its text anew by then
+    [self showCharacter:at tries:4];
 }
 
-// The line of that character a third down the field, so that what stands above it is there to read.
-- (void)showLineAt:(size_t)at {
+- (CGRect)placeOf:(size_t)at {  // of the line with that character, in the field's text
     const size_t size = _characters.size();
-    if (at > size || !size) return;
-    [self layoutIfNeeded];
+    if (at > size || !size) return CGRectZero;
     NSLayoutManager* lm = _field.layoutManager;
-    [lm ensureLayoutForCharacterRange:NSMakeRange(0, std::min(at + 1, size))];  // in a long text only what was on the screen has its place
-    const BOOL after = at == size && lm.extraLineFragmentTextContainer;
-    const CGRect r = after ? lm.extraLineFragmentRect : [lm lineFragmentRectForGlyphAtIndex:[lm glyphIndexForCharacterAtIndex:std::min(at, size - 1)] effectiveRange:nil];
-    const CGFloat height = CGRectGetMaxY(r) + _field.textContainerInset.top + _field.textContainerInset.bottom;
-    if (_field.contentSize.height < height) _field.contentSize = CGSizeMake(_field.contentSize.width, height);
-    const CGFloat last = std::max<CGFloat>(0, _field.contentSize.height - _field.bounds.size.height);
-    _field.contentOffset = CGPointMake(0, std::clamp<CGFloat>(CGRectGetMinY(r) + kTop - _field.bounds.size.height / 3, 0, last));
-    [self colour];
-    [_gutter setNeedsDisplay];
+    [lm ensureLayoutForTextContainer:_field.textContainer];
+    if (at == size && lm.extraLineFragmentTextContainer) return lm.extraLineFragmentRect;
+    return [lm lineFragmentRectForGlyphAtIndex:[lm glyphIndexForCharacterAtIndex:std::min(at, size - 1)] effectiveRange:nil];
+}
+
+- (BOOL)shows:(CGRect)place {
+    const CGFloat y = CGRectGetMinY(place) + kTop - _field.contentOffset.y;
+    return place.size.height > 0 && y >= 0 && y + place.size.height <= _field.bounds.size.height;
+}
+- (BOOL)showsLine:(size_t)line { return [self shows:[self placeOf:_index.start_of(line)]]; }
+
+// The line of that character a third down the field, so that what stands above it is there to read. The field measures its text anew when
+// its own height or the colours change and may lose the place by that, so it is looked at again in the next turns.
+- (void)showCharacter:(size_t)at tries:(int)tries {
+    [self layoutIfNeeded];
+    const CGRect place = [self placeOf:at];
+    if (CGRectIsEmpty(place)) return;
+    if (![self shows:place] || tries == 4) {
+        const CGFloat height = CGRectGetMaxY(place) + _field.textContainerInset.top + _field.textContainerInset.bottom;
+        if (_field.contentSize.height < height) _field.contentSize = CGSizeMake(_field.contentSize.width, height);
+        const CGFloat last = std::max<CGFloat>(0, _field.contentSize.height - _field.bounds.size.height);
+        [_field setContentOffset:CGPointMake(0, std::clamp<CGFloat>(CGRectGetMinY(place) + kTop - _field.bounds.size.height / 3, 0, last)) animated:NO];
+        [self colour];
+        [_gutter setNeedsDisplay];
+    }
+    __weak VIaCodeTextView* weak = self;
+    if (tries > 1)
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (weak && weak.field.selectedRange.location == at) [weak showCharacter:at tries:tries - 1];
+        });
 }
 
 // ---- colours and marks
