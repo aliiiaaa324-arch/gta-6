@@ -107,6 +107,7 @@
 #if defined(__x86_64__)
 #include <smmintrin.h>
 #endif
+#include <utility>
 #include <vector>
 #include <gta6rt/mach_vm_compat.h>
 #include <TargetConditionals.h>
@@ -1728,6 +1729,8 @@ struct DeviceState {
     std::mutex archive_flush_mutex;
     std::condition_variable archive_flush_cv;
     bool archive_flush_stop = false;
+    bool archive_flush_now = false;  // memory runs low: what is compiled goes to the file before the system ends the process
+    std::uint64_t archive_pressure_token = 0;
     std::thread guard;  // Device::run_guard
     std::mutex guard_mutex;
     std::condition_variable guard_cv;
@@ -13939,17 +13942,24 @@ public:
                     };
                     gta6rt::pcache::start(pcfg);
                 }
-                // Written every 20 s while it grows, so a run that ends in a crash keeps what it compiled.
-                if (st == leonida::gpu::Status::ok)
+                // Written every 20 s while it grows, and at once when memory runs low, so a run that ends in a crash or that the system
+                // ends keeps what it compiled.
+                if (st == leonida::gpu::Status::ok) {
+                    state_.archive_pressure_token = state_.gpu->add_memory_pressure_handler([this](leonida::gpu::MemoryPressure level) {
+                        if (level != leonida::gpu::MemoryPressure::normal) archive_now();
+                    });
                     state_.archive_flusher = std::thread([this] {
                         pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
                         std::unique_lock lock(state_.archive_flush_mutex);
-                        while (!state_.archive_flush_cv.wait_for(lock, std::chrono::seconds(20),
-                                                                 [this] { return state_.archive_flush_stop; })) {
+                        for (;;) {
+                            state_.archive_flush_cv.wait_for(lock, std::chrono::seconds(20),
+                                                             [this] { return state_.archive_flush_stop || state_.archive_flush_now; });
+                            if (state_.archive_flush_stop) return;
+                            const bool now = std::exchange(state_.archive_flush_now, false);
                             lock.unlock();
                             std::string why;
                             const double t0 = leonida::run_counters::process_age_s();
-                            const auto flushed = gta6rt::pcache::flush_archive(*state_.gpu, &why, true);
+                            const auto flushed = gta6rt::pcache::flush_archive(*state_.gpu, &why, !now);
                             if (flushed != leonida::gpu::Status::ok && flushed != leonida::gpu::Status::not_ready)
                                 std::fprintf(stderr, "[rt] d3d12-metal: pipeline archive not written: %s\n", why.c_str());
                             static unsigned ticks = 0;
@@ -13963,9 +13973,12 @@ public:
                                              t0, static_cast<unsigned long long>(pc.file_bytes),
                                              static_cast<unsigned long long>(pc.added), pc.serialize_seconds);
                             }
+                            // Memory that stays low asks again and again; the file is not written more often than every 5 s.
                             lock.lock();
+                            if (now) state_.archive_flush_cv.wait_for(lock, std::chrono::seconds(5), [this] { return state_.archive_flush_stop; });
                         }
                     });
+                }
             }
         }
         gta6rt::upscale::install(*state_.gpu);
@@ -13996,6 +14009,14 @@ public:
         }).detach();
     }
 
+    void archive_now() {
+        {
+            std::lock_guard lock(state_.archive_flush_mutex);
+            state_.archive_flush_now = true;
+        }
+        state_.archive_flush_cv.notify_all();
+    }
+
     // Every second: the process footprint against GTA6RT_METAL_FOOTPRINT_CAP_MB (default 16384, 0: no cap); every
     // GTA6RT_METAL_MEMORY_REPORT_S (default 30) the gpu-memory lines the Vulkan path prints too.
     void run_guard() {
@@ -14021,6 +14042,7 @@ public:
         std::sort(snapshots.begin(), snapshots.end(), std::greater<>());
         std::uint64_t peak = 0;
         unsigned ticks = 0;
+        bool near_cap = false;
         std::unique_lock lock(state_.guard_mutex);
         while (!state_.guard_cv.wait_for(lock, std::chrono::seconds(1), [this] { return state_.guard_stop; })) {
             lock.unlock();
@@ -14029,6 +14051,10 @@ public:
             if (!snapshots.empty() && footprint > snapshots.back()) {
                 while (!snapshots.empty() && footprint > snapshots.back()) snapshots.pop_back();
                 footprint_snapshot(footprint);
+            }
+            if (cap && !near_cap && footprint > cap - std::min<std::uint64_t>(cap, 400ull << 20)) {
+                near_cap = true;
+                archive_now();
             }
             if (cap && footprint > cap) {
                 char text[96];
@@ -15725,6 +15751,7 @@ public:
                 leonida::title_va_aliases().remove(window.start, window.shader_va);
             state_.title_windows.clear();
         }
+        if (state_.archive_pressure_token) state_.gpu->remove_memory_pressure_handler(state_.archive_pressure_token);
         {
             std::lock_guard lock(state_.archive_flush_mutex);
             state_.archive_flush_stop = true;
