@@ -385,7 +385,7 @@ BOOL do_io(HANDLE hFile, bool write, void* buf, DWORD n, LPDWORD out_n, LPOVERLA
     if (out_n) *out_n = (DWORD)done;
     if (ovl) {
         ovl->InternalHigh = done;
-        ovl->Internal = err ? ntstatus_from_win32(errno_to_win32(err)) : 0;
+        __atomic_store_n(&ovl->Internal, (ULONG_PTR)(err ? ntstatus_from_win32(errno_to_win32(err)) : 0), __ATOMIC_RELEASE);
         if (ovl->hEvent) SetEvent(HV(H(ovl->hEvent) & ~1ull));
     }
     file_unref(f);

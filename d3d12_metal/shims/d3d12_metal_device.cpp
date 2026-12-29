@@ -4875,6 +4875,20 @@ struct DeviceState {
     }
     std::atomic<std::uint64_t> heap_value_writes{0};
 
+    // An aligned value in one store, so a reader never sees half of it; released, so a thread of the title that reads
+    // it also sees what was written before it.
+    static void store_value(std::uint8_t* to, const void* bytes, unsigned size) {
+        const auto at = reinterpret_cast<std::uintptr_t>(to);
+        if (size == 4 && !(at & 3))
+            std::atomic_ref(*reinterpret_cast<std::uint32_t*>(to))
+                .store(*static_cast<const std::uint32_t*>(bytes), std::memory_order_release);
+        else if (size == 8 && !(at & 7))
+            std::atomic_ref(*reinterpret_cast<std::uint64_t*>(to))
+                .store(*static_cast<const std::uint64_t*>(bytes), std::memory_order_release);
+        else
+            std::memcpy(to, bytes, size);
+    }
+
     leonida::value_sink::Landing land_outside_arena(std::uint64_t va, const void* bytes, unsigned size) {
         using leonida::value_sink::Landing;
         if (!bytes || !size) return Landing::refused;
@@ -4883,7 +4897,7 @@ struct DeviceState {
             for (ExternalBlock& b : external_blocks) {
                 const std::uint64_t off = va - b.shader_va;
                 if (off >= b.capacity || size > b.capacity - off) continue;
-                std::memcpy(b.mapped + off, bytes, size);
+                store_value(b.mapped + off, bytes, size);
                 return Landing::landed;
             }
         }
@@ -4930,7 +4944,7 @@ struct DeviceState {
             for (ExternalBlock& b : external_blocks) {
                 const std::uint64_t off = va - b.shader_va;
                 if (off >= b.capacity || size > b.capacity - off) continue;
-                std::memcpy(b.mapped + off, bytes, size);
+                store_value(b.mapped + off, bytes, size);
                 return Landing::landed;
             }
         }
@@ -4954,15 +4968,7 @@ struct DeviceState {
         if (leonida::title_va_aliases().title_memory(va, title_lo, title_hi)) return Landing::elsewhere;
         if (!bytes || !size || va < arena.first || size > arena.size - va) return Landing::refused;
         // A sparse resource's memory is bound by the sparse pass, not by the arena's mapping.
-        // An aligned value in one store, so a reader never sees half of it.
-        if (size == 4 && !(va & 3))
-            std::atomic_ref(*reinterpret_cast<std::uint32_t*>(arena.mapped + va))
-                .store(*static_cast<const std::uint32_t*>(bytes), std::memory_order_relaxed);
-        else if (size == 8 && !(va & 7))
-            std::atomic_ref(*reinterpret_cast<std::uint64_t*>(arena.mapped + va))
-                .store(*static_cast<const std::uint64_t*>(bytes), std::memory_order_relaxed);
-        else
-            std::memcpy(arena.mapped + va, bytes, size);
+        store_value(arena.mapped + va, bytes, size);
         return Landing::landed;
     }
 

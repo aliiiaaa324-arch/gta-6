@@ -3170,13 +3170,13 @@ struct DeviceState {
         if (!bytes || !size || va < arena.first || size > arena.size - va) return Landing::refused;
         // A sparse resource's memory is bound by the sparse pass, not by the arena's mapping.
         if (context && context->is_sparse_va(va)) return Landing::refused;
-        // An aligned value in one store, so a reader never sees half of it.
+        // An aligned value in one store, so a reader never sees half of it; released, so it also sees what was written before.
         if (size == 4 && !(va & 3))
             std::atomic_ref(*reinterpret_cast<std::uint32_t*>(arena.mapped + va))
-                .store(*static_cast<const std::uint32_t*>(bytes), std::memory_order_relaxed);
+                .store(*static_cast<const std::uint32_t*>(bytes), std::memory_order_release);
         else if (size == 8 && !(va & 7))
             std::atomic_ref(*reinterpret_cast<std::uint64_t*>(arena.mapped + va))
-                .store(*static_cast<const std::uint64_t*>(bytes), std::memory_order_relaxed);
+                .store(*static_cast<const std::uint64_t*>(bytes), std::memory_order_release);
         else
             std::memcpy(arena.mapped + va, bytes, size);
         return Landing::landed;

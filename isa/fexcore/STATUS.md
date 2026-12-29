@@ -328,7 +328,8 @@ iteration, two runs each, 11:25, load average about 9.5. Checksums match native.
 
 - **Compute.** Integer, branchy and SSE code run at Rosetta's speed.
 - **TSO.** Loads and stores pay for FEX's TSO emulation (it is on; Apple's hardware TSO bit is not available to third
-  parties): 1.3x Rosetta. `GTA6RT_FEX_TSO=0` turns it off and is unsafe for the title's threads.
+  parties): 1.3x Rosetta. `GTA6RT_FEX_TSO=0` turns it off and is unsafe for the title's threads. By default it covers whole-number
+  loads and stores, as in FEX; `GTA6RT_FEX_TSO=full` adds vector ones and `rep movs`/`rep stos`, to try when threads of the title disagree.
 - **AVX2.** FEX is 4.7x faster than Rosetta here.
 - **Boundaries.** These are the costs:
   - a guest->host import call through the FEX thunk opcode costs about 38-40 ns, against about 1.5 ns under Rosetta;

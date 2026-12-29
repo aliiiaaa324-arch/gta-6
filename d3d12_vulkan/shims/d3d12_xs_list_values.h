@@ -229,6 +229,7 @@ inline bool read_value(std::uint64_t address, bool wide, std::uint64_t& value) {
         if (attempt && now == last) break;
         last = now;
     }
+    std::atomic_thread_fence(std::memory_order_acquire);  // the reader goes on to what the value announces
     value = last;
     return true;
 }

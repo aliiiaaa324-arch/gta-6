@@ -961,7 +961,7 @@ struct AcpHalImpl final : IAcpHal, ::rt::gdk::GuestFacing<AcpHalImpl> {
         if (notification != 0) {
             if (uint8_t* word_bytes = apu_span(notification, sizeof(uint32_t))) {
                 if ((reinterpret_cast<uintptr_t>(word_bytes) & 3u) == 0) {
-                    *reinterpret_cast<volatile uint32_t*>(word_bytes) = 1u;
+                    __atomic_store_n(reinterpret_cast<uint32_t*>(word_bytes), 1u, __ATOMIC_RELEASE);  // the title polls it
                 } else {
                     static constexpr uint8_t kOneLe[4] = {1, 0, 0, 0};
                     volatile uint8_t* dst = word_bytes;

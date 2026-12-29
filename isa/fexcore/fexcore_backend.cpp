@@ -704,8 +704,12 @@ gta6rt_status backend_init(const gta6rt_isa_config*) {
     FEXCore::Config::Load();
     FEXCore::Config::ReloadMetaLayer();
     FEXCore::Config::Set(FEXCore::Config::CONFIG_IS64BIT_MODE, "1");
+    // GTA6RT_FEX_TSO=full: x86's memory order also for vector loads and stores and for rep movs/stos, a barrier for each; 0: for none.
     const char* tso = getenv("GTA6RT_FEX_TSO");
+    const char* full = tso && !strcmp(tso, "full") ? "1" : "0";
     FEXCore::Config::Set(FEXCore::Config::CONFIG_TSOENABLED, tso && !strcmp(tso, "0") ? "0" : "1");
+    FEXCore::Config::Set(FEXCore::Config::CONFIG_VECTORTSOENABLED, full);
+    FEXCore::Config::Set(FEXCore::Config::CONFIG_MEMCPYSETTSOENABLED, full);
     if (const char* mb = getenv("GTA6RT_FEX_MULTIBLOCK")) FEXCore::Config::Set(FEXCore::Config::CONFIG_MULTIBLOCK, mb);
 
     static const uint8_t kCbRet[16] = {0x0F, 0x3E, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,

@@ -1406,7 +1406,7 @@ void reset_child_stats() {
 // The descriptor's code pointer is not called: the measured run goes on without it, and its contract (when it runs,
 // on which thread, with what) is not known. The first call is logged with its arguments.
 struct FenceMirror {
-    alignas(8) volatile std::uint64_t completed = 0;  // what the title reads through slot 12's pointer
+    alignas(8) std::atomic<std::uint64_t> completed{0};  // what the title reads through slot 12's pointer
     ID3D12Fence* fence = nullptr;  // the real fence; the proxy holds the reference
     SRWLOCK lock = SRWLOCK_INIT;   // orders refreshes
     HANDLE event = nullptr;        // auto-reset; the real fence sets it at the armed value
@@ -1432,7 +1432,7 @@ std::atomic<ULONGLONG> g_mirror_wake_report{0};
 void wake_mirror_waiters(FenceMirror* m) {
     const int mode = mirror_wake_mode();
     if (!mode) return;
-    const void* at = const_cast<const std::uint64_t*>(&m->completed);
+    const void* at = &m->completed;
     g_mirror_stores.fetch_add(1, std::memory_order_relaxed);
     if (mode == 1) {
         gta6rt_isa_monitor_wake(at);
@@ -1459,8 +1459,9 @@ void wake_mirror_waiters(FenceMirror* m) {
 std::uint64_t refresh_mirror(FenceMirror* m) {
     AcquireSRWLockExclusive(&m->lock);
     const std::uint64_t value = m->fence->GetCompletedValue();
-    const bool changed = m->completed != value;
-    if (changed) m->completed = value;
+    const bool changed = m->completed.load(std::memory_order_relaxed) != value;
+    // Released: a title thread that reads the value may read next what was written before it was signalled.
+    if (changed) m->completed.store(value, std::memory_order_release);
     ReleaseSRWLockExclusive(&m->lock);
     if (changed) wake_mirror_waiters(m);
     return value;

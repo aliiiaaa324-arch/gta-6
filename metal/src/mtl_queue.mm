@@ -30,12 +30,12 @@ namespace gta6rt::metal {
 
 MetalFence::MetalFence(MetalDevice* device, id<MTLSharedEvent> event, id<MTLBuffer> mirror, std::uint64_t initial)
     : device_(device), event_(event), mirror_(mirror) {
-    *static_cast<volatile std::uint64_t*>(mirror_.contents) = initial;
+    __atomic_store_n(static_cast<std::uint64_t*>(mirror_.contents), initial, __ATOMIC_RELEASE);
 }
 
 Status MetalFence::signal_cpu(std::uint64_t value) {
     event_.signaledValue = value;
-    *static_cast<volatile std::uint64_t*>(mirror_.contents) = value;
+    __atomic_store_n(static_cast<std::uint64_t*>(mirror_.contents), value, __ATOMIC_RELEASE);
     return Status::ok;
 }
 
@@ -61,9 +61,9 @@ void MetalFence::track_mirror(std::uint64_t value) {
     [event_ notifyListener:device_->listener()
                    atValue:value
                      block:^(id<MTLSharedEvent> e, uint64_t) {
-                       auto* p = static_cast<volatile std::uint64_t*>(mirror.contents);
+                       auto* p = static_cast<std::uint64_t*>(mirror.contents);
                        const std::uint64_t v = e.signaledValue;
-                       if (v > *p) *p = v;
+                       if (v > __atomic_load_n(p, __ATOMIC_RELAXED)) __atomic_store_n(p, v, __ATOMIC_RELEASE);
                      }];
 }
 
@@ -97,8 +97,9 @@ void ValuePump::run() {
         }
         for (std::size_t i = 0; i < waits_.size();) {
             const Wait& w = waits_[i];
-            const std::uint64_t v = w.bytes == 8 ? *static_cast<const volatile std::uint64_t*>(w.address)
-                                                 : *static_cast<const volatile std::uint32_t*>(w.address);
+            const std::uint64_t v = w.bytes == 8
+                                        ? __atomic_load_n(static_cast<const volatile std::uint64_t*>(w.address), __ATOMIC_ACQUIRE)
+                                        : __atomic_load_n(static_cast<const volatile std::uint32_t*>(w.address), __ATOMIC_ACQUIRE);
             const bool met = w.compare == WaitCompare::greater_equal ? v >= w.value
                            : w.compare == WaitCompare::equal         ? v == w.value
                                                                      : v != w.value;

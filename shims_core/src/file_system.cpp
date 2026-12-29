@@ -669,8 +669,8 @@ struct OverlappedLayout {
 };
 
 void complete_overlapped(OverlappedLayout* ov, uint64_t bytes) {
-    ov->Internal = 0;
     ov->InternalHigh = bytes;
+    __atomic_store_n(&ov->Internal, ULONG_PTR{0}, __ATOMIC_RELEASE);  // last: a thread may poll it
     if (ov->hEvent) {
         const auto key = reinterpret_cast<uintptr_t>(ov->hEvent) & ~uintptr_t{1};
         if (auto* w = static_cast<gta6rt_waitable*>(gta6rt_handle_lookup(key, GTA6RT_HANDLE_WAITABLE))) gta6rt_event_set(w);
