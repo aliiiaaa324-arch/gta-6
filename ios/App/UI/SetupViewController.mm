@@ -32,7 +32,6 @@ using via::app::ns_of;
 }
 
 - (NSArray<NSString*>*)sections { return @[ @"Checks", @"JIT", @"This phone", @"Help" ]; }
-- (VIaColors)colors { return VIaColorsLagoon; }
 
 - (void)rebuild {
     const std::vector<Check> checks = [VIaSetup.shared checks];
@@ -41,13 +40,6 @@ using via::app::ns_of;
     if (problems) [sum appendFormat:@"  ·  %zu to fix", problems];
     if (todo) [sum appendFormat:@"  ·  %zu to do", todo];
     __weak VIaSetupViewController* weak = self;
-    UILabel* title = [UILabel new];
-    title.attributedText = [VIaTheme heading:@"Support" size:26 * VIaTheme.unit color:VIaTheme.textPrimary];
-    [title setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    UIStackView* head = [[UIStackView alloc] initWithArrangedSubviews:@[ title, [VIaRows label:sum size:13.3 * VIaTheme.unit weight:UIFontWeightRegular color:VIaTheme.textLight] ]];
-    head.spacing = 26 * VIaTheme.unit;
-    head.alignment = UIStackViewAlignmentCenter;
-
     const Check* next = via::app::next_fix(checks);
     const Check::Fix fix = next ? next->fix : Check::Fix::None;
     VIaButton* go = nil;
@@ -57,7 +49,7 @@ using via::app::ns_of;
         }];
         go.accessibilityIdentifier = @"fix";
     }
-    [self resetContentUnder:head end:go];
+    [self resetContentUnder:[VIaRows label:sum size:13 * VIaTheme.unit weight:UIFontWeightMedium color:VIaTheme.textLight] end:go];
     NSString* now = self.sectionName;
     if ([now isEqualToString:@"JIT"]) return [self showJit:checks];
     if ([now isEqualToString:@"This phone"]) return [self showPhone];

@@ -1,7 +1,7 @@
 #pragma once
 
-// The first page: STORY MODE with what is left to do before it, the one button that takes the person into their game, FPS Boost, how the last
-// run ended, and along the lower side the way to what people change most.
+// The first page: STORY MODE with what is to be done before it or how the last run ended, the state of the three things the game needs, FPS
+// Boost, and the one large button that takes the person into their game.
 
 #import "PageViewController.h"
 

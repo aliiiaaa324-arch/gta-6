@@ -18,10 +18,14 @@
 #import "Setup.h"
 #import "SetupViewController.h"
 
+#include <algorithm>
+
 using via::app::Check;
 
 static CGFloat U(CGFloat n) { return n * VIaTheme.unit; }
-static const CGFloat kBar = 61;  // its height, of a page 375 high
+static const CGFloat kBar = 64;  // its height, of a page 375 high
+
+static const VIaPage kOrder[] = {VIaPagePlay, VIaPageSettings, VIaPageControls, VIaPageSupport, VIaPageCode};  // from left to right
 
 @implementation VIaRootViewController {
     VIaPlayViewController* _play;
@@ -30,7 +34,7 @@ static const CGFloat kBar = 61;  // its height, of a page 375 high
     VIaControlsViewController* _controls;
     VIaCodePageViewController* _code;
     UIViewController* _shown;
-    VIaNameRow *_left, *_right;
+    VIaPills* _nav;
     UILabel *_name, *_by;
 }
 
@@ -49,30 +53,14 @@ static const CGFloat kBar = 61;  // its height, of a page 375 high
     _code = [VIaCodePageViewController new];
 
     __weak VIaRootViewController* weak = self;
-    _left = [VIaNameRow new];
-    _right = [VIaNameRow new];
-    for (VIaNameRow* row in @[ _left, _right ]) {
-        row.size = U(15.7);
-        row.gap = U(19);
-        row.chosen = -1;
-        [self.view addSubview:row];
-    }
-    _left.names = @[ @"Play", @"Settings" ];
-    _left.tapped = ^(NSInteger i) { weak.page = i ? VIaPageSettings : VIaPagePlay; };
-    _right.tapped = ^(NSInteger i) { weak.page = i == 0 ? VIaPageSupport : i == 1 ? VIaPageControls : VIaPageCode; };
+    _nav = [VIaPills new];
+    _nav.tapped = ^(NSInteger i) { weak.page = kOrder[i]; };
+    [self.view addSubview:_nav];
 
     _name = [UILabel new];
-    NSMutableAttributedString* name = [[VIaTheme heading:@"Pocket " size:U(31.3) color:VIaTheme.textPrimary] mutableCopy];
-    [name appendAttributedString:[VIaTheme heading:@"VI" size:U(31.3) color:VIaTheme.accentA]];
-    _name.attributedText = name;
     _name.accessibilityLabel = @"Pocket VI";
-    NSString* version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"";
-    _by = [VIaRows label:[@"by osama · " stringByAppendingString:[VIaDeveloperMode isDeveloperBuild] ? @"Developer build" : [@"Version " stringByAppendingString:version]]
-                    size:U(11.8) weight:UIFontWeightRegular color:VIaTheme.textLight];
-    for (UILabel* l in @[ _name, _by ]) {
-        l.textAlignment = NSTextAlignmentCenter;
-        [self.view addSubview:l];
-    }
+    _by = [VIaRows label:[VIaDeveloperMode isDeveloperBuild] ? @"by osama  ·  Developer" : @"by osama" size:U(11.6) weight:UIFontWeightMedium color:VIaTheme.textSecondary];
+    for (UILabel* l in @[ _name, _by ]) [self.view addSubview:l];
     [VIaDeveloperMode attachUnlockTo:_name];
 
     [self showPages];
@@ -86,11 +74,12 @@ static const CGFloat kBar = 61;  // its height, of a page 375 high
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
-    const CGFloat w = self.view.bounds.size.width, margin = [VIaPageViewController marginOf:self.view], right = [_right width];
-    _left.frame = CGRectMake(margin, U(5), [_left width], U(51.4));
-    _right.frame = CGRectMake(w - margin - right, U(5), right, U(51.4));
-    _name.frame = CGRectMake(w / 2 - U(110), U(0.9), U(220), U(40.5));
-    _by.frame = CGRectMake(w / 2 - U(110), U(45), U(220), U(16));
+    const CGFloat w = self.view.bounds.size.width, margin = [VIaPageViewController marginOf:self.view];
+    const CGSize nav = [_nav systemLayoutSizeFittingSize:UILayoutFittingCompressedSize], name = _name.intrinsicContentSize;
+    _nav.frame = CGRectMake(w - margin - nav.width, U(17), nav.width, nav.height);
+    const CGFloat middle = U(17) + nav.height / 2;
+    _name.frame = CGRectMake(margin, middle - name.height / 2, ceil(name.width), name.height);
+    _by.frame = CGRectMake(CGRectGetMaxX(_name.frame) + U(9), middle - U(8.4), U(140), U(18));
     [self placePage];
 }
 
@@ -108,23 +97,27 @@ static const CGFloat kBar = 61;  // its height, of a page 375 high
 // VIaConsole.state is always off in the normal build.
 - (void)showPages {
     const BOOL code = VIaConsole.state != VIaConsoleOff;
-    if (_right.names.count == (code ? 3 : 2)) return;
-    _right.names = code ? @[ @"Support", @"Controls", @"Code" ] : @[ @"Support", @"Controls" ];
+    if (_nav.names.count == (code ? 5 : 4)) return;
+    NSArray* all = @[ @"Play", @"Settings", @"Controls", @"Support" ];
+    _nav.names = code ? [all arrayByAddingObject:@"Code"] : all;
     [self.view setNeedsLayout];
     if (_shown == _code && !code) self.page = VIaPageSettings;  // where the menu is brought back
 }
 
 - (void)showCount {
     const std::vector<Check> checks = [VIaSetup.shared checks];
-    [_right setCount:count_of(checks, Check::State::Problem) + count_of(checks, Check::State::ToDo) of:0];
+    [_nav setCount:count_of(checks, Check::State::Problem) + count_of(checks, Check::State::ToDo) of:3];
     [self.view setNeedsLayout];
 }
 
 - (void)setPage:(VIaPage)page {
     UIViewController* next = @[ _play, _setup, _settings, _controls, _code ][MIN(page, VIaPageCode)];
     _page = page;
-    _left.chosen = page == VIaPagePlay ? 0 : page == VIaPageSettings ? 1 : -1;
-    _right.chosen = page == VIaPageSupport ? 0 : page == VIaPageControls ? 1 : page == VIaPageCode ? 2 : -1;
+    _nav.chosen = std::find(std::begin(kOrder), std::end(kOrder), page) - std::begin(kOrder);
+    VIaTheme.accent = (const VIaAccent[]){VIaAccentPlay, VIaAccentSupport, VIaAccentSettings, VIaAccentControls, VIaAccentCode}[MIN(page, VIaPageCode)];
+    NSMutableAttributedString* name = [[NSMutableAttributedString alloc] initWithString:@"POCKET " attributes:@{NSFontAttributeName : [VIaTheme heavy:U(16.2)], NSForegroundColorAttributeName : VIaTheme.textPrimary}];
+    [name appendAttributedString:[[NSAttributedString alloc] initWithString:@"VI" attributes:@{NSFontAttributeName : [VIaTheme heavy:U(16.2)], NSForegroundColorAttributeName : VIaTheme.accentA}]];
+    _name.attributedText = name;
     if (next == _shown) return;
     UIViewController* last = _shown;
     [last willMoveToParentViewController:nil];

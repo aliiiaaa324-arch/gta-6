@@ -27,9 +27,9 @@
     around.accessibilityLabel = @"Back to the game";
     [around addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
     UIView* panel = [UIView new];
-    panel.backgroundColor = [VIaTheme.background colorWithAlphaComponent:0.96];
-    panel.layer.borderWidth = 1;
-    panel.layer.borderColor = VIaTheme.stroke.CGColor;
+    [VIaRows makeCard:panel];
+    panel.layer.cornerRadius = 24;
+    panel.clipsToBounds = YES;
     UIScrollView* scroll = [UIScrollView new];
     scroll.showsVerticalScrollIndicator = NO;
     _rows = [UIStackView new];
@@ -47,14 +47,14 @@
         [around.bottomAnchor constraintEqualToAnchor:all.bottomAnchor],
         [around.leadingAnchor constraintEqualToAnchor:all.leadingAnchor],
         [around.trailingAnchor constraintEqualToAnchor:all.trailingAnchor],
-        [panel.topAnchor constraintEqualToAnchor:all.topAnchor],
-        [panel.bottomAnchor constraintEqualToAnchor:all.bottomAnchor],
-        [panel.trailingAnchor constraintEqualToAnchor:all.trailingAnchor],
-        [panel.leadingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-380],
+        [panel.topAnchor constraintEqualToAnchor:all.topAnchor constant:14],
+        [panel.bottomAnchor constraintEqualToAnchor:all.bottomAnchor constant:-14],
+        [panel.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
+        [panel.leadingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-390],
         [scroll.topAnchor constraintEqualToAnchor:panel.topAnchor],
         [scroll.bottomAnchor constraintEqualToAnchor:panel.bottomAnchor],
         [scroll.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor constant:22],
-        [scroll.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-16],
+        [scroll.trailingAnchor constraintEqualToAnchor:panel.trailingAnchor constant:-22],
         [_rows.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:22],
         [_rows.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-22],
         [_rows.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor],

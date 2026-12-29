@@ -1,6 +1,6 @@
 #pragma once
 
-// Reusable building blocks: the rows of a list, buttons, slanted surfaces of colour.
+// Reusable building blocks: the rows of a list, buttons, names to choose from.
 
 #import <UIKit/UIKit.h>
 
@@ -8,23 +8,17 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-// A group of rows under a heading, or under a line alone.
+// A field with a group of rows in it, under a heading or without one.
 @interface VIaCardView : UIView
 @property(nonatomic, readonly) UIStackView* stack;  // add the card's content here
-@property(nonatomic, readonly, copy, nullable) NSString* title;  // as given (the header draws it in capitals); lets a test or a screenshot find a card
+@property(nonatomic, readonly, copy, nullable) NSString* title;  // lets a test or a screenshot find a card
 - (instancetype)initWithTitle:(nullable NSString*)title symbol:(nullable NSString*)symbol;
 @end
 
-@interface VIaChipView : UIView
-+ (instancetype)chip:(NSString*)text symbol:(nullable NSString*)symbol status:(VIaStatus)status;
-@end
-
 typedef NS_ENUM(NSInteger, VIaButtonStyle) {
-    VIaButtonStylePrimary,      // cream, with a slanted end
-    VIaButtonStyleSecondary,    // a border
-    VIaButtonStyleDestructive,  // the same in red
-    VIaButtonStylePlay,         // the primary one, larger
-    VIaButtonStyleChosen,       // no border, orange: what is chosen among buttons of a list
+    VIaButtonStylePrimary,      // in the colour of the page
+    VIaButtonStyleSecondary,    // grey
+    VIaButtonStyleDestructive,  // red on grey
 };
 
 @interface VIaButton : UIButton
@@ -33,31 +27,19 @@ typedef NS_ENUM(NSInteger, VIaButtonStyle) {
 @property(nonatomic) BOOL waiting;  // an activity indicator in the symbol's place
 @end
 
-// A surface of strong colours with a slanted side; the lines in it run along that side.
-typedef NS_ENUM(NSInteger, VIaColors) { VIaColorsSunset, VIaColorsNeon, VIaColorsLagoon, VIaColorsViolet, VIaColorsEmber, VIaColorsPalm };
-@interface VIaColorView : UIView
-- (instancetype)initWithColors:(VIaColors)colors;
-@property(nonatomic) VIaColors colors;
-@property(nonatomic) CGFloat slantLeft;   // how much farther to the left that side ends at the bottom than at the top
-@property(nonatomic) CGFloat slantRight;
-@property(nonatomic) CGFloat shade;       // 0 to 1: darkened, for text over it
-@property(nonatomic) BOOL shadeFromLeft;  // more of it at the left end
-@end
-
-// Names beside each other, in capitals, with a line under the chosen one.
-@interface VIaNameRow : UIView
-@property(nonatomic) CGFloat size, gap;
+// Names beside each other, one of them chosen.
+@interface VIaPills : UIView
 @property(nonatomic, copy) NSArray<NSString*>* names;
-@property(nonatomic) NSInteger chosen;           // -1: none
+@property(nonatomic) NSInteger chosen;  // -1: none
+@property(nonatomic) BOOL onTrack;      // on a grey ground of their own
 @property(nonatomic, copy) void (^tapped)(NSInteger i);
-- (void)setCount:(NSUInteger)n of:(NSInteger)i;  // a small number behind a name, 0: none
-- (CGFloat)width;
+- (void)setCount:(NSUInteger)n of:(NSUInteger)i;  // beside that name, unless 0
 @end
 
 @interface VIaRows : NSObject
-// A line of a list: a title, a grey text under it, and at the end what is to be pressed. All rows end in the same column.
+// A line of a list: a title, a grey text under it, and at the end what is to be pressed.
 + (UIView*)row:(NSString*)title detail:(nullable NSString*)detail end:(nullable UIView*)end;
-// A bordered button for the end of a line. With `values` a press opens the choice among them.
+// A button for the end of a line. With `values` a press opens the choice among them.
 + (UIButton*)button:(NSString*)title tapped:(void (^)(UIView* button))tapped;
 + (UIButton*)button:(NSString*)title values:(NSArray<NSString*>*)values selected:(NSInteger)selected changed:(void (^)(NSInteger index))changed;
 // A line with a state icon, a text and an optional grey detail underneath.
@@ -67,10 +49,11 @@ typedef NS_ENUM(NSInteger, VIaColors) { VIaColorsSunset, VIaColorsNeon, VIaColor
 + (UILabel*)caption:(NSString*)text;
 + (UILabel*)label:(NSString*)text size:(CGFloat)size weight:(UIFontWeight)weight color:(UIColor*)color;  // as many lines as it takes
 + (UIView*)separator;
++ (void)makeCard:(UIView*)v;  // gives it the ground and the round corners of a card
 // A small button with text only, for the end of a line.
 + (UIButton*)link:(NSString*)title tapped:(void (^)(UIView* button))tapped;
 + (UISegmentedControl*)choice:(NSArray<NSString*>*)names selected:(NSInteger)selected changed:(void (^)(NSInteger index))changed;
-// `title` with On or Off at the end.
+// `title` with a switch at the end.
 + (UIView*)toggle:(NSString*)title on:(BOOL)on changed:(void (^)(BOOL on))changed;
 + (UIView*)toggle:(NSString*)title detail:(nullable NSString*)detail on:(BOOL)on changed:(void (^)(BOOL on))changed;
 // `title` with a slider at the end; `text` names a value beside it.

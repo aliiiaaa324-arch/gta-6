@@ -12,11 +12,10 @@ static UITextField* FieldOf(const Option& o) {
     UITextField* t = [UITextField new];
     t.text = ns_of([VIaSettings.shared valueOf:o.key]);
     t.placeholder = o.usual.empty() ? @"None" : ns_of(o.usual);
-    t.font = [VIaTheme mono:15 * VIaTheme.unit];
+    t.font = [VIaTheme mono:12.5 * VIaTheme.unit];
     t.textColor = VIaTheme.textPrimary;
-    t.backgroundColor = VIaTheme.background;
-    t.layer.borderWidth = 1;
-    t.layer.borderColor = VIaTheme.border.CGColor;
+    t.backgroundColor = VIaTheme.cardRaised;
+    t.layer.cornerRadius = 9 * VIaTheme.unit;
     t.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 12, 1)];
     t.leftViewMode = UITextFieldViewModeAlways;
     t.autocorrectionType = UITextAutocorrectionTypeNo;
@@ -27,7 +26,7 @@ static UITextField* FieldOf(const Option& o) {
     t.keyboardType = UIKeyboardTypeASCIICapable;
     t.returnKeyType = UIReturnKeyDone;
     t.accessibilityLabel = ns_of(o.title);
-    [t.heightAnchor constraintEqualToConstant:38 * VIaTheme.unit].active = YES;
+    [t.heightAnchor constraintEqualToConstant:32 * VIaTheme.unit].active = YES;
     [t.widthAnchor constraintEqualToConstant:170 * VIaTheme.unit].active = YES;
     const std::string key = o.key;
     [t addAction:[UIAction actionWithHandler:^(UIAction* a) { [(UITextField*)a.sender resignFirstResponder]; }] forControlEvents:UIControlEventEditingDidEndOnExit];

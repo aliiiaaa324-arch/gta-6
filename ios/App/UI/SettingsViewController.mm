@@ -42,42 +42,6 @@ UIView* VIaProgrammingMenuChoice(BOOL hint) {
     return v;
 }
 
-// The three presets with a line under the one in use, and what it means.
-@interface VIaPresetRow : UIView
-@end
-@implementation VIaPresetRow {
-    VIaNameRow* _names;
-    UILabel* _text;
-}
-- (instancetype)initWithFrame:(CGRect)frame {
-    if (!(self = [super initWithFrame:frame])) return nil;
-    NSMutableArray<NSString*>* names = [NSMutableArray new];
-    for (const Preset& p : via::app::presets()) [names addObject:ns_of(p.name)];
-    const Preset* used = via::app::preset_in_use(kChosen);
-    const bool boost = kChosen("boost") == "on";
-    _names = [VIaNameRow new];
-    _names.size = U(16.7);
-    _names.gap = U(32);
-    _names.names = names;
-    _names.chosen = used && !boost ? used - via::app::presets().data() : -1;
-    _names.tapped = ^(NSInteger i) { [VIaSettings.shared usePreset:via::app::presets()[static_cast<size_t>(i)]]; };
-    NSString* text = boost ? @"FPS Boost is on. A preset turns it off." : used ? ns_of(used->hint) : @"Your own mixture. A preset replaces it.";
-    _text = [VIaRows label:text size:U(12.5) weight:UIFontWeightRegular color:VIaTheme.textLight];
-    _text.numberOfLines = 3;
-    _text.adjustsFontSizeToFitWidth = YES;
-    _text.minimumScaleFactor = 0.8;
-    [self addSubview:_names];
-    [self addSubview:_text];
-    return self;
-}
-- (void)layoutSubviews {
-    [super layoutSubviews];
-    const CGFloat w = [_names width], h = self.bounds.size.height;
-    _names.frame = CGRectMake(0, 0, w, h);
-    _text.frame = CGRectMake(w + U(34), 0, MAX(0, self.bounds.size.width - w - U(34)), h);
-}
-@end
-
 @implementation VIaSettingsViewController {
     NSDictionary<NSString*, NSNumber*>* _sizes;  // of what is in Storage, counted off the main thread
     BOOL _counting;
@@ -109,8 +73,31 @@ UIView* VIaProgrammingMenuChoice(BOOL hint) {
     return s;
 }
 
+// The three presets, and beside them what the one in use means.
+- (UIView*)presets {
+    NSMutableArray<NSString*>* names = [NSMutableArray new];
+    for (const Preset& p : via::app::presets()) [names addObject:ns_of(p.name)];
+    const Preset* used = via::app::preset_in_use(kChosen);
+    const bool boost = kChosen("boost") == "on";
+    VIaPills* pills = [VIaPills new];
+    pills.onTrack = YES;
+    pills.names = names;
+    pills.chosen = used && !boost ? used - via::app::presets().data() : -1;
+    pills.tapped = ^(NSInteger i) { [VIaSettings.shared usePreset:via::app::presets()[static_cast<size_t>(i)]]; };
+    [pills setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    UILabel* text = [VIaRows caption:boost ? @"FPS Boost is on. A preset turns it off." : used ? ns_of(used->hint) : @"Your own mixture. A preset replaces it."];
+    text.numberOfLines = 2;
+    text.adjustsFontSizeToFitWidth = YES;
+    text.minimumScaleFactor = 0.8;
+    [text setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    UIStackView* row = [[UIStackView alloc] initWithArrangedSubviews:@[ pills, text ]];
+    row.spacing = U(14);
+    row.alignment = UIStackViewAlignmentCenter;
+    return row;
+}
+
 - (void)rebuild {
-    [self resetContentUnder:[VIaPresetRow new] end:nil];
+    [self resetContentUnder:[self presets] end:nil];
     NSString* now = self.sectionName;
     if ([now isEqualToString:@"Saves"]) return [self showSaves];
     if ([now isEqualToString:@"Controls"]) return [self showControls];
@@ -153,11 +140,13 @@ UIView* VIaProgrammingMenuChoice(BOOL hint) {
     t.returnKeyType = UIReturnKeyDone;
     UIImageView* glass = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"magnifyingglass"]];
     glass.tintColor = VIaTheme.textSecondary;
-    glass.contentMode = UIViewContentModeLeft;
-    glass.frame = CGRectMake(0, 0, U(32), U(20));
+    glass.contentMode = UIViewContentModeCenter;
+    glass.frame = CGRectMake(0, 0, U(38), U(20));
     t.leftView = glass;
     t.leftViewMode = UITextFieldViewModeAlways;
-    [t.heightAnchor constraintEqualToConstant:U(38)].active = YES;
+    t.backgroundColor = VIaTheme.card;
+    t.layer.cornerRadius = U(12);
+    [t.heightAnchor constraintEqualToConstant:U(36)].active = YES;
     __weak VIaSettingsViewController* weak = self;
     [t addAction:[UIAction actionWithHandler:^(UIAction* a) { [weak searchFor:((UITextField*)a.sender).text]; }] forControlEvents:UIControlEventEditingChanged];
     [t addAction:[UIAction actionWithHandler:^(UIAction* a) { [(UITextField*)a.sender resignFirstResponder]; }] forControlEvents:UIControlEventEditingDidEndOnExit];
@@ -184,7 +173,7 @@ UIView* VIaProgrammingMenuChoice(BOOL hint) {
     for (VIaSaveProfile* p in [VIaSaves profiles]) {
         NSString* what = p.files ? [NSString stringWithFormat:@"%@, saved %@", [VIaTheme formatBytes:p.bytes], [at stringFromDate:p.last]] : @"Nothing saved yet.";
         const BOOL on = [p.folder.lastPathComponent isEqualToString:used.folder.lastPathComponent];
-        UIView* end = on ? [VIaButton buttonWithTitle:@"Selected" symbol:nil style:VIaButtonStyleChosen] : [VIaRows button:@"Use" tapped:^(UIView*) { [VIaSaves use:p]; }];
+        UIView* end = on ? [VIaRows label:@"Selected" size:U(12.8) weight:UIFontWeightSemibold color:VIaTheme.accentB] : [VIaRows button:@"Use" tapped:^(UIView*) { [VIaSaves use:p]; }];
         [rows addObject:[VIaRows row:p.name detail:what end:end]];
     }
     [rows addObject:[VIaRows row:@"Keep a copy" detail:@"The selected profile as a ZIP, for Files or another phone." end:[VIaRows button:@"Export" tapped:^(UIView*) {

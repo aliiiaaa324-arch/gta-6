@@ -155,6 +155,8 @@ jobs:
         run: python3 -I -B tools/ios/test_make_variants.py
       - name: UI string lint tests (no percent-s in NSString formats, which garbled the arrows on screen)
         run: python3 -I -B tools/ios/test_lint_ui_strings.py
+      - name: Every option of the app is read by the engine or the app
+        run: python3 -I -B tools/ios/test_options_reach_engine.py
       - name: Icon script tests (a custom icon picture becomes the two opaque iPhone sizes)
         run: |
           python3 -m venv "$RUNNER_TEMP/iconenv"

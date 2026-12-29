@@ -4,46 +4,22 @@
 
 static CGFloat U(CGFloat n) { return n * VIaTheme.unit; }
 
-// The names of a page's sections, one under the other, over a slanted surface of colour.
-@interface VIaSectionList : UIView
+// The names of a page's sections, one under the other.
+@interface VIaSectionList : UIScrollView
 @property(nonatomic, copy) NSArray<NSString*>* names;
 @property(nonatomic) NSInteger chosen;
-@property(nonatomic) CGFloat margin;
 @property(nonatomic, copy) void (^changed)(NSInteger i);
-- (instancetype)initWithColors:(VIaColors)colors;
 @end
 
 @implementation VIaSectionList {
-    VIaColorView* _surface;
-    CAShapeLayer* _edge;
-    UIScrollView* _scroll;
-    CAGradientLayer* _fade;
     NSMutableArray<UIButton*>* _buttons;
-    UIView* _mark;
     CGFloat _revealedIn;  // the height the chosen name was last brought into view for
 }
 
-- (instancetype)initWithColors:(VIaColors)colors {
-    if (!(self = [super initWithFrame:CGRectZero])) return nil;
-    _surface = [[VIaColorView alloc] initWithColors:colors];
-    _surface.shade = 0.5;
-    _surface.shadeFromLeft = YES;
-    [self addSubview:_surface];
-    _edge = [CAShapeLayer layer];
-    _edge.strokeColor = [UIColor colorWithWhite:1 alpha:0.35].CGColor;
-    _edge.fillColor = nil;
-    _edge.lineWidth = 1;
-    [self.layer addSublayer:_edge];
-    _scroll = [UIScrollView new];
-    _scroll.showsVerticalScrollIndicator = NO;
-    _scroll.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
-    [self addSubview:_scroll];
-    _fade = [CAGradientLayer layer];
-    _fade.colors = @[ (id)UIColor.blackColor.CGColor, (id)UIColor.blackColor.CGColor, (id)UIColor.clearColor.CGColor ];
-    _fade.locations = @[ @0, @0.86, @1 ];
-    _mark = [UIView new];
-    _mark.backgroundColor = VIaTheme.accentA;
-    [_scroll addSubview:_mark];
+- (instancetype)initWithFrame:(CGRect)frame {
+    if (!(self = [super initWithFrame:frame])) return nil;
+    self.showsVerticalScrollIndicator = NO;
+    self.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
     _buttons = [NSMutableArray new];
     return self;
 }
@@ -57,12 +33,14 @@ static CGFloat U(CGFloat n) { return n * VIaTheme.unit; }
     [_names enumerateObjectsUsingBlock:^(NSString* name, NSUInteger i, BOOL*) {
         UIButton* b = [UIButton buttonWithType:UIButtonTypeCustom];
         b.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
+        b.layer.cornerRadius = U(10.5);
+        b.layer.cornerCurve = kCACornerCurveContinuous;
         b.accessibilityLabel = name;
         [b addAction:[UIAction actionWithHandler:^(UIAction*) {
             weak.chosen = static_cast<NSInteger>(i);
             weak.changed(weak.chosen);
         }] forControlEvents:UIControlEventTouchUpInside];
-        [self->_scroll addSubview:b];
+        [self addSubview:b];
         [self->_buttons addObject:b];
     }];
     [self showChosen];
@@ -79,34 +57,26 @@ static CGFloat U(CGFloat n) { return n * VIaTheme.unit; }
 - (void)showChosen {
     [_buttons enumerateObjectsUsingBlock:^(UIButton* b, NSUInteger i, BOOL*) {
         const BOOL on = static_cast<NSInteger>(i) == self->_chosen;
-        [b setAttributedTitle:[VIaTheme heading:self->_names[i] size:U(16.7) color:on ? VIaTheme.textPrimary : [VIaTheme hex:0xD5CFD5 alpha:0.92]] forState:UIControlStateNormal];
+        UIButtonConfiguration* c = [UIButtonConfiguration plainButtonConfiguration];
+        c.contentInsets = NSDirectionalEdgeInsetsMake(0, U(13), 0, U(8));
+        c.background.backgroundColor = UIColor.clearColor;
+        c.attributedTitle = [VIaTheme heading:self->_names[i] size:U(13) color:on ? UIColor.whiteColor : [VIaTheme hex:0xA9A6B0 alpha:1]];
+        c.titleLineBreakMode = NSLineBreakByTruncatingTail;
+        b.configuration = c;
+        b.backgroundColor = on ? VIaTheme.accentA : UIColor.clearColor;
         b.selected = on;
     }];
 }
 
 - (void)layoutSubviews {
     [super layoutSubviews];
-    const CGFloat h = self.bounds.size.height, top = _margin + U(147), slant = U(44);
-    [CATransaction begin];
-    CATransaction.disableActions = YES;
-    _surface.slantRight = slant;
-    _surface.frame = CGRectMake(0, 0, top, h);
-    UIBezierPath* p = [UIBezierPath bezierPath];
-    [p moveToPoint:CGPointMake(top, 0)];
-    [p addLineToPoint:CGPointMake(top - slant, h)];
-    _edge.path = p.CGPath;
-    _scroll.frame = CGRectMake(0, 0, top, h);
-    const CGFloat step = U(44);
-    [_buttons enumerateObjectsUsingBlock:^(UIButton* b, NSUInteger i, BOOL*) { b.frame = CGRectMake(self->_margin, step * i, U(130), step); }];
-    _scroll.contentSize = CGSizeMake(top, step * _buttons.count + U(24));
-    _mark.frame = CGRectMake(_margin - U(15.5), step * _chosen + U(11), U(3), U(22));
-    if (h > 0 && h != _revealedIn) {
-        _revealedIn = h;
-        const CGFloat y = _scroll.contentOffset.y, first = step * _chosen - U(12), last = step * (_chosen + 1) + U(12) - h;
-        _scroll.contentOffset = CGPointMake(0, MIN(MAX(MIN(MAX(y, last), first), 0), MAX(0, _scroll.contentSize.height - h)));
-    }
-    _fade.frame = CGRectMake(0, _scroll.contentOffset.y, top, h);
-    [CATransaction commit];
+    const CGFloat w = self.bounds.size.width, h = self.bounds.size.height, step = U(31.5);
+    [_buttons enumerateObjectsUsingBlock:^(UIButton* b, NSUInteger i, BOOL*) { b.frame = CGRectMake(0, step * i, w, step - U(1)); }];
+    self.contentSize = CGSizeMake(w, step * _buttons.count + U(18));
+    if (h <= 0 || h == _revealedIn) return;
+    _revealedIn = h;
+    const CGFloat first = step * _chosen, last = step * (_chosen + 1) + U(18) - h;
+    self.contentOffset = CGPointMake(0, MIN(MAX(MIN(MAX(self.contentOffset.y, last), first), 0), MAX(0, self.contentSize.height - h)));
 }
 
 @end
@@ -125,7 +95,6 @@ static CGFloat U(CGFloat n) { return n * VIaTheme.unit; }
 - (UIScrollView*)scroll { return _scroll; }
 - (UIStackView*)content { return _content; }
 - (NSArray<NSString*>*)sections { return @[]; }
-- (VIaColors)colors { return VIaColorsSunset; }
 - (void)rebuild {}
 - (NSString*)watched { return nil; }
 
@@ -165,7 +134,7 @@ static CGFloat U(CGFloat n) { return n * VIaTheme.unit; }
     [_listArea addSubview:_scroll];
     _content = [UIStackView new];
     _content.axis = UILayoutConstraintAxisVertical;
-    _content.spacing = U(18);
+    _content.spacing = U(12);
     _content.translatesAutoresizingMaskIntoConstraints = NO;
     [_scroll addSubview:_content];
     [NSLayoutConstraint activateConstraints:@[
@@ -205,10 +174,9 @@ static CGFloat U(CGFloat n) { return n * VIaTheme.unit; }
     [super viewDidLayoutSubviews];
     const CGSize s = self.view.bounds.size;
     const UIEdgeInsets safe = self.view.safeAreaInsets;
-    const CGFloat margin = [VIaPageViewController marginOf:self.view], top = safe.top + U(67);
-    const CGFloat left = _list ? margin + U(156) : margin;
-    _list.margin = margin;
-    _list.frame = CGRectMake(0, top, margin + U(147), s.height - top);
+    const CGFloat margin = [VIaPageViewController marginOf:self.view], top = safe.top + (_close ? U(52) : _head ? U(44) : U(2));
+    const CGFloat left = _list ? margin + U(164) : margin;
+    _list.frame = CGRectMake(margin, safe.top + U(2), U(148), s.height - safe.top - U(2));
     [_list setNeedsLayout];
     _listArea.frame = CGRectMake(left, top, s.width - margin - left, s.height - top);
     [CATransaction begin];
@@ -216,18 +184,18 @@ static CGFloat U(CGFloat n) { return n * VIaTheme.unit; }
     _listArea.layer.mask.frame = _listArea.bounds;
     [CATransaction commit];
     _scroll.frame = _listArea.bounds;
-    const CGFloat middle = safe.top + U(31);
+    const CGFloat middle = safe.top + (self.parentViewController ? U(17.5) : U(24));
     CGFloat right = s.width - margin;
     if (_close) {
-        _close.frame = CGRectMake(right - U(38), middle - U(19), U(38), U(38));
-        right -= U(52);
+        _close.frame = CGRectMake(right - U(32), middle - U(16), U(32), U(32));
+        right -= U(44);
     }
     if (_headEnd) {
         const CGSize e = [_headEnd systemLayoutSizeFittingSize:UILayoutFittingCompressedSize];
         _headEnd.frame = CGRectMake(right - e.width, middle - e.height / 2, e.width, e.height);
         right -= e.width + U(20);
     }
-    _head.frame = CGRectMake(margin, middle - U(24), right - margin, U(48));
+    _head.frame = CGRectMake(left, middle - U(17.5), right - left, U(35));
     [self coveredChanged:nil];
 }
 
@@ -259,10 +227,10 @@ static CGFloat U(CGFloat n) { return n * VIaTheme.unit; }
     _close = [UIButton buttonWithType:UIButtonTypeSystem primaryAction:[UIAction actionWithHandler:^(UIAction*) {
         [weak dismissViewControllerAnimated:YES completion:nil];
     }]];
-    [_close setImage:[UIImage systemImageNamed:@"xmark" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:U(16) weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];
+    [_close setImage:[UIImage systemImageNamed:@"xmark" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:U(12) weight:UIImageSymbolWeightBold]] forState:UIControlStateNormal];
     _close.tintColor = VIaTheme.textPrimary;
-    _close.layer.borderWidth = 1;
-    _close.layer.borderColor = VIaTheme.border.CGColor;
+    _close.backgroundColor = VIaTheme.cardRaised;
+    _close.layer.cornerRadius = U(16);
     _close.accessibilityLabel = @"Close";
     [self.view addSubview:_close];
     [self.view setNeedsLayout];
@@ -276,14 +244,14 @@ static CGFloat U(CGFloat n) { return n * VIaTheme.unit; }
 
 - (void)resetContentWithTitle:(NSString*)title subtitle:(NSString*)subtitle {
     UILabel* t = [UILabel new];
-    t.attributedText = [VIaTheme heading:title size:U(26) color:VIaTheme.textPrimary];
+    t.attributedText = [VIaTheme heading:title size:U(20) color:VIaTheme.textPrimary];
     t.accessibilityTraits = UIAccessibilityTraitHeader;
     [t setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     [t setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    UILabel* s = [VIaRows label:subtitle ?: @"" size:U(13.3) weight:UIFontWeightRegular color:VIaTheme.textLight];
+    UILabel* s = [VIaRows label:subtitle ?: @"" size:U(11.6) weight:UIFontWeightRegular color:VIaTheme.textSecondary];
     s.numberOfLines = 2;
     UIStackView* head = [[UIStackView alloc] initWithArrangedSubviews:@[ t, s ]];
-    head.spacing = U(26);
+    head.spacing = U(16);
     head.alignment = UIStackViewAlignmentCenter;
     [self resetContentUnder:head end:nil];
 }
@@ -297,11 +265,11 @@ static CGFloat U(CGFloat n) { return n * VIaTheme.unit; }
     [_headEnd removeFromSuperview];
     _head = head;
     _headEnd = end;
-    [self.view addSubview:head];
+    if (head) [self.view addSubview:head];
     if (end) [self.view addSubview:end];
     NSArray<NSString*>* names = [self sections];
     if (names.count && !_list) {
-        _list = [[VIaSectionList alloc] initWithColors:[self colors]];
+        _list = [VIaSectionList new];
         __weak VIaPageViewController* weak = self;
         _list.changed = ^(NSInteger i) { [weak openSection:[weak sections][static_cast<NSUInteger>(i)]]; };
         [self.view insertSubview:_list atIndex:0];
@@ -321,7 +289,16 @@ static CGFloat U(CGFloat n) { return n * VIaTheme.unit; }
     }
     UIStackView* v = [[UIStackView alloc] initWithArrangedSubviews:all];
     v.axis = UILayoutConstraintAxisVertical;
-    [_content addArrangedSubview:v];
+    v.translatesAutoresizingMaskIntoConstraints = NO;
+    UIView* card = [UIView new];
+    [VIaRows makeCard:card];
+    card.clipsToBounds = YES;
+    [card addSubview:v];
+    [NSLayoutConstraint activateConstraints:@[  // the line over the first row in sight is outside the card
+        [v.topAnchor constraintEqualToAnchor:card.topAnchor constant:-1], [v.bottomAnchor constraintEqualToAnchor:card.bottomAnchor],
+        [v.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:U(15)], [v.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-U(15)],
+    ]];
+    [_content addArrangedSubview:card];
     return all;
 }
 @end

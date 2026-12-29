@@ -151,7 +151,7 @@ UIImage* VIaPadSymbol(const std::string& symbol, CGFloat size) {
 - (void)showChosen {
     for (VIaPadElement* e in _elements) {
         const BOOL on = _editing && [ns_of(e->button.id) isEqualToString:_chosen];
-        e.view.layer.borderColor = (on ? VIaTheme.accentA : [UIColor colorWithWhite:1 alpha:0.35]).CGColor;
+        e.view.layer.borderColor = (on ? VIaTheme.accentA : [UIColor colorWithWhite:1 alpha:0.22]).CGColor;
         e.view.layer.borderWidth = on ? 3 : 1;
         [self shade:e];
     }
@@ -159,7 +159,7 @@ UIImage* VIaPadSymbol(const std::string& symbol, CGFloat size) {
 
 - (void)shade:(VIaPadElement*)e {
     const BOOL down = !_editing && (e.touch || e.latched) && !e.thumb;
-    e.view.backgroundColor = down ? [VIaTheme.accentA colorWithAlphaComponent:0.75] : [UIColor colorWithRed:0.05 green:0.05 blue:0.08 alpha:0.5];
+    e.view.backgroundColor = down ? [VIaTheme.accentA colorWithAlphaComponent:0.75] : [UIColor colorWithRed:0.05 green:0.05 blue:0.06 alpha:0.45];
 }
 
 - (void)layoutSubviews {
@@ -173,13 +173,13 @@ UIImage* VIaPadSymbol(const std::string& symbol, CGFloat size) {
         c.y = MAX(d / 2, MIN(b.height - d / 2, c.y));
         e.view.bounds = CGRectMake(0, 0, d, d);
         e.view.center = c;
+        e.view.layer.cornerRadius = d / 2;
         if (e.thumb) {
-            e.view.layer.cornerRadius = d / 2;
             e.thumb.bounds = CGRectMake(0, 0, d * 0.44, d * 0.44);
             e.thumb.layer.cornerRadius = d * 0.22;
             if (!e.touch) e.thumb.center = CGPointMake(d / 2, d / 2);
         } else if (e.icon.frame.size.width != d) {
-            e.icon.frame = e.label.frame = CGRectInset(e.view.bounds, 3, 3);
+            e.icon.frame = e.label.frame = CGRectInset(e.view.bounds, 4, 4);
             e.icon.image = VIaPadSymbol(e->button.symbol, d * 0.4);
             e.label.attributedText = e.icon.image ? nil : [VIaTheme heading:ns_of(e->button.name) size:d * 0.26 color:UIColor.whiteColor];
         }

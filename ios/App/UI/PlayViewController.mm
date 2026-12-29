@@ -8,7 +8,6 @@
 #import "EngineBridge.h"
 #import "Game.h"
 #import "JitBridge.h"
-#import "PadHub.h"
 #import "RootViewController.h"
 #import "Saves.h"
 #import "Settings.h"
@@ -26,113 +25,95 @@ static CGFloat U(CGFloat n) { return n * VIaTheme.unit; }
 
 static const via::app::ValueOf kChosen = [](const std::string& key) { return [VIaSettings.shared valueOf:key]; };
 
-// One of the slanted fields along the lower side.
-@interface VIaTile : UIControl
-- (instancetype)initWithTitle:(NSString*)title colors:(VIaColors)colors chosen:(BOOL)chosen;
-@property(nonatomic, readonly) UILabel* sub;
-@property(nonatomic) CGFloat textAt;  // from its left side
-@property(nonatomic) CGFloat slantLeft, slantRight;
+// The large button: a surface in the colour of the page, a round field with a symbol in its middle, and what it does in the lower corner.
+@interface VIaPlayButton : UIButton
+- (instancetype)initWithName:(NSString*)name symbol:(NSString*)symbol waiting:(BOOL)waiting;
 @end
-@implementation VIaTile {
-    VIaColorView* _surface;
-    UILabel* _title;
-    UIView* _line;
+@implementation VIaPlayButton {
+    UIView* _round;
+    UIView* _sign;
+    UILabel* _name;
+    BOOL _triangle;
 }
-- (instancetype)initWithTitle:(NSString*)title colors:(VIaColors)colors chosen:(BOOL)chosen {
+- (instancetype)initWithName:(NSString*)name symbol:(NSString*)symbol waiting:(BOOL)waiting {
     if (!(self = [super initWithFrame:CGRectZero])) return nil;
-    _surface = [[VIaColorView alloc] initWithColors:colors];
-    _surface.shade = chosen ? 0.12 : 0.3;
-    _title = [UILabel new];
-    _title.attributedText = [VIaTheme heading:title size:U(17) color:VIaTheme.textPrimary];
-    _sub = [VIaRows label:@"" size:U(11.6) weight:UIFontWeightRegular color:VIaTheme.textLight];
-    _sub.numberOfLines = 1;
-    _sub.lineBreakMode = NSLineBreakByTruncatingTail;
-    _line = [UIView new];
-    _line.backgroundColor = VIaTheme.accentA;
-    _line.hidden = !chosen;
-    for (UIView* v in @[ _surface, _title, _sub, _line ]) {
+    self.backgroundColor = VIaTheme.accentA;
+    self.layer.cornerRadius = U(24);
+    self.layer.cornerCurve = kCACornerCurveContinuous;
+    self.accessibilityLabel = name;
+    _round = [UIView new];
+    _round.backgroundColor = VIaTheme.textPrimary;
+    if (waiting) {
+        UIActivityIndicatorView* wheel = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleLarge];
+        wheel.color = VIaTheme.ink;
+        [wheel startAnimating];
+        _sign = wheel;
+    } else {
+        _triangle = [symbol isEqualToString:@"play.fill"];
+        UIImageSymbolConfiguration* size = [UIImageSymbolConfiguration configurationWithPointSize:U(_triangle ? 46 : 36) weight:UIImageSymbolWeightBold];
+        UIImageView* icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:symbol withConfiguration:size]];
+        icon.contentMode = UIViewContentModeCenter;
+        icon.tintColor = VIaTheme.ink;
+        _sign = icon;
+    }
+    _name = [UILabel new];
+    _name.attributedText = [VIaTheme heading:name size:U(18.5) color:UIColor.whiteColor];
+    _name.adjustsFontSizeToFitWidth = YES;
+    _name.minimumScaleFactor = 0.6;
+    for (UIView* v in @[ _round, _sign, _name ]) {
         v.userInteractionEnabled = NO;
         [self addSubview:v];
     }
-    self.isAccessibilityElement = YES;
-    self.accessibilityLabel = title;
-    self.accessibilityTraits = UIAccessibilityTraitButton;
     return self;
 }
 - (void)layoutSubviews {
     [super layoutSubviews];
     const CGSize s = self.bounds.size;
-    _surface.slantLeft = _slantLeft;
-    _surface.slantRight = _slantRight;
-    _surface.frame = self.bounds;
-    [_surface setNeedsLayout];
-    const CGFloat w = s.width - _textAt - _slantRight - U(4);
-    _title.frame = CGRectMake(_textAt, U(42), w, U(25));
-    _sub.frame = CGRectMake(_textAt, U(65), w, U(16));
-    _line.frame = CGRectMake(_slantLeft, 0, s.width - _slantLeft, U(2.5));
+    const CGFloat d = U(112);
+    const CGPoint middle = CGPointMake(s.width / 2, s.height / 2 - U(10));
+    _round.bounds = CGRectMake(0, 0, d, d);
+    _round.center = middle;
+    _round.layer.cornerRadius = d / 2;
+    _sign.bounds = CGRectMake(0, 0, d, d);
+    _sign.center = CGPointMake(middle.x + (_triangle ? U(4) : 0), middle.y);
+    _name.frame = CGRectMake(U(20), s.height - U(43), s.width - U(40), U(28));
 }
 - (void)setHighlighted:(BOOL)highlighted {
     [super setHighlighted:highlighted];
-    self.alpha = highlighted ? 0.7 : 1;
+    [UIView animateWithDuration:0.12 animations:^{
+        self.transform = highlighted ? CGAffineTransformMakeScale(0.975, 0.975) : CGAffineTransformIdentity;
+        self->_round.transform = highlighted ? CGAffineTransformMakeScale(0.93, 0.93) : CGAffineTransformIdentity;
+    }];
+}
+- (void)setEnabled:(BOOL)enabled {
+    [super setEnabled:enabled];
+    self.alpha = enabled ? 1 : 0.45;
 }
 @end
 
 @implementation VIaPlayViewController {
     UILabel *_title, *_detail;
-    UIStackView* _steps;
-    VIaColorView* _panel;
-    UILabel *_boostTitle, *_boostText;
-    UIView *_boost, *_note;
-    NSArray<VIaTile*>* _tiles;
+    UIView *_state, *_note, *_debugger;
+    UISwitch* _boost;
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.scroll.superview.hidden = YES;  // this page has a place for everything
-
-    _panel = [[VIaColorView alloc] initWithColors:VIaColorsSunset];
-    [self.view addSubview:_panel];
     _title = [UILabel new];
-    _title.attributedText = [VIaTheme heading:@"Story mode" size:U(61.5) color:VIaTheme.textPrimary];
+    _title.attributedText = [[NSAttributedString alloc] initWithString:@"Story Mode" attributes:@{NSFontAttributeName : [VIaTheme heavy:U(45)], NSForegroundColorAttributeName : VIaTheme.textPrimary, NSKernAttributeName : @(-U(1.2))}];
     _title.accessibilityIdentifier = @"headline";
-    _detail = [VIaRows label:@"" size:U(13.6) weight:UIFontWeightRegular color:VIaTheme.textLight];
+    _detail = [VIaRows label:@"" size:U(12.8) weight:UIFontWeightRegular color:VIaTheme.textSecondary];
     _detail.numberOfLines = 3;
     _detail.adjustsFontSizeToFitWidth = YES;
     _detail.minimumScaleFactor = 0.75;
-    _boostTitle = [UILabel new];
-    _boostTitle.attributedText = [VIaTheme heading:@"FPS Boost" size:U(34) color:UIColor.whiteColor];
-    _boostText = [VIaRows label:@"" size:U(13) weight:UIFontWeightMedium color:UIColor.whiteColor];
-    for (UIView* v in @[ _title, _detail, _boostTitle, _boostText ]) [self.view addSubview:v];
-
-    __weak VIaPlayViewController* weak = self;
-    VIaTile* (^tile)(NSString*, VIaColors, void (^)(VIaRootViewController*)) = ^VIaTile*(NSString* name, VIaColors colors, void (^open)(VIaRootViewController*)) {
-        VIaTile* t = [[VIaTile alloc] initWithTitle:name colors:colors chosen:NO];
-        [t addAction:[UIAction actionWithHandler:^(UIAction*) {
-            if (VIaRootViewController* root = weak ? [VIaRootViewController over:weak] : nil) open(root);
-        }] forControlEvents:UIControlEventTouchUpInside];
-        return t;
-    };
-    VIaTile* story = [[VIaTile alloc] initWithTitle:@"Story mode" colors:VIaColorsNeon chosen:YES];
-    [story addAction:[UIAction actionWithHandler:^(UIAction*) { [weak press]; }] forControlEvents:UIControlEventTouchUpInside];
-    _tiles = @[
-        story,
-        tile(@"Performance", VIaColorsEmber, ^(VIaRootViewController* r) { [r openSettings:@"Performance"]; }),
-        tile(@"Graphics", VIaColorsViolet, ^(VIaRootViewController* r) { [r openSettings:@"Graphics"]; }),
-        tile(@"Controls", VIaColorsLagoon, ^(VIaRootViewController* r) { [r openControls:@"On-screen"]; }),
-        tile(@"Game files", VIaColorsPalm, ^(VIaRootViewController* r) { [r openSettings:@"Game files"]; }),
-    ];
-    for (VIaTile* t in _tiles) [self.view addSubview:t];
-
-    for (NSNotificationName name in @[ VIaSetupDidChange, VIaSettingsDidChange, VIaSavesDidChange, VIaPadHubDidChange, UIApplicationDidBecomeActiveNotification,
+    for (UIView* v in @[ _title, _detail ]) [self.view addSubview:v];
+    for (NSNotificationName name in @[ VIaSetupDidChange, VIaSettingsDidChange, VIaSavesDidChange, UIApplicationDidBecomeActiveNotification,
                                        NSProcessInfoThermalStateDidChangeNotification, NSProcessInfoPowerStateDidChangeNotification ])
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(changed) name:name object:nil];
 }
 
 - (void)changed { dispatch_async(dispatch_get_main_queue(), ^{ [self lookNow]; }); }  // some of these come on other threads
-
-- (void)press {
-    if (_play.enabled) [_play sendActionsForControlEvents:UIControlEventTouchUpInside];
-}
 
 #pragma mark - what it shows
 
@@ -145,20 +126,14 @@ static RunLogState BadEnd() {
     return run;
 }
 
-static NSString* PresetName() {
-    if (kChosen("boost") == "on") return @"FPS Boost";
-    const via::app::Preset* p = via::app::preset_in_use(kChosen);
-    return p ? ns_of(p->name) : @"Custom";
-}
-
 - (NSString*)watched {
     const std::vector<Check> checks = [VIaSetup.shared checks];
     const via::app::PlayStep step = via::app::play_step(checks);
     NSMutableString* s = [NSMutableString new];
     [s appendFormat:@"%@|%@|%d|%d", ns_of(step.detail), ns_of(step.button), VIaSetup.shared.going, VIaGame.shared.playing];
     for (const Check& c : checks) [s appendFormat:@"|%@%d%@", ns_of(c.key), static_cast<int>(c.state), c.key == "shaders" ? ns_of(c.detail) : @""];
-    [s appendFormat:@"|%@|%@|%@|%@", VIaGame.shared.name, ns_of(BadEnd().started), PresetName(), VIaPadHub.shared.primary.name];
-    [s appendFormat:@"|%@|%d|%lu", ns_of(kChosen("graphics")), VIaSettings.shared.touchControlsEnabled, (unsigned long)[VIaSaves inUse].files];
+    [s appendFormat:@"|%@|%@|%@|%lu|%d", VIaGame.shared.name, ns_of(BadEnd().started), ns_of(kChosen("boost")), (unsigned long)[VIaSaves inUse].files, VIaGame.shared.unpacked];
+    [s appendFormat:@"|%ld%d%d", (long)VIaDeviceInfo.thermalLevel, VIaDeviceInfo.lowPowerMode, [VIaJit busy]];
     return s;
 }
 
@@ -173,56 +148,97 @@ static NSString* PresetName() {
     _detail.text = detail;
 
     [_play removeFromSuperview];
-    NSString* name = step.starts_game && step.fix == Check::Fix::None && [VIaSaves inUse].files ? @"Continue" : ns_of(step.button);
-    VIaButton* b = [VIaButton buttonWithTitle:name symbol:nil style:VIaButtonStylePlay tapped:^(UIView*) {
+    const BOOL starts = step.starts_game && step.fix == Check::Fix::None;
+    NSString* symbol = starts || waiting ? @"play.fill" : step.fix == Check::Fix::AddGame ? @"folder.fill" : step.fix == Check::Fix::EnableJit ? @"bolt.fill" : @"arrow.right";
+    VIaPlayButton* b = [[VIaPlayButton alloc] initWithName:starts && [VIaSaves inUse].files ? @"Continue" : ns_of(step.button) symbol:symbol waiting:waiting];
+    [b addAction:[UIAction actionWithHandler:^(UIAction*) {
         if (weak) [VIaSetup.shared goFrom:weak];
-    }];
-    b.waiting = waiting;
+    }] forControlEvents:UIControlEventTouchUpInside];
     b.enabled = !VIaGame.shared.playing && (step.starts_game || step.fix != Check::Fix::None || waiting);
     b.accessibilityIdentifier = @"play";
     _play = b;
     [self.view addSubview:b];
 
-    [_steps removeFromSuperview];
-    _steps = [UIStackView new];
-    _steps.spacing = U(15);
-    _steps.alignment = UIStackViewAlignmentCenter;
+    [_debugger removeFromSuperview];
+    _debugger = nil;
     if ([VIaJit busy] && [VIaJit stikDebugInstalled]) {
-        [_steps addArrangedSubview:[VIaButton buttonWithTitle:@"Open StikDebug" symbol:nil style:VIaButtonStyleSecondary tapped:^(UIView*) { [VIaSetup.shared openStikDebug]; }]];
-    } else {
-        const struct { const char* key; NSString* name; } steps[] = {{"game", @"Game files"}, {"shaders", @"Shaders"}, {"jit", @"JIT"}};
-        for (const auto& s : steps) {
-            const Check* c = via::app::find_check(checks, s.key);
-            const Check::State state = c ? c->state : Check::State::ToDo;
-            NSString* symbol = state == Check::State::Fine ? @"checkmark" : state == Check::State::Problem ? @"xmark" : state == Check::State::Working ? @"hourglass" : @"circle";
-            [_steps addArrangedSubview:[VIaChipView chip:s.name symbol:symbol status:VIaStatusOf(state)]];
-        }
+        _debugger = [VIaButton buttonWithTitle:@"Open StikDebug" symbol:nil style:VIaButtonStyleSecondary tapped:^(UIView*) { [VIaSetup.shared openStikDebug]; }];
+        [self.view addSubview:_debugger];
     }
-    [self.view addSubview:_steps];
 
-    const BOOL boost = kChosen("boost") == "on";
-    _boostText.text = boost ? @"Everything for more frames." : @"Off. Your own settings count.";
-    [_boost removeFromSuperview];
-    _boost = [VIaButton buttonWithTitle:boost ? @"On" : @"Turn on" symbol:boost ? @"checkmark" : @"bolt.fill" style:VIaButtonStylePrimary tapped:^(UIView*) {
-        [VIaSettings.shared set:boost ? "off" : "on" of:"boost"];
-    }];
+    [_state removeFromSuperview];
+    _state = [UIView new];
+    [VIaRows makeCard:_state];
+    NSString* place = !VIaGame.shared.name ? @"Folder, ZIP or RAR" : VIaGame.shared.unpacked ? @"In this app" : @"In the Files app";
+    const struct { const char* key; NSString* name; NSString* fine; } parts[] = {{"game", @"Game files", place}, {"shaders", @"Shaders", @"Ready"}, {"jit", @"JIT", @"On"}};
+    NSMutableArray<UIView*>* rows = [NSMutableArray new];
+    for (const auto& p : parts) {
+        const Check* c = via::app::find_check(checks, p.key);
+        const Check::State state = c ? c->state : Check::State::ToDo;
+        const BOOL game = p.key == std::string("game");
+        NSString* word = state == Check::State::Fine ? p.fine : state == Check::State::Working ? @"Being made ready" : state == Check::State::Problem ? @"Needs you" : game ? p.fine : @"To do";
+        [rows addObject:[self part:p.name word:word status:VIaStatusOf(state) opens:game ? VIaPageSettings : VIaPageSupport]];
+    }
+    _boost = [UISwitch new];
+    _boost.on = kChosen("boost") == "on";
+    _boost.onTintColor = VIaTheme.accentA;
     _boost.accessibilityIdentifier = @"boost";
-    [self.view addSubview:_boost];
+    _boost.accessibilityLabel = @"FPS Boost";
+    [_boost addAction:[UIAction actionWithHandler:^(UIAction* a) { [VIaSettings.shared set:((UISwitch*)a.sender).on ? "on" : "off" of:"boost"]; }] forControlEvents:UIControlEventValueChanged];
+    UILabel* name = [VIaRows label:@"FPS Boost" size:U(13.4) weight:UIFontWeightSemibold color:VIaTheme.textPrimary];
+    UIStackView* boost = [[UIStackView alloc] initWithArrangedSubviews:@[ name, [VIaRows caption:@"Lighter picture, more frames"], _boost ]];
+    [name setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    boost.spacing = U(9);
+    boost.alignment = UIStackViewAlignmentCenter;
+    [rows addObject:boost];
+    for (UIView* row in rows) [_state addSubview:row];
+    [self.view addSubview:_state];
 
     [_note removeFromSuperview];
-    _note = [self noteFrom:checks];
+    _note = waiting ? nil : [self note];
     if (_note) [self.view addSubview:_note];
-
-    _tiles[0].sub.text = VIaGame.shared.name ?: @"No game yet";
-    _tiles[1].sub.text = PresetName();
-    _tiles[2].sub.text = ns_of(label_of(via::app::option("graphics"), kChosen("graphics")));
-    _tiles[3].sub.text = VIaPadHub.shared.primary.name ?: VIaSettings.shared.touchControlsEnabled ? @"On-screen buttons" : @"No controller";
-    _tiles[4].sub.text = !VIaGame.shared.name ? @"Folder, ZIP or RAR" : VIaGame.shared.unpacked ? @"In this app" : @"In the Files app";
+    _detail.hidden = _note != nil;
     [self.view setNeedsLayout];
 }
 
+// One of the three things the game needs. A tap opens the page where it is told in full.
+- (UIView*)part:(NSString*)title word:(NSString*)word status:(VIaStatus)status opens:(VIaPage)page {
+    UIView* dot = [UIView new];
+    dot.backgroundColor = [VIaTheme colorForStatus:status];
+    dot.layer.cornerRadius = U(3.8);
+    dot.translatesAutoresizingMaskIntoConstraints = NO;
+    UILabel* t = [VIaRows label:title size:U(13.4) weight:UIFontWeightSemibold color:VIaTheme.textPrimary];
+    UILabel* w = [VIaRows label:word size:U(12.4) weight:UIFontWeightMedium color:VIaTheme.textSecondary];
+    w.textAlignment = NSTextAlignmentRight;
+    UIImageView* arrow = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.right" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:U(9) weight:UIImageSymbolWeightBold]]];
+    arrow.tintColor = VIaTheme.border;
+    [arrow setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    UIStackView* line = [[UIStackView alloc] initWithArrangedSubviews:@[ dot, t, w, arrow ]];
+    line.alignment = UIStackViewAlignmentCenter;
+    line.spacing = U(9);
+    line.userInteractionEnabled = NO;
+    line.translatesAutoresizingMaskIntoConstraints = NO;
+    UIControl* row = [UIControl new];
+    [row addSubview:line];
+    [NSLayoutConstraint activateConstraints:@[
+        [dot.widthAnchor constraintEqualToConstant:U(7.6)], [dot.heightAnchor constraintEqualToConstant:U(7.6)],
+        [line.leadingAnchor constraintEqualToAnchor:row.leadingAnchor], [line.trailingAnchor constraintEqualToAnchor:row.trailingAnchor],
+        [line.topAnchor constraintEqualToAnchor:row.topAnchor], [line.bottomAnchor constraintEqualToAnchor:row.bottomAnchor],
+    ]];
+    row.isAccessibilityElement = YES;
+    row.accessibilityTraits = UIAccessibilityTraitButton;
+    row.accessibilityLabel = [NSString stringWithFormat:@"%@: %@", title, word];
+    __weak VIaPlayViewController* weak = self;
+    [row addAction:[UIAction actionWithHandler:^(UIAction*) {
+        VIaRootViewController* root = weak ? [VIaRootViewController over:weak] : nil;
+        if (page == VIaPageSettings) [root openSettings:@"Game files"];
+        else root.page = page;
+    }] forControlEvents:UIControlEventTouchUpInside];
+    return row;
+}
+
 // The one thing worth telling, the most important first.
-- (UIView*)noteFrom:(const std::vector<Check>&)checks {
+- (UIView*)note {
     __weak VIaPlayViewController* weak = self;
     const RunLogState run = BadEnd();
     if (!run.started.empty()) {
@@ -231,17 +247,14 @@ static NSString* PresetName() {
     }
     if (VIaDeviceInfo.thermalLevel >= 2) return [self note:@"This iPhone is hot" detail:@"It slows down by itself. Let it cool, or play without its case." tapped:nil];
     if (VIaDeviceInfo.lowPowerMode) return [self note:@"Low Power Mode is on" detail:@"It halves the speed of the display. Turn it off for more frames." tapped:nil];
-    for (const char* key : {"missing", "shaders", "jit"})
-        if (const Check* c = via::app::find_check(checks, key); c && c->state != Check::State::Fine)
-            if (VIaGame.shared.name) return [self note:ns_of(c->title) detail:ns_of(c->detail) tapped:^{ [VIaRootViewController over:weak].page = VIaPageSupport; }];
     return nil;
 }
 
 - (UIView*)note:(NSString*)title detail:(NSString*)detail tapped:(void (^)(void))tapped {
     UIControl* v = [UIControl new];
-    v.backgroundColor = [VIaTheme.background colorWithAlphaComponent:0.86];
     UIView* bar = [UIView new];
-    bar.backgroundColor = VIaTheme.accentA;
+    bar.backgroundColor = VIaTheme.warn;
+    bar.layer.cornerRadius = U(1.3);
     UILabel* t = [VIaRows label:title size:U(13.3) weight:UIFontWeightSemibold color:VIaTheme.textPrimary];
     UILabel* d = [VIaRows label:detail size:U(11.8) weight:UIFontWeightRegular color:VIaTheme.textSecondary];
     t.numberOfLines = 1;
@@ -304,36 +317,18 @@ static NSString* PresetName() {
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     const CGFloat w = self.view.bounds.size.width, h = self.view.bounds.size.height, m = [VIaPageViewController marginOf:self.view];
-    const CGFloat top = U(61), strip = U(274.4), slant = U(18);
-    _title.frame = CGRectMake(m, U(76), w * 0.56 - m, U(80));
-    const CGFloat wide = w * 0.565 - m;
-    const CGFloat high = MIN(U(52), ceil([_detail sizeThatFits:CGSizeMake(wide, CGFLOAT_MAX)].height));
-    _detail.frame = CGRectMake(m, U(178) - high / 2, wide, high);
-    const CGSize b = [_play systemLayoutSizeFittingSize:UILayoutFittingCompressedSize];
-    const CGFloat bw = MIN(MAX(U(130), b.width), U(230));
-    _play.frame = CGRectMake(m, U(208.8), bw, U(41.8));
-    const CGSize s = [_steps systemLayoutSizeFittingSize:UILayoutFittingCompressedSize];
-    _steps.frame = CGRectMake(m + bw + U(18), U(229.7) - s.height / 2, s.width, s.height);
-
-    _panel.slantLeft = w * 0.025;
-    _panel.frame = CGRectMake(w * 0.589, top, w * 0.411, strip - top);
-    const CGFloat px = w * 0.64;
-    _boostTitle.frame = CGRectMake(px, U(76), w - m - px, U(46));
-    _boostText.frame = CGRectMake(px, U(121), w - m - px, U(18));
-    const CGSize bs = [_boost systemLayoutSizeFittingSize:UILayoutFittingCompressedSize];
-    _boost.frame = CGRectMake(px, U(149), MAX(U(96), bs.width), U(38));
-    _note.frame = CGRectMake(px - U(12), U(204), w - m - px + U(12), U(56));
-
-    const CGFloat from[] = {0, 0.2552, 0.428, 0.597, 0.768, 1};
-    for (NSUInteger i = 0; i < _tiles.count; ++i) {
-        VIaTile* t = _tiles[i];
-        const CGFloat x = i ? from[i] * w - slant : 0;
-        t.slantLeft = i ? slant : 0;
-        t.slantRight = i + 1 < _tiles.count ? slant : 0;
-        t.frame = CGRectMake(x, strip, from[i + 1] * w - x - (i + 1 < _tiles.count ? U(1.2) : 0), h - strip);
-        t.textAt = i ? slant + U(5) : m;
-        [t setNeedsLayout];
-    }
+    const CGFloat top = self.view.safeAreaInsets.top + U(4), bottom = h - U(28), wide = (w - 2 * m) * 0.535, right = m + wide + U(26);
+    _title.frame = CGRectMake(m, top, wide, U(54));
+    const CGFloat under = CGRectGetMaxY(_title.frame) + U(3), card = bottom - U(172);
+    const CGFloat high = MIN(card - under - U(8), ceil([_detail sizeThatFits:CGSizeMake(wide, CGFLOAT_MAX)].height));
+    _detail.frame = CGRectMake(m, under, wide, high);
+    _note.frame = CGRectMake(m, under, wide, U(38));
+    _state.frame = CGRectMake(m, card, wide, bottom - card);
+    const CGFloat step = (bottom - card) / _state.subviews.count, in = U(15);
+    [_state.subviews enumerateObjectsUsingBlock:^(UIView* row, NSUInteger i, BOOL*) { row.frame = CGRectMake(in, step * i, wide - 2 * in, step); }];
+    if (CGAffineTransformIsIdentity(_play.transform)) _play.frame = CGRectMake(right, top, w - m - right, bottom - top);
+    const CGSize d = [_debugger systemLayoutSizeFittingSize:UILayoutFittingCompressedSize];
+    _debugger.frame = CGRectMake(w - m - d.width - U(14), top + U(14), d.width, d.height);
 }
 
 @end

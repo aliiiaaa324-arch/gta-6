@@ -242,7 +242,7 @@ NSString* percent(double part) { return part < 0 ? @"–" : [NSString stringWith
 
 - (void)drawRect:(CGRect)rect {
     const CGFloat u = VIaTheme.unit, wide = 175;
-    UIBezierPath* shape = [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:7 * u];
+    UIBezierPath* shape = [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:10 * u];
     [[VIaTheme.background colorWithAlphaComponent:0.84] setFill];
     [shape fill];
     [shape addClip];
@@ -251,18 +251,15 @@ NSString* percent(double part) { return part < 0 ? @"–" : [NSString stringWith
     NSString* const fps = _now.fps > 0 ? [NSString stringWithFormat:_now.fps < 9.95 ? @"%.1f" : @"%.0f", _now.fps] : @"–";
     NSString* const ms = _now.fps > 0 ? [NSString stringWithFormat:@"%.1f ms", _now.ms] : @"–";
     if (!_full) {
-        [self text:fps at:CGPointMake(8, 1.5) font:[VIaTheme display:14.5 * u] color:VIaTheme.textPrimary right:NO];
+        [self text:fps at:CGPointMake(8, 1.5) font:[VIaTheme display:14 * u] color:VIaTheme.textPrimary right:NO];
         [self text:@"FPS" at:CGPointMake(38, 7.5) font:small color:VIaTheme.textSecondary right:NO];
         [self text:ms at:CGPointMake(97, 7) font:strong color:VIaTheme.accentA right:YES];
         return;
     }
 
-    [[VIaTheme accentA] setFill];
-    [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(9 * u, 9 * u, 12 * u, 12 * u) cornerRadius:3 * u] fill];
-    [self text:@"VI" at:CGPointMake(11.4, 8.6) font:[VIaTheme display:8 * u] color:VIaTheme.ink right:NO];
-    [self text:@"POCKET VI" at:CGPointMake(25, 6.2) font:[VIaTheme display:11.5 * u] color:VIaTheme.textPrimary right:NO];
+    [self text:@"POCKET VI" at:CGPointMake(9, 8) font:[VIaTheme heavy:10.6 * u] color:VIaTheme.textPrimary right:NO];
     [self text:@"by osama" at:CGPointMake(wide, 9.5) font:small color:VIaTheme.textSecondary right:YES];
-    UIFont* const large = [VIaTheme display:31 * u];
+    UIFont* const large = [VIaTheme heavy:29 * u];
     [self text:fps at:CGPointMake(9, 19) font:large color:VIaTheme.textPrimary right:NO];
     const CGFloat after = 9 + [fps sizeWithAttributes:@{NSFontAttributeName : large}].width / u + 6;
     [self text:@"FPS" at:CGPointMake(after, 40) font:[VIaTheme display:11.5 * u] color:VIaTheme.textSecondary right:NO];

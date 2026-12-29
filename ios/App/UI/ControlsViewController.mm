@@ -80,10 +80,9 @@ static VIaButton* SmallButton(NSString* title, NSString* symbol) {
 }
 
 - (NSArray<NSString*>*)sections { return @[ @"On-screen", @"Controller" ]; }
-- (VIaColors)colors { return VIaColorsNeon; }
 
 - (void)rebuild {
-    [self resetContentWithTitle:@"Controls" subtitle:nil];
+    [self resetContentUnder:nil end:nil];
     _hardwareStack = nil;
     if ([self.sectionName isEqualToString:@"On-screen"]) return [self showOnScreen];
     _hardwareStack = [UIStackView new];

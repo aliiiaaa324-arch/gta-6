@@ -40,9 +40,7 @@ static CGFloat U(CGFloat n) { return n * VIaTheme.unit; }
     _pad.dragging = ^(BOOL on) { [weak fade:on]; };
     [self.view addSubview:_pad];
     _panel = [UIView new];
-    _panel.backgroundColor = [VIaTheme.card colorWithAlphaComponent:0.94];
-    _panel.layer.borderWidth = 1;
-    _panel.layer.borderColor = VIaTheme.stroke.CGColor;
+    [VIaRows makeCard:_panel];
     [self.view addSubview:_panel];
     _rows = [UIStackView new];
     _rows.axis = UILayoutConstraintAxisVertical;
