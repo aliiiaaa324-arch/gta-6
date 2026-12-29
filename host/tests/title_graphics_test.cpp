@@ -66,6 +66,28 @@ int main() {
               "grass_lod=9; resolution=720; rt_local_shadows=high; global_illumination_quality=ultra; fast; render_scale=2; motion_blur=; decal_quality=1x");
         CHECK(g.summary() == "tree_quality 2");
     }
+    {  // the words of the app's menu (ios/App/Options.cpp): each is taken, and the last one for a thing counts
+        const auto held = [](const Graphics& g) {
+            std::string out;
+            for (const Held& h : g.held()) out += (out.empty() ? "" : ", ") + text_of(h);
+            return out;
+        };
+        Graphics g;
+        for (const char* size : {"360p", "480p", "540p", "720p"})
+            for (const char* many : {"fewest", "few", "half", "all"})
+                for (const char* shadows : {"off", "near", "all"})
+                    for (const char* far : {"simplest", "simple", "all"})
+                        CHECK(g.choose(std::string("lightest;size=") + size + ";people=" + many + ";cars=" + many + ";sun_shadows=" + shadows + ";far_models=" + far).empty());
+        CHECK(g.choose("size=360p") == "" && drawn_size(g.drawn_scale(), 1920, 1080) == std::pair(640, 368));  // at most three times enlarged
+        CHECK(g.choose("size=480p") == "" && drawn_size(g.drawn_scale(), 1920, 1080) == std::pair(848, 480));
+        CHECK(g.choose("size=720p") == "" && drawn_size(g.drawn_scale(), 1920, 1080) == std::pair(1280, 720));
+        CHECK(g.choose("people=few;cars=fewest") == "" && held(g) == "people 0.25, people2 0.25, scenario_people 0.5, scenario2 0.5, traffic 0, parked 0.25");
+        CHECK(g.choose("people=few;cars=half;people=all") == "" && held(g) == "traffic 0.5, parked 0.5");
+        CHECK(g.choose("sun_shadows=off;sun_shadows=near") == "" && held(g) == "cascades 241, cascade_dist 0.5");
+        CHECK(g.choose("lightest;far_models=all") == "" && held(g) == "lamp_views 1, lamp_distance 0, decal_dist 0.3, far_faces 5, queue_mask 0" && !g.detail_distance());
+        CHECK(g.choose("game") == "" && held(g).empty());
+        CHECK(g.choose("people=9;cars=some;traffic=0.5;size=100p") == "people=9; cars=some; size=100p" && held(g) == "traffic 0.5");
+    }
     {  // back to the title's own while it runs
         Graphics g;
         g.choose("lightest");

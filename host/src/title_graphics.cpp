@@ -1,5 +1,6 @@
 // The places and ranges: Mandy/Leonida, crates/leonida-game/src/settings.rs (GPL-3.0-or-later). The distances, sample counts and
-// reflection sizes of "lightest" and "light" follow Leila's presets (tshado, GPL-3.0).
+// reflection sizes of "lightest" and "light" follow Leila's presets (tshado, GPL-3.0), the numbers of the title's data in "lightest" and in
+// the words those BareMetalVI-iOS (GPL-3.0) uses on an iPhone 17 Pro Max.
 #include "title_graphics.h"
 
 #include <algorithm>
@@ -106,7 +107,36 @@ constexpr const char* kLightest =
     "shadow_particle_shadows=off;rt_directional_shadows=low;rt_dynamic_shadows=off;rt_lod_light_shadows=off;tree_tessellation_enabled=off;"
     "lighting_quality=low;particle_quality=low;subsurface_scatter_quality=low;tessellation=low;alpha_transmission=low;bvh_quality=low;"
     "decal_quality=low;deepsurface_quality=low;fur_display_quality=low;hair_simulation_quality=low;pom_quality=low;tree_quality=low;"
-    "imposter_quality=low;people_texture_limit=low;people_props_texture_limit=low;vehicle_texture_limit=low;weapon_texture_limit=low";
+    "imposter_quality=low;people_texture_limit=low;people_props_texture_limit=low;vehicle_texture_limit=low;weapon_texture_limit=low;"
+    "lamp_views=1;lamp_distance=0;decal_dist=0.3;far_faces=5;people_lod=0.5;vehicle_lod=0.5;queue_mask=0";
+
+// The choices of the app's menu, a word for a group of values. The sizes are parts of 1080 lines, and MetalFX enlarges a picture at most
+// three times.
+struct Word {
+    std::string_view word;
+    const char* stands_for;
+};
+constexpr Word kWords[] = {
+    {"size=360p", "render_scale=0.33334"},
+    {"size=480p", "render_scale=0.4444"},
+    {"size=540p", "render_scale=0.5"},
+    {"size=720p", "render_scale=0.6667"},
+    {"people=fewest", "people=0;people2=0;scenario_people=0.25;scenario2=0.25"},
+    {"people=few", "people=0.25;people2=0.25;scenario_people=0.5;scenario2=0.5"},
+    {"people=half", "people=0.5;people2=0.5;scenario_people=0.5;scenario2=0.5"},
+    {"people=all", "people=title;people2=title;scenario_people=title;scenario2=title"},
+    {"cars=fewest", "traffic=0;parked=0.25"},
+    {"cars=few", "traffic=0.25;parked=0.5"},
+    {"cars=half", "traffic=0.5;parked=0.5"},
+    {"cars=all", "traffic=title;parked=title"},
+    {"sun_shadows=off", "sun_min=1e9"},
+    {"sun_shadows=near", "sun_min=title;cascades=0xF1;cascade_dist=0.5"},
+    {"sun_shadows=all", "sun_min=title;cascades=title;cascade_dist=title"},
+    {"far_models=simplest", "lod0=0.6;lod1=0.6;lod2=0.6;lod3=0.6;lod4=0.6;lod5=0.6;lod6=0.6;object_detail_distance=0.25"},
+    {"far_models=simple", "lod0=title;lod1=title;lod2=title;lod3=title;lod4=title;lod5=title;lod6=title;object_detail_distance=0.4"},
+    {"far_models=all",
+     "lod0=title;lod1=title;lod2=title;lod3=title;lod4=title;lod5=title;lod6=title;people_lod=title;vehicle_lod=title;object_detail_distance=title"},
+};
 
 const Setting* setting(std::string_view key) {
     for (const Setting& s : kSettings)
@@ -171,9 +201,12 @@ void each(std::string_view text, const char* separators, const F& take) {
 std::string Graphics::choose(std::string_view text) {
     for (auto& [key, w] : words_) w.chosen.reset();
     scale_ = 0;
+    held_.clear();
     std::string refused;
     const auto take = [&](std::string_view part, const auto& again) -> void {
         if (part == "game") return;
+        for (const Word& w : kWords)
+            if (part == w.word) return each(w.stands_for, ";", [&](std::string_view p) { again(p, again); });
         if (part == "light" || part == "lightest") {
             each(kLight, ";", [&](std::string_view p) { again(p, again); });
             if (part == "lightest") each(kLightest, ";", [&](std::string_view p) { again(p, again); });
@@ -181,9 +214,19 @@ std::string Graphics::choose(std::string_view text) {
         }
         const std::size_t eq = part.find('=');
         const std::string_view key = trimmed(part.substr(0, eq));
-        const std::optional<double> value = eq == part.npos ? std::nullopt : number(trimmed(part.substr(eq + 1)));
+        const std::string_view text = eq == part.npos ? part.substr(part.size()) : trimmed(part.substr(eq + 1));
+        const std::optional<double> value = number(text);
         const Setting* s = setting(key);
-        if (value && key == "render_scale" && *value >= 0.25 && *value <= 1) scale_ = *value;
+        const Value* v = value_named(key);
+        const std::optional<std::uint32_t> bits = v && value ? bits_of(*v, *value) : std::nullopt;
+        if (v && (bits || text == "title")) {
+            std::erase_if(held_, [&](const Held& h) { return h.value == v; });
+            if (bits) held_.push_back({v, *bits});
+        } else if (key == "render_scale" && text == "title") scale_ = 0;
+        else if (value && key == "render_scale" && *value >= 0.25 && *value <= 1) scale_ = *value;
+        else if (s && text == "title") {
+            if (const auto it = words_.find(std::string_view(s->key)); it != words_.end()) it->second.chosen.reset();
+        }
         else if (value && s && *value >= s->least && *value <= s->most) words_[s->key].chosen = word_of(*s, *value);
         else refused.append(refused.empty() ? "" : "; ").append(part);
     };

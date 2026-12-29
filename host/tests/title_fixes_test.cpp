@@ -23,9 +23,10 @@ int g_failed = 0, g_checks = 0;
 
 using Bytes = std::vector<std::uint8_t>;
 
-constexpr std::uint32_t kImage = 0xA200000;
+constexpr std::uint32_t kImage = 0xABCF000;
 constexpr std::uint32_t kLockObject = 0x76B8E70, kDetail = 0xA15E200, kPoolCaller = 0x5ADA15C, kSet = 0x1000, kPlain = 0x2000;
-constexpr std::uint32_t kLoader = 0x7BC5D90, kUsed = 0x98D26D8, kBudget = 0x9C3E060, kRefused = 0x98D26D0;
+constexpr std::uint32_t kLoader = 0x7BC5D90, kUsed = 0x98D26D8, kBudget = 0x9C3E060, kRefused = 0x98D26D0, kKinds = 0x98D26E0, kPool = 0x1E6C110;
+constexpr std::uint32_t kResetAsked = 0x75DE420, kFrameEnds = 0x23CF529, kMethods = 0x3000, kPeople = 0x6DD5870;
 std::uint8_t* g_image;
 
 std::uint64_t at(std::uint32_t rva) { return reinterpret_cast<std::uint64_t>(g_image) + rva; }
@@ -74,6 +75,9 @@ void build_the_image() {
     lay(0x4F6C90, {{0x8B, 0x91, 0x40, 0x08, 0x00, 0x00, 0xB0, 0x01}, {0x89, 0xD0, 0x83, 0xC0, 0x05, 0xC3}});  // needs_update: manager[840h] + 5
     lay(kSet, {{0x41, 0xB8, 0x01, 0x00, 0x00, 0x00, 0x48, 0xB8}, address(at(0x1D70C40)), {0xFF, 0xE0}});         // set: apply(…, 1)
     lay(0x26192A0, {{0x56, 0x48, 0x81, 0xEC, 0x10, 0x02, 0x00, 0x00}, {0x48, 0x81, 0xC4, 0x10, 0x02, 0x00, 0x00, 0x5E, 0xC3}});
+    lay(0x2473680, {{0x8A, 0x05, 0x9A, 0xAD, 0x16, 0x05, 0xC3}});  // reset asked: mov al, [kResetAsked]
+    lay(kFrameEnds, {{0x48, 0x83, 0xEC, 0x28, 0x48, 0xB8}, address(at(kMethods)), {0xFF, 0x90, 0xA0, 0x00, 0x00, 0x00, 0x48, 0x83, 0xC4, 0x28, 0xC3}});
+    lay(kPool, {{0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54}, {0x48, 0x89, 0xC8, 0x41, 0x5C, 0x41, 0x5D, 0x41, 0x5E, 0x41, 0x5F, 0xC3}});  // its first argument
     lay(0x28EF680, {{0x41, 0x56, 0x56, 0x57, 0x53}, {0x44, 0x89, 0x0A, 0x8B, 0x44, 0x24, 0x48, 0x41, 0x89, 0x00, 0x5B, 0x5F, 0x5E, 0x41, 0x5E, 0xC3}});
 }
 
@@ -140,6 +144,37 @@ void test_loader() {
     CHECK(shortest(loader + 0x400) < kRest);
 }
 
+// The pool keeps the size it was asked for; what may be handed out of it, in all and to each kind, is lowered.
+void test_budget() {
+    constexpr std::uint64_t kMiB = 1 << 20;
+    const std::uint64_t own[] = {1029, 96, 100, 80, 100, 16, 8, 16, 1, 0};
+    in<std::uint64_t>(g_image, kBudget) = 3977 * kMiB;
+    for (int k = 0; k < 10; ++k) in<std::uint64_t>(g_image, kKinds + k * 8) = own[k] * kMiB;
+    CHECK(call(at(kPool), {3977}) == 3977);
+    CHECK(in<std::uint64_t>(g_image, kBudget) == 2048 * kMiB);
+    for (int k = 0; k < 10; ++k) {
+        const std::uint64_t now = in<std::uint64_t>(g_image, kKinds + k * 8);
+        CHECK(now % 65536 == 0 && now * 3977 <= own[k] * kMiB * 2048 && (now + 65536) * 3977 > own[k] * kMiB * 2048);
+    }
+    CHECK(call(at(kPool), {1}) == 1 && in<std::uint64_t>(g_image, kBudget) == 2048 * kMiB);  // once
+}
+
+// The title asks at the end of a frame whether its resources are to be made anew: it gets its own answer, and then what is chosen is held.
+void test_world() {
+    in<std::uint64_t>(g_image, kMethods + 0xA0) = at(0x2473680);
+    in<std::uint64_t>(g_image, 0x983C0E0) = 1;  // a renderer
+    in<float>(g_image, kPeople) = 1;
+    const auto ends = [&] { return call(at(kFrameEnds), {}) & 0xFF; };
+    CHECK(ends() == 0 && in<float>(g_image, kPeople) == 0.25f);
+    gta6rt_title_graphics_set("lightest;people=all");
+    in<std::uint8_t>(g_image, kResetAsked) = 1;
+    CHECK(ends() == 1 && in<float>(g_image, kPeople) == 0.25f);
+    in<std::uint8_t>(g_image, kResetAsked) = 0;
+    CHECK(call(at(0x2473680), {}) == 0 && in<float>(g_image, kPeople) == 0.25f);  // asked from elsewhere
+    CHECK(ends() == 0 && in<float>(g_image, kPeople) == 1);
+    in<std::uint64_t>(g_image, 0x983C0E0) = 0;
+}
+
 void test_settings(const std::string& kept) {
     alignas(16) static std::uint8_t manager[0x2500];
     std::uint64_t vtable[16] = {};
@@ -199,12 +234,15 @@ int main() {
     std::string dir = std::string(tmp && *tmp ? tmp : "/tmp") + "/title-fixes-XXXXXX";
     CHECK(mkdtemp(dir.data()) != nullptr);
     const std::string kept = dir + "/title-graphics.txt";
-    setenv("GTA6RT_TITLE_GRAPHICS", "lightest", 1);
+    setenv("GTA6RT_TITLE_GRAPHICS", "lightest;people=few", 1);
+    setenv("GTA6RT_TITLE_STREAM_MIB", "2048", 1);
 
     test_detour();
     host::title::install_fixes(at(0), dir);
     test_faults();
+    test_budget();
     test_loader();
+    test_world();
     test_settings(kept);
 
     unlink(kept.c_str());

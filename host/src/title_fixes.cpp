@@ -1,5 +1,6 @@
 // The faults, their places and the ways into the title's settings: Mandy/Leonida (crates/leonida-game/src/hooks.rs, GPL-3.0-or-later).
-// The range allocator's repair is Victory-xmem's (vMohammad24, GPL-3.0-or-later), the held detail distance VIctory-Hydra's (ToLIManl).
+// The range allocator's repair is Victory-xmem's (vMohammad24, GPL-3.0-or-later), the held detail distance VIctory-Hydra's (ToLIManl), the
+// lower budget for streamed memory larpcity's (larp) by way of BareMetalVI-iOS (crates/baremetal-hle/src/modules/stream_budget.rs, GPL-3.0).
 #include "title_fixes.h"
 
 #include "title_graphics.h"
@@ -70,9 +71,13 @@ gta6rt_gva thunk(gta6rt_frame_handler handler, const char* name) {
     return gta6rt_isa_make_thunk(&d, &at) == GTA6RT_OK ? at : 0;
 }
 
-bool detour(std::uint32_t rva, const Bytes& entry, gta6rt_gva target, gta6rt_gva* original) {
-    return target && gta6rt_isa_detour(g_base + rva, entry.data(), entry.size(), nullptr, 0, target, original) == GTA6RT_OK;
+// `rip`: where a RIP-relative operand lies among the bytes.
+bool detour(std::uint32_t rva, const Bytes& entry, gta6rt_gva target, gta6rt_gva* original, const Bytes& rip = {}) {
+    return target && gta6rt_isa_detour(g_base + rva, entry.data(), entry.size(), rip.data(), rip.size(), target, original) == GTA6RT_OK;
 }
+
+template <class T>
+volatile T& in_image(std::uint32_t rva) { return *reinterpret_cast<volatile T*>(g_base + rva); }
 
 // ---- faults ----
 
@@ -141,24 +146,74 @@ gta6rt_gva before(gta6rt_gva handler, const gta6rt_gva* original) {
     return c.place();
 }
 
-// While the memory for streamed textures and models is used up, the thread that loads them tries what was refused again and again without a
-// pause. A turn of its loop waits 1 ms first when the one before was refused memory and changed nothing, but not when the loop is to quit or
-// another thread waits for the turn to end. The loop's own wait, which has no limit, stands just before this place: no lock is held here.
+// ---- memory for streamed textures and models ----
+
+// Bytes: what may be handed out, what is, the pool it comes from; whether something was refused since the last frame; ten kinds' budgets.
+constexpr std::uint32_t kBudget = 0x9C3E060, kUsed = 0x98D26D8, kPoolSize = 0x71BFAC8, kRefused = 0x98D26D0, kKinds = 0x98D26E0;
+constexpr std::uint64_t kMiB = 1 << 20, kPage = 0x10000;  // it counts in pages
+std::uint64_t g_budget;  // asked for, 0: the title's
+
+// Before the title makes the pool, whose size it has taken from the budget by now: a page that is never handed out is never written, so the
+// lower budget is what counts, and the pool leaves room for more. With all of it in use the title refuses what it wants to load and lowers
+// the detail of what matters least.
+gta6rt_gva g_make_pool;
+
+void on_make_pool(gta6rt_guest_frame*, void*) {
+    const std::uint64_t own = in_image<std::uint64_t>(kBudget);
+    if (!g_budget || own <= g_budget) return;
+    for (int i = 0; i < 10; ++i) {
+        volatile std::uint64_t& kind = in_image<std::uint64_t>(kKinds + i * 8);
+        kind = static_cast<std::uint64_t>(static_cast<double>(kind) / static_cast<double>(own) * static_cast<double>(g_budget)) / kPage * kPage;
+    }
+    in_image<std::uint64_t>(kBudget) = g_budget;
+    say("streamed textures and models: up to %llu MiB instead of %llu", static_cast<unsigned long long>(g_budget / kMiB), static_cast<unsigned long long>(own / kMiB));
+}
+
+bool lower_the_budget() {
+    const char* asked = std::getenv("GTA6RT_TITLE_STREAM_MIB");
+    g_budget = asked ? std::strtoull(asked, nullptr, 10) * kMiB : 0;
+    return detour(0x1E6C110, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54}, before(thunk(&on_make_pool, "title!streaming pool"), &g_make_pool), &g_make_pool);
+}
+
+// A frame that waits for something that is refused stands for good, because the title makes room only between frames. So after 10 s of refusals
+// without any change there is more to hand out, and less again once nothing was refused for a while. A budget below what is in use would read
+// as room without end.
+void adapt_the_budget(bool in_vain, bool refused, std::uint64_t used, std::uint64_t budget) {
+    using Clock = std::chrono::steady_clock;
+    static constexpr std::uint64_t kStep = 256 * kMiB, kSpare = 128 * kMiB;
+    thread_local Clock::time_point moved = Clock::now(), given = Clock::now();
+    const auto now = Clock::now();
+    if (!in_vain) moved = now;
+    if (refused) given = now;
+    if (!g_budget || budget < g_budget) return;
+    const std::uint64_t pool = in_image<std::uint64_t>(kPoolSize);
+    std::uint64_t next = budget;
+    if (now - moved > std::chrono::seconds(10)) next = std::min(budget + kStep, std::max(pool, budget));
+    else if (now - given > std::chrono::seconds(30)) next = std::min(budget, std::max(g_budget, (used + kSpare) / kPage * kPage));
+    if (next == budget) return;
+    in_image<std::uint64_t>(kBudget) = next;
+    moved = now;
+    say("streamed textures and models: up to %llu MiB now", static_cast<unsigned long long>(next / kMiB));
+}
+
+// While that memory is used up, the thread that loads into it tries what was refused again and again without a pause. A turn of its loop
+// waits 1 ms first when the one before was refused memory and changed nothing, but not when the loop is to quit or another thread waits for
+// the turn to end. The loop's own wait, which has no limit, stands just before this place: no lock is held here.
 gta6rt_gva g_stream_pass;
 
 void on_stream_pass(gta6rt_guest_frame* f, void*) {
     constexpr std::uint32_t kLoader = 0x7BC5D90, kPool = 0xB0, kQuit = 0x10, kFlush = 0xBBE8;
-    constexpr std::uint32_t kUsed = 0x98D26D8, kBudget = 0x9C3E060, kRefused = 0x98D26D0;
-    const auto word = [](std::uint64_t at) { return *reinterpret_cast<const volatile std::uint64_t*>(at); };
     const auto byte = [](std::uint64_t at) { return *reinterpret_cast<const volatile std::uint8_t*>(at); };
-    const std::uint64_t loader = word(g_base + kLoader);
+    const std::uint64_t loader = in_image<std::uint64_t>(kLoader);
     if (!loader || f->rcx != loader + kPool) return;
 
     using Clock = std::chrono::steady_clock;
     thread_local std::uint64_t used, budget;
     thread_local Clock::time_point began;
-    const std::uint64_t used_now = word(g_base + kUsed), budget_now = word(g_base + kBudget);
-    const bool in_vain = byte(g_base + kRefused) && used_now == used && budget_now == budget && Clock::now() - began < std::chrono::milliseconds(20);
+    const std::uint64_t used_now = in_image<std::uint64_t>(kUsed), budget_now = in_image<std::uint64_t>(kBudget);
+    const bool refused = in_image<std::uint8_t>(kRefused);
+    const bool in_vain = refused && used_now == used && budget_now == budget && Clock::now() - began < std::chrono::milliseconds(20);
+    adapt_the_budget(in_vain, refused, used_now, budget_now);
     if (in_vain && !byte(loader + kQuit) && !byte(loader + kFlush)) usleep(1000);
     used = used_now, budget = budget_now, began = Clock::now();
 }
@@ -264,9 +319,27 @@ bool take_the_drawn_size() {
            detour(0x28EF680, {0x41, 0x56, 0x56, 0x57, 0x53}, thunk(&on_drawn_size, "title!drawn size"), &g_drawn_size);
 }
 
+// ---- numbers of the title's data ----
+
+Values* g_values;
+gta6rt_gva g_reset_asked;
+
+// The method of the title's device that says whether the frame's resources are to be made anew, whole: the byte it returns.
+void on_reset_asked(gta6rt_guest_frame* f, void*) {
+    const std::uint64_t from = *reinterpret_cast<const std::uint64_t*>(f->rsp) - g_base;
+    std::string said;
+    f->rax = g_values->answer(from <= UINT32_MAX ? static_cast<std::uint32_t>(from) : 0, &said);
+    if (!said.empty()) say("the world: %s", said.c_str());
+}
+
+bool take_the_world() {
+    return detour(0x2473680, {0x8A, 0x05, 0x9A, 0xAD, 0x16, 0x05}, thunk(&on_reset_asked, "title!reset asked"), &g_reset_asked, {2});
+}
+
 void choose(const char* text) {
     std::lock_guard lk(g_mu);
     if (const std::string refused = g_graphics.choose(text ? text : ""); !refused.empty()) say("graphics settings not taken: %s", refused.c_str());
+    if (g_values) g_values->hold(g_graphics.held());
 }
 
 }  // namespace
@@ -294,8 +367,13 @@ void install_fixes(std::uint64_t exe_base, const std::string& state_dir) {
         g_filed.assign(std::istreambuf_iterator<char>(in), {});
         g_graphics.recall(g_filed);
     }
+    g_values = new Values(reinterpret_cast<std::uint8_t*>(g_base));
     choose(std::getenv("GTA6RT_TITLE_GRAPHICS"));
-    make({{"graphics settings", &take_the_settings}, {"graphics settings while it runs", &take_changes}, {"drawn size", &take_the_drawn_size}});
+    make({{"graphics settings", &take_the_settings},
+          {"graphics settings while it runs", &take_changes},
+          {"drawn size", &take_the_drawn_size},
+          {"people, cars, shadows", &take_the_world},
+          {"memory for streamed textures", &lower_the_budget}});
 }
 
 }  // namespace host::title

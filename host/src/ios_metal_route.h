@@ -45,6 +45,9 @@ inline std::vector<std::pair<std::string, std::string>> metal_env(const std::str
         // (include/gta6rt/file_memory.hpp).
         {"GTA6RT_XMEM_POOL_DIR", title_memory_dir(home)},
         {"GTA6RT_METAL_ARENA_DIR", title_memory_dir(home)},
+        // Streamed textures and models at a time; the title's own is 3,977. BareMetalVI-iOS runs with this on an iPhone 17 Pro Max, and
+        // found 1,792 to be the least with which a story still loads.
+        {"GTA6RT_TITLE_STREAM_MIB", "2048"},
     };
     const uint64_t margin = 300ull << 20, limit = footprint + available;
     if (available && limit > 2 * margin) env.emplace_back("GTA6RT_METAL_FOOTPRINT_CAP_MB", std::to_string((limit - margin) >> 20));

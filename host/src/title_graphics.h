@@ -1,7 +1,8 @@
 #pragma once
 
-// The title's own graphics settings (build 1.0.2.1): where each lies in the block its settings manager applies, and the values a choice
-// ("lightest", "light", "game", "grass_lod=0.5;…") gives them. title_fixes.cpp brings a block here just before the title takes it.
+// What a choice ("lightest;people=few;size=360p", "game", "grass_lod=0.5;…") asks of the title (build 1.0.2.1): values of its own graphics
+// settings, which lie in the block its settings manager applies, and numbers of its data (title_values.h). title_fixes.cpp brings a block
+// here just before the title takes it.
 //
 // Plain C++: host/tests/title_graphics_test.cpp runs on Linux and macOS.
 
@@ -12,6 +13,9 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
+
+#include "title_values.h"
 
 namespace host::title {
 
@@ -23,7 +27,8 @@ public:
     void recall(std::string_view kept);
     std::string kept() const;
 
-    // Presets and key=value pairs, separated by ';' or ','; a later one wins. Returns what it did not take ("" = all).
+    // Presets and key=value pairs, separated by ';' or ','; a later one wins, and key=title takes an earlier one back. Returns what it did
+    // not take ("" = all).
     std::string choose(std::string_view text);
 
     // Puts the chosen values into a block the title is about to apply, and the title's own back where a value of ours was before.
@@ -34,6 +39,7 @@ public:
     // The world's detail distance to hold: the title's start-up overwrites what its setting asked for.
     std::optional<float> detail_distance() const;
     double drawn_scale() const { return scale_; }  // the part of the output the title draws at before it is scaled up, 0: its own (0.6667)
+    const std::vector<Held>& held() const { return held_; }
 
 private:
     struct Words {  // as they lie in the block
@@ -41,6 +47,7 @@ private:
     };
     std::map<std::string, Words, std::less<>> words_;
     double scale_ = 0;
+    std::vector<Held> held_;
 };
 
 // In whole tiles of 16, as the title's render targets are.
