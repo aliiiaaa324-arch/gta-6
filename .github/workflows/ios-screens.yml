@@ -10,9 +10,13 @@ on:
 
 jobs:
   pages:
-    name: The app's pages in the iOS Simulator
-    runs-on: macos-15
-    timeout-minutes: 25
+    name: The app's pages in the iOS Simulator (${{ matrix.mac }})
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26, macos-15]  # each kind of Mac has a queue of its own: whichever is free first has the pictures first
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 30
     permissions:
       contents: write
     steps:
@@ -27,16 +31,16 @@ jobs:
             -DCMAKE_OSX_DEPLOYMENT_TARGET=18.0 > configure.txt || { cat configure.txt; exit 1; }
           cmake --build build/ios-sim --config Release --target PortBeta -- -quiet -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
           APP=$(find build/ios-sim -name PortBeta.app -type d | head -1)
+          # What goes on a phone is built with Xcode 16, and iOS draws the switches and menus of such an app in the earlier style.
+          /usr/libexec/PlistBuddy -c "Add :UIDesignRequiresCompatibility bool true" "$APP/Info.plist"
           codesign --force --deep --sign - "$APP"
           wait
           xcrun simctl bootstatus "$UDID" -b
           xcrun simctl install "$UDID" "$APP"
-
-      - name: Take the pictures
-        run: |
-          BID=com.portbeta.app
           mkdir -p shots
           python3 -I -B tools/ios/test_title/more_shaders.py 60 fixture/ExamplePackage
+          cat > shots.sh <<'EOS'
+          BID=com.portbeta.app
           FOLDER="-via-fixture $PWD/fixture"
           # The Simulator gives the screen upright; the pages are landscape.
           shot() {
@@ -47,46 +51,56 @@ jobs:
             xcrun simctl io "$UDID" screenshot "shots/$name.png" && sips -r 270 "shots/$name.png" > /dev/null || true
             kill -0 "$pid" 2>/dev/null || echo "$name" | tee -a ended_by_itself.txt
           }
-          SHOT_WAIT=12 shot 01-home
+          # A commit of the pictures alone, on a branch of this kind of Mac; the checkout stays as it is.
+          publish() {
+            printf 'The app in the iOS Simulator, commit %s. Nothing here ran on a phone, and nothing in the pictures is from a game.\n' "$GITHUB_SHA" > README.shots
+            export GIT_INDEX_FILE="$RUNNER_TEMP/shots.index" GIT_AUTHOR_NAME="github-actions[bot]" GIT_COMMITTER_NAME="github-actions[bot]"
+            export GIT_AUTHOR_EMAIL="41898282+github-actions[bot]@users.noreply.github.com" GIT_COMMITTER_EMAIL="41898282+github-actions[bot]@users.noreply.github.com"
+            rm -f "$GIT_INDEX_FILE"
+            git update-index --add --cacheinfo "100644,$(git hash-object -w README.shots),README.txt"
+            for f in shots/*.png; do git update-index --add --cacheinfo "100644,$(git hash-object -w "$f"),$(basename "$f")"; done
+            git push -f origin "$(git commit-tree "$(git write-tree)" -m "App pages for $GITHUB_SHA"):refs/heads/ci-screens-$MAC"
+          }
+          EOS
+
+      - name: Take the main pictures
+        env:
+          MAC: ${{ matrix.mac }}
+        run: |
+          source shots.sh
+          SHOT_WAIT=15 shot 01-home
           SHOT_WAIT=25 shot 02-home-with-files $FOLDER
           shot 03-performance -via-tab 2 -via-section Performance
+          shot 08-graphics -via-tab 2 -via-section Graphics
+          shot 19-buttons -via-page game
+          SHOT_WAIT=20 shot 19-performance-panel -via-page game -via-demo-frames 1 -via.hud full
+          shot 21-buttons-editor-one -via-edit fire -via-edit-size 1.5
+          shot 13-support -via-tab 1 $FOLDER
+          publish
+
+      - name: Take the others
+        env:
+          MAC: ${{ matrix.mac }}
+        run: |
+          source shots.sh
           shot 04-performance-boost -via-tab 2 -via-section Performance -via.boost on
           shot 05-performance-lower-end -via-tab 2 -via-section Performance -via-scroll 99999
           shot 06-display -via-tab 2 -via-section Display
           shot 07-saves -via-tab 2 -via-section Saves
-          shot 08-graphics -via-tab 2 -via-section Graphics
           shot 09-advanced -via-tab 2 -via-section Advanced
           shot 10-settings-controls -via-tab 2 -via-section Controls
           shot 11-game-files -via-tab 2 -via-section "Game files" $FOLDER
           shot 12-storage -via-tab 2 -via-section Storage $FOLDER
-          shot 13-support -via-tab 1 $FOLDER
           shot 14-support-jit -via-tab 1 -via-section JIT
           shot 15-support-phone -via-tab 1 -via-section "This phone"
           shot 16-support-help -via-tab 1 -via-section Help
           shot 17-controls -via-tab 3
           shot 18-controller -via-tab 3 -via-section Controller -via-demo-pad 1
-          shot 19-buttons -via-page game
-          SHOT_WAIT=20 shot 19-performance-panel -via-page game -via-demo-frames 1 -via.hud full
           shot 20-buttons-editor -via-edit all
-          shot 21-buttons-editor-one -via-edit fire -via-edit-size 1.5
           shot 22-buttons-editor-driving -via-edit d.gas -via-edit-size 1.3
           shot 23-menu-over-the-game -via-page menu
           shot 24-layers -via-page layers
-          ls -l shots
-
-      - name: Publish them to the ci-screens-quick branch
-        if: ${{ !cancelled() && hashFiles('shots/*.png') != '' }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          mkdir -p "$RUNNER_TEMP/pub" && cp shots/*.png "$RUNNER_TEMP/pub/"
-          printf 'The app in the iOS Simulator, commit %s. Nothing here ran on a phone, and nothing in the pictures is from a game.\n' "$GITHUB_SHA" > "$RUNNER_TEMP/pub/README.txt"
-          git checkout -q --orphan screens-new
-          git rm -rfq .
-          cp "$RUNNER_TEMP"/pub/* .
-          git add -- ./*.png README.txt
-          git commit -q -m "App pages for $GITHUB_SHA"
-          git push -f origin HEAD:ci-screens-quick
+          publish
 
       - name: The app stayed open for every picture
         run: |
