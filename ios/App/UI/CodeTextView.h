@@ -19,6 +19,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 @property(nonatomic, readonly) size_t line, column, lineCount;  // of the cursor, from 1
 - (void)goToLine:(size_t)line column:(size_t)column;            // column 0: the line's start
+- (void)putCursorAtLine:(size_t)line column:(size_t)column;     // the same without scrolling: the field is not on the screen yet
+- (void)showCursor;
 - (BOOL)showsLine:(size_t)line;                                 // it is on the screen
 
 // The lines to mark. They follow their text while lines are added and taken out above them.

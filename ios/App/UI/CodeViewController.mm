@@ -379,7 +379,7 @@ struct Section {
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
-    if (_ref.line) [_editor goToLine:_ref.line column:_toFill ? 1000 : 0];
+    if (_ref.line) [_editor showCursor];
     if (_toFill) [_editor.field becomeFirstResponder];
     _ref.line = 0;
     _toFill = NO;
@@ -407,6 +407,7 @@ struct Section {
         }
     }
     _editor.text = s;
+    if (_ref.line) [_editor putCursorAtLine:_ref.line column:_toFill ? 1000 : 0];
     _stored = [s copy];
     [self showStanding];
     [self changed:NO];

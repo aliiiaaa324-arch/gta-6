@@ -860,6 +860,11 @@ static dev::Result CheckEditor(VIaWindowBlock windowBlock) {
     };
     OnMain(^{
         v = [[VIaCodeTextView alloc] initWithLanguage:via::app::CodeLanguage::Python];
+        v.text = ns_of(text);
+        const size_t last = v.lineCount - 1;
+        [v putCursorAtLine:last column:0];  // a page opened at a line, and typed into before it is on the screen
+        [v.field insertText:@"x"];
+        ok = v.line == last && v.column == 2;
         v.frame = CGRectMake(0, 0, 400, 600);
         v.alpha = 0.02;  // in a window, so that everything a person would see is really made
         [windowBlock() addSubview:v];
@@ -871,8 +876,9 @@ static dev::Result CheckEditor(VIaWindowBlock windowBlock) {
         const double opened = timed(^{ v.text = ns_of(text); [v layoutIfNeeded]; });
         const size_t wanted = v.lineCount - 1;
         const double shown = timed(^{ [v goToLine:wanted column:0]; });
-        ok = v.lineCount > 1 && v.line == wanted && [v showsLine:wanted];
-        result = F(@"%zu lines: opened in %.0f ms, the end of the text shown in %.0f ms", v.lineCount, opened, shown) + place();
+        result = F(@"typed before it is on the screen: %@", ok ? @"at its line" : @"NOT at its line");
+        ok = ok && v.lineCount > 1 && v.line == wanted && [v showsLine:wanted];
+        AddLine(result, F(@"%zu lines: opened in %.0f ms, the end of the text shown in %.0f ms", v.lineCount, opened, shown) + place());
         const double typed = timed(^{ [v.field insertText:@"x"]; });
         ok = ok && v.text.length == ns_of(text).length + 1;
         AddLine(result, F(@"one key in %.1f ms", typed) + place());

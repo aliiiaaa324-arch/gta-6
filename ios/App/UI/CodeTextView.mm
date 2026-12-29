@@ -146,10 +146,13 @@ static NSDictionary<NSAttributedStringKey, id>* PlainStyle() {
 - (size_t)column { return std::min<size_t>(_field.selectedRange.location, _characters.size()) - _index.start_of(self.line) + 1; }
 - (size_t)lineCount { return _index.count(); }
 
+- (void)putCursorAtLine:(size_t)line column:(size_t)column {
+    _field.selectedRange = NSMakeRange(std::min(_index.start_of(line) + (column ? column - 1 : 0), _index.end_of(line)), 0);
+}
+- (void)showCursor { [self showCharacter:_field.selectedRange.location tries:4]; }
 - (void)goToLine:(size_t)line column:(size_t)column {
-    const size_t start = _index.start_of(line), at = std::min(start + (column ? column - 1 : 0), _index.end_of(line));
-    _field.selectedRange = NSMakeRange(at, 0);
-    [self showCharacter:at tries:4];
+    [self putCursorAtLine:line column:column];
+    [self showCursor];
 }
 
 - (CGRect)placeOf:(size_t)at {  // of the line with that character, in the field's text
