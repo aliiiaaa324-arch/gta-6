@@ -508,6 +508,32 @@ bool MetalContext::reached(const std::vector<std::pair<gpu::Fence*, std::uint64_
     return marks_.reached(marks);
 }
 
+void MetalContext::note_zeroed(gpu::Queue& queue) {
+    if (!zero_fence_ && !(zero_fence_ = device_.create_fence(0))) return;
+    const std::uint64_t value = zeroed_.load(std::memory_order_relaxed) + 1;
+    if (queue.signal(zero_fence_.get(), value) == gpu::Status::ok) zeroed_.store(value, std::memory_order_release);
+}
+
+void MetalContext::wait_zeroed(gpu::Queue& queue, std::uint64_t& seen) const {
+    const std::uint64_t value = zeroed_.load(std::memory_order_acquire);
+    if (value == seen) return;
+    if (zero_fence_->completed_value() < value) queue.wait(zero_fence_.get(), value);
+    seen = value;
+}
+
+void MetalContext::note_present_read(const gpu::Texture* texture, const std::shared_ptr<gpu::Fence>& fence,
+                                     std::uint64_t value) {
+    std::lock_guard lock(present_reads_mutex_);
+    std::erase_if(present_reads_, [&](const PresentRead& r) { return r.texture == texture && r.fence == fence; });
+    present_reads_.push_back({texture, fence, value, false});
+}
+
+std::vector<MetalContext::PresentRead> MetalContext::present_reads() {
+    std::lock_guard lock(present_reads_mutex_);
+    std::erase_if(present_reads_, [](const PresentRead& r) { return r.fence->completed_value() >= r.value; });
+    return present_reads_;
+}
+
 // ---- MetalQueue ----
 
 namespace {
@@ -774,6 +800,15 @@ void MetalQueue::consume_waits(Waits& waits) {
     waits.values.clear();
 }
 
+// With exec_mutex_ held: the value of progress_ that stands for everything submitted so far and for `waits`.
+std::uint64_t MetalQueue::arrive(Waits& waits) {
+    if (!waits.fences.empty()) {
+        consume_waits(waits);
+        mark_progress();
+    }
+    return submitted_;
+}
+
 std::uint64_t MetalQueue::mark_progress() {
     ++submitted_;
     if (queue_->signal(progress_.get(), submitted_) != gpu::Status::ok)
@@ -832,11 +867,12 @@ ReplayResult MetalQueue::execute_now(std::span<const CommandList* const> lists, 
     recorded.reserve(lists.size());
     std::vector<label::Write> labels;
     std::vector<std::unique_ptr<gpu::Buffer>> temps;
+    std::vector<MetalContext::PresentRead> shown = context_.present_reads();
     capture::drop_completions();
     for (std::size_t i = 0; i < lists.size(); ++i) {
         gpu::CommandList* out = list_slot(i);
         if (!out) return ReplayResult::unsupported;
-        const ReplayResult r = metal_replay(*lists[i], *out, context_, type_, &labels, &temps);
+        const ReplayResult r = metal_replay(*lists[i], *out, context_, type_, &labels, &temps, shown.empty() ? nullptr : &shown);
         if (r != ReplayResult::success) return r;
         if (const gpu::Status s = out->close(); s != gpu::Status::ok) {
             std::fprintf(stderr, "[rt] d3d12-metal: a recorded list did not close: %s\n", gpu::status_name(s));
@@ -846,6 +882,9 @@ ReplayResult MetalQueue::execute_now(std::span<const CommandList* const> lists, 
     }
     const auto t2 = clock::now();
     consume_waits(waits);
+    context_.wait_zeroed(*queue_, zeroed_seen_);
+    for (const MetalContext::PresentRead& r : shown)
+        if (r.used && r.fence->completed_value() < r.value) queue_->wait(r.fence.get(), r.value);
     *ticket = submitted_ + 1;
     const gpu::Status s = queue_->execute(recorded);
     if (s == gpu::Status::device_lost) context_.mark_device_lost("execute");
@@ -988,6 +1027,37 @@ bool MetalQueue::signal(gpu::Fence* fence, std::uint64_t value, const PinFn& pin
     return ok;
 }
 
+bool MetalQueue::in_order(Call call, const PinFn& pin) {
+    std::unique_lock state(state_mutex_);
+    if (must_hold()) {
+        Deferred op;
+        op.kind = Deferred::Kind::call;
+        op.call = std::move(call);
+        if (pin) op.pins.push_back(pin());
+        hold(std::move(op));
+        state.unlock();
+        context_.holds().pump_ready();
+        return false;
+    }
+    Waits waits = take_waits();
+    ++running_;
+    state.unlock();
+    std::uint64_t value = 0;
+    {
+        std::lock_guard exec(exec_mutex_);
+        value = arrive(waits);
+    }
+    state.lock();
+    settle_waits(waits, value);
+    --running_;
+    const bool held = !held_.empty();
+    done_cv_.notify_all();
+    state.unlock();
+    if (held) context_.holds().pump_ready();
+    call(progress_.get(), value);
+    return true;
+}
+
 void MetalQueue::wait(gpu::Fence* fence, std::uint64_t value, const PinFn& pin) {
     std::vector<std::shared_ptr<void>> retired;
     std::lock_guard state(state_mutex_);
@@ -1069,6 +1139,9 @@ std::uint64_t MetalQueue::run(Deferred& op, Waits& waits) {
     case Deferred::Kind::signal:
         if (!submit_signal(op.fence, op.value, waits, &ticket))
             std::fprintf(stderr, "[rt] d3d12-metal: a held Signal failed when it was released\n");
+        break;
+    case Deferred::Kind::call:
+        op.call(progress_.get(), arrive(waits));
         break;
     case Deferred::Kind::marker:
         break;

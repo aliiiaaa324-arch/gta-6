@@ -211,10 +211,10 @@ HRESULT XboxPresentation::GetFrameStatisticsX(std::uint64_t token, UINT type_mas
 }
 
 HRESULT XboxPresentation::PresentX(UINT plane_count, const XboxPresentPlaneParameters* planes,
-                                   const XboxPresentParameters* params) {
+                                   const XboxPresentParameters* params, ID3D12CommandQueue* queue) {
     // One trace line per present, whatever path the call takes out of present_x: the queue proxy's PresentX slot is
     // past the PC chain, so nothing else records it, and a frame loop's presents could not be counted from a trace.
-    return d3d12_trace::result("XboxPresentation::PresentX", present_x(plane_count, planes, params));
+    return d3d12_trace::result("XboxPresentation::PresentX", present_x(plane_count, planes, params, queue));
 }
 
 // LOCAL DIAGNOSTIC (LEONIDA_LOCAL_DIAGNOSTICS=1): which check refuses PresentX, with its HRESULT.
@@ -226,8 +226,13 @@ static HRESULT present_diag(int line, HRESULT hr) {
 }
 
 HRESULT XboxPresentation::present_x(UINT plane_count, const XboxPresentPlaneParameters* planes,
-                                    const XboxPresentParameters* params) {
+                                    const XboxPresentParameters* params, ID3D12CommandQueue* queue) {
     std::lock_guard serialise(present_mutex_);
+    struct OfQueue {
+        WindowPresenter& presenter;
+        OfQueue(WindowPresenter& p, ID3D12CommandQueue* q) : presenter(p) { presenter.set_queue(q); }
+        ~OfQueue() { presenter.set_queue(nullptr); }
+    } of_queue(*presenter_, queue);
     follow_frame_limit();
     if (leonida::local_diagnostics()) {
         static std::atomic<int> dumped{0};

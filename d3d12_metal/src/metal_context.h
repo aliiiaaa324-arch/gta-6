@@ -307,7 +307,7 @@ public:
     // the last report and the count of pipelines ever skipped (GTA6RT_METAL_SKIP_REPORT=0: off).
     void note_compute_skip(const char* pipeline, bool indirect, Fate f, const char* state);
 
-    // The latest progress value each queue signalled, so a present (on its own queue) waits for the work before it.
+    // The latest progress value each queue signalled: what a present waits for that has no turn in a queue of the title.
     void note_submitted(gpu::Fence* progress, std::uint64_t value);
     void forget_queue(gpu::Fence* progress);
     // With the values in-flight submissions will signal (submission_marks.h): for retiring what they may use.
@@ -318,6 +318,21 @@ public:
     // Every queue of `marks` that still exists has completed its value (a queue that went counts as done).
     bool reached(const std::vector<std::pair<gpu::Fence*, std::uint64_t>>& marks) const;
     const SubmissionMarks<gpu::Fence*>& marks() const { return marks_; }
+
+    // The clears of new textures run on the device's own queue: note_zeroed after one was submitted to `queue` (callers one at a time);
+    // a queue that submits waits for all of them, once for each value `seen` has not had.
+    void note_zeroed(gpu::Queue& queue);
+    void wait_zeroed(gpu::Queue& queue, std::uint64_t& seen) const;
+    // A texture that a present reads on the presenter's queue until `fence` has `value`. The title's own fences do not cover that, so a
+    // submission that uses the texture waits for it.
+    struct PresentRead {
+        const gpu::Texture* texture;
+        std::shared_ptr<gpu::Fence> fence;
+        std::uint64_t value;
+        bool used;  // set by metal_replay
+    };
+    void note_present_read(const gpu::Texture* texture, const std::shared_ptr<gpu::Fence>& fence, std::uint64_t value);
+    std::vector<PresentRead> present_reads();  // those that are not done
 
     // Null unless a scene switch is set (SceneProbe).
     SceneProbe* scene() const { return scene_.get(); }
@@ -404,6 +419,10 @@ private:
     std::atomic<std::uint64_t> guard_passes_{0}, guard_tables_{0}, guard_pointers_{0}, guard_blind_{0};
     std::array<std::uint64_t, 4> guard_seen_{};
     SubmissionMarks<gpu::Fence*> marks_;
+    std::unique_ptr<gpu::Fence> zero_fence_;
+    std::atomic<std::uint64_t> zeroed_{0};
+    std::mutex present_reads_mutex_;
+    std::vector<PresentRead> present_reads_;
     std::unique_ptr<SceneProbe> scene_;
     std::unique_ptr<GpuDebug> gpu_debug_;
     std::unique_ptr<MissRing> miss_ring_;
@@ -657,9 +676,11 @@ private:
 // `labels`: the GPU-label writes of the list (LEONIDA_GPU_LABELS), stored by the CPU once the submission completes.
 // `temps`: buffers the replay made for this submission (a copy between two texture formats goes through one); the
 // caller keeps them until the lists are executed (the backend holds their release until the GPU is done).
+// `shown`: those of its textures that the list uses are marked.
 ReplayResult metal_replay(const CommandList& list, gpu::CommandList& out, MetalContext& context, gpu::QueueType queue,
                           std::vector<label::Write>* labels = nullptr,
-                          std::vector<std::unique_ptr<gpu::Buffer>>* temps = nullptr);
+                          std::vector<std::unique_ptr<gpu::Buffer>>* temps = nullptr,
+                          std::vector<MetalContext::PresentRead>* shown = nullptr);
 
 // Before the lists of a submission are replayed: asks for every shader their pipelines lack (make_shaders), so that they are made side
 // by side, and then waits for those that must not be left out. A pipeline changes here only, not while a list is replayed.
@@ -681,6 +702,10 @@ public:
     ReplayResult execute(std::span<const CommandList* const> lists, const PinFn& pin = {});
     bool signal(gpu::Fence* fence, std::uint64_t value, const PinFn& pin = {});
     void wait(gpu::Fence* fence, std::uint64_t value, const PinFn& pin = {});
+    // Runs `call` in its turn among the queue's operations, with a fence and the value it has once everything before that turn is done on
+    // the GPU. True when it ran before this returned, on this thread; else the thread that submits the held work runs it.
+    using Call = std::function<void(gpu::Fence* done, std::uint64_t value)>;
+    bool in_order(Call call, const PinFn& pin = {});
     // GTA6RT_METAL_WAIT_RELAY: the operation that waits on the CPU-signalled `gate` at `value` (pending or held) also
     // waits on each writer fence. False, changing nothing, while no such operation exists yet or a writer's Signal has
     // not been submitted (the caller keeps the gate shut and asks again).
@@ -703,7 +728,7 @@ public:
 
 private:
     struct Deferred {
-        enum class Kind : std::uint8_t { batch, signal, marker } kind = Kind::batch;
+        enum class Kind : std::uint8_t { batch, signal, marker, call } kind = Kind::batch;
         bool heaps_ahead = false;
         std::uint64_t seq = 0;
         std::vector<CommandList> lists;
@@ -711,6 +736,7 @@ private:
         std::uint64_t value = 0;
         DebugMarker::Kind marker_kind = DebugMarker::Kind::set;
         std::string label;
+        Call call;
         std::vector<gpu::Fence*> waits;
         std::vector<std::uint64_t> wait_values;
         std::vector<std::shared_ptr<void>> wait_pins, pins;
@@ -729,6 +755,7 @@ private:
     ReplayResult execute_now(std::span<const CommandList* const> lists, Waits& waits, std::uint64_t* ticket);
     bool submit_signal(gpu::Fence* fence, std::uint64_t value, Waits& waits, std::uint64_t* ticket);
     void consume_waits(Waits& waits);
+    std::uint64_t arrive(Waits& waits);
     bool must_hold() const;
     bool waits_pending(const std::vector<gpu::Fence*>& fences, const std::vector<std::uint64_t>& values) const;
     Waits take_waits();
@@ -749,7 +776,7 @@ private:
     gpu::QueueType type_;
     std::unique_ptr<gpu::Queue> queue_;
     std::unique_ptr<gpu::Fence> progress_;
-    std::uint64_t submitted_ = 0;
+    std::uint64_t submitted_ = 0, zeroed_seen_ = 0;
     // exec_mutex_: replay and submission to queue_ (lists_, submitted_), one at a time in queue order. state_mutex_:
     // everything below; never held while replaying when the release worker runs, so a Signal that releases held work
     // returns without waiting for it.

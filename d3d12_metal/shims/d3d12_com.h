@@ -348,6 +348,8 @@ public:
     bool enable_capture();
     // See VulkanPresenter::set_abort: polled while a present waits for a swapchain image.
     void set_abort(std::function<bool()> abort);
+    // The presents that follow are operations of `queue` (PresentX is one of its methods) and take their turn in it; null: of none.
+    void set_queue(ID3D12CommandQueue* queue);
     // See VulkanPresenter::read_back: false after a present skipped while the window is minimised, too.
     bool read_back(std::vector<std::uint8_t>& pixels, std::uint32_t* width, std::uint32_t* height);
     std::uint32_t width() const;

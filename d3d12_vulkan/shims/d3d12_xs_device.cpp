@@ -2021,7 +2021,7 @@ std::uint64_t queue_present_x(ChildProxy* self, std::uint64_t plane_count, std::
     if (!state || !state->xbox) return hr_to_u64(S_OK);  // a title still runs with nothing presented
     const HRESULT result = state->xbox->PresentX(
         static_cast<UINT>(plane_count), reinterpret_cast<const rt::d3d12::XboxPresentPlaneParameters*>(planes),
-        reinterpret_cast<const rt::d3d12::XboxPresentParameters*>(params));
+        reinterpret_cast<const rt::d3d12::XboxPresentParameters*>(params), reinterpret_cast<ID3D12CommandQueue*>(self->real));
     if (SUCCEEDED(result) && state->hud) state->hud->note_present();
     if (SUCCEEDED(result)) {
         gta6rt_hud_note_present();

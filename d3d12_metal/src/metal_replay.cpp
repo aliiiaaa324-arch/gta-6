@@ -146,8 +146,9 @@ private:
 class Replay {
 public:
     Replay(const CommandList& list, gpu::CommandList& out, MetalContext& context, gpu::QueueType queue,
-           std::vector<label::Write>* labels, std::vector<std::unique_ptr<gpu::Buffer>>* temps)
-        : list_(list), out_(out), context_(context), queue_(queue), labels_(labels), temps_(temps) {}
+           std::vector<label::Write>* labels, std::vector<std::unique_ptr<gpu::Buffer>>* temps,
+           std::vector<MetalContext::PresentRead>* shown)
+        : list_(list), out_(out), context_(context), queue_(queue), labels_(labels), temps_(temps), shown_(shown) {}
 
     ReplayResult run() {
         out_.set_root_layout(context_.root_layout());
@@ -182,6 +183,8 @@ private:
         if (it == bindings_.end()) {
             Cached c;
             c.ok = context_.binding(id, c.b);
+            if (shown_ && c.ok && c.b.texture)
+                for (MetalContext::PresentRead& r : *shown_) r.used |= r.texture == c.b.texture;
             it = bindings_.emplace(id, c).first;
         }
         Cached& c = it->second;
@@ -2665,6 +2668,7 @@ private:
     gpu::QueueType queue_;
     std::vector<label::Write>* labels_;
     std::vector<std::unique_ptr<gpu::Buffer>>* temps_;
+    std::vector<MetalContext::PresentRead>* shown_;
     std::unordered_map<ResourceId, Cached> bindings_;
     std::array<gpu::TargetView, 8> bound_rts_{};
     std::uint32_t bound_rt_count_ = ~0u;
@@ -2680,8 +2684,9 @@ private:
 }  // namespace
 
 ReplayResult metal_replay(const CommandList& list, gpu::CommandList& out, MetalContext& context, gpu::QueueType queue,
-                          std::vector<label::Write>* labels, std::vector<std::unique_ptr<gpu::Buffer>>* temps) {
-    return Replay(list, out, context, queue, labels, temps).run();
+                          std::vector<label::Write>* labels, std::vector<std::unique_ptr<gpu::Buffer>>* temps,
+                          std::vector<MetalContext::PresentRead>* shown) {
+    return Replay(list, out, context, queue, labels, temps, shown).run();
 }
 
 // GTA6RT_METAL_SHADER_WAIT: "compute" (default), where only compute passes wait for a shader that is being made, for the reason of

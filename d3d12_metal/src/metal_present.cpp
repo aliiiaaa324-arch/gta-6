@@ -10,13 +10,13 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <deque>
 #include <mutex>
 #include <string>
-#include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace leonida {
@@ -212,98 +212,99 @@ struct MetalPresenter::Check {
     }
 };
 
-// GTA6RT_METAL_PRESENT_ORDER=1 (r19 present audit D1, D2): a present that reads a texture while any queue holds work
-// (a held ExecuteCommandLists or Signal, or one a release worker is running) is queued, returns S_OK, and is composed
-// by the thread that releases the last of that work, in order with the presents before it; its compose then GPU-waits
-// for every queue's submitted values, held work included (every queue, not only the ones that wrote the planes: the
-// layer does not know which did). A present of a texture an earlier compose read waits on the CPU for that compose to
-// finish, as PresentX blocks while its resources are still queued. Caps: a present queued longer than
-// GTA6RT_METAL_PRESENT_ORDER_CAP_MS (1000) or behind 8 others is composed at the next PresentX without the held work,
-// and the same-texture wait gives up after that long; both are logged. GTA6RT_METAL_DRAWABLE_WAIT=1: a drawable
-// timeout is retried (up to 10 times, while not aborted) instead of dropping the frame. Drawable timeouts are counted
-// and logged with or without the switches.
+// A present takes its turn in the title's queue (set_queue): its compose is submitted after the work the queue has got, held work (lists or a
+// Signal behind a wait) included, waits on the GPU for that work and for no other queue's, and comes before the queue's later work. PresentX
+// returns S_OK while its present waits for its turn, and waits itself while kMostQueued others do.
+// GTA6RT_METAL_PRESENT_ORDER=0, a present without a queue, and one that found no room for GTA6RT_METAL_PRESENT_ORDER_CAP_MS (1000): composed at
+// once, after what every queue has submitted so far, so a frame whose work is still held shows what its texture had before.
+// GTA6RT_METAL_DRAWABLE_WAIT=1: a drawable timeout is retried (up to 10 times, while not aborted) instead of dropping the frame. Drawable
+// timeouts are counted and logged with or without the switches.
 struct MetalPresenter::Order {
-    struct Pending {
-        std::uint64_t id;
-        std::chrono::steady_clock::time_point at;
-        std::vector<const gpu::Texture*> textures;
-        std::function<std::int32_t()> job;
-    };
-    static constexpr std::size_t kMaxQueued = 8;
+    using Clock = std::chrono::steady_clock;
+    static constexpr std::size_t kMostQueued = 3;
     static constexpr unsigned kDrawableRetries = 10;
-    bool on = false, drawable_wait = false;
+    bool on = true, drawable_wait = false;
     std::chrono::milliseconds cap{1000};
-    std::mutex mutex;
-    std::deque<Pending> deferred;
-    std::uint64_t next_id = 0;
-    std::unique_ptr<gpu::Fence> fence;
-    std::uint64_t composed = 0;
-    std::unordered_map<const gpu::Texture*, std::uint64_t> last_read;
-    std::uint64_t queued = 0, released = 0, forced = 0, failed = 0, most_queued = 0, longest_ms = 0;
-    std::uint64_t same_waits = 0, same_capped = 0, same_longest_ms = 0, same_queued = 0;
+
+    std::mutex mutex;   // one compose at a time
+    bool gone = false;  // the presenter is
+    std::shared_ptr<gpu::Fence> read;  // counts the composes that are done with the title's textures
+    std::uint64_t composes = 0;
+
+    std::mutex room_mutex;
+    std::condition_variable room;
+    std::size_t queued = 0;
+    bool full = false;  // the last present found no room
+
+    std::atomic<std::uint64_t> waited{0}, most_queued{0}, longest_ms{0}, capped{0}, failed{0};
     std::atomic<std::uint64_t> timeouts{0}, retries{0}, recovered{0};
-    std::atomic<std::int64_t> next_report_ns{0};
+    Clock::time_point next_report = Clock::now() + std::chrono::minutes(1);
 
     static bool env_on(const char* name) {
         const char* v = std::getenv(name);
         return v && *v && *v != '0';
     }
-    explicit Order(gpu::Device& device) {
-        on = env_on("GTA6RT_METAL_PRESENT_ORDER");
+    explicit Order(gpu::Device& device) : read(device.create_fence(0)) {
+        if (const char* v = std::getenv("GTA6RT_METAL_PRESENT_ORDER"); v && *v == '0') on = false;
         drawable_wait = env_on("GTA6RT_METAL_DRAWABLE_WAIT");
         if (const char* v = std::getenv("GTA6RT_METAL_PRESENT_ORDER_CAP_MS"); v && std::atoll(v) > 0)
             cap = std::chrono::milliseconds(std::atoll(v));
-        if (on) {
-            fence = device.create_fence(0);
-            if (!fence) {
-                std::fprintf(stderr, "[rt] d3d12-metal: GTA6RT_METAL_PRESENT_ORDER refused: no fence for the composes\n");
-                on = false;
-            }
-        }
-        if (on)
-            std::fprintf(stderr, "[rt] d3d12-metal: GTA6RT_METAL_PRESENT_ORDER: presents are ordered behind held work and "
-                                 "earlier composes of their textures (cap %lld ms)\n",
-                         static_cast<long long>(cap.count()));
+        if (!on)
+            std::fprintf(stderr, "[rt] d3d12-metal: GTA6RT_METAL_PRESENT_ORDER=0: a present does not wait for work its queue "
+                                 "holds\n");
         if (drawable_wait)
             std::fprintf(stderr, "[rt] d3d12-metal: GTA6RT_METAL_DRAWABLE_WAIT: a drawable timeout is retried up to %u "
                                  "times\n",
                          kDrawableRetries);
     }
-    static std::uint64_t ms_since(std::chrono::steady_clock::time_point t) {
-        return std::uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t)
-                                 .count());
-    }
     static bool loud(std::uint64_t n) { return n <= 16 || n % 100 == 0; }
-    // With `mutex` held, or from the only presenting thread when the order switch is off.
-    void report(bool force = false) {
-        const std::int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                     std::chrono::steady_clock::now().time_since_epoch()).count();
-        std::int64_t due = next_report_ns.load(std::memory_order_relaxed);
-        if (!force && (now < due || !next_report_ns.compare_exchange_strong(due, now + 10'000'000'000ll))) return;
-        const auto u = [](std::uint64_t v) { return static_cast<unsigned long long>(v); };
-        std::fprintf(stderr, "[rt] d3d12-metal present order: queued behind held work %llu (released %llu, composed at "
-                             "the cap %llu, failed %llu, most queued %llu, longest %llu ms), same-texture waits %llu "
-                             "(capped %llu, longest %llu ms, earlier one still queued %llu), drawable timeouts %llu "
-                             "(retried %llu, recovered %llu); order %s, drawable wait %s\n",
-                     u(queued), u(released), u(forced), u(failed), u(most_queued), u(longest_ms), u(same_waits),
-                     u(same_capped), u(same_longest_ms), u(same_queued), u(timeouts.load()), u(retries.load()),
-                     u(recovered.load()), on ? "on" : "off", drawable_wait ? "on" : "off");
+    static void raise(std::atomic<std::uint64_t>& most, std::uint64_t to) {
+        if (to > most.load(std::memory_order_relaxed)) most.store(to, std::memory_order_relaxed);  // one presenting thread at a time
     }
-    // With `mutex` held: the oldest queued presents are composed now, without the held work, when they waited past
-    // the cap or too many are queued.
-    void compose_overdue() {
-        while (!deferred.empty() && (deferred.size() >= kMaxQueued || ms_since(deferred.front().at) >= std::uint64_t(cap.count()))) {
-            Pending p = std::move(deferred.front());
-            deferred.pop_front();
-            const std::uint64_t waited = ms_since(p.at);
-            longest_ms = std::max(longest_ms, waited);
-            if (loud(++forced))
-                std::fprintf(stderr, "[rt] d3d12-metal present order: CAP: a present queued %llu ms behind held work "
-                                     "(%zu queued) is composed now without it (%llu so far)\n",
-                             static_cast<unsigned long long>(waited), deferred.size() + 1,
-                             static_cast<unsigned long long>(forced));
-            if (p.job() < 0) ++failed;
+    // Once a minute, and when a frame was dropped. With `mutex` held.
+    void report(bool force = false) {
+        if (!force && Clock::now() < next_report) return;
+        next_report = Clock::now() + std::chrono::minutes(1);
+        const auto u = [](const std::atomic<std::uint64_t>& v) { return static_cast<unsigned long long>(v.load()); };
+        std::fprintf(stderr, "[rt] d3d12-metal present order: %llu presents waited for work their queue held (most at a time "
+                             "%llu, longest %llu ms, without room %llu, failed %llu), drawable timeouts %llu (retried %llu, "
+                             "recovered %llu); order %s, drawable wait %s\n",
+                     u(waited), u(most_queued), u(longest_ms), u(capped), u(failed), u(timeouts), u(retries), u(recovered),
+                     on ? "on" : "off", drawable_wait ? "on" : "off");
+    }
+
+    // Waits until fewer than kMostQueued presents are queued. False past the cap, at once after a present that got there, and when aborted.
+    bool make_room(const std::function<bool()>& abort) {
+        std::unique_lock lock(room_mutex);
+        const auto start = Clock::now();
+        while (queued >= kMostQueued) {
+            if (full || (abort && abort())) return false;
+            if (Clock::now() - start >= cap) {
+                full = true;
+                const std::uint64_t n = capped.fetch_add(1) + 1;
+                std::fprintf(stderr, "[rt] d3d12-metal present order: CAP: %zu presents wait for work their queue holds; for %lld ms "
+                                     "none got its turn, so this one is shown without its own (%llu so far)\n",
+                             queued, static_cast<long long>(cap.count()), static_cast<unsigned long long>(n));
+                return false;
+            }
+            room.wait_for(lock, std::chrono::milliseconds(20));
         }
+        full = false;
+        return true;
+    }
+    // A present is queued until what this returns is gone: its call ran, or was dropped with its queue.
+    static std::shared_ptr<void> enter(const std::shared_ptr<Order>& order) {
+        {
+            std::lock_guard lock(order->room_mutex);
+            raise(order->most_queued, ++order->queued);
+        }
+        return {nullptr, [order](void*) {
+                    {
+                        std::lock_guard lock(order->room_mutex);
+                        --order->queued;
+                    }
+                    order->room.notify_all();
+                }};
     }
 };
 
@@ -400,20 +401,28 @@ MetalPresenter::MetalPresenter(MetalContext& context, MetalQueue& queue, void* l
         black_->write_region(0, 0, 0, 0, 1, 1, &texel, 4);
     }
     check_ = Check::create(context_.gpu());
-    order_ = std::make_unique<Order>(context_.gpu());
+    order_ = std::make_shared<Order>(context_.gpu());
     ensure_swapchain();
 }
 
 MetalPresenter::~MetalPresenter() {
-    if (order_->on) {
-        context_.holds().cancel_after(this);
+    {
         std::lock_guard lock(order_->mutex);
-        if (!order_->deferred.empty())
-            std::fprintf(stderr, "[rt] d3d12-metal present order: %zu queued present(s) dropped with the presenter\n",
-                         order_->deferred.size());
-        order_->deferred.clear();
+        order_->gone = true;
     }
     queue_.idle(2'000'000'000ull);
+}
+
+void MetalPresenter::set_abort(std::function<bool()> abort) {
+    std::lock_guard lock(order_->mutex);
+    abort_ = std::move(abort);
+}
+
+// The title's thread asks for these while another one may present.
+void MetalPresenter::note_display() {
+    display_refresh_hz_ = swapchain_ ? swapchain_->display_refresh_hz() : 0;
+    const std::uint64_t waited = swapchain_ ? swapchain_->display_wait_us() : 0;
+    display_wait_us_ += waited - std::exchange(swapchain_wait_us_, waited);
 }
 
 bool MetalPresenter::ensure_swapchain() {
@@ -433,6 +442,8 @@ bool MetalPresenter::ensure_swapchain() {
     d.srgb_colour_space = Order::env_on("GTA6RT_METAL_PRESENT_SRGB");
     if (swapchain_) queue_.idle(2'000'000'000ull);
     swapchain_ = context_.gpu().create_swapchain(d);
+    swapchain_wait_us_ = 0;
+    note_display();
     width_ = w;
     height_ = h;
     if (!swapchain_) std::fprintf(stderr, "[rt] d3d12-metal: no swapchain on the window's layer (%ux%u)\n", w, h);
@@ -440,13 +451,16 @@ bool MetalPresenter::ensure_swapchain() {
     return swapchain_ != nullptr;
 }
 
-std::int32_t MetalPresenter::submit(const gpu::PresentDesc& desc) {
+std::int32_t MetalPresenter::submit(const gpu::PresentDesc& desc, const Turn& turn) {
     if (abort_ && abort_()) return kOk;
     if (!ensure_swapchain()) return kFail;
-    gpu::Fence* own = nullptr;
-    for (const auto& [fence, value] : context_.submitted_only())
-        if (value) queue_.queue()->wait(fence, value), own = fence;
-    (void)own;
+    if (turn.done) {
+        if (turn.value) queue_.queue()->wait(turn.done, turn.value);
+    } else {
+        for (const auto& [fence, value] : context_.submitted_only())
+            if (value) queue_.queue()->wait(fence, value);
+    }
+    context_.wait_zeroed(*queue_.queue(), zeroed_seen_);
     Order& o = *order_;
     gpu::Status s = queue_.queue()->present_planes(swapchain_.get(), desc);
     for (unsigned tries = 0; s == gpu::Status::timeout && o.drawable_wait && tries < Order::kDrawableRetries &&
@@ -456,6 +470,7 @@ std::int32_t MetalPresenter::submit(const gpu::PresentDesc& desc) {
         s = queue_.queue()->present_planes(swapchain_.get(), desc);
         if (s != gpu::Status::timeout) o.recovered.fetch_add(1, std::memory_order_relaxed);
     }
+    note_display();
     if (s == gpu::Status::device_lost) {
         context_.mark_device_lost("present");
         return kDeviceRemoved;
@@ -465,7 +480,7 @@ std::int32_t MetalPresenter::submit(const gpu::PresentDesc& desc) {
         if (Order::loud(n)) {
             std::fprintf(stderr, "[rt] d3d12-metal: DRAWABLE TIMEOUT: present %llu dropped, reported as S_OK (%llu so "
                                  "far%s)\n",
-                         static_cast<unsigned long long>(presented_ + 1), static_cast<unsigned long long>(n),
+                         static_cast<unsigned long long>(presented() + 1), static_cast<unsigned long long>(n),
                          o.drawable_wait ? ", after the retries" : "; GTA6RT_METAL_DRAWABLE_WAIT=1 retries");
             o.report(true);
         }
@@ -475,14 +490,14 @@ std::int32_t MetalPresenter::submit(const gpu::PresentDesc& desc) {
         std::fprintf(stderr, "[rt] d3d12-metal: present failed: %s\n", gpu::status_name(s));
         return kFail;
     }
-    if (o.on && queue_.queue()->signal(o.fence.get(), o.composed + 1) == gpu::Status::ok) {
-        ++o.composed;
-        for (std::uint32_t i = 0; i < desc.plane_count; ++i)
-            if (desc.planes[i].source) o.last_read[desc.planes[i].source] = o.composed;
-    }
     ++presented_;
-    if (!o.on && o.timeouts.load(std::memory_order_relaxed)) o.report();
     check_plane(desc.planes[0].source);
+    if (o.read && queue_.queue()->signal(o.read.get(), o.composes + 1) == gpu::Status::ok) {
+        ++o.composes;
+        for (std::uint32_t i = 0; i < desc.plane_count; ++i)
+            if (const gpu::Texture* t = desc.planes[i].source; t && t != black_.get()) context_.note_present_read(t, o.read, o.composes);
+    }
+    if (o.waited.load(std::memory_order_relaxed) || o.timeouts.load(std::memory_order_relaxed)) o.report();
     if (SceneProbe* scene = context_.scene()) scene->end_frame();
     context_.stats().presents.fetch_add(1, std::memory_order_relaxed);
     submit_phases::totals().presents.fetch_add(1, std::memory_order_relaxed);
@@ -522,84 +537,29 @@ void MetalPresenter::after_present() {
         w.save(presented_, VkExtent2D{pw, ph}, VK_FORMAT_B8G8R8A8_UNORM, false, dump_->pixels.data(), dump_->pixels.size());
 }
 
-std::int32_t MetalPresenter::ordered(const ResourceId* sources, std::uint32_t count, std::function<std::int32_t()> job) {
-    Order& o = *order_;
-    std::vector<const gpu::Texture*> textures;
-    for (std::uint32_t i = 0; i < count; ++i) {
-        MetalBinding b;
-        if (!context_.binding(sources[i], b) || !b.texture) return kInvalidArg;
-        textures.push_back(b.texture);
+std::int32_t MetalPresenter::in_turn(std::function<std::int32_t(const Turn&)> compose, const MetalQueue::PinFn& pin) {
+    const std::shared_ptr<Order> o = order_;
+    if (!o->on || !title_queue_ || !o->make_room(abort_)) {
+        std::lock_guard lock(o->mutex);
+        return compose({});
     }
-    std::uint64_t target = 0;
-    {
-        std::lock_guard lock(o.mutex);
-        for (const gpu::Texture* t : textures) {
-            if (const auto it = o.last_read.find(t); it != o.last_read.end()) target = std::max(target, it->second);
-            for (const Order::Pending& p : o.deferred)
-                if (std::find(p.textures.begin(), p.textures.end(), t) != p.textures.end()) {
-                    ++o.same_queued;
-                    break;
-                }
-        }
-    }
-    if (target && o.fence->completed_value() < target) {
-        const auto t0 = std::chrono::steady_clock::now();
-        const gpu::Status s = o.fence->wait_cpu(target, std::uint64_t(std::chrono::nanoseconds(o.cap).count()));
-        const std::uint64_t ms = Order::ms_since(t0);
-        std::lock_guard lock(o.mutex);
-        ++o.same_waits;
-        o.same_longest_ms = std::max(o.same_longest_ms, ms);
-        if (s != gpu::Status::ok && Order::loud(++o.same_capped))
-            std::fprintf(stderr, "[rt] d3d12-metal present order: CAP: the earlier compose of a texture this present "
-                                 "reads is not done after %llu ms (%s); presenting anyway (%llu so far)\n",
-                         static_cast<unsigned long long>(ms), gpu::status_name(s),
-                         static_cast<unsigned long long>(o.same_capped));
-    }
-    std::uint64_t id = 0;
-    {
-        std::lock_guard lock(o.mutex);
-        o.compose_overdue();
-        if (o.deferred.empty() && !(count && context_.holds().any_held())) {
-            const std::int32_t r = job();
-            o.report();
-            return r;
-        }
-        id = ++o.next_id;
-        o.deferred.push_back({id, std::chrono::steady_clock::now(), std::move(textures), std::move(job)});
-        ++o.queued;
-        o.most_queued = std::max<std::uint64_t>(o.most_queued, o.deferred.size());
-        o.report();
-    }
-    context_.holds().after_held(this, [this, id] { run_ordered(id); });
+    const auto result = std::make_shared<std::int32_t>(kOk);
+    const auto call = [o, result, place = Order::enter(o), compose = std::move(compose), since = Order::Clock::now()](
+                          gpu::Fence* done, std::uint64_t value) {
+        std::lock_guard lock(o->mutex);
+        if (o->gone) return;
+        Order::raise(o->longest_ms, std::uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(Order::Clock::now() - since).count()));
+        *result = compose({done, value});
+        if (*result < 0 && Order::loud(o->failed.fetch_add(1) + 1))
+            std::fprintf(stderr, "[rt] d3d12-metal: a present failed in its turn (0x%08x)\n", unsigned(*result));
+    };
+    if (title_queue_->in_order(call, pin)) return *result;
+    o->waited.fetch_add(1, std::memory_order_relaxed);
     return kOk;
 }
 
-void MetalPresenter::run_ordered(std::uint64_t upto) {
-    Order& o = *order_;
-    std::lock_guard lock(o.mutex);
-    while (!o.deferred.empty() && o.deferred.front().id <= upto) {
-        Order::Pending p = std::move(o.deferred.front());
-        o.deferred.pop_front();
-        o.longest_ms = std::max(o.longest_ms, Order::ms_since(p.at));
-        ++o.released;
-        if (const std::int32_t r = p.job(); r < 0 && Order::loud(++o.failed))
-            std::fprintf(stderr, "[rt] d3d12-metal present order: a present queued behind held work failed when it was "
-                                 "released (0x%08x)\n",
-                         unsigned(r));
-    }
-    o.report();
-}
-
-std::int32_t MetalPresenter::present(ResourceId source, std::uint32_t sync_interval, const PresentRect* rect) {
-    if (!order_->on) return present_now(source, sync_interval, rect);
-    const bool has_rect = rect != nullptr;
-    const PresentRect r = rect ? *rect : PresentRect{};
-    return ordered(&source, 1, [this, source, sync_interval, has_rect, r] {
-        return present_now(source, sync_interval, has_rect ? &r : nullptr);
-    });
-}
-
-std::int32_t MetalPresenter::present_now(ResourceId source, std::uint32_t sync_interval, const PresentRect* rect) {
+std::int32_t MetalPresenter::present(ResourceId source, std::uint32_t sync_interval, const PresentRect* rect,
+                                     const MetalQueue::PinFn& pin) {
     MetalBinding b;
     if (!context_.binding(source, b) || !b.texture) return kInvalidArg;
     gpu::PresentDesc d;
@@ -608,37 +568,28 @@ std::int32_t MetalPresenter::present_now(ResourceId source, std::uint32_t sync_i
     d.planes[0].source = b.texture;
     d.planes[0].blend = gpu::PlaneBlend::opaque;
     if (rect) d.planes[0].src = {rect->left, rect->top, rect->right, rect->bottom};
-    return submit(d);
+    return in_turn([this, d](const Turn& turn) { return submit(d, turn); }, pin);
 }
 
 std::int32_t MetalPresenter::present_blank(std::uint32_t sync_interval) {
     if (!black_) return kFail;
-    if (order_->on) return ordered(nullptr, 0, [this, sync_interval] {
-        gpu::PresentDesc d;
-        d.plane_count = 1;
-        d.sync_interval = sync_interval;
-        d.planes[0].source = black_.get();
-        d.planes[0].blend = gpu::PlaneBlend::opaque;
-        d.planes[0].filter = gpu::Filter::point;
-        return submit(d);
-    });
     gpu::PresentDesc d;
     d.plane_count = 1;
     d.sync_interval = sync_interval;
     d.planes[0].source = black_.get();
     d.planes[0].blend = gpu::PlaneBlend::opaque;
     d.planes[0].filter = gpu::Filter::point;
-    return submit(d);
+    return in_turn([this, d](const Turn& turn) { return submit(d, turn); }, {});
 }
 
-std::int32_t MetalPresenter::present_planes(const PresentPlanes& planes, std::uint32_t sync_interval) {
+std::int32_t MetalPresenter::present_planes(const PresentPlanes& planes, std::uint32_t sync_interval, const MetalQueue::PinFn& pin) {
     if (!planes.count || planes.count > 2) return kInvalidArg;
-    if (!order_->on) return present_planes_now(planes, sync_interval);
-    const ResourceId sources[2] = {planes.plane[0].source, planes.plane[1].source};
-    return ordered(sources, planes.count, [this, planes, sync_interval] { return present_planes_now(planes, sync_interval); });
+    for (std::uint32_t i = 0; i < planes.count; ++i)
+        if (MetalBinding b; !context_.binding(planes.plane[i].source, b) || !b.texture) return kInvalidArg;
+    return in_turn([this, planes, sync_interval](const Turn& turn) { return present_planes_now(planes, sync_interval, turn); }, pin);
 }
 
-std::int32_t MetalPresenter::present_planes_now(const PresentPlanes& planes, std::uint32_t sync_interval) {
+std::int32_t MetalPresenter::present_planes_now(const PresentPlanes& planes, std::uint32_t sync_interval, const Turn& turn) {
     if (!ensure_swapchain()) return kFail;
     gpu::PresentDesc d;
     d.sync_interval = sync_interval;
@@ -682,10 +633,11 @@ std::int32_t MetalPresenter::present_planes_now(const PresentPlanes& planes, std
         ++composed_;
         context_.stats().composed_presents.fetch_add(1, std::memory_order_relaxed);
     }
-    return submit(d);
+    return submit(d, turn);
 }
 
 bool MetalPresenter::read_back(std::vector<std::uint8_t>& rgba, std::uint32_t& width, std::uint32_t& height) {
+    std::lock_guard lock(order_->mutex);
     if (!swapchain_ || swapchain_->read_last_frame(rgba, width, height) != gpu::Status::ok) return false;
     for (std::size_t i = 0; i + 3 < rgba.size(); i += 4) std::swap(rgba[i], rgba[i + 2]);
     return true;

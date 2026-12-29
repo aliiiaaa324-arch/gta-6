@@ -150,7 +150,9 @@ public:
     // at once has its display statistic's percent_scanned set and is counted in immediate_presents().
     // With --trace-d3d12 every call writes one `[d3d12-trace] ... XboxPresentation::PresentX <ok|failed>`
     // line (shims/d3d12_trace.h), so a run's presents can be counted and a refused one is visible.
-    HRESULT PresentX(UINT plane_count, const XboxPresentPlaneParameters* planes, const XboxPresentParameters* params);
+    // `queue`: the title's queue whose method was called; the present is one of its operations (WindowPresenter::set_queue).
+    HRESULT PresentX(UINT plane_count, const XboxPresentPlaneParameters* planes, const XboxPresentParameters* params,
+                     ID3D12CommandQueue* queue = nullptr);
     // SuspendX drops the interval, the origin event and the frames in flight, and refuses presents. ResumeX allows
     // presents again; SetFrameIntervalX and ScheduleFrameEventX must be called again before the next wait.
     HRESULT SuspendX(UINT flags);
@@ -179,7 +181,8 @@ public:
 
 private:
     // PresentX without its `[d3d12-trace]` line.
-    HRESULT present_x(UINT plane_count, const XboxPresentPlaneParameters* planes, const XboxPresentParameters* params);
+    HRESULT present_x(UINT plane_count, const XboxPresentPlaneParameters* planes, const XboxPresentParameters* params,
+                      ID3D12CommandQueue* queue);
     void follow_frame_limit();         // gta6rt_frame_limit: the person can change it while the title runs
     UINT refreshes_a_frame() const;    // for how many of the display's refreshes a paced frame is shown
     void keep_steady();                // after a frame was presented, with present_mutex_ held: the rate it is held at (steady_rate.h)

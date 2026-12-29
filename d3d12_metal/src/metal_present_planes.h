@@ -6,6 +6,7 @@
 
 #include "metal_context.h"
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -44,28 +45,39 @@ public:
     bool ok() const { return swapchain_ != nullptr; }
 
     // `source` is a colour texture; rect (when not null) is the part of it shown. Returns a D3D12/DXGI HRESULT value.
-    std::int32_t present(ResourceId source, std::uint32_t sync_interval, const PresentRect* rect);
+    // `pin` keeps the textures for a present that waits for its turn.
+    std::int32_t present(ResourceId source, std::uint32_t sync_interval, const PresentRect* rect, const MetalQueue::PinFn& pin = {});
     std::int32_t present_blank(std::uint32_t sync_interval);
-    std::int32_t present_planes(const PresentPlanes& planes, std::uint32_t sync_interval);
-    void set_abort(std::function<bool()> abort) { abort_ = std::move(abort); }
+    std::int32_t present_planes(const PresentPlanes& planes, std::uint32_t sync_interval, const MetalQueue::PinFn& pin = {});
+    // The title's queue whose operation the next presents are, by the thread that presents; null: none is known.
+    void set_queue(MetalQueue* queue) { title_queue_ = queue; }
+    void set_abort(std::function<bool()> abort);
     bool read_back(std::vector<std::uint8_t>& rgba, std::uint32_t& width, std::uint32_t& height);
     std::uint32_t width() const { return width_; }
     std::uint32_t height() const { return height_; }
     std::uint64_t presented() const { return presented_; }
     std::uint64_t composed() const { return composed_; }
-    double display_refresh_hz() const { return swapchain_ ? swapchain_->display_refresh_hz() : 0; }
-    std::uint64_t display_wait_us() const { return swapchain_ ? swapchain_->display_wait_us() : 0; }
+    double display_refresh_hz() const { return display_refresh_hz_; }
+    std::uint64_t display_wait_us() const { return display_wait_us_; }
 
 private:
+    struct Turn {
+        gpu::Fence* done = nullptr;  // has `value` once the work before the present is done; null: everything submitted so far
+        std::uint64_t value = 0;
+    };
     bool ensure_swapchain();
-    std::int32_t submit(const gpu::PresentDesc& desc);
+    void note_display();
+    std::int32_t submit(const gpu::PresentDesc& desc, const Turn& turn);
     void after_present();
-    std::int32_t present_now(ResourceId source, std::uint32_t sync_interval, const PresentRect* rect);
-    std::int32_t present_planes_now(const PresentPlanes& planes, std::uint32_t sync_interval);
-    std::int32_t ordered(const ResourceId* sources, std::uint32_t count, std::function<std::int32_t()> job);
-    void run_ordered(std::uint64_t upto);
+    std::int32_t present_planes_now(const PresentPlanes& planes, std::uint32_t sync_interval, const Turn& turn);
+    std::int32_t in_turn(std::function<std::int32_t(const Turn&)> compose, const MetalQueue::PinFn& pin);
     struct Order;
-    std::unique_ptr<Order> order_;
+    std::shared_ptr<Order> order_;  // a call left in the title's queue keeps it
+    MetalQueue* title_queue_ = nullptr;
+    std::uint64_t zeroed_seen_ = 0;
+    std::atomic<double> display_refresh_hz_{0};
+    std::atomic<std::uint64_t> display_wait_us_{0};
+    std::uint64_t swapchain_wait_us_ = 0;
 
     MetalContext& context_;
     MetalQueue& queue_;
@@ -74,8 +86,8 @@ private:
     std::function<bool()> abort_;
     std::unique_ptr<gpu::Swapchain> swapchain_;
     std::unique_ptr<gpu::Texture> black_;
-    std::uint32_t width_ = 0, height_ = 0;
-    std::uint64_t presented_ = 0, composed_ = 0;
+    std::atomic<std::uint32_t> width_{0}, height_{0};
+    std::atomic<std::uint64_t> presented_{0}, composed_{0};
     struct Dump;
     std::unique_ptr<Dump> dump_;
     struct Check;

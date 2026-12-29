@@ -224,7 +224,7 @@ double percentile(std::vector<double>& v, double p) {
 }
 
 // GTA6RT_METAL_COMMIT_GATE (default on, 0: off). A command buffer that waits on an event another queue or the CPU
-// signals (a D3D12 fence another queue signals, a present's wait for every queue, wait_value's CPU-released gate) is
+// signals (a D3D12 fence another queue signals, a present's wait for the title's queue, wait_value's CPU-released gate) is
 // enqueued when it is closed and committed only once each of those events has reached its value, from a listener of
 // its own. Later command buffers of the same queue are committed as usual; Metal holds them on the CPU behind the
 // enqueued one (enqueue order; measured: committed, not scheduled, until the earlier one is committed). So no command

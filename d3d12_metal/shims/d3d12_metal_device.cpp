@@ -1967,7 +1967,7 @@ struct DeviceState {
             }
         if (list->close() != leonida::gpu::Status::ok) return;
         leonida::gpu::CommandList* lists[] = {list.get()};
-        upload_queue->queue()->execute(lists);
+        if (upload_queue->queue()->execute(lists) == leonida::gpu::Status::ok) context->note_zeroed(*upload_queue->queue());
         zeroed_textures.fetch_add(1, std::memory_order_relaxed);
     }
 
@@ -22857,7 +22857,9 @@ private:
     // does not have. The PC runtime ignores the region on a buffer.
     static bool texture_mip_region(const D3D12_RESOURCE_DESC1& desc) {
         const D3D12_MIP_REGION& region = desc.SamplerFeedbackMipRegion;
-        return desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER && (region.Width || region.Height || region.Depth);
+        if (desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER || !(region.Width || region.Height || region.Depth)) return false;
+        log_once("texture description with a sampler feedback mip region refused; region width", int(region.Width));
+        return true;
     }
 
     std::mutex queue_mutex_;
@@ -23450,12 +23452,26 @@ WindowPresenter::~WindowPresenter() {
     if (device_) device_->Release();
 }
 
+// Keeps the textures of a present while it waits for its turn.
+static leonida::MetalQueue::PinFn pin_sources(leonida::ResourceId first, leonida::ResourceId second = 0) {
+    return [first, second]() -> std::shared_ptr<void> {
+        ID3D12Resource* const sources[] = {reinterpret_cast<ID3D12Resource*>(first), reinterpret_cast<ID3D12Resource*>(second)};
+        for (ID3D12Resource* r : sources)
+            if (r) r->AddRef();
+        return {nullptr, [a = sources[0], b = sources[1]](void*) {
+                    if (a) a->Release();
+                    if (b) b->Release();
+                }};
+    };
+}
+
 HRESULT WindowPresenter::present(ID3D12Resource* back_buffer, UINT sync_interval, const D3D12_RECT* src_rect, bool) {
     if (!back_buffer) return E_INVALIDARG;
     const leonida::PresentRect rect = src_rect ? leonida::PresentRect{src_rect->left, src_rect->top, src_rect->right,
                                                                        src_rect->bottom}
                                                : leonida::PresentRect{};
-    return presenter_->present(resource_id(back_buffer), sync_interval, src_rect ? &rect : nullptr);
+    return presenter_->present(resource_id(back_buffer), sync_interval, src_rect ? &rect : nullptr,
+                               pin_sources(resource_id(back_buffer)));
 }
 
 bool WindowPresenter::present_splash(ID3D12Resource* image) {
@@ -23471,7 +23487,8 @@ std::uint64_t WindowPresenter::tear_presents() const { return 0; }
 HRESULT WindowPresenter::present_blank(UINT sync_interval) { return presenter_->present_blank(sync_interval); }
 
 HRESULT WindowPresenter::present_planes(const leonida::PresentPlanes& planes, UINT sync_interval, bool) {
-    return presenter_->present_planes(planes, sync_interval);
+    return presenter_->present_planes(planes, sync_interval,
+                                      pin_sources(planes.plane[0].source, planes.count > 1 ? planes.plane[1].source : 0));
 }
 
 bool WindowPresenter::hdr_active() const { return false; }
@@ -23482,6 +23499,7 @@ std::uint64_t WindowPresenter::composed_presents() const { return presenter_->co
 float WindowPresenter::display_sdr_white_nits() const { return 0.0f; }
 bool WindowPresenter::enable_capture() { return false; }
 void WindowPresenter::set_abort(std::function<bool()> abort) { presenter_->set_abort(std::move(abort)); }
+void WindowPresenter::set_queue(ID3D12CommandQueue* queue) { presenter_->set_queue(queue ? metal_queue_of(queue) : nullptr); }
 bool WindowPresenter::read_back(std::vector<std::uint8_t>& pixels, std::uint32_t* width, std::uint32_t* height) {
     std::uint32_t w = 0, h = 0;
     const bool ok = presenter_->read_back(pixels, w, h);

@@ -485,6 +485,8 @@ public:
     bool enable_capture();
     // See VulkanPresenter::set_abort: polled while a present waits for a swapchain image.
     void set_abort(std::function<bool()> abort);
+    // Whose operations the presents that follow are; not used here: VulkanPresenter::submit puts each behind the work any queue holds.
+    void set_queue(ID3D12CommandQueue*) {}
     // See VulkanPresenter::read_back: false after a present skipped while the window is minimised, too.
     bool read_back(std::vector<std::uint8_t>& pixels, VkExtent2D* extent, VkFormat* format);
     VkExtent2D extent() const;

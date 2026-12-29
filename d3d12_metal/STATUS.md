@@ -2372,9 +2372,8 @@ M = printed by a log or a tool. I = inferred.
     replays and submits them in order.
   - Two locks. `exec_mutex_` covers replay and submission. `state_mutex_` covers the queues and the waits, and is never
     held while replaying.
-  - An operation handed to the worker still counts as held (QueueHolds' count, `oldest_held_seq`) until it has run, so
-    `after_held` (the presenter) keeps its order. After each operation the worker pumps, because a Signal it submitted
-    can release other queues.
+  - An operation handed to the worker still counts as held (QueueHolds' count, `oldest_held_seq`) until it has run.
+    After each operation the worker pumps, because a Signal it submitted can release other queues.
   - Waits travel with their operation (`Waits`) instead of being swapped through members. Waits an operation never
     submitted carry over to the next one, as before.
   - Worker stacks: 8 MiB, mapped above 4 GiB.
@@ -3293,8 +3292,9 @@ is linked but not registered, and no MoltenVK line (`[mvk-`) appears in any Meta
     cross-queue holds, pins, progress fence, label completions, submit-phase accounting).
   - `src/metal_present.cpp`: `WindowPresenter` over `gpu::Swapchain` on the window's `CAMetalLayer`; one- and
     two-plane PresentX (`present_planes`), present dumps and first-lit frames through `present_dump.h` (same PNG
-    writer and `LEONIDA_PRESENT_DUMP` / `LEONIDA_PRESENT_FIRST_LIT` variables as the Vulkan path). The present queue
-    waits on every queue's last submission on the GPU (encodeWait), no CPU wait.
+    writer and `LEONIDA_PRESENT_DUMP` / `LEONIDA_PRESENT_FIRST_LIT` variables as the Vulkan path). A present
+    takes its turn in the title's queue (`MetalQueue::in_order`): the present queue waits on the GPU for that queue's
+    work before it (encodeWait).
   - `src/metal_shaders.{h,cpp}`: the shader store (`port/build/shaderc_msl/runs/main/manifest.tsv`, 20,619
     metallibs at run time) and on-demand builds of shaders the store lacks through the same recipe
     (`shaderc_msl.py`), on two builder threads of the layer (never a title thread), each `metal` compile under the
