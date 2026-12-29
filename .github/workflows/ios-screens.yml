@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mac: [macos-26, macos-15]  # each kind of Mac has a queue of its own: whichever is free first has the pictures first
+        mac: [macos-15-intel, macos-26-intel, macos-26, macos-15]  # each kind of Mac has a queue of its own: whichever is free first has the pictures first
     runs-on: ${{ matrix.mac }}
     timeout-minutes: 30
     permissions:
@@ -27,7 +27,7 @@ jobs:
           UDID=$(xcrun simctl list devices available | grep -E "iPhone 1[67] Pro Max" | tail -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
           echo "UDID=$UDID" >> "$GITHUB_ENV"
           (xcrun simctl boot "$UDID" || true) &
-          cmake -S ios -B build/ios-sim -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator -DCMAKE_OSX_ARCHITECTURES=arm64 \
+          cmake -S ios -B build/ios-sim -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator -DCMAKE_OSX_ARCHITECTURES="$(uname -m)" \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=18.0 > configure.txt || { cat configure.txt; exit 1; }
           cmake --build build/ios-sim --config Release --target PortBeta -- -quiet -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
           APP=$(find build/ios-sim -name PortBeta.app -type d | head -1)

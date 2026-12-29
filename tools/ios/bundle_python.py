@@ -66,7 +66,7 @@ def module_framework(app, identifier, minimum, library, folder):
                        "CFBundleVersion": "1", "CFBundleSupportedPlatforms": minimum[1], "MinimumOSVersion": minimum[0]}, f)
 
 
-def bundle(app, package, simulator):
+def bundle(app, package, simulator, processor="arm64"):
     part = os.path.join(package, "ios-arm64_x86_64-simulator" if simulator else "ios-arm64")
     with open(os.path.join(app, "Info.plist"), "rb") as f:
         identifier = plistlib.load(f)["CFBundleIdentifier"]
@@ -82,7 +82,7 @@ def bundle(app, package, simulator):
     shutil.copytree(os.path.join(package, "lib", version), library, ignore=lambda _, names: NOT_COPIED.intersection(names))
     dynload = os.path.join(library, "lib-dynload")
     os.makedirs(dynload, exist_ok=True)
-    compiled = os.path.join(part, "lib-arm64", version, "lib-dynload")
+    compiled = os.path.join(part, "lib-" + processor, version, "lib-dynload")
     modules = [n for n in sorted(os.listdir(compiled)) if n.endswith(".so") and not n.startswith(NO_MODULE)]
     for name in modules:
         module_framework(app, identifier, minimum, os.path.join(compiled, name), dynload)
@@ -103,11 +103,12 @@ def main():
     ap.add_argument("app")
     ap.add_argument("package", help="Python.xcframework of https://github.com/beeware/Python-Apple-support")
     ap.add_argument("--simulator", action="store_true")
+    ap.add_argument("--processor", default="arm64", choices=("arm64", "x86_64"), help="x86_64: the Simulator of an Intel Mac")
     a = ap.parse_args()
     # Xcode puts the bundle's real place into the environment of its script phases (ios/cmake/copy_app_icons.cmake).
     here = [os.environ.get(k) for k in ("TARGET_BUILD_DIR", "FULL_PRODUCT_NAME")]
     app = os.path.join(*here) if all(here) else a.app
-    modules, ours = bundle(app, a.package, a.simulator)
+    modules, ours = bundle(app, a.package, a.simulator, a.processor)
     size = sum(os.lstat(os.path.join(d, n)).st_size for part in ("Frameworks", "python") for d, _, names in os.walk(os.path.join(app, part))
                for n in names)
     print("Python: %d compiled modules, %d scripts of the shader maker, %.1f MB" % (modules, ours, size / 1e6))
