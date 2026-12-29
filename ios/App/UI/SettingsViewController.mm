@@ -141,8 +141,10 @@ UIView* VIaProgrammingMenuChoice(BOOL hint) {
     UIImageView* glass = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"magnifyingglass"]];
     glass.tintColor = VIaTheme.textSecondary;
     glass.contentMode = UIViewContentModeCenter;
-    glass.frame = CGRectMake(0, 0, U(38), U(20));
-    t.leftView = glass;
+    UIView* side = [[UIView alloc] initWithFrame:CGRectMake(0, 0, U(38), U(20))];  // a picture alone would be as wide as itself
+    glass.frame = side.bounds;
+    [side addSubview:glass];
+    t.leftView = side;
     t.leftViewMode = UITextFieldViewModeAlways;
     t.backgroundColor = VIaTheme.card;
     t.layer.cornerRadius = U(12);

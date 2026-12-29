@@ -34,7 +34,7 @@
     scroll.showsVerticalScrollIndicator = NO;
     _rows = [UIStackView new];
     _rows.axis = UILayoutConstraintAxisVertical;
-    _rows.spacing = 6;
+    _rows.spacing = 10;
     [self.view addSubview:around];
     [self.view addSubview:panel];
     [panel addSubview:scroll];
@@ -53,31 +53,44 @@
         [panel.leadingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-390],
         [scroll.topAnchor constraintEqualToAnchor:panel.topAnchor],
         [scroll.bottomAnchor constraintEqualToAnchor:panel.bottomAnchor],
-        [scroll.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor constant:22],
-        [scroll.trailingAnchor constraintEqualToAnchor:panel.trailingAnchor constant:-22],
+        [scroll.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor],
+        [scroll.trailingAnchor constraintEqualToAnchor:panel.trailingAnchor],
         [_rows.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:22],
         [_rows.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-22],
-        [_rows.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor],
-        [_rows.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor],
-        [_rows.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor],
+        [_rows.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor constant:22],
+        [_rows.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor constant:-22],
+        [_rows.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-44],
     ]];
     [self fill];
+}
+
+// Rows with a line between each two.
+- (void)add:(NSArray<UIView*>*)rows {
+    UIStackView* v = [UIStackView new];
+    v.axis = UILayoutConstraintAxisVertical;
+    for (UIView* row in rows) {
+        if (v.arrangedSubviews.count) [v addArrangedSubview:[VIaRows separator]];
+        [v addArrangedSubview:row];
+    }
+    [_rows addArrangedSubview:v];
 }
 
 - (void)fill {
     __weak VIaGameMenu* weak = self;
     [_rows addArrangedSubview:[VIaButton buttonWithTitle:@"Back to the game" symbol:@"play.fill" style:VIaButtonStylePrimary tapped:^(UIView*) { [weak close]; }]];
+    NSMutableArray<UIView*>* rows = [NSMutableArray new];
     for (const via::app::Option& o : via::app::options())
-        if (o.live && o.group != "Graphics") [_rows addArrangedSubview:VIaOptionRow(o, NO)];
-    [_rows addArrangedSubview:VIaOptionRow(via::app::option("graphics"), NO)];
-    [_rows addArrangedSubview:[VIaRows row:@"Size and place of the buttons" detail:nil end:[VIaRows button:@"Edit" tapped:^(UIView*) {
+        if (o.live && o.group != "Graphics") [rows addObject:VIaOptionRow(o, NO)];
+    [rows addObject:VIaOptionRow(via::app::option("graphics"), NO)];
+    [rows addObject:[VIaRows row:@"Size and place of the buttons" detail:nil end:[VIaRows button:@"Edit" tapped:^(UIView*) {
         if (!weak) return;
         [VIaPadEditorViewController editOver:weak done:^(VIaPadEditorViewController* editor) { editor.closed = weak.controlsChanged; }];
     }]]];
-    [_rows addArrangedSubview:[VIaRows toggle:@"On-screen buttons" on:VIaSettings.shared.touchControlsEnabled changed:^(BOOL on) {
+    [rows addObject:[VIaRows toggle:@"On-screen buttons" on:VIaSettings.shared.touchControlsEnabled changed:^(BOOL on) {
         VIaSettings.shared.touchControlsEnabled = on;
         if (weak.controlsChanged) weak.controlsChanged();
     }]];
+    [self add:rows];
     if ([VIaDeveloperMode isDeveloperBuild]) {
         UILabel* title = [UILabel new];
         title.attributedText = [VIaTheme heading:@"Programming menu" size:16 color:VIaTheme.accentA];

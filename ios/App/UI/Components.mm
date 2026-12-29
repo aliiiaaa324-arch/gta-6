@@ -23,7 +23,9 @@ static UIStackView* Stack(UILayoutConstraintAxis axis, CGFloat spacing, NSArray<
     return s;
 }
 
+// A label that keeps its width has one line: with more, the narrow width of an early layout stays for good.
 static void KeepWidth(UIView* v) {
+    if ([v isKindOfClass:UILabel.class]) ((UILabel*)v).numberOfLines = 1;
     [v setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     [v setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
 }
@@ -208,10 +210,7 @@ static void KeepWidth(UIView* v) {
     h.layoutMarginsRelativeArrangement = YES;
     h.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(U(7), 0, U(7), 0);
     [h.heightAnchor constraintGreaterThanOrEqualToConstant:U(48)].active = YES;
-    if (end) {
-        [end setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-        [end setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    }
+    if (end) KeepWidth(end);
     return h;
 }
 
