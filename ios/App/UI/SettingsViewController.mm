@@ -154,7 +154,7 @@ UIView* VIaProgrammingMenuChoice(BOOL hint) {
     UIImageView* glass = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"magnifyingglass"]];
     glass.tintColor = VIaTheme.textSecondary;
     glass.contentMode = UIViewContentModeLeft;
-    glass.frame = CGRectMake(0, 0, U(28), U(20));
+    glass.frame = CGRectMake(0, 0, U(32), U(20));
     t.leftView = glass;
     t.leftViewMode = UITextFieldViewModeAlways;
     [t.heightAnchor constraintEqualToConstant:U(38)].active = YES;

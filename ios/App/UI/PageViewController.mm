@@ -20,6 +20,7 @@ static CGFloat U(CGFloat n) { return n * VIaTheme.unit; }
     CAGradientLayer* _fade;
     NSMutableArray<UIButton*>* _buttons;
     UIView* _mark;
+    CGFloat _revealedIn;  // the height the chosen name was last brought into view for
 }
 
 - (instancetype)initWithColors:(VIaColors)colors {
@@ -70,6 +71,7 @@ static CGFloat U(CGFloat n) { return n * VIaTheme.unit; }
 
 - (void)setChosen:(NSInteger)chosen {
     _chosen = chosen;
+    _revealedIn = 0;
     [self showChosen];
     [self setNeedsLayout];
 }
@@ -98,17 +100,15 @@ static CGFloat U(CGFloat n) { return n * VIaTheme.unit; }
     [_buttons enumerateObjectsUsingBlock:^(UIButton* b, NSUInteger i, BOOL*) { b.frame = CGRectMake(self->_margin, step * i, U(130), step); }];
     _scroll.contentSize = CGSizeMake(top, step * _buttons.count + U(24));
     _mark.frame = CGRectMake(_margin - U(15.5), step * _chosen + U(11), U(3), U(22));
+    if (h > 0 && h != _revealedIn) {
+        _revealedIn = h;
+        const CGFloat y = _scroll.contentOffset.y, first = step * _chosen - U(12), last = step * (_chosen + 1) + U(12) - h;
+        _scroll.contentOffset = CGPointMake(0, MIN(MAX(MIN(MAX(y, last), first), 0), MAX(0, _scroll.contentSize.height - h)));
+    }
     _fade.frame = CGRectMake(0, _scroll.contentOffset.y, top, h);
     [CATransaction commit];
 }
 
-- (void)didMoveToWindow {
-    [super didMoveToWindow];
-    if (_buttons.count > static_cast<NSUInteger>(_chosen)) {
-        [self layoutIfNeeded];
-        [_scroll scrollRectToVisible:CGRectInset(_buttons[static_cast<NSUInteger>(_chosen)].frame, 0, -U(12)) animated:NO];
-    }
-}
 @end
 
 @implementation VIaPageViewController {

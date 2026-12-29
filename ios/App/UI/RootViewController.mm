@@ -249,6 +249,7 @@ static const CGFloat kBar = 61;  // its height, of a page 375 high
 }
 
 - (void)openPage:(NSString*)name {
+    if ([name isEqualToString:@"details"] || [name isEqualToString:@"layers"]) self.page = VIaPageSupport;
     if ([name isEqualToString:@"details"]) [_setup openDetails];
     if ([name isEqualToString:@"layers"]) [_setup openLayers];
     const BOOL menu = [name isEqualToString:@"menu"];

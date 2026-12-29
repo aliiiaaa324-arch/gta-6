@@ -116,6 +116,10 @@ using via::app::ns_of;
         [VIaRows key:@"Free storage" value:[VIaTheme formatBytes:[VIaDeviceInfo freeDiskBytes]]],
     ]];
     if (may_hold) [rows addObject:[VIaRows key:@"Memory for this app" value:[VIaTheme formatBytes:may_hold]]];
+    for (UIStackView* fact in rows) {
+        fact.layoutMarginsRelativeArrangement = YES;
+        fact.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(8, 0, 8, 0);
+    }
     [rows addObject:[VIaRows row:@"Everything measured here" detail:@"Memory, JIT, the graphics chip, the engine's own test." end:[VIaRows button:@"Open" tapped:^(UIView*) { [weak openDetails]; }]]];
     [self addRows:rows];
 }

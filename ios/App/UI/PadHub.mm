@@ -139,7 +139,11 @@ namespace gi = rt::gameinput_mac;
 
 - (void)reload {
     NSMutableArray<VIaPad*>* next = [NSMutableArray new];
-    for (GCController* c in GCController.controllers) {
+    NSArray<GCController*>* connected = GCController.controllers;
+#if TARGET_OS_SIMULATOR
+    connected = @[];  // the Simulator lists a virtual "Gamepad" of its own, which would put the on-screen buttons away
+#endif
+    for (GCController* c in connected) {
         if (!c.extendedGamepad) continue;  // the Siri Remote and other micro/directional profiles are not gamepads
         VIaPad* known = nil;
         for (VIaPad* p in _pads)
@@ -148,12 +152,7 @@ namespace gi = rt::gameinput_mac;
         [known refresh];
         [next addObject:known];
     }
-    // Demo run: only the simulated DualSense. (The Simulator has a built-in virtual "Gamepad" of its own; it would be listed first
-    // and the screenshot would show the Xbox layout.)
-    if (_simulated) {
-        [next removeAllObjects];
-        [next addObject:_simulated];
-    }
+    if (_simulated) [next addObject:_simulated];
     // Engines of controllers that went away.
     NSMutableSet<NSString*>* alive = [NSMutableSet new];
     for (VIaPad* p in next)

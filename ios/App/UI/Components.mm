@@ -114,6 +114,13 @@ static void KeepWidth(UIView* v) {
     [b addAction:[UIAction actionWithHandler:^(UIAction* a) { tapped(a.sender); }] forControlEvents:UIControlEventTouchUpInside];
     return b;
 }
+// The configuration measures the title without the space between its letters.
+- (CGSize)intrinsicContentSize {
+    CGSize s = [super intrinsicContentSize];
+    UIButtonConfiguration* c = self.configuration;
+    if (!c.image) s.width = MAX(s.width, ceil(c.attributedTitle.size.width) + c.contentInsets.leading + c.contentInsets.trailing + 2);
+    return s;
+}
 - (void)setWaiting:(BOOL)waiting {
     _waiting = waiting;
     UIButtonConfiguration* c = self.configuration;
@@ -406,7 +413,10 @@ static void ShowSwitch(VIaButton* b, BOOL on) {
     s.maximumTrackTintColor = VIaTheme.cardRaised;
     s.thumbTintColor = VIaTheme.textPrimary;
     s.accessibilityLabel = title;
-    [s.widthAnchor constraintEqualToConstant:U(150)].active = YES;
+    NSLayoutConstraint* wide = [s.widthAnchor constraintEqualToConstant:U(150)];
+    wide.priority = UILayoutPriorityDefaultHigh - 1;  // the title keeps its line, the slider gives way
+    wide.active = YES;
+    [s.widthAnchor constraintGreaterThanOrEqualToConstant:U(80)].active = YES;
     [s addAction:[UIAction actionWithHandler:^(UIAction* a) {
         const double now = ((UISlider*)a.sender).value;
         number.text = text(now);
