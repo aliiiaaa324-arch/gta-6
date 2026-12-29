@@ -18,4 +18,8 @@
     [self.window makeKeyAndVisible];
     return YES;
 }
+// The app is made for landscape. The code editor may stand upright too, which Info.plist leaves out so that the app starts in landscape.
+- (UIInterfaceOrientationMask)application:(UIApplication*)application supportedInterfaceOrientationsForWindow:(UIWindow*)window {
+    return UIInterfaceOrientationMaskAllButUpsideDown;
+}
 @end

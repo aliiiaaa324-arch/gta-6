@@ -162,6 +162,8 @@ jobs:
         run: |
           clang++ -std=c++17 -Wall -Wextra -fsanitize=address,undefined ios/App/tests/pad_profile_test.cpp ios/App/PadProfile.cpp -o /tmp/pad_profile_test
           /tmp/pad_profile_test
+          clang++ -std=c++20 -Wall -Wextra -fsanitize=address,undefined ios/App/tests/pad_layout_test.cpp ios/App/PadLayout.cpp -o /tmp/pad_layout_test
+          /tmp/pad_layout_test
       - name: JIT setup test (which phones have TXM, what the app says for each state of the engine's code memory, the StikDebug link)
         run: |
           clang++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined ios/App/tests/jit_setup_test.cpp ios/App/JitSetup.cpp -o /tmp/jit_setup_test
@@ -170,7 +172,7 @@ jobs:
         run: |
           clang++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined ios/App/tests/setup_checks_test.cpp ios/App/SetupChecks.cpp ios/App/JitSetup.cpp ios/App/SigningInfo.cpp ios/App/TargetPhones.cpp -o /tmp/setup_checks_test
           /tmp/setup_checks_test
-          clang++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined ios/App/tests/options_test.cpp ios/App/Options.cpp -o /tmp/options_test
+          clang++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined ios/App/tests/options_test.cpp ios/App/Options.cpp host/src/title_graphics.cpp host/src/title_values.cpp -o /tmp/options_test
           /tmp/options_test
       - name: Memory probe test (the app's memory and JIT checks; logic, guarded call, marker file)
         run: |
@@ -395,7 +397,7 @@ jobs:
           { echo "### FEXCore's code memory used up several times over (arm64 Linux runner)"; echo '```'; cat code-handover.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   engine:
-    name: GTA VI Port for the iPhone, the engine linked in (two unsigned IPAs)
+    name: Pocket VI for the iPhone, the engine linked in (two unsigned IPAs)
     runs-on: macos-15   # no needs: Macs come one at a time, and this one makes what goes on the phone
     timeout-minutes: 90
     outputs:
@@ -702,7 +704,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           rm -rf /tmp/pub-engine && mkdir /tmp/pub-engine && cp shots-engine/*.png /tmp/pub-engine/
-          printf 'Screenshots of the GTA VI Port app built WITH the engine, running in the iOS Simulator, taken by CI for commit %s.\nThe Simulator has no debugger for the code memory: 13, 14, 16 and 17 use its stand-in (the same two mappings of the same pages a phone with TXM needs, no debugger steps).\ntitle-*, 18 to 20 show a small Windows program of ours (tools/ios/test_title), not the game: title-* are frames it presented without the app, 18 to 20 the app after Play, 20 with shaders the app made itself. Nothing here ran on a phone.\n' "$GITHUB_SHA" > /tmp/pub-engine/README.txt
+          printf 'Screenshots of the Pocket VI app built WITH the engine, running in the iOS Simulator, taken by CI for commit %s.\nThe Simulator has no debugger for the code memory: 13, 14, 16 and 17 use its stand-in (the same two mappings of the same pages a phone with TXM needs, no debugger steps).\ntitle-*, 18 to 20 show a small Windows program of ours (tools/ios/test_title), not the game: title-* are frames it presented without the app, 18 to 20 the app after Play, 20 with shaders the app made itself. Nothing here ran on a phone.\n' "$GITHUB_SHA" > /tmp/pub-engine/README.txt
           git checkout --orphan ci-screenshots-engine-new
           git rm -rf . -q
           cp /tmp/pub-engine/* .
@@ -899,7 +901,7 @@ jobs:
             gh api -X DELETE "$api/releases/$id"
           done
           gh release create "unsigned-ipa-$short" --draft --target "$GITHUB_SHA" --title "$title" \
-            --notes "Built by CI run $GITHUB_RUN_ID from commit $GITHUB_SHA. Not signed and with no game data: sign it with your own certificate. Two versions of each IPA: the plain name is the NORMAL version (no developer options), the one with DEVELOPER in its name is the DEVELOPER version (the same binary; internal tests behind the secret developer code, called GTA VI Port Dev). The pair with engine in its name has the engine linked in." \
+            --notes "Built by CI run $GITHUB_RUN_ID from commit $GITHUB_SHA. Not signed and with no game data: sign it with your own certificate. Two versions of each IPA: the plain name is the NORMAL version (no developer options), the one with DEVELOPER in its name is the DEVELOPER version (the same binary; internal tests behind the secret developer code, called Pocket VI Dev). The pair with engine in its name has the engine linked in." \
             ipas/*.ipa
           # Older drafts of this kind beyond the newest three go away.
           for id in $(gh api "$api/releases?per_page=100" --jq '[.[] | select(.draft and (.name | startswith("Unsigned IPAs of ")))] | sort_by(.created_at) | reverse | .[3:] | .[].id'); do
@@ -908,7 +910,7 @@ jobs:
           gh api "$api/releases?per_page=100" --jq '.[] | select(.draft) | [.id, .name, (.assets | length)] | @tsv'
 
   screenshots:
-    name: GTA VI Port UI on the iOS Simulator (real screenshots of the real app)
+    name: Pocket VI UI on the iOS Simulator (real screenshots of the real app)
     runs-on: macos-15
     needs: engine
     if: ${{ !cancelled() }}
@@ -979,15 +981,16 @@ jobs:
             xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
             pid=$(xcrun simctl launch "$UDID" "$BID" "$@" | sed 's/.*: //') || true
             sleep "${SHOT_WAIT:-6}"
-            xcrun simctl io "$UDID" screenshot "shots/$name.png" || true
+            # The Simulator gives the screen upright; the pages are landscape.
+            xcrun simctl io "$UDID" screenshot "shots/$name.png" && sips -r 270 "shots/$name.png" > /dev/null || true
             kill -0 "$pid" 2>/dev/null || echo "$name" | tee -a ended_by_itself.txt
           }
           shot 01-play-first-start
           shot 02-play-with-test-folder -via-fixture "$PWD/fixture"
-          shot 03-setup -via-tab 1 -via-fixture "$PWD/fixture"
-          shot 04-setup-lower-end -via-tab 1 -via-fixture "$PWD/fixture" -via-scroll 99999
+          shot 03-support -via-tab 1 -via-fixture "$PWD/fixture"
+          shot 04-support-lower-end -via-tab 1 -via-fixture "$PWD/fixture" -via-scroll 99999
           shot 05-settings -via-tab 2
-          shot 06-quick-settings -via-page quick -via-fixture "$PWD/fixture"
+          shot 06-game-files -via-tab 2 -via-section "Game files" -via-fixture "$PWD/fixture"
           # By now the app has made most of the folder's shaders. It gets the time for the rest, and what it made is kept for the check below.
           STORE="$(xcrun simctl get_app_container "$UDID" "$BID" data)/Library/Application Support/PortBeta/shaders"
           xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true
@@ -999,12 +1002,12 @@ jobs:
           shot 07-game-screen -via-page game
           shot 08-menu-over-the-game-screen -via-page menu
           shot 09-controls -via-tab 3
-          shot 10-controls-edit-layout -via-edit 1
+          shot 10-buttons-editor -via-edit fire -via-edit-size 1.5
           # The Simulator cannot attach a controller. -via-demo-pad 1 (Simulator builds only) adds a pad that is labelled
           # SIMULATED on screen and feeds a fixed pose, to show how the live test and the DualSense section are drawn.
-          shot 11-gamepad-simulated -via-tab 3 -via-demo-pad 1
-          shot 12-gamepad-mapping -via-tab 3 -via-demo-pad 1 -via-scroll 470
-          shot 13-gamepad-features -via-tab 3 -via-demo-pad 1 -via-scroll 1000
+          shot 11-gamepad-simulated -via-tab 3 -via-section Controller -via-demo-pad 1
+          shot 12-gamepad-mapping -via-tab 3 -via-section Controller -via-demo-pad 1 -via-scroll 470
+          shot 13-gamepad-features -via-tab 3 -via-section Controller -via-demo-pad 1 -via-scroll 1000
           # The details page says in the Simulator what it cannot measure here.
           shot 14-details -via-page details
           shot 15-details-signing -via-page details -via-scroll-card "Signing of this install"
@@ -1020,20 +1023,20 @@ jobs:
           mkdir -p fixture_incomplete/NotTheGame
           printf 'MZ' > fixture_incomplete/NotTheGame/ExampleGame.exe
           head -c 4096 /dev/zero > NotAnArchive.zip
-          BAD="$PWD/fixture_incomplete"; BUTTON="-via.console.state 1"; OFF="-via.console.state 2"
-          shot 20-console-open -via-fixture "$BAD"
-          shot 21-console-errors-only -via-fixture "$BAD" -via.console.filter 2
-          shot 22-console-over-game-screen -via-page game
-          shot 23-console-under-alert -via-import-archive "$PWD/NotAnArchive.zip"
+          BAD="$PWD/fixture_incomplete"; OPEN="-via.console.state 0"; BUTTON="-via.console.state 1"; OFF="-via.console.state 2"
+          shot 20-console-open -via-fixture "$BAD" $OPEN
+          shot 21-console-errors-only -via-fixture "$BAD" -via.console.filter 2 $OPEN
+          shot 22-console-over-game-screen -via-page game $OPEN
+          shot 23-console-under-alert -via-import-archive "$PWD/NotAnArchive.zip" $OPEN
           shot 24-code-page -via-tab 4 -via-fixture "$BAD" $BUTTON
           shot 25-code-page-lower-end -via-tab 4 -via-fixture "$BAD" $BUTTON -via-scroll 99999
-          shot 26-programming-menu-hidden -via-tab 2 -via-scroll 99999 $OFF
+          shot 26-programming-menu-hidden -via-tab 2 -via-section Developer $OFF
           shot 27-developer-menu-over-the-game-screen -via-page menu $BUTTON
           # The internal tests need the developer code; -via-developer 1 switches them on for one launch. 28 runs the whole suite and waits
           # for it (the frame-pacing check alone takes 4 seconds when the Simulator has a GPU), 29 shows the results it stored.
           SHOT_WAIT=40 shot 28-developer-tests -via-developer 1 -via-devtests 1 $OFF
           shot 29-developer-tests-lower-end -via-developer 1 -via-devtests 2 -via-scroll 99999 $OFF
-          SHOT_WAIT=45 shot 30-console-after-internal-tests -via-developer 1 -via-devtests 1
+          SHOT_WAIT=45 shot 30-console-after-internal-tests -via-developer 1 -via-devtests 1 $OPEN
           find "$(xcrun simctl get_app_container "$UDID" "$BID" data)/Library" -name devtests.report -exec cat {} + > devtests.txt || true
           # The question for the code, as seven taps on the Play page's title bring it up. CI has no code, so the shot ends there.
           shot 31-developer-code-prompt -via-ask-developer-code 1 $OFF
@@ -1072,7 +1075,7 @@ jobs:
           mkdir -p "$GAMES/ExampleBig/ExampleBig"
           cp fixture_big/ExampleBig/example.rpf "$GAMES/ExampleBig/ExampleBig/"
           printf 'staged by CI\narchive\t%s\tExampleBig.zip\n' "$(stat -f %z ExampleBig.zip)" > "$GAMES/ExampleBig/.via-import-incomplete"
-          shot 32-play-unfinished-unpack -via-scroll 99999
+          shot 32-play-unfinished-unpack -via-tab 2 -via-section "Game files"
           shot 33-play-unpack-continued -via-import-archive "$PWD/ExampleBig.zip"
           ls -A "$GAMES" "$GAMES/ExampleBig"
           [ "$(ls -A "$GAMES")" = "ExampleBig" ] && [ ! -e "$GAMES/ExampleBig/.via-import-incomplete" ] && [ -f "$GAMES/ExampleBig/ExampleBig/test_title.exe" ]
@@ -1119,7 +1122,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           rm -rf /tmp/pub && mkdir /tmp/pub && cp shots/*.png /tmp/pub/
-          printf 'Screenshots of the GTA VI Port app running in the iOS Simulator (iPhone Pro Max) on a CI Mac, taken for commit %s. Nothing here ran on a phone.\nThis is the app without the engine, so its pages say that it cannot start a game. The files in the pictures are not game data but ours: a small program, 3000 copies of its seven shaders, textures of random blocks, and zeros.\n01 to 18 and 32 to 35: the normal build. 11 to 13 show a SIMULATED DualSense in a fixed pose; 09 shows the virtual gamepad the Simulator always has.\n20 to 31: the developer build, with its console, Code page and internal tests. The errors in them are real ones: a folder without the game files, a file that is no archive, what iOS logged about the app, and lines the internal tests print on purpose.\n36 to 42: the coding menu of the developer build. A script of the shader translator was changed on purpose so that it refuses ten of sixty shaders; the problem opens the script at its line, and a pasted fix takes the change out again.\n32 to 35: an interrupted unpack (staged), the same ZIP imported again, a new ZIP imported, and the app started again after that.\n' "$GITHUB_SHA" > /tmp/pub/README.txt
+          printf 'Screenshots of the Pocket VI app running in the iOS Simulator (iPhone Pro Max) on a CI Mac, taken for commit %s. Nothing here ran on a phone.\nThis is the app without the engine, so its pages say that it cannot start a game. The files in the pictures are not game data but ours: a small program, 3000 copies of its seven shaders, textures of random blocks, and zeros.\n01 to 18 and 32 to 35: the normal build. 11 to 13 show a SIMULATED DualSense in a fixed pose; 09 shows the virtual gamepad the Simulator always has.\n20 to 31: the developer build, with its console, Code page and internal tests. The errors in them are real ones: a folder without the game files, a file that is no archive, what iOS logged about the app, and lines the internal tests print on purpose.\n36 to 42: the coding menu of the developer build. A script of the shader translator was changed on purpose so that it refuses ten of sixty shaders; the problem opens the script at its line, and a pasted fix takes the change out again.\n32 to 35: an interrupted unpack (staged), the same ZIP imported again, a new ZIP imported, and the app started again after that.\n' "$GITHUB_SHA" > /tmp/pub/README.txt
           git checkout --orphan ci-screenshots-new
           git rm -rf . -q
           cp /tmp/pub/* .

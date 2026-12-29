@@ -6,6 +6,7 @@
 #import "UI/DeveloperMode.h"
 #import "UI/DeviceInfo.h"
 #import "UI/LogBuffer.h"
+#import "UI/Saves.h"
 #import "UI/Settings.h"
 #import "UI/Shaders.h"
 
@@ -19,11 +20,13 @@ static BOOL gRunning = NO;
 
 + (BOOL)running { return gRunning; }
 
-+ (void)setting:(const std::string&)key changedTo:(const std::string&)value {
++ (void)settingsChanged {
     if (!gRunning) return;
-    if (key == "fps" && gta6rt_frame_limit_set) gta6rt_frame_limit_set(value == "max" ? 0 : value == "steady" ? 1 : atoi(value.c_str()));
-    if (key == "graphics" && gta6rt_title_graphics_set) gta6rt_title_graphics_set(value.c_str());
-    if (key == "hud" && gta6rt_hud_set_mode) gta6rt_hud_set_mode(value == "off" ? 0 : value == "fps" ? 1 : 2);
+    const via::app::ValueOf value_of = [](const std::string& key) { return [VIaSettings.shared valueOf:key]; };
+    const std::string fps = via::app::in_force("fps", value_of), hud = via::app::in_force("hud", value_of);
+    if (gta6rt_frame_limit_set) gta6rt_frame_limit_set(fps == "max" ? 0 : fps == "steady" ? 1 : atoi(fps.c_str()));
+    if (gta6rt_title_graphics_set) gta6rt_title_graphics_set(via::app::title_graphics(value_of).c_str());
+    if (gta6rt_hud_set_mode) gta6rt_hud_set_mode(hud == "off" ? 0 : hud == "fps" ? 1 : 2);
 }
 
 + (VIaEngineState)state {
@@ -121,6 +124,7 @@ static BOOL gRunning = NO;
         if (value.empty()) unsetenv(name.c_str());
         else setenv(name.c_str(), value.c_str(), 1);
     }
+    setenv("LEONIDA_SAVE_DIR", [VIaSaves inUse].folder.fileSystemRepresentation, 1);
     NSString* pkg = [packageDir copy];
     NSString* path = [exe copy];
     // The translated shaders: the engine reads the folder from LEONIDA_SHADERS (it finds none by itself on a phone).

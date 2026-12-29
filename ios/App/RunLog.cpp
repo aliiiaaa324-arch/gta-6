@@ -166,7 +166,7 @@ bool run_log_begin(const std::string& dir, const std::string& header, std::strin
         ::unlink(join(dir, "engine.run").c_str());
         return fail(why);
     }
-    std::string head = "=== GTA VI Port engine log ===\nstarted: " + started + "\npid: " + std::to_string(pid) + "\n";
+    std::string head = "=== Pocket VI engine log ===\nstarted: " + started + "\npid: " + std::to_string(pid) + "\n";
     head += header;
     if (head.empty() || head.back() != '\n') head += '\n';
     head += "=== the engine's output follows ===\n";

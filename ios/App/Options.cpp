@@ -8,29 +8,97 @@ namespace via::app {
 namespace {
 using Kind = Option::Kind;
 constexpr size_t kNameLength = 15;  // of a player's name (shims_gdk/src/xgameruntime_user.cpp)
+
+// The title's own quality settings, each over what "Game graphics" gives it.
+Option quality(const char* word, const char* title, const char* hint, std::vector<Option::Value> values) {
+    values.insert(values.begin(), {"", "Preset"});
+    return {.key = word, .group = "Graphics", .title = title, .hint = hint, .values = std::move(values), .live = true, .word = word};
+}
+Option levels(const char* word, const char* title, const char* hint, bool ultra = true) {
+    std::vector<Option::Value> v = {{"low", "Low"}, {"medium", "Medium"}, {"high", "High"}};
+    if (ultra) v.push_back({"ultra", "Ultra"});
+    return quality(word, title, hint, std::move(v));
+}
+Option on_off(const char* word, const char* title, const char* hint) { return quality(word, title, hint, {{"off", "Off"}, {"on", "On"}}); }
+
+// A variable of the engine, for a person who looks for the cause of a fault or tries what is faster.
+Option variable(const char* name, const char* title, const char* hint, std::vector<Option::Value> values) {
+    values.insert(values.begin(), {"", "Usual"});
+    return {.key = name, .group = "Advanced", .title = title, .hint = hint, .values = std::move(values), .variable = name};
+}
 }  // namespace
 
 const std::vector<Option>& options() {
     static const std::vector<Option> table = {
-        {.key = "fps", .group = "Picture", .title = "Frame rate",
-         .hint = "Steady finds the highest rate the phone keeps up with, from 15 to 60, and shows every frame equally long. 30 never goes above it and keeps the phone cooler. Max shows a frame as soon as it is ready: more of them, but uneven. None makes a slow frame faster.",
-         .values = {{"steady", "Steady"}, {"30", "30"}, {"max", "Max"}}, .usual = "steady", .quick = true, .live = true},
-        {.key = "graphics", .group = "Picture", .title = "Game graphics",
-         .hint = "The game's own settings. Lightest is the fastest and freezes least: half the picture's size before it is scaled up, short distances, low shadows, light and water. Light cuts only what costs most. If something looks or runs wrong, try Own.",
-         .values = {{"lightest", "Lightest"}, {"light", "Light"}, {"game", "Own"}}, .usual = "lightest", .quick = true, .live = true},
-        {.key = "upscaler", .group = "Picture", .title = "Upscaling",
-         .hint = "The game draws a smaller picture, and this makes it as large as the screen. MetalFX uses the frames before it and is the sharpest, Light uses one frame, Simple costs the least.",
-         .values = {{"metalfx-temporal", "MetalFX"}, {"metalfx-spatial", "Light"}, {"bilinear", "Simple"}}, .usual = "metalfx-temporal", .quick = true},
-        {.key = "hud", .group = "Picture", .title = "Statistics",
-         .hint = "Over the game: the frame rate, or everything the engine and the app measure.",
-         .values = {{"off", "Off"}, {"fps", "FPS"}, {"full", "Full"}}, .usual = "fps", .quick = true, .live = true},
-        {.key = "unready", .group = "Picture", .title = "Shaders that are not ready",
-         .hint = "What the game needs is made while it runs. Leave out: the picture goes on without what needs them. Wait: it stands still until they are ready.",
+        {.key = "boost", .group = "Performance", .title = "FPS Boost",
+         .hint = "Everything that costs frames at its least, over your own choices below for as long as it is on.", .kind = Kind::Switch, .usual = "off", .live = true},
+        {.key = "fps", .group = "Performance", .title = "Frame rate",
+         .hint = "Steady finds the highest rate the phone keeps up with and shows every frame equally long. Max has no limit: more frames, but uneven.",
+         .values = {{"steady", "Steady"}, {"30", "30"}, {"max", "Max"}}, .usual = "steady", .live = true},
+        {.key = "size", .group = "Performance", .title = "Picture size", .hint = "What the game draws before it is made as large as the screen.",
+         .values = {{"360p", "360p"}, {"480p", "480p"}, {"540p", "540p"}, {"720p", "720p"}}, .usual = "360p", .word = "size"},
+        {.key = "people", .group = "Performance", .title = "People", .hint = "In the streets.",
+         .values = {{"fewest", "Fewest"}, {"few", "Few"}, {"half", "Half"}, {"all", "All"}}, .usual = "fewest", .live = true, .word = "people"},
+        {.key = "cars", .group = "Performance", .title = "Cars", .hint = "Traffic and parked cars.",
+         .values = {{"fewest", "Fewest"}, {"few", "Few"}, {"half", "Half"}, {"all", "All"}}, .usual = "fewest", .live = true, .word = "cars"},
+        {.key = "sun_shadows", .group = "Performance", .title = "Sun shadows", .hint = "Near keeps those around you.",
+         .values = {{"off", "Off"}, {"near", "Near"}, {"all", "All"}}, .usual = "near", .live = true, .word = "sun_shadows"},
+        {.key = "far_models", .group = "Performance", .title = "Far models", .hint = "How simple things are while they are far away.",
+         .values = {{"simplest", "Simplest"}, {"simple", "Simple"}, {"all", "Full"}}, .usual = "simple", .live = true, .word = "far_models"},
+        {.key = "detail", .group = "Performance", .title = "Detail distance", .hint = "How close you have to come before the small things of a place appear.",
+         .values = {{"0.25", "Very near"}, {"0.4", "Near"}, {"0.7", "Medium"}, {"title", "Full"}}, .usual = "0.4", .live = true, .word = "object_detail_distance"},
+
+        {.key = "upscaler", .group = "Display", .title = "Upscaling",
+         .hint = "Makes the picture as large as the screen. MetalFX is the sharpest, Light uses one frame, Simple costs the least.",
+         .values = {{"metalfx-temporal", "MetalFX"}, {"metalfx-spatial", "Light"}, {"bilinear", "Simple"}}, .usual = "metalfx-temporal"},
+        {.key = "hud", .group = "Display", .title = "Statistics", .hint = "Over the game: the frame rate, or everything that is measured.",
+         .values = {{"off", "Off"}, {"fps", "FPS"}, {"full", "Full"}}, .usual = "fps", .live = true},
+        {.key = "awake", .group = "Display", .title = "Keep the screen on", .hint = "While the game is open.", .kind = Kind::Switch, .usual = "on"},
+
+        {.key = "graphics", .group = "Graphics", .title = "Game graphics",
+         .hint = "Lightest is the fastest, Light cuts what costs most, Own is the game's. The rows below change single things of it.",
+         .values = {{"lightest", "Lightest"}, {"light", "Light"}, {"game", "Own"}}, .usual = "lightest", .live = true},
+        levels("reflection_quality", "Reflections", "In glass, metal and wet streets."),
+        levels("global_illumination_quality", "Indirect light", "Light that comes back from walls and the ground.", false),
+        levels("directional_shadow_quality", "Shadow sharpness", "Of the sun and the moon."),
+        levels("local_shadow_quality", "Lamp shadows", "Of street lamps and headlights."),
+        levels("shadow_soft_shadows", "Soft shadows", "Edges that blur with the distance."),
+        levels("shadow_grass_shadows", "Grass shadows", "Under grass and plants."),
+        levels("volumetrics_quality", "Fog and light beams", "Haze, clouds near the ground, beams of light."),
+        levels("water_quality", "Water", "Its surface."),
+        levels("water_simulation_quality", "Waves", "How finely the water moves."),
+        levels("particle_quality", "Particles", "Smoke, sparks, spray."),
+        quality("grass_lod", "Grass distance", "How far grass is drawn.", {{"0.25", "Near"}, {"0.5", "Medium"}, {"1", "Far"}}),
+        levels("tree_quality", "Trees", "Leaves and branches."),
+        levels("tessellation", "Relief", "Real depth in the ground and in walls."),
+        levels("subsurface_scatter_quality", "Skin", "Light that goes into skin."),
+        levels("hair_simulation_quality", "Hair", "How it moves."),
+        levels("mirror_quality", "Mirrors", "Of cars and rooms."),
+        levels("decal_quality", "Marks", "Dirt, posters, tyre marks."),
+        levels("people_texture_limit", "People's textures", "Clothes and faces from near."),
+        levels("vehicle_texture_limit", "Car textures", "Paint and interiors from near."),
+        quality("vehicle_hd_count", "Detailed cars", "How many at once have their finest model.", {{"0", "None"}, {"1", "1"}, {"3", "3"}, {"6", "6"}}),
+        on_off("motion_blur", "Motion blur", "Smears what moves fast."),
+
+        {.key = "sound", .group = "Advanced", .title = "Sound", .hint = "Off also saves the work of decoding it.", .kind = Kind::Switch, .usual = "on"},
+        {.key = "vibration", .group = "Controls", .title = "Controller vibration", .hint = "Of a connected controller.", .kind = Kind::Switch, .usual = "on"},
+        {.key = "name", .group = "Advanced", .title = "Player name", .hint = "Up to 15 plain letters, digits and signs.", .kind = Kind::Text, .usual = "Player"},
+        {.key = "unready", .group = "Advanced", .title = "Shaders not ready yet",
+         .hint = "Leave out: the picture goes on without what needs them. Wait: it stands still until they are made.",
          .values = {{"compute", "Leave out"}, {"all", "Wait"}}, .usual = "compute"},
-        {.key = "sound", .group = "Game", .title = "Sound", .hint = "Off also saves the work of decoding it.", .kind = Kind::Switch, .usual = "on", .quick = true},
-        {.key = "vibration", .group = "Game", .title = "Vibration", .hint = "Of a connected controller.", .kind = Kind::Switch, .usual = "on"},
-        {.key = "name", .group = "Game", .title = "Player name", .hint = "What the game is told: up to 15 plain letters, digits and signs.", .kind = Kind::Text, .usual = "Player"},
-        {.key = "awake", .group = "Phone", .title = "Keep the screen on", .hint = "While the game is open.", .kind = Kind::Switch, .usual = "on"},
+        variable("GTA6RT_TITLE_STREAM_MIB", "Streaming memory", "For the city around you. Less leaves iOS more room; with more, less pops up late.",
+                 {{"1792", "1.75 GiB"}, {"2560", "2.5 GiB"}, {"3072", "3 GiB"}}),
+        variable("GTA6RT_METAL_COMPILE_THREADS", "Shader threads", "How many shaders are compiled at once. More shorten the first freezes and take time from the game.",
+                 {{"1", "1"}, {"2", "2"}, {"4", "4"}}),
+        variable("GTA6RT_METAL_PCACHE", "Learn from earlier runs", "Compiles at the start what earlier runs used.", {{"0", "Off"}}),
+        variable("GTA6RT_METAL_START_AT_RECORD", "Early compiling", "Starts on a shader as soon as the game names it.", {{"0", "Off"}}),
+        variable("GTA6RT_METAL_RAYTRACING", "Ray tracing", "Heavy, and not finished.", {{"1", "On"}}),
+        variable("LEONIDA_FRAME_PACING", "Frame pacing", "Off lets the game run ahead of the display.", {{"0", "Off"}}),
+        variable("GTA6RT_METAL_PRESENT_ORDER", "Frames in order", "Off may show an older frame for a newer one.", {{"0", "Off"}}),
+        variable("GTA6RT_TITLE_FIXES", "Repairs of the game", "Corrects faults of the game that stop it here, and holds the settings above.", {{"off", "Off"}}),
+        variable("GTA6RT_FEX_TSO", "Processor memory order", "Off is faster and can crash. Full is slower and the safest.", {{"0", "Off"}, {"full", "Full"}}),
+        variable("PORTBETA_TITLE_WATCHDOG", "The game's own watchdog", "On, the game ends itself when it stands still for 30 seconds.", {{"on", "On"}}),
+
         {.key = "arguments", .group = "Developer", .title = "Command line", .hint = "Words the game's program is started with.", .kind = Kind::Text, .developer = true},
         {.key = "log", .group = "Developer", .title = "Engine log", .hint = "How much the engine writes. Debug and Trace make it slower.",
          .values = {{"error", "Errors"}, {"warn", "Warnings"}, {"info", "Usual"}, {"debug", "Debug"}, {"trace", "Trace"}}, .usual = "info", .developer = true},
@@ -64,13 +132,58 @@ std::string label_of(const Option& o, const std::string& value) {
     return value;
 }
 
+const std::vector<Preset>& presets() {
+    static const std::vector<Preset> all = {
+        {"Recommended", "Frames first, and evenly: a small picture that MetalFX enlarges, quiet streets, shadows near you.", {}},
+        {"Fastest", "As many frames as the phone can make: no limit, no sun shadows, the simplest models, details only from very near.",
+         {{"fps", "max"}, {"sun_shadows", "off"}, {"far_models", "simplest"}, {"detail", "0.25"}}},
+        {"Best quality", "The game as it was made: full streets, all shadows, its own graphics. Far fewer frames.",
+         {{"size", "720p"}, {"people", "all"}, {"cars", "all"}, {"sun_shadows", "all"}, {"far_models", "all"}, {"detail", "title"}, {"graphics", "game"}}},
+    };
+    return all;
+}
+
+std::vector<std::pair<std::string, std::string>> all_values(const Preset& p) {
+    std::vector<std::pair<std::string, std::string>> out;
+    for (const Option& o : options()) {
+        if (o.key != "fps" && o.key != "graphics" && o.key != "upscaler" && o.word.empty()) continue;
+        const auto it = std::find_if(p.values.begin(), p.values.end(), [&](const auto& v) { return v.first == o.key; });
+        out.emplace_back(o.key, it == p.values.end() ? o.usual : it->second);
+    }
+    return out;
+}
+
+const Preset* preset_in_use(const ValueOf& value_of) {
+    for (const Preset& p : presets()) {
+        const auto values = all_values(p);
+        if (std::all_of(values.begin(), values.end(), [&](const auto& v) { return checked_value(option(v.first), value_of(v.first)) == v.second; })) return &p;
+    }
+    return nullptr;
+}
+
+std::string in_force(const std::string& key, const ValueOf& value_of) {
+    if (checked_value(option("boost"), value_of("boost")) == "on" && key != "upscaler")
+        for (const auto& [name, value] : all_values(presets()[1]))
+            if (name == key) return value;
+    return checked_value(option(key), value_of(key));
+}
+
+std::string title_graphics(const ValueOf& value_of) {
+    std::string out = in_force("graphics", value_of);
+    for (const Option& o : options()) {
+        if (o.word.empty()) continue;
+        if (const std::string value = in_force(o.key, value_of); !value.empty()) out += ";" + o.word + "=" + value;
+    }
+    return out;
+}
+
 std::vector<std::pair<std::string, std::string>> engine_environment(const ValueOf& value_of) {
-    const auto value = [&](const char* key) { return checked_value(option(key), value_of(key)); };
+    const auto value = [&](const char* key) { return in_force(key, value_of); };
     const std::string fps = value("fps");
-    return {
+    std::vector<std::pair<std::string, std::string>> out = {
         {"LEONIDA_PRESENT_UNCAP", fps == "max" ? "1" : "0"},
         {"PORTBETA_TARGET_FPS", fps == "max" ? "" : fps},
-        {"GTA6RT_TITLE_GRAPHICS", value("graphics")},
+        {"GTA6RT_TITLE_GRAPHICS", title_graphics(value_of)},
         {"GTA6RT_UPSCALER", value("upscaler")},
         {"PORTBETA_HUD", value("hud")},
         {"GTA6RT_METAL_SHADER_WAIT", value("unready")},
@@ -80,6 +193,9 @@ std::vector<std::pair<std::string, std::string>> engine_environment(const ValueO
         {"PORTBETA_TITLE_ARGS", value("arguments")},
         {"GTA6RT_LOG_LEVEL", value("log")},
     };
+    for (const Option& o : options())
+        if (!o.variable.empty()) out.emplace_back(o.variable, value(o.key.c_str()));
+    return out;
 }
 
 }  // namespace via::app

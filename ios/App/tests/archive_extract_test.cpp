@@ -821,7 +821,7 @@ static void test_resume() {
 
     // The marker of an app version that did not name the archive: the folder is listed, and nothing in it is taken for granted.
     const std::string old = killed_unpack(games, "Old", zip, 3, "Game/Data");
-    spit(old + "/" + kIncompleteMarker, "GTA VI Port was unpacking an archive into this folder and did not finish.\n");
+    spit(old + "/" + kIncompleteMarker, "Pocket VI was unpacking an archive into this folder and did not finish.\n");
     left = find_unfinished_unpacks(games);
     CHECK(left.size() == 1 && left[0].dir == old && left[0].archive.empty() && unfinished_unpack_of(games, {zip}).empty());
     const ExtractResult ores = extract_archive({zip}, old, ArchiveOptions{});

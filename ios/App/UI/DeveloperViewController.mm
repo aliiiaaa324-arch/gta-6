@@ -130,7 +130,7 @@ static const std::vector<DevProject>& DevProjects() {
 }
 
 - (void)rebuild {
-    [self resetContentWithTitle:@"Developer" subtitle:@"Checks that run on this phone, not logic tests" logo:NO];
+    [self resetContentWithTitle:@"Developer" subtitle:@"Checks that run on this phone, not logic tests"];
     UIStackView* c = self.content;
     if (!_running) _ended = dev::ended_cases([self stateDir]);
 
@@ -155,13 +155,13 @@ static const std::vector<DevProject>& DevProjects() {
                                   : @"Results of the last run, from an earlier launch.";
         [card.stack addArrangedSubview:[VIaRows status:st text:ns_of(dev::format_counts(counts)) detail:when]];
     }
-    VIaGradientButton* run = [VIaGradientButton buttonWithTitle:_running ? @"Running" : @"Run all tests" symbol:@"play.circle" style:VIaButtonStylePrimary];
+    VIaButton* run = [VIaButton buttonWithTitle:_running ? @"Running" : @"Run all tests" symbol:@"play.circle" style:VIaButtonStylePrimary];
     run.enabled = !_running;
     run.accessibilityIdentifier = @"devtests-run";
     [run addTarget:self action:@selector(runAllTapped:) forControlEvents:UIControlEventTouchUpInside];
     [card.stack addArrangedSubview:run];
     if (_running) {
-        VIaGradientButton* stop = [VIaGradientButton buttonWithTitle:@"Stop after this check" symbol:@"stop.circle" style:VIaButtonStyleSecondary];
+        VIaButton* stop = [VIaButton buttonWithTitle:@"Stop after this check" symbol:@"stop.circle" style:VIaButtonStyleSecondary];
         [stop addTarget:self action:@selector(stopTapped:) forControlEvents:UIControlEventTouchUpInside];
         [card.stack addArrangedSubview:stop];
     }
@@ -186,10 +186,10 @@ static const std::vector<DevProject>& DevProjects() {
         }
     }
     if (!_running && !shown.empty()) {
-        VIaGradientButton* copy = [VIaGradientButton buttonWithTitle:@"Copy the report" symbol:@"doc.on.doc" style:VIaButtonStyleSecondary];
+        VIaButton* copy = [VIaButton buttonWithTitle:@"Copy the report" symbol:@"doc.on.doc" style:VIaButtonStyleSecondary];
         [copy addTarget:self action:@selector(copyReportTapped:) forControlEvents:UIControlEventTouchUpInside];
         [card.stack addArrangedSubview:copy];
-        VIaGradientButton* share = [VIaGradientButton buttonWithTitle:@"Share the report" symbol:@"square.and.arrow.up" style:VIaButtonStyleSecondary];
+        VIaButton* share = [VIaButton buttonWithTitle:@"Share the report" symbol:@"square.and.arrow.up" style:VIaButtonStyleSecondary];
         [share addTarget:self action:@selector(shareReportTapped:) forControlEvents:UIControlEventTouchUpInside];
         [card.stack addArrangedSubview:share];
     }
@@ -207,11 +207,11 @@ static const std::vector<DevProject>& DevProjects() {
                                                    text:title
                                                  detail:@"The app ended while this check was running (a crash, or iOS closed it). It is not run again by itself."]];
         }
-        VIaGradientButton* again = [VIaGradientButton buttonWithTitle:@"Try them once more" symbol:@"arrow.clockwise" style:VIaButtonStyleSecondary];
+        VIaButton* again = [VIaButton buttonWithTitle:@"Try them once more" symbol:@"arrow.clockwise" style:VIaButtonStyleSecondary];
         again.enabled = !_running;
         [again addTarget:self action:@selector(retryEndedTapped:) forControlEvents:UIControlEventTouchUpInside];
         [e.stack addArrangedSubview:again];
-        VIaGradientButton* forget = [VIaGradientButton buttonWithTitle:@"Forget them" symbol:@"trash" style:VIaButtonStyleSecondary];
+        VIaButton* forget = [VIaButton buttonWithTitle:@"Forget them" symbol:@"trash" style:VIaButtonStyleSecondary];
         forget.enabled = !_running;
         [forget addTarget:self action:@selector(forgetEndedTapped:) forControlEvents:UIControlEventTouchUpInside];
         [e.stack addArrangedSubview:forget];
@@ -235,7 +235,7 @@ static const std::vector<DevProject>& DevProjects() {
     // ---- the switch
     VIaCardView* opt = [[VIaCardView alloc] initWithTitle:@"Developer options" symbol:@"hammer"];
     [opt.stack addArrangedSubview:[VIaRows caption:@"This page is hidden from players: only the developer code turns it on, on the Code page or with seven taps on the title of the Play page. The same seven taps turn it off, no code needed."]];
-    VIaGradientButton* hide = [VIaGradientButton buttonWithTitle:@"Hide developer options" symbol:@"eye.slash" style:VIaButtonStyleSecondary];
+    VIaButton* hide = [VIaButton buttonWithTitle:@"Hide developer options" symbol:@"eye.slash" style:VIaButtonStyleSecondary];
     [hide addTarget:self action:@selector(hideTapped:) forControlEvents:UIControlEventTouchUpInside];
     [opt.stack addArrangedSubview:hide];
     [c addArrangedSubview:opt];
@@ -363,7 +363,7 @@ static const std::vector<DevProject>& DevProjects() {
     NSString* build = NSBundle.mainBundle.infoDictionary[@"CFBundleVersion"] ?: @"?";
     const via::app::PhoneMatch phone = via::app::this_phone();
     NSMutableString* header = [NSMutableString new];
-    [header appendString:@"GTA VI Port developer report\n"];
+    [header appendString:@"Pocket VI developer report\n"];
     [header appendFormat:@"app %@ (%@)  ·  engine %@\n", app, build, [VIaEngineBridge state] == VIaEngineStateLinked ? @"linked" : @"not linked"];
     [header appendFormat:@"model %@ (%@)  ·  iOS %@  ·  %@\n", [VIaDeviceInfo modelIdentifier], ns_of(phone.name), [VIaDeviceInfo systemVersion],
                          [VIaDeviceInfo isSimulator] ? @"SIMULATOR, not a phone" : @"a phone"];

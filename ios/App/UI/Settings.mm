@@ -9,7 +9,9 @@ static NSString* const kTouch = @"via.touchControls";
 static NSString* const kHaptics = @"via.haptics";
 static NSString* const kOpacity = @"via.controlOpacity";
 static NSString* const kPadScale = @"via.controlScale";
-static NSString* const kLayout = @"via.padLayout";
+static NSString* const kCamera = @"via.cameraSpeed";
+static NSString* const kAim = @"via.aimStays";
+static NSString* const kPlaces = @"via.padPlaces";
 
 @implementation VIaSettings {
     NSUserDefaults* _d;
@@ -23,7 +25,7 @@ static NSString* const kLayout = @"via.padLayout";
 - (instancetype)init {
     if ((self = [super init])) {
         _d = NSUserDefaults.standardUserDefaults;
-        [_d registerDefaults:@{kTouch : @YES, kHaptics : @YES, kOpacity : @0.75, kPadScale : @1.0}];
+        [_d registerDefaults:@{kTouch : @YES, kHaptics : @YES, kOpacity : @0.75, kPadScale : @1.0, kCamera : @1.0, kAim : @YES}];
     }
     return self;
 }
@@ -39,13 +41,23 @@ static NSString* DefaultsKey(const std::string& key) { return [@"via." stringByA
 - (void)set:(const std::string&)value of:(const std::string&)key {
     const via::app::Option& o = via::app::option(key);
     [_d setObject:via::app::ns_of(via::app::checked_value(o, value)) forKey:DefaultsKey(key)];
-    if (o.live) [VIaEngineBridge setting:key changedTo:[self valueOf:key]];
+    [self changed:o.live];
+}
+
+- (void)changed:(BOOL)live {
+    if (live) [VIaEngineBridge settingsChanged];
     [NSNotificationCenter.defaultCenter postNotificationName:VIaSettingsDidChange object:nil];
+}
+
+- (void)usePreset:(const via::app::Preset&)preset {
+    for (const auto& [key, value] : via::app::all_values(preset)) [_d setObject:via::app::ns_of(value) forKey:DefaultsKey(key)];
+    [_d setObject:@"off" forKey:DefaultsKey("boost")];
+    [self changed:YES];
 }
 
 - (void)setUsual {
     for (const via::app::Option& o : via::app::options()) [_d removeObjectForKey:DefaultsKey(o.key)];
-    [NSNotificationCenter.defaultCenter postNotificationName:VIaSettingsDidChange object:nil];
+    [self changed:YES];
 }
 
 - (std::vector<std::pair<std::string, std::string>>)engineEnvironment {
@@ -61,16 +73,23 @@ static NSString* DefaultsKey(const std::string& key) { return [@"via." stringByA
 - (double)controlScale { return [_d doubleForKey:kPadScale]; }
 - (void)setControlScale:(double)v { [_d setDouble:MAX(0.7, MIN(1.4, v)) forKey:kPadScale]; }
 
-- (NSValue*)padPositionFor:(NSString*)element {
-    NSArray* a = [_d dictionaryForKey:kLayout][element];
-    if (a.count != 2) return nil;
-    return [NSValue valueWithCGPoint:CGPointMake([a[0] doubleValue], [a[1] doubleValue])];
+- (double)cameraSpeed { return [_d doubleForKey:kCamera]; }
+- (void)setCameraSpeed:(double)v { [_d setDouble:MAX(0.4, MIN(2.5, v)) forKey:kCamera]; }
+- (BOOL)aimStays { return [_d boolForKey:kAim]; }
+- (void)setAimStays:(BOOL)v { [_d setBool:v forKey:kAim]; }
+
+- (via::app::PadPlace)placeOf:(const via::app::PadButton&)button {
+    NSString* text = [_d dictionaryForKey:kPlaces][via::app::ns_of(button.id)];
+    return [text isKindOfClass:NSString.class] ? via::app::place_of(via::app::std_of(text)).value_or(usual_place(button)) : usual_place(button);
 }
-- (void)setPadPosition:(CGPoint)p for:(NSString*)element {
-    NSMutableDictionary* m = [[_d dictionaryForKey:kLayout] mutableCopy] ?: [NSMutableDictionary new];
-    m[element] = @[ @(p.x), @(p.y) ];
-    [_d setObject:m forKey:kLayout];
+- (void)setPlace:(const via::app::PadPlace&)place of:(const via::app::PadButton&)button {
+    NSMutableDictionary* all = [[_d dictionaryForKey:kPlaces] mutableCopy] ?: [NSMutableDictionary new];
+    all[via::app::ns_of(button.id)] = via::app::ns_of(text_of(place));
+    [_d setObject:all forKey:kPlaces];
 }
-- (void)resetPadLayout { [_d removeObjectForKey:kLayout]; }
+- (void)resetPlaces {
+    [_d removeObjectForKey:kPlaces];
+    [_d removeObjectForKey:kPadScale];
+}
 
 @end

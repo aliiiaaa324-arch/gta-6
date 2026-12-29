@@ -9,9 +9,9 @@
 #import "PadHub.h"
 #include "PadProfile.h"
 #import "PadTestView.h"
+#import "RootViewController.h"
 #import "Settings.h"
 #import "Theme.h"
-#import "TouchControlsView.h"
 
 // A std::string / C string as an NSString, read as UTF-8 (never nil).
 static NSString* U8(const char* c) { return (c ? [NSString stringWithUTF8String:c] : nil) ?: @""; }
@@ -24,8 +24,8 @@ static UILabel* DetailLabelOf(UIView* row) {
     return v.arrangedSubviews.count > 1 ? (UILabel*)v.arrangedSubviews[1] : nil;
 }
 
-static VIaGradientButton* SmallButton(NSString* title, NSString* symbol) {
-    VIaGradientButton* b = [VIaGradientButton buttonWithTitle:title symbol:symbol style:VIaButtonStyleSecondary];
+static VIaButton* SmallButton(NSString* title, NSString* symbol) {
+    VIaButton* b = [VIaButton buttonWithTitle:title symbol:symbol style:VIaButtonStyleSecondary];
     UIButtonConfiguration* c = b.configuration;
     c.contentInsets = NSDirectionalEdgeInsetsMake(10, 6, 10, 6);
     c.imagePadding = 4;
@@ -39,11 +39,6 @@ static VIaGradientButton* SmallButton(NSString* title, NSString* symbol) {
 }
 
 @implementation VIaControlsViewController {
-    VIaTouchControlsView* _pad;
-    UILabel* _readout;
-    VIaGradientButton* _edit;
-    BOOL _editing;
-
     // Hardware gamepad section: rebuilt when a controller connects or goes away.
     UIStackView* _hardwareStack;
     VIaPadTestView* _padView;
@@ -77,7 +72,6 @@ static VIaGradientButton* SmallButton(NSString* title, NSString* symbol) {
     _link = nil;
     for (VIaPad* p in VIaPadHub.shared.pads) [VIaPadHub.shared setTriggerMode:0 forPad:p];  // resistance must not stay on in a game
     [VIaPadHub.shared setTesting:NO];
-    [self setEditingLayout:NO];
 }
 
 - (void)padsChanged {
@@ -85,121 +79,36 @@ static VIaGradientButton* SmallButton(NSString* title, NSString* symbol) {
     [self rebuildHardware];
 }
 
-- (void)setEditingLayout:(BOOL)on {
-    _editing = on;
-    _pad.editing = on;
-    UIButtonConfiguration* c = _edit.configuration;
-    c.title = on ? @"Done" : @"Edit layout";
-    c.image = [UIImage systemImageNamed:on ? @"checkmark" : @"arrow.up.and.down.and.arrow.left.and.right"
-                      withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightBold]];
-    _edit.configuration = c;
-}
+- (NSArray<NSString*>*)sections { return @[ @"On-screen", @"Controller" ]; }
+- (VIaColors)colors { return VIaColorsNeon; }
 
 - (void)rebuild {
-    [self resetContentWithTitle:@"Controls" subtitle:@"Hardware gamepad  ·  on-screen controls" logo:NO];
-    UIStackView* c = self.content;
-
+    [self resetContentWithTitle:@"Controls" subtitle:nil];
+    _hardwareStack = nil;
+    if ([self.sectionName isEqualToString:@"On-screen"]) return [self showOnScreen];
     _hardwareStack = [UIStackView new];
     _hardwareStack.axis = UILayoutConstraintAxisVertical;
-    _hardwareStack.spacing = c.spacing;
-    [c addArrangedSubview:_hardwareStack];
+    _hardwareStack.spacing = self.content.spacing;
+    [self.content addArrangedSubview:_hardwareStack];
     [self rebuildHardware];
+}
 
-    // ---- preview
-    VIaCardView* prev = [[VIaCardView alloc] initWithTitle:@"Preview" symbol:@"hand.tap.fill"];
-    UIView* screen = [UIView new];
-    screen.layer.cornerRadius = 14;
-    screen.layer.cornerCurve = kCACornerCurveContinuous;
-    screen.clipsToBounds = YES;
-    CAGradientLayer* g = [CAGradientLayer layer];
-    g.colors = @[ (id)[VIaTheme hex:0x0E1424 alpha:1].CGColor, (id)[VIaTheme hex:0x1B1740 alpha:1].CGColor ];
-    g.frame = CGRectMake(0, 0, 4000, 4000);
-    [screen.layer insertSublayer:g atIndex:0];
-    _pad = [VIaTouchControlsView new];
-    _pad.translatesAutoresizingMaskIntoConstraints = NO;
-    [screen addSubview:_pad];
-    [NSLayoutConstraint activateConstraints:@[
-        [_pad.topAnchor constraintEqualToAnchor:screen.topAnchor], [_pad.bottomAnchor constraintEqualToAnchor:screen.bottomAnchor],
-        [_pad.leadingAnchor constraintEqualToAnchor:screen.leadingAnchor], [_pad.trailingAnchor constraintEqualToAnchor:screen.trailingAnchor],
-        [screen.heightAnchor constraintEqualToAnchor:screen.widthAnchor multiplier:9.0 / 19.5],
-    ]];
+- (void)showOnScreen {
     __weak VIaControlsViewController* weak = self;
-    _pad.onChange = ^(VIaPadState s) { [weak showState:s]; };
-    [prev.stack addArrangedSubview:screen];
-    _readout = [UILabel new];
-    _readout.font = [VIaTheme mono:12];
-    _readout.textColor = VIaTheme.textSecondary;
-    _readout.numberOfLines = 2;
-    [prev.stack addArrangedSubview:_readout];
-    [self showState:_pad.state];
-
-    _edit = [VIaGradientButton buttonWithTitle:@"Edit layout" symbol:@"arrow.up.and.down.and.arrow.left.and.right"
-                                         style:VIaButtonStyleSecondary];
-    [_edit addTarget:self action:@selector(toggleEdit) forControlEvents:UIControlEventTouchUpInside];
-    VIaGradientButton* reset = [VIaGradientButton buttonWithTitle:@"Reset" symbol:@"arrow.counterclockwise" style:VIaButtonStyleSecondary];
-    [reset addTarget:self action:@selector(resetTapped) forControlEvents:UIControlEventTouchUpInside];
-    [reset setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    UIStackView* br = [[UIStackView alloc] initWithArrangedSubviews:@[ _edit, reset ]];
-    br.spacing = 10;
-    [prev.stack addArrangedSubview:br];
-    [c addArrangedSubview:prev];
-
-    // ---- settings
     VIaSettings* s = VIaSettings.shared;
-    VIaCardView* set = [[VIaCardView alloc] initWithTitle:@"On-screen controls" symbol:@"slider.horizontal.3"];
-    [set.stack addArrangedSubview:[self switchRow:@"Show on-screen controls" on:s.touchControlsEnabled action:@selector(touchToggled:)]];
-    [set.stack addArrangedSubview:[VIaRows separator]];
-    [set.stack addArrangedSubview:[self switchRow:@"Haptic feedback" on:s.haptics action:@selector(hapticsToggled:)]];
-    [set.stack addArrangedSubview:[VIaRows separator]];
-    [set.stack addArrangedSubview:[self sliderRow:@"Opacity" min:0.2 max:1.0 value:s.controlOpacity action:@selector(opacityChanged:)]];
-    [set.stack addArrangedSubview:[self sliderRow:@"Size" min:0.7 max:1.4 value:s.controlScale action:@selector(sizeChanged:)]];
-    [c addArrangedSubview:set];
-    [self setEditingLayout:_editing];
+    NSString* (^percent)(double) = ^(double v) { return [NSString stringWithFormat:@"%.0f%%", v * 100]; };
+    [self addRows:@[
+        [VIaRows row:@"Size and place of each button" detail:@"For walking and for driving: larger, smaller, somewhere else, hidden, or another input." end:
+            [VIaButton buttonWithTitle:@"Edit" symbol:nil style:VIaButtonStylePrimary tapped:^(UIView*) { [[VIaRootViewController over:weak] editButtons]; }]],
+        [VIaRows toggle:@"On-screen buttons" detail:@"They make way when a controller connects." on:s.touchControlsEnabled changed:^(BOOL on) { VIaSettings.shared.touchControlsEnabled = on; }],
+        [VIaRows slider:@"All sizes" detail:nil from:0.7 to:1.4 value:s.controlScale text:percent changed:^(double v) { VIaSettings.shared.controlScale = v; }],
+        [VIaRows slider:@"Opacity" detail:nil from:0.2 to:1 value:s.controlOpacity text:percent changed:^(double v) { VIaSettings.shared.controlOpacity = v; }],
+        [VIaRows slider:@"Camera speed" detail:@"A drag on the free part of the screen turns the camera." from:0.4 to:2.5 value:s.cameraSpeed text:percent changed:^(double v) { VIaSettings.shared.cameraSpeed = v; }],
+        [VIaRows toggle:@"Aim stays on" detail:@"One tap aims, the next one stops." on:s.aimStays changed:^(BOOL on) { VIaSettings.shared.aimStays = on; }],
+        [VIaRows toggle:@"Vibration under the finger" detail:nil on:s.haptics changed:^(BOOL on) { VIaSettings.shared.haptics = on; }],
+    ]];
+    [self.content addArrangedSubview:[VIaRows caption:@"The inputs are the usual ones of the series. If one does something else in the game, change it under Edit."]];
 }
-
-- (UIView*)switchRow:(NSString*)title on:(BOOL)on action:(SEL)sel {
-    UILabel* l = [UILabel new];
-    l.text = title;
-    l.font = [VIaTheme font:16 weight:UIFontWeightMedium];
-    l.textColor = VIaTheme.textPrimary;
-    UISwitch* sw = [UISwitch new];
-    sw.on = on;
-    sw.onTintColor = VIaTheme.accentA;
-    [sw addTarget:self action:sel forControlEvents:UIControlEventValueChanged];
-    UIStackView* h = [[UIStackView alloc] initWithArrangedSubviews:@[ l, sw ]];
-    h.alignment = UIStackViewAlignmentCenter;
-    return h;
-}
-
-- (UIView*)sliderRow:(NSString*)title min:(double)min max:(double)max value:(double)v action:(SEL)sel {
-    UILabel* l = [UILabel new];
-    l.text = title;
-    l.font = [VIaTheme font:16 weight:UIFontWeightMedium];
-    l.textColor = VIaTheme.textPrimary;
-    [l.widthAnchor constraintEqualToConstant:84].active = YES;
-    UISlider* sl = [UISlider new];
-    sl.minimumValue = min;
-    sl.maximumValue = max;
-    sl.value = v;
-    sl.minimumTrackTintColor = VIaTheme.accentA;
-    [sl addTarget:self action:sel forControlEvents:UIControlEventValueChanged];
-    UIStackView* h = [[UIStackView alloc] initWithArrangedSubviews:@[ l, sl ]];
-    h.spacing = 12;
-    h.alignment = UIStackViewAlignmentCenter;
-    return h;
-}
-
-- (void)showState:(VIaPadState)s {
-    NSMutableArray* names = [NSMutableArray new];
-    const struct { uint32_t m; const char* n; } map[] = {{VIaPadA, "A"}, {VIaPadB, "B"}, {VIaPadX, "X"}, {VIaPadY, "Y"},
-        {VIaPadLB, "LB"}, {VIaPadRB, "RB"}, {VIaPadStart, "MENU"}, {VIaPadBack, "VIEW"}};
-    for (const auto& e : map) if (s.buttons & e.m) [names addObject:@(e.n)];
-    if (s.lt > 0.5f) [names addObject:@"LT"];
-    if (s.rt > 0.5f) [names addObject:@"RT"];
-    _readout.text = [NSString stringWithFormat:@"L %+.2f %+.2f   R %+.2f %+.2f\nbuttons: %@", s.lx, s.ly, s.rx, s.ry,
-                                               names.count ? [names componentsJoinedByString:@" "] : @"none"];
-}
-
 
 // ---- hardware gamepad ---------------------------------------------------------------------------------------------------
 
@@ -296,8 +205,7 @@ static UILabel* TitleLabel(NSString* text) {
                                                          [names componentsJoinedByString:@", "]]]];
     }
     [map.stack addArrangedSubview:[VIaRows caption:@"The title reads the pad through its GameInput layer (the GameController backend of the "
-                                                    "engine). The title does not run in this build yet, so nothing is played with it: the "
-                                                    "test above shows the values that layer hands the title."]];
+                                                    "engine). The test above shows the values that layer hands the title."]];
     [_hardwareStack addArrangedSubview:map];
 
     // ---- features of the controller (tests of the controller itself)
@@ -340,7 +248,7 @@ static UILabel* TitleLabel(NSString* text) {
             row.spacing = 8;
             row.distribution = UIStackViewDistributionFillEqually;
             for (NSUInteger i = 0; i < titles.count; ++i) {
-                VIaGradientButton* b = SmallButton(titles[i], nil);
+                VIaButton* b = SmallButton(titles[i], nil);
                 b.tag = static_cast<NSInteger>(i);
                 b.enabled = [pad.hapticLocalities containsObject:places[i]];
                 [b addTarget:self action:@selector(hapticTapped:) forControlEvents:UIControlEventTouchUpInside];
@@ -444,10 +352,4 @@ static UILabel* TitleLabel(NSString* text) {
     _triggerStatus.text = result;
 }
 
-- (void)toggleEdit { [self setEditingLayout:!_editing]; }
-- (void)resetTapped { [_pad resetLayout]; }
-- (void)touchToggled:(UISwitch*)s { VIaSettings.shared.touchControlsEnabled = s.on; }
-- (void)hapticsToggled:(UISwitch*)s { VIaSettings.shared.haptics = s.on; }
-- (void)opacityChanged:(UISlider*)s { VIaSettings.shared.controlOpacity = s.value; [_pad reloadFromSettings]; }
-- (void)sizeChanged:(UISlider*)s { VIaSettings.shared.controlScale = s.value; [_pad setNeedsLayout]; }
 @end

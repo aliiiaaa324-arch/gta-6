@@ -95,7 +95,7 @@ GpuCaps query_vulkan_driver(const std::string& dylib_path) {
 
     VkApplicationInfo app{};
     app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-    app.pApplicationName = "GTA VI Port GPU probe";
+    app.pApplicationName = "Pocket VI GPU probe";
     app.apiVersion = inst_version >= VK_API_VERSION_1_3 ? VK_API_VERSION_1_3 : inst_version;
     VkInstanceCreateInfo ici{};
     ici.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;

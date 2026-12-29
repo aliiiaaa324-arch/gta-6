@@ -4,9 +4,8 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-// The Controls page: a live, touchable preview of the on-screen gamepad plus its settings and layout editor.
+// The Controls page: the settings of the on-screen buttons with the way to their editor, and a live test of the connected controller.
 @interface VIaControlsViewController : VIaPageViewController
-- (void)setEditingLayout:(BOOL)on;
 @end
 
 NS_ASSUME_NONNULL_END

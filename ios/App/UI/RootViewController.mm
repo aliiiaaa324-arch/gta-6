@@ -11,6 +11,7 @@
 #import "Game.h"
 #import "GameViewController.h"
 #import "LogBuffer.h"
+#import "PadEditorViewController.h"
 #import "PageViewController.h"
 #import "PlayViewController.h"
 #import "SettingsViewController.h"
@@ -19,7 +20,8 @@
 
 using via::app::Check;
 
-enum Page : NSUInteger { kPlay, kSetup, kSettings, kControls, kCode };
+static CGFloat U(CGFloat n) { return n * VIaTheme.unit; }
+static const CGFloat kBar = 61;  // its height, of a page 375 high
 
 @implementation VIaRootViewController {
     VIaPlayViewController* _play;
@@ -27,11 +29,14 @@ enum Page : NSUInteger { kPlay, kSetup, kSettings, kControls, kCode };
     VIaSettingsViewController* _settings;
     VIaControlsViewController* _controls;
     VIaCodePageViewController* _code;
+    UIViewController* _shown;
+    VIaNameRow *_left, *_right;
+    UILabel *_name, *_by;
 }
 
-static UIViewController* Tab(UIViewController* vc, NSString* title, NSString* symbol) {
-    vc.tabBarItem = [[UITabBarItem alloc] initWithTitle:title image:[UIImage systemImageNamed:symbol] selectedImage:nil];
-    return vc;
++ (VIaRootViewController*)over:(UIViewController*)page {
+    UIViewController* up = page.parentViewController;
+    return [up isKindOfClass:VIaRootViewController.class] ? (VIaRootViewController*)up : nil;
 }
 
 - (void)viewDidLoad {
@@ -42,46 +47,112 @@ static UIViewController* Tab(UIViewController* vc, NSString* title, NSString* sy
     _settings = [VIaSettingsViewController new];
     _controls = [VIaControlsViewController new];
     _code = [VIaCodePageViewController new];
-    Tab(_play, @"Play", @"play.fill");
-    Tab(_setup, @"Setup", @"checklist");
-    Tab(_settings, @"Settings", @"slider.horizontal.3");
-    Tab(_controls, @"Controls", @"gamecontroller.fill");
-    Tab(_code, @"Code", @"chevron.left.forwardslash.chevron.right");
-    [self showPages];
-    UITabBarAppearance* a = [UITabBarAppearance new];
-    [a configureWithOpaqueBackground];
-    a.backgroundColor = [VIaTheme hex:0x0F1320 alpha:1];
-    a.shadowColor = VIaTheme.stroke;
-    for (UITabBarItemAppearance* item in @[ a.stackedLayoutAppearance, a.inlineLayoutAppearance, a.compactInlineLayoutAppearance ]) {
-        item.normal.iconColor = VIaTheme.textSecondary;
-        item.normal.titleTextAttributes = @{NSForegroundColorAttributeName : VIaTheme.textSecondary};
-        item.selected.iconColor = VIaTheme.accentB;
-        item.selected.titleTextAttributes = @{NSForegroundColorAttributeName : VIaTheme.accentB};
+
+    __weak VIaRootViewController* weak = self;
+    _left = [VIaNameRow new];
+    _right = [VIaNameRow new];
+    for (VIaNameRow* row in @[ _left, _right ]) {
+        row.size = U(15.7);
+        row.gap = U(19);
+        row.chosen = -1;
+        [self.view addSubview:row];
     }
-    self.tabBar.standardAppearance = a;
-    self.tabBar.scrollEdgeAppearance = a;
+    _left.names = @[ @"Play", @"Settings" ];
+    _left.tapped = ^(NSInteger i) { weak.page = i ? VIaPageSettings : VIaPagePlay; };
+    _right.tapped = ^(NSInteger i) { weak.page = i == 0 ? VIaPageSupport : i == 1 ? VIaPageControls : VIaPageCode; };
+
+    _name = [UILabel new];
+    NSMutableAttributedString* name = [[VIaTheme heading:@"Pocket " size:U(31.3) color:VIaTheme.textPrimary] mutableCopy];
+    [name appendAttributedString:[VIaTheme heading:@"VI" size:U(31.3) color:VIaTheme.accentA]];
+    _name.attributedText = name;
+    _name.accessibilityLabel = @"Pocket VI";
+    NSString* version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"";
+    _by = [VIaRows label:[@"by osama · " stringByAppendingString:[VIaDeveloperMode isDeveloperBuild] ? @"Developer build" : [@"Version " stringByAppendingString:version]]
+                    size:U(11.8) weight:UIFontWeightRegular color:VIaTheme.textLight];
+    for (UILabel* l in @[ _name, _by ]) {
+        l.textAlignment = NSTextAlignmentCenter;
+        [self.view addSubview:l];
+    }
+    [VIaDeveloperMode attachUnlockTo:_name];
+
+    [self showPages];
+    self.page = VIaPagePlay;
     NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
     [center addObserver:self selector:@selector(showPages) name:VIaConsoleDidChange object:nil];
-    for (NSNotificationName name in @[ VIaSetupDidChange, UIApplicationDidBecomeActiveNotification ]) [center addObserver:self selector:@selector(showBadge) name:name object:nil];
-    [self showBadge];
-    [VIaLog add:@"GTA VI Port started"];
+    for (NSNotificationName each in @[ VIaSetupDidChange, UIApplicationDidBecomeActiveNotification ]) [center addObserver:self selector:@selector(showCount) name:each object:nil];
+    [self showCount];
+    [VIaLog add:@"Pocket VI started"];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    const CGFloat w = self.view.bounds.size.width, margin = [VIaPageViewController marginOf:self.view], right = [_right width];
+    _left.frame = CGRectMake(margin, U(5), [_left width], U(51.4));
+    _right.frame = CGRectMake(w - margin - right, U(5), right, U(51.4));
+    _name.frame = CGRectMake(w / 2 - U(110), U(0.9), U(220), U(40.5));
+    _by.frame = CGRectMake(w / 2 - U(110), U(45), U(220), U(16));
+    [self placePage];
+}
+
+- (void)viewSafeAreaInsetsDidChange {
+    [super viewSafeAreaInsetsDidChange];
+    [self.view setNeedsLayout];
+}
+
+// The pages keep clear of the bar; whatever iOS leaves out at the top in landscape is under it.
+- (void)placePage {
+    _shown.additionalSafeAreaInsets = UIEdgeInsetsMake(U(kBar) - self.view.safeAreaInsets.top, 0, 0, 0);
+    _shown.view.frame = self.view.bounds;
 }
 
 // VIaConsole.state is always off in the normal build.
 - (void)showPages {
     const BOOL code = VIaConsole.state != VIaConsoleOff;
-    if (self.viewControllers.count == (code ? 5 : 4)) return;
-    const BOOL was_on_code = self.selectedViewController == _code;
-    NSArray* pages = @[ _play, _setup, _settings, _controls ];
-    self.viewControllers = code ? [pages arrayByAddingObject:_code] : pages;
-    if (was_on_code) self.selectedIndex = kSettings;  // where the menu is brought back
+    if (_right.names.count == (code ? 3 : 2)) return;
+    _right.names = code ? @[ @"Support", @"Controls", @"Code" ] : @[ @"Support", @"Controls" ];
+    [self.view setNeedsLayout];
+    if (_shown == _code && !code) self.page = VIaPageSettings;  // where the menu is brought back
 }
 
-- (void)showBadge {
+- (void)showCount {
     const std::vector<Check> checks = [VIaSetup.shared checks];
-    const size_t open = count_of(checks, Check::State::Problem) + count_of(checks, Check::State::ToDo);
-    _setup.tabBarItem.badgeValue = open ? [NSString stringWithFormat:@"%zu", open] : nil;
+    [_right setCount:count_of(checks, Check::State::Problem) + count_of(checks, Check::State::ToDo) of:0];
+    [self.view setNeedsLayout];
 }
+
+- (void)setPage:(VIaPage)page {
+    UIViewController* next = @[ _play, _setup, _settings, _controls, _code ][MIN(page, VIaPageCode)];
+    _page = page;
+    _left.chosen = page == VIaPagePlay ? 0 : page == VIaPageSettings ? 1 : -1;
+    _right.chosen = page == VIaPageSupport ? 0 : page == VIaPageControls ? 1 : page == VIaPageCode ? 2 : -1;
+    if (next == _shown) return;
+    UIViewController* last = _shown;
+    [last willMoveToParentViewController:nil];
+    [last.view removeFromSuperview];
+    [last removeFromParentViewController];
+    _shown = next;
+    [self addChildViewController:next];
+    [self placePage];
+    [self.view insertSubview:next.view atIndex:0];
+    [next didMoveToParentViewController:self];
+    if (!last) return;
+    next.view.alpha = 0;
+    [UIView animateWithDuration:0.15 animations:^{ next.view.alpha = 1; }];
+}
+
+- (void)openSettings:(NSString*)section {
+    [_settings openSection:section];
+    self.page = VIaPageSettings;
+}
+- (void)openControls:(NSString*)section {
+    [_controls openSection:section];
+    self.page = VIaPageControls;
+}
+- (void)editButtons { [VIaPadEditorViewController editOver:self done:nil]; }
+
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskLandscape; }
+- (BOOL)prefersStatusBarHidden { return YES; }
+- (BOOL)prefersHomeIndicatorAutoHidden { return YES; }
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
@@ -95,9 +166,11 @@ static UIViewController* Tab(UIViewController* vc, NSString* title, NSString* sy
 // For the screenshot run:
 //   -via-fixture PATH          a game folder opened as if it had been picked
 //   -via-import-archive PATH   a ZIP or RAR taken through the real import
-//   -via-tab N                 the page: 0 Play, 1 Setup, 2 Settings, 3 Controls, 4 Code
-//   -via-page NAME             over it: quick, details, layers, game, menu (the menu over the game screen)
-//   -via-edit 1                the layout editor of the Controls page
+//   -via-tab N                 the page: 0 Play, 1 Support, 2 Settings, 3 Controls, 4 Code
+//   -via-section NAME          its section
+//   -via-page NAME             over it: details, layers, game, menu (the menu over the game screen)
+//   -via-edit NAME             the editor of the on-screen buttons with that one chosen
+//   -via-edit-size N           and that one N times as large as usual
 //   -via-demo-pad 1            a labelled SIMULATED DualSense: the Simulator cannot attach a controller
 //   -via-jit-standin 1         the code memory prepared as a phone with TXM has it, minus the debugger
 //   -via-selftest 1            the engine test
@@ -113,18 +186,16 @@ static UIViewController* Tab(UIViewController* vc, NSString* title, NSString* sy
     NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
     if (NSString* folder = [d stringForKey:@"via-fixture"]; folder.length) [VIaGame.shared useFolderAtPath:folder];
     if (NSString* archive = [d stringForKey:@"via-import-archive"]; archive.length) [VIaGame.shared importArchiveAtPath:archive from:_play];
-    if ([d objectForKey:@"via-tab"]) self.selectedIndex = static_cast<NSUInteger>([d integerForKey:@"via-tab"]);
-    if ([d boolForKey:@"via-edit"]) {
-        self.selectedIndex = kControls;
-        [_controls.view layoutIfNeeded];
-        dispatch_async(dispatch_get_main_queue(), ^{ [self->_controls setEditingLayout:YES]; });
-    }
+    if ([d objectForKey:@"via-tab"]) self.page = static_cast<VIaPage>([d integerForKey:@"via-tab"]);
+    if (NSString* section = [d stringForKey:@"via-section"]; section.length) [(VIaPageViewController*)_shown openSection:section];
+    if (NSString* button = [d stringForKey:@"via-edit"]; button.length)
+        [VIaPadEditorViewController editOver:self done:^(VIaPadEditorViewController* editor) { [editor choose:button size:[d doubleForKey:@"via-edit-size"]]; }];
     if ([d boolForKey:@"via-jit-standin"]) [VIaSetup.shared fix:Check::Fix::EnableJit from:_setup];
     if ([d boolForKey:@"via-selftest"]) [VIaSetup.shared fix:Check::Fix::TestEngine from:_setup];
     if ([d boolForKey:@"via-ask-developer-code"]) [VIaDeveloperMode requestUnlockInWindow:self.view.window];
     [self openPage:[d stringForKey:@"via-page"]];
     if ([d boolForKey:@"via-play"]) {
-        self.selectedIndex = kPlay;
+        self.page = VIaPagePlay;
         [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer* timer) {
             if (!via::app::play_step([VIaSetup.shared checks]).starts_game) return;
             [timer invalidate];
@@ -178,7 +249,6 @@ static UIViewController* Tab(UIViewController* vc, NSString* title, NSString* sy
 }
 
 - (void)openPage:(NSString*)name {
-    if ([name isEqualToString:@"quick"]) [_play changeQuickOptions];
     if ([name isEqualToString:@"details"]) [_setup openDetails];
     if ([name isEqualToString:@"layers"]) [_setup openLayers];
     const BOOL menu = [name isEqualToString:@"menu"];
@@ -191,7 +261,7 @@ static UIViewController* Tab(UIViewController* vc, NSString* title, NSString* sy
 }
 
 - (void)scrollBy:(double)points orToCard:(NSString*)title {
-    VIaPageViewController* page = (VIaPageViewController*)(self.presentedViewController ?: self.selectedViewController);
+    VIaPageViewController* page = (VIaPageViewController*)(self.presentedViewController ?: _shown);
     if (![page isKindOfClass:VIaPageViewController.class]) return;
     UIScrollView* sv = page.scroll;
     [sv layoutIfNeeded];

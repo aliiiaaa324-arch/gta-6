@@ -167,7 +167,7 @@ void write_marker(const std::string& dir, const std::vector<std::string>& archiv
         ::unlink(marker.c_str());
         return;
     }
-    std::string text = "GTA VI Port was unpacking an archive into this folder and did not finish.\n";
+    std::string text = "Pocket VI was unpacking an archive into this folder and did not finish.\n";
     for (const auto& a : archives) text += a + "\n";
     const std::string tmp = dir + "/" + kTempName;
     const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);

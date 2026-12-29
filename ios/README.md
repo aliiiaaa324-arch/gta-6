@@ -1,4 +1,4 @@
-# GTA VI Port (iPhone)
+# Pocket VI (iPhone)
 
 An iPhone app (arm64, Metal) that imports the game files you already own and starts an engine meant to run the Xbox Series
 build of the title: its x86-64 code goes through FEXCore, Direct3D 12 goes to Vulkan through MoltenVK, and the app draws on

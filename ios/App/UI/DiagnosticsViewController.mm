@@ -93,7 +93,7 @@ static UITextView* TextBox(NSString* text, CGFloat font, CGFloat height) {
 }
 
 static UIView* CopyButton(NSString* title, NSString* (^text)(void)) {
-    return [VIaGradientButton buttonWithTitle:title symbol:@"doc.on.doc" style:VIaButtonStyleSecondary tapped:^(UIView*) {
+    return [VIaButton buttonWithTitle:title symbol:@"doc.on.doc" style:VIaButtonStyleSecondary tapped:^(UIView*) {
         UIPasteboard.generalPasteboard.string = text();
         [VIaLog add:@"%@: copied to the clipboard", title];
     }];
@@ -133,7 +133,7 @@ static UIView* CopyButton(NSString* title, NSString* (^text)(void)) {
 }
 
 - (void)rebuild {
-    [self resetContentWithTitle:@"This phone" subtitle:@"Everything the app measures here" logo:NO];
+    [self resetContentWithTitle:@"This phone" subtitle:@"Everything the app measures here"];
     UIStackView* c = self.content;
     _live = [NSMutableDictionary new];
     [self addTargetPhonesCardTo:c];
@@ -186,10 +186,10 @@ static UIView* CopyButton(NSString* title, NSString* (^text)(void)) {
                                                      detail:NS(a.detail)]];
     }
     __weak VIaDiagnosticsViewController* weak = self;
-    [mem.stack addArrangedSubview:[VIaGradientButton buttonWithTitle:@"Run code execution test" symbol:@"play.circle" style:VIaButtonStyleSecondary
+    [mem.stack addArrangedSubview:[VIaButton buttonWithTitle:@"Run code execution test" symbol:@"play.circle" style:VIaButtonStyleSecondary
                                                               tapped:^(UIView*) { [weak runExecuteTest]; }]];
     if (!attempts.empty())
-        [mem.stack addArrangedSubview:[VIaGradientButton buttonWithTitle:@"Forget the stored results" symbol:@"arrow.counterclockwise" style:VIaButtonStyleSecondary tapped:^(UIView*) {
+        [mem.stack addArrangedSubview:[VIaButton buttonWithTitle:@"Forget the stored results" symbol:@"arrow.counterclockwise" style:VIaButtonStyleSecondary tapped:^(UIView*) {
             via::app::reset_execute_results(ProbeStateDir().UTF8String);
             [weak rebuild];
         }]];
@@ -218,7 +218,7 @@ static UIView* CopyButton(NSString* title, NSString* (^text)(void)) {
     VIaCardView* log = [[VIaCardView alloc] initWithTitle:@"Log" symbol:@"text.alignleft"];
     _log = TextBox([VIaLog text], 11, 170);
     [log.stack addArrangedSubview:_log];
-    [log.stack addArrangedSubview:[VIaGradientButton buttonWithTitle:@"Share log" symbol:@"square.and.arrow.up" style:VIaButtonStyleSecondary
+    [log.stack addArrangedSubview:[VIaButton buttonWithTitle:@"Share log" symbol:@"square.and.arrow.up" style:VIaButtonStyleSecondary
                                                               tapped:^(UIView* b) { [weak share:[VIaLog text] from:b]; }]];
     [c addArrangedSubview:log];
     [c addArrangedSubview:CopyButton(@"Copy the whole report", ^{ return [weak reportText] ?: @""; })];
@@ -285,7 +285,7 @@ static via::app::RunLogState LastRunState(size_t lines) {
         const std::string dir = [VIaEngineBridge runLogDirectory].fileSystemRepresentation;
         [card.stack addArrangedSubview:CopyButton(@"Copy the log", ^{ return NS(via::app::run_log_read_tail(dir, 256 * 1024)); })];
         __weak VIaDiagnosticsViewController* weak = self;
-        [card.stack addArrangedSubview:[VIaGradientButton buttonWithTitle:@"Share the log file" symbol:@"square.and.arrow.up" style:VIaButtonStyleSecondary tapped:^(UIView* b) {
+        [card.stack addArrangedSubview:[VIaButton buttonWithTitle:@"Share the log file" symbol:@"square.and.arrow.up" style:VIaButtonStyleSecondary tapped:^(UIView* b) {
             [weak share:[NSURL fileURLWithPath:NS(via::app::run_log_path(dir))] from:b];
         }]];
         [card.stack addArrangedSubview:[VIaRows caption:[NSString stringWithFormat:@"The whole log is %@ (the run before it is kept as well). It holds only what the engine and this app printed: no game files, no personal data.", [VIaTheme formatBytes:st.log_bytes]]]];
@@ -402,7 +402,7 @@ static via::app::RunLogState LastRunState(size_t lines) {
 }
 
 - (NSString*)reportText {
-    NSMutableString* head = [NSMutableString stringWithString:@"GTA VI Port device report (memory, JIT, GPU)\n"];
+    NSMutableString* head = [NSMutableString stringWithString:@"Pocket VI device report (memory, JIT, GPU)\n"];
     [head appendFormat:@"device: %@, iOS %@%@\n", [VIaDeviceInfo modelIdentifier], [VIaDeviceInfo systemVersion],
                        [VIaDeviceInfo isSimulator] ? @" (Simulator)" : @""];
     [head appendFormat:@"memory: %@, still allowed for this app: %@\n", [VIaTheme formatBytes:[VIaDeviceInfo physicalMemory]],

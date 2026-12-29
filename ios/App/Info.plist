@@ -6,8 +6,8 @@
     <key>CFBundleExecutable</key><string>PortBeta</string>
     <key>CFBundleIdentifier</key><string>com.portbeta.app</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-    <key>CFBundleName</key><string>GTA VI Port</string>
-    <key>CFBundleDisplayName</key><string>GTA VI Port</string>
+    <key>CFBundleName</key><string>Pocket VI</string>
+    <key>CFBundleDisplayName</key><string>Pocket VI</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleIcons</key>
     <dict>
@@ -20,7 +20,7 @@
     <!-- The two builds of the app are one binary: this key tells them apart (ios/App/UI/DeveloperMode.h). false here, the normal build;
          tools/ios/make_variants.py writes true into the copy that becomes the developer IPA. -->
     <key>VIADeveloperBuild</key><false/>
-    <key>CFBundleShortVersionString</key><string>0.1.0</string>
+    <key>CFBundleShortVersionString</key><string>0.2.0</string>
     <key>CFBundleVersion</key><string>1</string>
     <key>LSRequiresIPhoneOS</key><true/>
     <!-- Xcode adds this from the deployment target (the same 18.0); a Ninja build does not, and signing tools (ESign and others) read it.
@@ -32,7 +32,6 @@
     <array>
         <string>UIInterfaceOrientationLandscapeLeft</string>
         <string>UIInterfaceOrientationLandscapeRight</string>
-        <string>UIInterfaceOrientationPortrait</string>
     </array>
     <key>UIRequiresFullScreen</key><true/>
     <!-- Game Mode: the app says it is a game and that it supports Game Mode (GCSupportsGameMode: iOS 18 and later, LSSupportsGameMode:

@@ -61,7 +61,7 @@ int gta6rt_d3d12_metal_ask_refused_again(void) __attribute__((weak_import));
 // Settings a running game takes (include/gta6rt/os.h, hud/include/gta6rt_hud.h, host/src/title_fixes.h). Weak like the entry point.
 void gta6rt_frame_limit_set(int fps) __attribute__((weak_import));  // 0: no limit, 1: steady
 void gta6rt_hud_set_mode(int mode) __attribute__((weak_import));    // 0 nothing, 1 the frame rate, 2 everything
-void gta6rt_title_graphics_set(const char* choice) __attribute__((weak_import));  // "lightest", "light", "game"
+void gta6rt_title_graphics_set(const char* choice) __attribute__((weak_import));  // Options.h, title_graphics()
 
 #ifdef __cplusplus
 }
@@ -76,7 +76,7 @@ typedef NS_ENUM(NSInteger, VIaEngineState) {
 + (VIaEngineState)state;
 @property(class, nonatomic, readonly) BOOL running;  // from the start of a game to its end; main queue only
 // A live option of Options.h was changed: a running game takes it now, and the next one starts with it anyway.
-+ (void)setting:(const std::string&)key changedTo:(const std::string&)value;
++ (void)settingsChanged;
 // Whether the engine's code memory is in the state its first translated block needs (JitBridge.h has the reasons and the steps).
 // On a phone without TXM that is a debugger attached once; on a phone with TXM, which both target phones are, it is the arena the
 // debugger prepared. A process that is merely "being debugged" does not count there: starting the engine on it ends the app.

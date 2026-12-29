@@ -43,7 +43,7 @@ static void Close(UIViewController* screen) { [screen.navigationController.prese
     [super viewDidLoad];
     UINavigationBarAppearance* a = [UINavigationBarAppearance new];
     [a configureWithOpaqueBackground];
-    a.backgroundColor = [VIaTheme hex:0x0F1320 alpha:1];
+    a.backgroundColor = VIaTheme.card;
     a.titleTextAttributes = @{NSForegroundColorAttributeName : VIaTheme.textPrimary, NSFontAttributeName : [VIaTheme font:16 weight:UIFontWeightBold]};
     self.navigationBar.standardAppearance = self.navigationBar.scrollEdgeAppearance = self.navigationBar.compactAppearance = a;
     self.navigationBar.tintColor = VIaTheme.accentB;

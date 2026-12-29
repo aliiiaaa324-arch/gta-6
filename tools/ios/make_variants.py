@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Packs the two builds of the GTA VI Port app from one built bundle: the NORMAL IPA and the DEVELOPER IPA.
+"""Packs the two builds of the Pocket VI app from one built bundle: the NORMAL IPA and the DEVELOPER IPA.
 
 The two are the same binary. What tells them apart is one Info.plist key, VIADeveloperBuild (ios/App/UI/DeveloperMode.h):
 
   normal     VIADeveloperBuild = false. No developer options at all: no seven taps, no question for a code, no Code page, no console,
              and the Simulator launch arguments are ignored. This is the app as the source tree has it.
   developer  VIADeveloperBuild = true. The Code page, the console and the developer options behind the secret code, and "Developer
-             build" under the title of the Play page. The app is called "GTA VI Port Dev" on the home screen, so that the two can be told
+             build" under the title of the Play page. The app is called "Pocket VI Dev" on the home screen, so that the two can be told
              apart on a phone. The bundle identifier is the same (a signing profile names one), so installing one replaces the other.
 
 The script copies the bundle twice, changes Info.plist in each copy (and nothing else), packs both as IPAs, then reads the two IPAs
@@ -30,7 +30,7 @@ import time
 import zipfile
 
 KEY = "VIADeveloperBuild"
-DEVELOPER_NAME = "GTA VI Port Dev"  # at most 15 characters: CFBundleName is meant to be short
+DEVELOPER_NAME = "Pocket VI Dev"  # at most 15 characters: CFBundleName is meant to be short
 
 
 def load_plist(raw):
@@ -173,7 +173,7 @@ def summary_text(rows, problems):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("bundle", help="a built GTA VI Port .app")
+    ap.add_argument("bundle", help="a built Pocket VI .app")
     ap.add_argument("--normal-ipa", required=True)
     ap.add_argument("--developer-ipa", required=True)
     ap.add_argument("--developer-name", default=DEVELOPER_NAME)

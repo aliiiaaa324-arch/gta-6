@@ -155,6 +155,10 @@ PadState pad_state_from_touch(const TouchState& t) {
     e.options = t.buttons & touch_bit::Back;  // View
     e.left_thumb = t.buttons & touch_bit::L3;
     e.right_thumb = t.buttons & touch_bit::R3;
+    e.up = t.buttons & touch_bit::Up;
+    e.down = t.buttons & touch_bit::Down;
+    e.left = t.buttons & touch_bit::Left;
+    e.right = t.buttons & touch_bit::Right;
     e.lx = t.lx, e.ly = t.ly, e.rx = t.rx, e.ry = t.ry;
     e.left_trigger = t.lt, e.right_trigger = t.rt;
     return gi::pad_state_from_elements(e);  // clamps, and turns NaN into 0

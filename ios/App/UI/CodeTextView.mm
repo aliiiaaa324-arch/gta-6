@@ -38,7 +38,7 @@ static const size_t kLinesBeyond = 60;  // coloured above and below what is on t
 - (instancetype)initWithLanguage:(CodeLanguage)language {
     if (!(self = [super initWithFrame:CGRectZero])) return nil;
     _language = language;
-    self.backgroundColor = [VIaTheme hex:0x05070C alpha:1];
+    self.backgroundColor = VIaTheme.background;
 
     _field = [UITextView textViewUsingTextLayoutManager:NO];  // TextKit 1: it says where each line stands
     _field.layoutManager.allowsNonContiguousLayout = NO;      // else the text's height, and the place scrolled to, change with each part laid out

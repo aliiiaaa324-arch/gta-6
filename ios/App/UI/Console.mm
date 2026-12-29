@@ -107,7 +107,7 @@ static UIButton* IconButton(NSString* symbol, NSString* label, id target, SEL ac
     self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
 
     _panel = [UIView new];
-    _panel.backgroundColor = [VIaTheme hex:0x05070C alpha:1];
+    _panel.backgroundColor = VIaTheme.background;
     _panel.layer.cornerRadius = 14;
     _panel.layer.cornerCurve = kCACornerCurveContinuous;
     _panel.layer.borderWidth = 1;
@@ -214,7 +214,7 @@ static UIButton* IconButton(NSString* symbol, NSString* label, id target, SEL ac
     [_bubble setImage:[UIImage systemImageNamed:@"terminal.fill" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:19 weight:UIImageSymbolWeightBold]]
              forState:UIControlStateNormal];
     _bubble.tintColor = UIColor.whiteColor;
-    _bubble.backgroundColor = [VIaTheme hex:0x1D2333 alpha:0.95];
+    _bubble.backgroundColor = [VIaTheme.accentA colorWithAlphaComponent:0.9];
     _bubble.bounds = CGRectMake(0, 0, 48, 48);
     _bubble.layer.cornerRadius = 24;
     _bubble.layer.borderWidth = 1;
@@ -271,11 +271,6 @@ static UIButton* IconButton(NSString* symbol, NSString* label, id target, SEL ac
 
 - (CGFloat)lowerEdge {
     if (_keyboardTop < CGFLOAT_MAX) return _keyboardTop;
-    UIViewController* root = self.window.rootViewController;
-    if ([root isKindOfClass:UITabBarController.class] && !root.presentedViewController) {
-        UITabBar* bar = ((UITabBarController*)root).tabBar;
-        if (!bar.hidden && bar.window) return CGRectGetMinY([bar convertRect:bar.bounds toView:self]);
-    }
     return self.bounds.size.height - self.safeAreaInsets.bottom;
 }
 
@@ -298,7 +293,7 @@ static UIButton* IconButton(NSString* symbol, NSString* label, id target, SEL ac
     }
     _panel.frame = p;
     CGPoint at = _bubbleAt[self.docked ? 0 : 1];
-    if (at.x < 0) at = self.docked ? CGPointMake((s.width - 40) / s.width, ([self lowerEdge] - 40) / s.height) : CGPointMake(0.5, 28 / s.height);
+    if (at.x < 0) at = self.docked ? CGPointMake((s.width - 40) / s.width, ([self lowerEdge] - 40) / s.height) : CGPointMake((s.width - 40) / s.width, (s.height - 60) / s.height);
     _bubble.center = CGPointMake(std::clamp<CGFloat>(at.x * s.width, 28, s.width - 28), std::clamp<CGFloat>(at.y * s.height, 28, MIN(s.height, _keyboardTop) - 28));
     if (!CGRectEqualToRect(p, _placed)) {
         _placed = p;
@@ -575,6 +570,7 @@ static NSString* Count(uint64_t n) { return n > 9999 ? @"9999+" : [NSString stri
 
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
+        [NSUserDefaults.standardUserDefaults registerDefaults:@{kStateKey : @(VIaConsoleButton)}];  // the list covers much of a landscape page
         gState = static_cast<VIaConsoleState>(std::clamp<NSInteger>([NSUserDefaults.standardUserDefaults integerForKey:kStateKey], VIaConsoleShown, VIaConsoleOff));
         VIaConsoleView* v = [[VIaConsoleView alloc] initWithFrame:self.bounds];
         v.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;

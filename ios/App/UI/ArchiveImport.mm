@@ -25,7 +25,7 @@
     UILabel* _subtitle;
     UILabel* _detail;
     UIProgressView* _bar;
-    VIaGradientButton* _cancel;
+    VIaButton* _cancel;
     NSString* _pendingTitle, *_pendingSub, *_pendingDetail;
     float _pendingFraction;
 }
@@ -53,14 +53,14 @@
     _detail.font = [VIaTheme mono:12];
     _detail.textColor = VIaTheme.textSecondary;
     _detail.numberOfLines = 3;
-    _cancel = [VIaGradientButton buttonWithTitle:@"Cancel" symbol:@"xmark" style:VIaButtonStyleDestructive];
+    _cancel = [VIaButton buttonWithTitle:@"Cancel" symbol:@"xmark" style:VIaButtonStyleDestructive];
     [_cancel addTarget:self action:@selector(cancelTapped) forControlEvents:UIControlEventTouchUpInside];
 
     [card.stack addArrangedSubview:_title];
     [card.stack addArrangedSubview:_subtitle];
     [card.stack addArrangedSubview:_bar];
     [card.stack addArrangedSubview:_detail];
-    [card.stack addArrangedSubview:[VIaRows caption:@"Keep GTA VI Port open until this finishes. If it is interrupted, import the same archive again: it continues where it stopped. The archive itself is not changed."]];
+    [card.stack addArrangedSubview:[VIaRows caption:@"Keep Pocket VI open until this finishes. If it is interrupted, import the same archive again: it continues where it stopped. The archive itself is not changed."]];
     [card.stack addArrangedSubview:_cancel];
 
     [NSLayoutConstraint activateConstraints:@[
@@ -377,7 +377,7 @@ uint64_t FreeBytes(NSString* path) {
     if (_options.free_bytes) [text appendFormat:@" About %@ is free on this phone.", [VIaTheme formatBytes:_options.free_bytes]];
     [text appendString:@"\n"];
     for (const auto& n : scan->notes) [text appendFormat:@"%@.\n", Str(n)];
-    [text appendString:@"\nThe files are copied into GTA VI Port's own storage (the Files app shows them under GTA VI Port, Games). "
+    [text appendString:@"\nThe files are copied into Pocket VI's own storage (the Files app shows them under Pocket VI, Games). "
                        @"The archive itself is not changed or deleted."];
     if (_autoConfirm) {
         [self startUnpack];

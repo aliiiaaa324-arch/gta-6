@@ -189,8 +189,8 @@ int main() {
 
     // ---- the report names every row and every attempt
     {
-        const std::string text = format_report("GTA VI Port test", rows, results);
-        CHECK(text.find("GTA VI Port test") == 0);
+        const std::string text = format_report("Pocket VI test", rows, results);
+        CHECK(text.find("Pocket VI test") == 0);
         for (const auto& r : rows) CHECK(text.find(r.title) != std::string::npos);
         for (const auto& a : results) CHECK(text.find(a.scheme) != std::string::npos);
         if (results.empty()) CHECK(text.find("not run") != std::string::npos);

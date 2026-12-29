@@ -1,6 +1,6 @@
 #pragma once
 
-// The full-screen game surface: the Metal layer the engine renders into, the on-screen gamepad on top, the button of the menu over the
+// The full-screen game surface: the Metal layer the engine renders into, the on-screen gamepad on top, the menu over the
 // game (GameMenu.h) and an optional stats overlay. Landscape only.
 
 #import <UIKit/UIKit.h>

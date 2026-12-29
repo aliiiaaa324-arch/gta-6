@@ -1,186 +1,205 @@
 #import "TouchControlsView.h"
 
+#import "DeviceFacts.h"
 #import "Settings.h"
 #import "Theme.h"
 
-namespace {
-enum class Kind { Stick, Round, Pill };
+using via::app::ns_of;
+using via::app::PadButton;
+using via::app::PadInput;
+using via::app::PadPlace;
+
+// The two that SF Symbols lacks.
+static UIImage* Drawn(CGFloat size, void (^path)(UIBezierPath* p), CGFloat line) {
+    UIGraphicsImageRenderer* r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(size, size)];
+    return [r imageWithActions:^(UIGraphicsImageRendererContext* c) {
+        CGContextScaleCTM(c.CGContext, size / 24, size / 24);
+        UIBezierPath* p = [UIBezierPath bezierPath];
+        path(p);
+        [UIColor.whiteColor set];
+        if (line > 0) {
+            p.lineWidth = line;
+            p.lineCapStyle = kCGLineCapRound;
+            [p stroke];
+        } else {
+            [p fill];
+        }
+    }];
 }
 
-@interface VIaPadElement : NSObject
-@property(nonatomic, copy) NSString* name;
-@property(nonatomic) Kind kind;
-@property(nonatomic) CGPoint home;   // default centre, normalised
-@property(nonatomic) CGFloat size;   // diameter (stick, round) or width (pill)
-@property(nonatomic, copy) NSString* label;
-@property(nonatomic, strong) UIColor* tint;
-@property(nonatomic) uint32_t mask;  // button bit
+UIImage* VIaPadSymbol(const std::string& symbol, CGFloat size) {
+    if (symbol == "own.pistol")
+        return Drawn(size * 1.35, ^(UIBezierPath* p) {
+            const CGPoint out[] = {{2, 6}, {21, 6}, {21, 10.5}, {12.8, 10.5}, {12.2, 13.6}, {9.8, 14}, {8.2, 20}, {3.4, 20}, {5.6, 10.5}, {2, 10.5}};
+            [p moveToPoint:out[0]];
+            for (const CGPoint& c : out) [p addLineToPoint:c];
+            [p closePath];
+        }, 0);
+    if (symbol == "own.wheel")
+        return Drawn(size * 1.3, ^(UIBezierPath* p) {
+            [p appendPath:[UIBezierPath bezierPathWithOvalInRect:CGRectMake(3, 3, 18, 18)]];
+            [p appendPath:[UIBezierPath bezierPathWithOvalInRect:CGRectMake(9, 9, 6, 6)]];
+            for (int i = 0; i < 6; ++i) {
+                const CGFloat a = M_PI / 3 * i;
+                [p moveToPoint:CGPointMake(12 + 3 * cos(a), 12 + 3 * sin(a))];
+                [p addLineToPoint:CGPointMake(12 + 9 * cos(a), 12 + 9 * sin(a))];
+            }
+        }, 1.6);
+    UIImage* i = [UIImage systemImageNamed:ns_of(symbol) withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:size weight:UIImageSymbolWeightMedium]];
+    return [i imageWithTintColor:UIColor.whiteColor renderingMode:UIImageRenderingModeAlwaysOriginal];
+}
+
+@interface VIaPadElement : NSObject {
+@public
+    PadButton button;
+    PadPlace place;
+}
 @property(nonatomic, strong) UIView* view;
-@property(nonatomic, strong) UIView* thumb;  // sticks
+@property(nonatomic, strong) UIView* thumb;  // of a stick
+@property(nonatomic, strong) UIImageView* icon;
+@property(nonatomic, strong) UILabel* label;
 @property(nonatomic, weak) UITouch* touch;
-@property(nonatomic) CGPoint grabOffset;
-@property(nonatomic) CGPoint center;  // normalised, current
+@property(nonatomic) BOOL latched;  // aiming goes on without a finger
+@property(nonatomic) CGPoint grab;
 @end
 @implementation VIaPadElement
 @end
 
 @implementation VIaTouchControlsView {
     NSArray<VIaPadElement*>* _elements;
-    VIaPadState _state;
+    via::app::TouchState _state;
+    BOOL _upperRowOnly;
     UIImpactFeedbackGenerator* _haptic;
-    UILabel* _hint;
+    __weak UITouch* _look;  // the finger that turns the camera
+    CGPoint _lookAt, _lookFrom;
+    CADisplayLink* _link;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
-    if ((self = [super initWithFrame:frame])) {
-        self.multipleTouchEnabled = YES;
-        self.backgroundColor = UIColor.clearColor;
-        [self buildElements];
-        _hint = [UILabel new];
-        _hint.text = @"Drag a control to move it";
-        _hint.font = [VIaTheme font:13 weight:UIFontWeightSemibold];
-        _hint.textColor = VIaTheme.textSecondary;
-        _hint.textAlignment = NSTextAlignmentCenter;
-        _hint.hidden = YES;
-        [self addSubview:_hint];
-        [self reloadFromSettings];
-    }
+    if (!(self = [super initWithFrame:frame])) return nil;
+    self.multipleTouchEnabled = YES;
+    self.clipsToBounds = YES;
+    [self build];
     return self;
 }
 
-static VIaPadElement* Make(NSString* name, Kind k, CGFloat x, CGFloat y, CGFloat size, NSString* label, UIColor* tint,
-                           uint32_t mask) {
-    VIaPadElement* e = [VIaPadElement new];
-    e.name = name;
-    e.kind = k;
-    e.home = CGPointMake(x, y);
-    e.center = e.home;
-    e.size = size;
-    e.label = label;
-    e.tint = tint;
-    e.mask = mask;
-    return e;
-}
-
-- (void)buildElements {
-    UIColor* white = [UIColor colorWithWhite:1 alpha:1];
-    NSArray<VIaPadElement*>* list = @[
-        Make(@"lstick", Kind::Stick, 0.13, 0.68, 118, @"L", white, VIaPadL3),
-        Make(@"rstick", Kind::Stick, 0.64, 0.78, 92, @"R", white, VIaPadR3),
-        Make(@"A", Kind::Round, 0.87, 0.80, 54, @"A", [VIaTheme hex:0x3DDC97 alpha:1], VIaPadA),
-        Make(@"B", Kind::Round, 0.94, 0.60, 54, @"B", [VIaTheme hex:0xFF5C6C alpha:1], VIaPadB),
-        Make(@"X", Kind::Round, 0.80, 0.60, 54, @"X", [VIaTheme hex:0x4DA3FF alpha:1], VIaPadX),
-        Make(@"Y", Kind::Round, 0.87, 0.40, 54, @"Y", [VIaTheme hex:0xFFB020 alpha:1], VIaPadY),
-        Make(@"LB", Kind::Pill, 0.10, 0.10, 74, @"LB", white, VIaPadLB),
-        Make(@"LT", Kind::Pill, 0.23, 0.10, 74, @"LT", white, 0),
-        Make(@"RT", Kind::Pill, 0.77, 0.10, 74, @"RT", white, 0),
-        Make(@"RB", Kind::Pill, 0.90, 0.10, 74, @"RB", white, VIaPadRB),
-        Make(@"Back", Kind::Pill, 0.42, 0.09, 58, @"VIEW", white, VIaPadBack),
-        Make(@"Start", Kind::Pill, 0.58, 0.09, 58, @"MENU", white, VIaPadStart),
-    ];
-    for (VIaPadElement* e in list) {
+- (void)build {
+    for (VIaPadElement* e in _elements) [e.view removeFromSuperview];
+    NSMutableArray<VIaPadElement*>* all = [NSMutableArray new];
+    for (const PadButton& b : via::app::pad_buttons(_driving)) {
+        VIaPadElement* e = [VIaPadElement new];
+        e->button = b;
         UIView* v = [UIView new];
         v.userInteractionEnabled = NO;
-        v.layer.borderWidth = 2;
-        v.layer.borderColor = [e.tint colorWithAlphaComponent:0.7].CGColor;
-        v.backgroundColor = [e.tint colorWithAlphaComponent:0.14];
-        UILabel* l = [UILabel new];
-        l.text = e.label;
-        l.textAlignment = NSTextAlignmentCenter;
-        l.textColor = [e.tint colorWithAlphaComponent:0.95];
-        l.font = [VIaTheme font:(e.kind == Kind::Round ? 20 : 12) weight:UIFontWeightHeavy];
-        l.tag = 77;
-        l.userInteractionEnabled = NO;
-        if (e.kind == Kind::Stick) {
+        v.layer.borderWidth = 1;
+        if (b.input == PadInput::LeftStick) {
             UIView* t = [UIView new];
-            t.backgroundColor = [UIColor colorWithWhite:1 alpha:0.32];
-            t.layer.borderWidth = 2;
-            t.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.7].CGColor;
-            t.userInteractionEnabled = NO;
+            t.backgroundColor = [UIColor colorWithWhite:1 alpha:0.28];
+            t.layer.borderWidth = 1;
+            t.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.6].CGColor;
             [v addSubview:t];
             e.thumb = t;
         } else {
-            [v addSubview:l];
+            e.icon = [UIImageView new];
+            e.icon.contentMode = UIViewContentModeCenter;
+            e.label = [UILabel new];
+            e.label.textAlignment = NSTextAlignmentCenter;
+            e.label.adjustsFontSizeToFitWidth = YES;
+            [v addSubview:e.icon];
+            [v addSubview:e.label];
         }
         e.view = v;
         [self addSubview:v];
+        [all addObject:e];
     }
-    _elements = list;
+    _elements = all;
+    [self reloadFromSettings];
 }
 
-- (VIaPadState)state { return _state; }
+- (via::app::TouchState)state { return _state; }
 
 - (void)reloadFromSettings {
     VIaSettings* s = VIaSettings.shared;
     for (VIaPadElement* e in _elements) {
-        NSValue* v = [s padPositionFor:e.name];
-        e.center = v ? v.CGPointValue : e.home;
-        e.view.alpha = s.controlOpacity;
+        e->place = [s placeOf:e->button];
+        const BOOL own = e->button.stays && !_editing;  // the way to the settings stays, whatever was hidden
+        e.view.hidden = e->button.input == PadInput::AppMenu && own ? NO : (e->place.hidden && !_editing) || (_upperRowOnly && !e->button.stays);
+        e.view.alpha = !_editing ? s.controlOpacity : e->place.hidden ? 0.3 : 1;
     }
+    [self showChosen];
     [self setNeedsLayout];
 }
 
-- (void)resetLayout {
-    [VIaSettings.shared resetPadLayout];
-    [self reloadFromSettings];
+- (void)setDriving:(BOOL)driving {
+    if (driving == _driving) return;
+    [self releaseAll];
+    _driving = driving;
+    [self build];
 }
 
 - (void)setEditing:(BOOL)editing {
     _editing = editing;
-    _hint.hidden = !editing;
-    for (VIaPadElement* e in _elements) {
-        e.view.layer.borderColor = (editing ? VIaTheme.accentB : [e.tint colorWithAlphaComponent:0.7]).CGColor;
-        e.view.layer.borderWidth = editing ? 2.5 : 2;
-    }
     [self releaseAll];
+    [self reloadFromSettings];
 }
 
-- (CGSize)sizeOf:(VIaPadElement*)e {
-    const CGFloat k = VIaSettings.shared.controlScale;
-    // Keep the layout usable in a small preview: never larger than 38% of the shorter side.
-    const CGFloat cap = MIN(self.bounds.size.width, self.bounds.size.height) * 0.38;
-    CGFloat d = e.size * k;
-    if (e.kind != Kind::Pill) d = MIN(d, cap * (e.kind == Kind::Stick ? 1.0 : 0.62));
-    else d = MIN(d, self.bounds.size.width * 0.14);
-    return e.kind == Kind::Pill ? CGSizeMake(d, MAX(24, d * 0.45)) : CGSizeMake(d, d);
+- (void)setChosen:(NSString*)chosen {
+    _chosen = [chosen copy];
+    [self showChosen];
+}
+
+- (void)showChosen {
+    for (VIaPadElement* e in _elements) {
+        const BOOL on = _editing && [ns_of(e->button.id) isEqualToString:_chosen];
+        e.view.layer.borderColor = (on ? VIaTheme.accentA : [UIColor colorWithWhite:1 alpha:0.35]).CGColor;
+        e.view.layer.borderWidth = on ? 3 : 1;
+        [self shade:e];
+    }
+}
+
+- (void)shade:(VIaPadElement*)e {
+    const BOOL down = !_editing && (e.touch || e.latched) && !e.thumb;
+    e.view.backgroundColor = down ? [VIaTheme.accentA colorWithAlphaComponent:0.75] : [UIColor colorWithRed:0.05 green:0.05 blue:0.08 alpha:0.5];
 }
 
 - (void)layoutSubviews {
     [super layoutSubviews];
     const CGSize b = self.bounds.size;
+    const CGFloat k = b.height / 440 * VIaSettings.shared.controlScale;
     for (VIaPadElement* e in _elements) {
-        const CGSize sz = [self sizeOf:e];
-        CGPoint c = CGPointMake(e.center.x * b.width, e.center.y * b.height);
-        c.x = MAX(sz.width / 2, MIN(b.width - sz.width / 2, c.x));
-        c.y = MAX(sz.height / 2, MIN(b.height - sz.height / 2, c.y));
-        e.view.bounds = CGRectMake(0, 0, sz.width, sz.height);
+        const CGFloat d = round(e->button.size * e->place.scale * k);
+        CGPoint c = CGPointMake(e->place.x * b.width, e->place.y * b.height);
+        c.x = MAX(d / 2, MIN(b.width - d / 2, c.x));
+        c.y = MAX(d / 2, MIN(b.height - d / 2, c.y));
+        e.view.bounds = CGRectMake(0, 0, d, d);
         e.view.center = c;
-        e.view.layer.cornerRadius = e.kind == Kind::Pill ? sz.height / 2 : sz.width / 2;
-        [e.view viewWithTag:77].frame = e.view.bounds;
         if (e.thumb) {
-            const CGFloat td = sz.width * 0.46;
-            e.thumb.bounds = CGRectMake(0, 0, td, td);
-            e.thumb.layer.cornerRadius = td / 2;
-            if (!e.touch) e.thumb.center = CGPointMake(sz.width / 2, sz.height / 2);
+            e.view.layer.cornerRadius = d / 2;
+            e.thumb.bounds = CGRectMake(0, 0, d * 0.44, d * 0.44);
+            e.thumb.layer.cornerRadius = d * 0.22;
+            if (!e.touch) e.thumb.center = CGPointMake(d / 2, d / 2);
+        } else if (e.icon.frame.size.width != d) {
+            e.icon.frame = e.label.frame = CGRectInset(e.view.bounds, 3, 3);
+            e.icon.image = VIaPadSymbol(e->button.symbol, d * 0.4);
+            e.label.attributedText = e.icon.image ? nil : [VIaTheme heading:ns_of(e->button.name) size:d * 0.26 color:UIColor.whiteColor];
         }
     }
-    _hint.frame = CGRectMake(0, b.height * 0.42, b.width, 22);
 }
 
 #pragma mark - touches
 
 - (VIaPadElement*)elementAt:(CGPoint)p {
-    for (VIaPadElement* e in [_elements reverseObjectEnumerator]) {
-        if (e.touch) continue;
-        const CGRect f = CGRectInset(e.view.frame, -10, -10);
-        if (e.kind == Kind::Pill ? CGRectContainsPoint(f, p)
-                                 : hypot(p.x - e.view.center.x, p.y - e.view.center.y) <= f.size.width / 2)
-            return e;
+    VIaPadElement* best = nil;
+    CGFloat least = 0;
+    for (VIaPadElement* e in _elements) {
+        if (e.view.hidden || e.touch || !CGRectContainsPoint(CGRectInset(e.view.frame, -7, -7), p)) continue;
+        const CGFloat far = hypot(p.x - e.view.center.x, p.y - e.view.center.y);
+        if (!best || far < least) best = e, least = far;
     }
-    return nil;
+    return best;
 }
 
-- (void)haptic {
+- (void)tick {  // under the finger as it goes down
     if (!VIaSettings.shared.haptics) return;
     if (!_haptic) _haptic = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
     [_haptic impactOccurred];
@@ -190,30 +209,48 @@ static VIaPadElement* Make(NSString* name, Kind k, CGFloat x, CGFloat y, CGFloat
     for (UITouch* t in touches) {
         const CGPoint p = [t locationInView:self];
         VIaPadElement* e = [self elementAt:p];
-        if (!e) continue;
-        e.touch = t;
         if (_editing) {
-            e.grabOffset = CGPointMake(e.view.center.x - p.x, e.view.center.y - p.y);
-            [UIView animateWithDuration:0.12 animations:^{ e.view.transform = CGAffineTransformMakeScale(1.1, 1.1); }];
+            NSString* name = e ? ns_of(e->button.id) : nil;
+            self.chosen = name;
+            if (_chose) _chose(name);
+            if (!e) continue;
+            e.touch = t;
+            e.grab = CGPointMake(e.view.center.x - p.x, e.view.center.y - p.y);
             continue;
         }
-        [self haptic];
-        [self apply:e at:p];
+        if (!e || e->button.camera) [self look:t from:p];
+        if (!e) continue;
+        e.touch = t;
+        [self tick];
+        if (e->place.input == PadInput::NextLayout) {
+            [self nextLayout];
+            return;
+        }
+        if (e->place.input == PadInput::AppMenu) {
+            e.touch = nil;
+            if (_openMenu) _openMenu();
+            continue;
+        }
+        if (e->button.id == "aim" && VIaSettings.shared.aimStays) e.latched = !e.latched;
+        [self shade:e];
+        if (e.thumb) [self moveStick:e to:p];
     }
     [self publish];
 }
 
 - (void)touchesMoved:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
+    if (_look && [touches containsObject:_look]) _lookAt = [_look locationInView:self];
     for (VIaPadElement* e in _elements) {
         if (!e.touch || ![touches containsObject:e.touch]) continue;
         const CGPoint p = [e.touch locationInView:self];
         if (_editing) {
-            const CGSize b = self.bounds.size;
-            e.center = CGPointMake(MAX(0.04, MIN(0.96, (p.x + e.grabOffset.x) / b.width)),
-                                   MAX(0.06, MIN(0.94, (p.y + e.grabOffset.y) / b.height)));
+            if (_dragging) _dragging(YES);
+            e->place.x = (p.x + e.grab.x) / self.bounds.size.width;
+            e->place.y = (p.y + e.grab.y) / self.bounds.size.height;
+            e->place = via::app::in_range(e->place);
             [self setNeedsLayout];
-        } else {
-            [self apply:e at:p];
+        } else if (e.thumb) {
+            [self moveStick:e to:p];
         }
     }
     [self publish];
@@ -223,63 +260,108 @@ static VIaPadElement* Make(NSString* name, Kind k, CGFloat x, CGFloat y, CGFloat
 - (void)touchesCancelled:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event { [self finish:touches]; }
 
 - (void)finish:(NSSet<UITouch*>*)touches {
+    if (_look && [touches containsObject:_look]) [self stopLooking];
     for (VIaPadElement* e in _elements) {
         if (!e.touch || ![touches containsObject:e.touch]) continue;
         e.touch = nil;
         if (_editing) {
-            [VIaSettings.shared setPadPosition:e.center for:e.name];
-            [UIView animateWithDuration:0.12 animations:^{ e.view.transform = CGAffineTransformIdentity; }];
-        } else {
-            [self release:e];
+            [VIaSettings.shared setPlace:e->place of:e->button];
+            if (_dragging) _dragging(NO);
         }
+        [self shade:e];
+        [self setNeedsLayout];
     }
     [self publish];
 }
 
 - (void)releaseAll {
+    [self stopLooking];
     for (VIaPadElement* e in _elements) {
         e.touch = nil;
-        e.view.transform = CGAffineTransformIdentity;
-        [self release:e];
+        e.latched = NO;
+        [self shade:e];
     }
+    _state = {};
+    [self setNeedsLayout];
     [self publish];
 }
 
-// Presses a button or moves a stick for a touch at p.
-- (void)apply:(VIaPadElement*)e at:(CGPoint)p {
-    if (e.kind == Kind::Stick) {
-        const CGSize sz = e.view.bounds.size;
-        const CGFloat R = sz.width / 2 * 0.82;
-        CGPoint c = [self convertPoint:e.view.center toView:self];
-        CGFloat dx = p.x - c.x, dy = p.y - c.y;
-        const CGFloat len = hypot(dx, dy);
-        if (len > R) { dx *= R / len; dy *= R / len; }
-        e.thumb.center = CGPointMake(sz.width / 2 + dx, sz.height / 2 + dy);
-        const float x = float(dx / R), y = float(-dy / R);
-        if ([e.name isEqualToString:@"lstick"]) { _state.lx = x; _state.ly = y; }
-        else { _state.rx = x; _state.ry = y; }
-        return;
+// Walking, driving, the upper row alone, walking.
+- (void)nextLayout {
+    [self releaseAll];
+    if (_upperRowOnly) {
+        _upperRowOnly = NO;
+        [self reloadFromSettings];
+    } else if (_driving) {
+        _upperRowOnly = YES;
+        self.driving = NO;
+    } else {
+        self.driving = YES;
     }
-    e.view.backgroundColor = [e.tint colorWithAlphaComponent:0.45];
-    if ([e.name isEqualToString:@"LT"]) _state.lt = 1;
-    else if ([e.name isEqualToString:@"RT"]) _state.rt = 1;
-    else _state.buttons |= e.mask;
 }
 
-- (void)release:(VIaPadElement*)e {
-    if (e.kind == Kind::Stick) {
-        e.thumb.center = CGPointMake(e.view.bounds.size.width / 2, e.view.bounds.size.height / 2);
-        if ([e.name isEqualToString:@"lstick"]) { _state.lx = 0; _state.ly = 0; }
-        else { _state.rx = 0; _state.ry = 0; }
-        return;
-    }
-    e.view.backgroundColor = [e.tint colorWithAlphaComponent:0.14];
-    if ([e.name isEqualToString:@"LT"]) _state.lt = 0;
-    else if ([e.name isEqualToString:@"RT"]) _state.rt = 0;
-    else _state.buttons &= ~e.mask;
+- (void)moveStick:(VIaPadElement*)e to:(CGPoint)p {
+    const CGFloat d = e.view.bounds.size.width, reach = d * 0.4;
+    CGFloat dx = p.x - e.view.center.x, dy = p.y - e.view.center.y;
+    const CGFloat far = hypot(dx, dy);
+    if (far > reach) dx *= reach / far, dy *= reach / far;
+    e.thumb.center = CGPointMake(d / 2 + dx, d / 2 + dy);
+    _state.lx = static_cast<float>(dx / reach);
+    _state.ly = static_cast<float>(-dy / reach);
+}
+
+#pragma mark - the camera
+
+// The right stick leans as far as the finger is ahead of a point that follows it: a drag turns the camera, and a finger that rests stops it.
+- (void)look:(UITouch*)t from:(CGPoint)p {
+    if (_look) return;
+    _look = t;
+    _lookAt = _lookFrom = p;
+    if (_link) return;
+    _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(turn:)];
+    [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+}
+
+- (void)turn:(CADisplayLink*)link {
+    if (!_look) return [self stopLooking];
+    const CGFloat reach = 26 / VIaSettings.shared.cameraSpeed;  // points for the whole way
+    CGFloat dx = (_lookAt.x - _lookFrom.x) / reach, dy = (_lookAt.y - _lookFrom.y) / reach;
+    const CGFloat follow = 1 - exp(-(link.targetTimestamp - link.timestamp) * 14);
+    _lookFrom.x += (_lookAt.x - _lookFrom.x) * follow;
+    _lookFrom.y += (_lookAt.y - _lookFrom.y) * follow;
+    const CGFloat far = hypot(dx, dy);
+    if (far > 1) dx /= far, dy /= far;
+    _state.rx = static_cast<float>(dx);
+    _state.ry = static_cast<float>(-dy);
+    [self publish];
+}
+
+- (void)stopLooking {
+    _look = nil;
+    [_link invalidate];
+    _link = nil;
+    _state.rx = _state.ry = 0;
+}
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (!self.window) [self releaseAll];  // the display link holds this view
 }
 
 - (void)publish {
-    if (self.onChange) self.onChange(_state);
+    if (_editing) return;
+    _state.buttons = 0;
+    _state.lt = _state.rt = 0;
+    BOOL moving = NO;
+    for (VIaPadElement* e in _elements) {
+        if (e.thumb) moving |= e.touch != nil;
+        const BOOL latch = e->button.id == "aim" && VIaSettings.shared.aimStays;
+        if (latch ? !e.latched : !e.touch) continue;
+        _state.buttons |= via::app::input_bits(e->place.input);
+        if (e->place.input == PadInput::LT) _state.lt = 1;
+        if (e->place.input == PadInput::RT) _state.rt = 1;
+    }
+    if (!moving) _state.lx = _state.ly = 0;
+    if (_onChange) _onChange(_state);
 }
 @end

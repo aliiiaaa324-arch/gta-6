@@ -171,7 +171,8 @@ int main() {
         const struct { uint32_t touch; uint32_t gameinput; } map[] = {
             {A, gi::btn::A},         {B, gi::btn::B},         {X, gi::btn::X},           {Y, gi::btn::Y},
             {LB, gi::btn::LeftShoulder}, {RB, gi::btn::RightShoulder}, {Start, gi::btn::Menu}, {Back, gi::btn::View},
-            {L3, gi::btn::LeftThumb}, {R3, gi::btn::RightThumb}};
+            {L3, gi::btn::LeftThumb}, {R3, gi::btn::RightThumb},   {Up, gi::btn::Up},     {Down, gi::btn::Down},
+            {Left, gi::btn::Left}, {Right, gi::btn::Right}};
         uint32_t seen = 0;
         for (const auto& m : map) {
             TouchState t;
@@ -181,14 +182,15 @@ int main() {
             seen |= g.buttons;
         }
         CHECK(seen == (gi::btn::A | gi::btn::B | gi::btn::X | gi::btn::Y | gi::btn::LeftShoulder | gi::btn::RightShoulder |
-                       gi::btn::Menu | gi::btn::View | gi::btn::LeftThumb | gi::btn::RightThumb));
+                       gi::btn::Menu | gi::btn::View | gi::btn::LeftThumb | gi::btn::RightThumb | gi::btn::Up | gi::btn::Down |
+                       gi::btn::Left | gi::btn::Right));
         TouchState all;
-        all.buttons = 0x3FFu;
+        all.buttons = 0x3FFFu;
         CHECK(pad_state_from_touch(all).buttons == seen);
         TouchState none;
         CHECK(pad_state_from_touch(none).buttons == 0);
         TouchState unknown_bits;
-        unknown_bits.buttons = 0xFFFFFC00u;  // bits the layout does not have
+        unknown_bits.buttons = 0xFFFFC000u;  // bits the layout does not have
         CHECK(pad_state_from_touch(unknown_bits).buttons == 0);
 
         TouchState axes;

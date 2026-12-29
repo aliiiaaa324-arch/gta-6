@@ -28,7 +28,7 @@ static bool Left(const OwnShaders& s) { return s.state == OwnShaders::State::Lis
     _bar.trackTintColor = VIaTheme.cardRaised;
     _note = [VIaRows caption:@""];
     const BOOL paused = VIaShaders.shared.paused;
-    VIaGradientButton* button = [VIaGradientButton buttonWithTitle:paused ? @"Go on" : @"Pause" symbol:paused ? @"play.fill" : @"pause.fill" style:VIaButtonStyleSecondary
+    VIaButton* button = [VIaButton buttonWithTitle:paused ? @"Go on" : @"Pause" symbol:paused ? @"play.fill" : @"pause.fill" style:VIaButtonStyleSecondary
                                                             tapped:^(UIView*) { VIaShaders.shared.paused = !paused; }];
     for (UIView* v in @[ _count, _bar, _note, button ]) [self.stack addArrangedSubview:v];
     [self show];

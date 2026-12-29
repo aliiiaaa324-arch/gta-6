@@ -1,7 +1,6 @@
 #pragma once
 
-// The controls of the settings table (Options.h): the same on the Settings page, in the short list of the Play page and in the menu over the
-// game. A change is stored at once.
+// The controls of the settings table (Options.h): the same on the Settings page and in the menu over the game. A change is stored at once.
 
 #import <UIKit/UIKit.h>
 

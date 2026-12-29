@@ -204,8 +204,8 @@ static const int kUnpackedScanDepth = 4;
     if (!_rel) return [self forgetDeleting:NO from:page];
     UIAlertController* a = [UIAlertController
         alertControllerWithTitle:@"Remove this game?"
-                         message:[NSString stringWithFormat:@"“%@” is stored inside GTA VI Port%@. Delete its files to get the space back, or keep them "
-                                                            @"(the Files app shows them under GTA VI Port, Games) and only remove the game from this page.",
+                         message:[NSString stringWithFormat:@"“%@” is stored inside Pocket VI%@. Delete its files to get the space back, or keep them "
+                                                            @"(the Files app shows them under Pocket VI, Games) and only remove the game from this page.",
                                                             self.name, _storedBytes ? [NSString stringWithFormat:@" (%@)", [VIaTheme formatBytes:_storedBytes]] : @""]
                   preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"Delete files" style:UIAlertActionStyleDestructive handler:^(UIAlertAction*) { [self forgetDeleting:YES from:page]; }]];
@@ -241,7 +241,7 @@ static const int kUnpackedScanDepth = 4;
             [self changed];
             if (all) return;
             UIAlertController* a = [UIAlertController alertControllerWithTitle:@"Some files could not be deleted"
-                                                                       message:@"Remove the rest in the Files app: GTA VI Port, then Games."
+                                                                       message:@"Remove the rest in the Files app: Pocket VI, then Games."
                                                                 preferredStyle:UIAlertControllerStyleAlert];
             [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
             [weakPage presentViewController:a animated:YES completion:nil];
@@ -265,7 +265,7 @@ static const int kUnpackedScanDepth = 4;
     if (!folders.count) return;
     UIAlertController* a = [UIAlertController
         alertControllerWithTitle:@"Delete the unfinished files?"
-                         message:[NSString stringWithFormat:@"“%@” is removed from GTA VI Port's storage. The archive it came from is not touched.",
+                         message:[NSString stringWithFormat:@"“%@” is removed from Pocket VI's storage. The archive it came from is not touched.",
                                                             [folders componentsJoinedByString:@"”, “"]]
                   preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"Delete" style:UIAlertActionStyleDestructive handler:^(UIAlertAction*) {
@@ -284,7 +284,7 @@ static const int kUnpackedScanDepth = 4;
     NSString* package = ns_of(_scan.package_dir);
     NSString* program = ns_of(_scan.executables.front());
     NSString* shaders = [VIaShaders.shared folderFor:_scan];
-    UIViewController* below = page.tabBarController ?: page;
+    UIViewController* below = page.parentViewController ?: page;
     if (below.presentedViewController) return [below dismissViewControllerAnimated:YES completion:^{ [self playFrom:page]; }];
     VIaGameViewController* screen = [VIaGameViewController new];
     screen.modalPresentationStyle = UIModalPresentationFullScreen;

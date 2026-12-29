@@ -16,7 +16,7 @@ static UIView* Layer(NSInteger n, VIaStatus st, NSString* name, NSString* detail
 }
 
 - (void)rebuild {
-    [self resetContentWithTitle:@"Layers" subtitle:@"How a Windows x64 console title reaches an iPhone" logo:NO];
+    [self resetContentWithTitle:@"Layers" subtitle:@"How a Windows x64 console title reaches an iPhone"];
     UIStackView* c = self.content;
 
     const BOOL linked = [VIaEngineBridge state] == VIaEngineStateLinked;
@@ -68,7 +68,7 @@ static UIView* Layer(NSInteger n, VIaStatus st, NSString* name, NSString* detail
         @[ @"Python 3.13", @"PSF-2.0" ],
         @[ @"bcdec", @"MIT / Unlicense" ],
         @[ @"D3D12 to Vulkan layer (from leonida)", @"GPL-3.0-or-later" ],
-        @[ @"GTA VI Port app and glue", @"GPL-3.0" ],
+        @[ @"Pocket VI app and glue", @"GPL-3.0" ],
     ];
     for (NSArray<NSString*>* it in items) [lic.stack addArrangedSubview:[VIaRows key:it[0] value:it[1]]];
     [lic.stack addArrangedSubview:[VIaRows separator]];

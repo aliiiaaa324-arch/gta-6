@@ -500,7 +500,7 @@ static std::shared_ptr<const ShaderStore> OpenStore(NSString* shaderDir, std::st
 - (NSString*)letterAbout:(const CodeRef&)ref text:(NSString*)text saying:(NSString*)message {
     constexpr size_t kAround = 15, kFirst = 120, kLongest = 12000;  // lines, and characters of the changes
     NSString* version = NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"];
-    NSMutableString* letter = [NSMutableString stringWithFormat:@"GTA VI Port %@ (" @__DATE__ @" " @__TIME__ @"), %@, iOS %@\n\n%@\n", version, [VIaDeviceInfo modelIdentifier], [VIaDeviceInfo systemVersion], message];
+    NSMutableString* letter = [NSMutableString stringWithFormat:@"Pocket VI %@ (" @__DATE__ @" " @__TIME__ @"), %@, iOS %@\n\n%@\n", version, [VIaDeviceInfo modelIdentifier], [VIaDeviceInfo systemVersion], message];
     if (ref.kind == Kind::None) return letter;
     const std::string& name = FileName(ref);
     std::string now = std_of(text), before, error;

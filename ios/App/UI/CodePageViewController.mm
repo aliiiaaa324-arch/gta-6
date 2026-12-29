@@ -38,7 +38,7 @@ static const size_t kLongestProblem = 300;  // characters; the console has the w
 - (void)rebuild {
     const LogStore::Counts n = VIaLogStore().counts();
     [self resetContentWithTitle:@"Code" subtitle:[NSString stringWithFormat:@"%llu error%@  ·  %llu warning%@", n.errors, n.errors == 1 ? @"" : @"s",
-                                                                            n.warnings, n.warnings == 1 ? @"" : @"s"] logo:NO];
+                                                                            n.warnings, n.warnings == 1 ? @"" : @"s"]];
     [self.content addArrangedSubview:[self problemsCard]];
     [self.content addArrangedSubview:[self changesCard]];
     [self.content addArrangedSubview:[self filesCard]];
@@ -51,12 +51,12 @@ static const size_t kLongestProblem = 300;  // characters; the console has the w
     [tests.stack addArrangedSubview:[VIaRows caption:@"Checks of the GPU, the storage, the signature, the code memory and the engine, run on this phone."]];
     __weak VIaCodePageViewController* weak = self;
     if ([VIaDeveloperMode enabled])
-        [tests.stack addArrangedSubview:[VIaGradientButton buttonWithTitle:@"Open the tests" symbol:@"play.circle" style:VIaButtonStyleSecondary
+        [tests.stack addArrangedSubview:[VIaButton buttonWithTitle:@"Open the tests" symbol:@"play.circle" style:VIaButtonStyleSecondary
                                                                     tapped:^(UIView*) {
-            if (UIViewController* root = weak.tabBarController) [weak openTestsOver:root running:NO done:nil];
+            if (UIViewController* root = weak.parentViewController) [weak openTestsOver:root running:NO done:nil];
         }]];
     else
-        [tests.stack addArrangedSubview:[VIaGradientButton buttonWithTitle:@"Enter the developer code" symbol:@"key.fill" style:VIaButtonStyleSecondary
+        [tests.stack addArrangedSubview:[VIaButton buttonWithTitle:@"Enter the developer code" symbol:@"key.fill" style:VIaButtonStyleSecondary
                                                                     tapped:^(UIView*) { [VIaDeveloperMode requestUnlockInWindow:weak.view.window]; }]];
     [self.content addArrangedSubview:tests];
 }
@@ -175,10 +175,10 @@ static UIView* ProblemRow(const Problem& p) {
         [card.stack addArrangedSubview:ProblemRow(problems[i])];
     }
     UIStackView* buttons = [[UIStackView alloc] initWithArrangedSubviews:@[
-        [VIaGradientButton buttonWithTitle:@"Copy all" symbol:@"doc.on.doc" style:VIaButtonStyleSecondary tapped:^(UIView*) {
+        [VIaButton buttonWithTitle:@"Copy all" symbol:@"doc.on.doc" style:VIaButtonStyleSecondary tapped:^(UIView*) {
             UIPasteboard.generalPasteboard.string = ns_of(format_entries(VIaLogStore().newest(LogLevel::Warning, SIZE_MAX)));
         }],
-        [VIaGradientButton buttonWithTitle:@"Clear" symbol:@"trash" style:VIaButtonStyleSecondary tapped:^(UIView*) { VIaLogStore().clear(); }],
+        [VIaButton buttonWithTitle:@"Clear" symbol:@"trash" style:VIaButtonStyleSecondary tapped:^(UIView*) { VIaLogStore().clear(); }],
     ]];
     buttons.spacing = 10;
     buttons.distribution = UIStackViewDistributionFillEqually;
@@ -231,7 +231,7 @@ static UIView* ChangedRow(const CodeRef& ref) {
         [card.stack addArrangedSubview:[VIaRows separator]];
     }
     __weak VIaCodePageViewController* weak = self;
-    [card.stack addArrangedSubview:[VIaGradientButton buttonWithTitle:@"Paste a fix" symbol:@"doc.on.clipboard" style:VIaButtonStyleSecondary tapped:^(UIView*) {
+    [card.stack addArrangedSubview:[VIaButton buttonWithTitle:@"Paste a fix" symbol:@"doc.on.clipboard" style:VIaButtonStyleSecondary tapped:^(UIView*) {
         [weak takeFixes:UIPasteboard.generalPasteboard.string];
     }]];
     UILabel* note = [VIaRows caption:_said ?: @"Copy the answer that has the fix in it, then press this. The app checks the fix, puts it in its place and uses it."];

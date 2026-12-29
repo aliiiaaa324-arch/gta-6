@@ -20,7 +20,7 @@ static const size_t kAround = 3, kLongest = 3000;  // lines
     std::string _mine;  // the version that was taken back on this screen
     UITableView* _table;
     UILabel *_counts, *_state;
-    VIaGradientButton* _back;
+    VIaButton* _back;
 }
 
 - (instancetype)initWithCode:(const CodeRef&)ref text:(NSString*)text openLine:(void (^)(size_t))openLine {
@@ -41,10 +41,10 @@ static const size_t kAround = 3, kLongest = 3000;  // lines
     _table = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
     _table.dataSource = self;
     _table.delegate = self;
-    _table.backgroundColor = [VIaTheme hex:0x05070C alpha:1];
+    _table.backgroundColor = VIaTheme.background;
     _table.separatorStyle = UITableViewCellSeparatorStyleNone;
     __weak VIaCodeChangesViewController* weak = self;
-    _back = [VIaGradientButton buttonWithTitle:@"Back to the original" symbol:@"arrow.counterclockwise" style:VIaButtonStyleSecondary tapped:^(UIView*) { [weak backTapped]; }];
+    _back = [VIaButton buttonWithTitle:@"Back to the original" symbol:@"arrow.counterclockwise" style:VIaButtonStyleSecondary tapped:^(UIView*) { [weak backTapped]; }];
     _back.hidden = _text != nil;
     UIStackView* head = [[UIStackView alloc] initWithArrangedSubviews:@[ _counts, _state ]];
     head.axis = UILayoutConstraintAxisVertical;

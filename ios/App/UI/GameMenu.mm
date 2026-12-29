@@ -4,6 +4,7 @@
 #import "Components.h"
 #import "DeveloperMode.h"
 #import "OptionRows.h"
+#import "PadEditorViewController.h"
 #import "Settings.h"
 #import "SettingsViewController.h"
 
@@ -27,16 +28,13 @@
     [around addTarget:self action:@selector(close) forControlEvents:UIControlEventTouchUpInside];
     UIView* panel = [UIView new];
     panel.backgroundColor = [VIaTheme.background colorWithAlphaComponent:0.96];
-    panel.layer.cornerRadius = 24;
-    panel.layer.cornerCurve = kCACornerCurveContinuous;
-    panel.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMinXMaxYCorner;
     panel.layer.borderWidth = 1;
     panel.layer.borderColor = VIaTheme.stroke.CGColor;
     UIScrollView* scroll = [UIScrollView new];
     scroll.showsVerticalScrollIndicator = NO;
     _rows = [UIStackView new];
     _rows.axis = UILayoutConstraintAxisVertical;
-    _rows.spacing = 16;
+    _rows.spacing = 6;
     [self.view addSubview:around];
     [self.view addSubview:panel];
     [panel addSubview:scroll];
@@ -52,7 +50,7 @@
         [panel.topAnchor constraintEqualToAnchor:all.topAnchor],
         [panel.bottomAnchor constraintEqualToAnchor:all.bottomAnchor],
         [panel.trailingAnchor constraintEqualToAnchor:all.trailingAnchor],
-        [panel.leadingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-340],
+        [panel.leadingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-380],
         [scroll.topAnchor constraintEqualToAnchor:panel.topAnchor],
         [scroll.bottomAnchor constraintEqualToAnchor:panel.bottomAnchor],
         [scroll.leadingAnchor constraintEqualToAnchor:panel.leadingAnchor constant:22],
@@ -68,22 +66,25 @@
 
 - (void)fill {
     __weak VIaGameMenu* weak = self;
-    [_rows addArrangedSubview:[VIaGradientButton buttonWithTitle:@"Back to the game" symbol:@"play.fill" style:VIaButtonStylePrimary tapped:^(UIView*) { [weak close]; }]];
+    [_rows addArrangedSubview:[VIaButton buttonWithTitle:@"Back to the game" symbol:@"play.fill" style:VIaButtonStylePrimary tapped:^(UIView*) { [weak close]; }]];
     for (const via::app::Option& o : via::app::options())
-        if (o.live) [_rows addArrangedSubview:VIaOptionRow(o, NO)];
-    [_rows addArrangedSubview:[VIaRows toggle:@"On-screen controls" on:VIaSettings.shared.touchControlsEnabled changed:^(BOOL on) {
+        if (o.live && o.group != "Graphics") [_rows addArrangedSubview:VIaOptionRow(o, NO)];
+    [_rows addArrangedSubview:VIaOptionRow(via::app::option("graphics"), NO)];
+    [_rows addArrangedSubview:[VIaRows row:@"Size and place of the buttons" detail:nil end:[VIaRows button:@"Edit" tapped:^(UIView*) {
+        if (!weak) return;
+        [VIaPadEditorViewController editOver:weak done:^(VIaPadEditorViewController* editor) { editor.closed = weak.controlsChanged; }];
+    }]]];
+    [_rows addArrangedSubview:[VIaRows toggle:@"On-screen buttons" on:VIaSettings.shared.touchControlsEnabled changed:^(BOOL on) {
         VIaSettings.shared.touchControlsEnabled = on;
         if (weak.controlsChanged) weak.controlsChanged();
     }]];
     if ([VIaDeveloperMode isDeveloperBuild]) {
         UILabel* title = [UILabel new];
-        title.text = @"Programming menu";
-        title.font = [VIaTheme font:16 weight:UIFontWeightSemibold];
-        title.textColor = VIaTheme.textPrimary;
+        title.attributedText = [VIaTheme heading:@"Programming menu" size:16 color:VIaTheme.accentA];
         [_rows addArrangedSubview:[VIaRows separator]];
         [_rows addArrangedSubview:title];
         [_rows addArrangedSubview:VIaProgrammingMenuChoice(NO)];
-        [_rows addArrangedSubview:[VIaGradientButton buttonWithTitle:@"Open the code" symbol:@"chevron.left.forwardslash.chevron.right" style:VIaButtonStyleSecondary tapped:^(UIView*) {
+        [_rows addArrangedSubview:[VIaButton buttonWithTitle:@"Open the code" symbol:@"chevron.left.forwardslash.chevron.right" style:VIaButtonStyleSecondary tapped:^(UIView*) {
             [weak dismissViewControllerAnimated:YES completion:^{ [VIaCodeScreens openList:nil]; }];
         }]];
     }
@@ -91,7 +92,7 @@
     if (_gameRuns)
         [_rows addArrangedSubview:[VIaRows caption:@"To end the game, save in it and close the app."]];
     else
-        [_rows addArrangedSubview:[VIaGradientButton buttonWithTitle:@"Close the game screen" symbol:@"xmark" style:VIaButtonStyleDestructive tapped:^(UIView*) {
+        [_rows addArrangedSubview:[VIaButton buttonWithTitle:@"Close the game screen" symbol:@"xmark" style:VIaButtonStyleDestructive tapped:^(UIView*) {
             void (^leave)(void) = weak.leave;
             [weak dismissViewControllerAnimated:YES completion:leave];
         }]];
