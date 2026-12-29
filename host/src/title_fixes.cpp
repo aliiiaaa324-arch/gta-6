@@ -289,6 +289,8 @@ double chosen_scale() {
 // frame is being built with.
 void on_reset(gta6rt_guest_frame*, void*) { g_scale.store(chosen_scale()); }
 
+std::atomic<std::uint64_t> g_drawn{0};  // width << 32 | height
+
 // frame_upscaler_fsr_render_size(fsr, *width, *height, output width, output height) -> height
 void on_drawn_size(gta6rt_guest_frame* f, void*) {
     gta6rt_guest_args a{};
@@ -299,11 +301,15 @@ void on_drawn_size(gta6rt_guest_frame* f, void*) {
     gta6rt_isa_call_guest(g_drawn_size, &a, &r);
     f->rax = r.rax;
     if (double unasked = -1; g_scale.load() < 0) g_scale.compare_exchange_strong(unasked, chosen_scale());
-    if (g_scale.load() <= 0) return;
-    const auto [width, height] = drawn_size(g_scale.load(), static_cast<std::int32_t>(f->r9), static_cast<std::int32_t>(a.args[4]));
-    *reinterpret_cast<std::int32_t*>(f->rdx) = width;
-    *reinterpret_cast<std::int32_t*>(f->r8) = height;
-    f->rax = static_cast<std::uint32_t>(height);
+    auto* const wide = reinterpret_cast<std::int32_t*>(f->rdx);
+    auto* const high = reinterpret_cast<std::int32_t*>(f->r8);
+    if (g_scale.load() > 0) {
+        const auto [width, height] = drawn_size(g_scale.load(), static_cast<std::int32_t>(f->r9), static_cast<std::int32_t>(a.args[4]));
+        *wide = width;
+        *high = height;
+        f->rax = static_cast<std::uint32_t>(height);
+    }
+    g_drawn.store(std::uint64_t{static_cast<std::uint32_t>(*wide)} << 32 | static_cast<std::uint32_t>(*high), std::memory_order_relaxed);
 }
 
 bool take_the_settings() {
@@ -381,4 +387,10 @@ void install_fixes(std::uint64_t exe_base, const std::string& state_dir) {
 extern "C" void gta6rt_title_graphics_set(const char* choice) {
     host::title::choose(choice);
     host::title::g_changed.store(true, std::memory_order_release);
+}
+
+extern "C" void gta6rt_title_drawn_size(int* width, int* height) {
+    const std::uint64_t drawn = host::title::g_drawn.load(std::memory_order_relaxed);
+    *width = static_cast<int>(drawn >> 32);
+    *height = static_cast<int>(drawn & 0xFFFFFFFF);
 }

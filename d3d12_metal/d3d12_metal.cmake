@@ -117,11 +117,12 @@ endif()
 # notes, XG layouts, value sinks, labels, DirectStorage staging, traces). Their inline functions and statics are
 # exported weak, so they coalesce with the host's and the shims' copies instead of forming a second, empty set.
 # gta6rt::com::Registry (arm64): the title's proxies; the GDK shims take the renderer's objects back from it.
+# gta6rt_hud_stats_storage: what the renderer counts, for the numbers over the game.
 set(_shared_namespaces "6gta6rt3com8Registry"
   "2rt11d3d12_trace" "2rt4xmem" "2rt5xg_xs" "2rt13startup_trace"
   "7leonida5label" "7leonida15title_gpu_views" "7leonida18title_texel_writes" "7leonida16title_xg_layouts"
   "7leonida10value_sink" "7leonida13kernel_writes" "7leonida8dstorage" "7leonida15console_texture")
-set(_export_text "_gta6rt_d3d12_metal_*\n")
+set(_export_text "_gta6rt_d3d12_metal_*\n_gta6rt_hud_stats_storage*\n")
 foreach(_ns IN LISTS _shared_namespaces)
   foreach(_prefix "__ZN" "__ZZN" "__ZGVZN" "__ZTHN" "__ZTWN")
     string(APPEND _export_text "${_prefix}${_ns}*\n")

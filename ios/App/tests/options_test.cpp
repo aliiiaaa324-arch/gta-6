@@ -35,7 +35,7 @@ int main() {
 
     const auto fresh = environment({});
     CHECK(fresh.at("LEONIDA_PRESENT_UNCAP") == "0" && fresh.at("PORTBETA_TARGET_FPS") == "steady");
-    CHECK(fresh.at("PORTBETA_HUD") == "fps" && fresh.at("GTA6RT_AUDIO") == "on" && fresh.at("GTA6RT_RUMBLE") == "1");
+    CHECK(fresh.at("PORTBETA_HUD") == "off" && fresh.at("GTA6RT_AUDIO") == "on" && fresh.at("GTA6RT_RUMBLE") == "1");
     CHECK(fresh.at("GTA6RT_UPSCALER") == "metalfx-temporal" && fresh.at("LEONIDA_GAMERTAG") == "Player");
     CHECK(fresh.at("GTA6RT_TITLE_GRAPHICS") == "lightest;size=360p;people=fewest;cars=fewest;sun_shadows=near;far_models=simple;object_detail_distance=0.4");
     CHECK(environment({{"graphics", "game"}, {"motion_blur", "off"}}).at("GTA6RT_TITLE_GRAPHICS").rfind("game;", 0) == 0);
@@ -46,7 +46,7 @@ int main() {
     const auto chosen = environment({{"fps", "30"}, {"sound", "off"}, {"vibration", "off"}, {"name", "Ali 1"}, {"hud", "off"}, {"arguments", "-one -two"}, {"unready", "all"}});
     CHECK(chosen.at("LEONIDA_PRESENT_UNCAP") == "0" && chosen.at("PORTBETA_TARGET_FPS") == "30");
     CHECK(environment({{"fps", "max"}}).at("LEONIDA_PRESENT_UNCAP") == "1" && environment({{"fps", "max"}}).at("PORTBETA_TARGET_FPS").empty());
-    CHECK(chosen.at("GTA6RT_AUDIO") == "off" && chosen.at("GTA6RT_RUMBLE") == "0" && chosen.at("PORTBETA_HUD") == "off");
+    CHECK(chosen.at("GTA6RT_AUDIO") == "off" && chosen.at("GTA6RT_RUMBLE") == "0");
     CHECK(chosen.at("LEONIDA_GAMERTAG") == "Ali 1" && chosen.at("PORTBETA_TITLE_ARGS") == "-one -two" && chosen.at("GTA6RT_METAL_SHADER_WAIT") == "all");
 
     // What an older version of the app stored, or a name the game cannot take, does not reach the engine.

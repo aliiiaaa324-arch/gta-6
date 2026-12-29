@@ -51,8 +51,10 @@ const std::vector<Option>& options() {
         {.key = "upscaler", .group = "Display", .title = "Upscaling",
          .hint = "Makes the picture as large as the screen. MetalFX is the sharpest, Light uses one frame, Simple costs the least.",
          .values = {{"metalfx-temporal", "MetalFX"}, {"metalfx-spatial", "Light"}, {"bilinear", "Simple"}}, .usual = "metalfx-temporal"},
-        {.key = "hud", .group = "Display", .title = "Statistics", .hint = "Over the game: the frame rate, or everything that is measured.",
-         .values = {{"off", "Off"}, {"fps", "FPS"}, {"full", "Full"}}, .usual = "fps", .live = true},
+        {.key = "hud", .group = "Display", .title = "Performance panel", .hint = "Over the game: the frames alone, or with times, load, memory and shaders.",
+         .values = {{"off", "Hidden"}, {"fps", "FPS"}, {"full", "Full"}}, .usual = "fps", .live = true},
+        {.key = "hud_side", .group = "Display", .title = "Panel on the", .hint = "Side of the screen.",
+         .values = {{"left", "Left"}, {"right", "Right"}}, .usual = "left", .live = true},
         {.key = "awake", .group = "Display", .title = "Keep the screen on", .hint = "While the game is open.", .kind = Kind::Switch, .usual = "on"},
 
         {.key = "graphics", .group = "Graphics", .title = "Game graphics",
@@ -185,7 +187,7 @@ std::vector<std::pair<std::string, std::string>> engine_environment(const ValueO
         {"PORTBETA_TARGET_FPS", fps == "max" ? "" : fps},
         {"GTA6RT_TITLE_GRAPHICS", title_graphics(value_of)},
         {"GTA6RT_UPSCALER", value("upscaler")},
-        {"PORTBETA_HUD", value("hud")},
+        {"PORTBETA_HUD", "off"},  // the engine's own; the app shows the numbers (UI/PerformancePanel.mm)
         {"GTA6RT_METAL_SHADER_WAIT", value("unready")},
         {"GTA6RT_AUDIO", value("sound")},
         {"GTA6RT_RUMBLE", value("vibration") == "on" ? "1" : "0"},

@@ -13,3 +13,5 @@ void install_fixes(std::uint64_t exe_base, const std::string& state_dir);
 
 // Another choice of graphics settings, for the running title too: "lightest;people=few", "game" and the like.
 extern "C" void gta6rt_title_graphics_set(const char* choice);
+// The size the title draws its world in, before it is enlarged; 0 while it has not said.
+extern "C" void gta6rt_title_drawn_size(int* width, int* height);

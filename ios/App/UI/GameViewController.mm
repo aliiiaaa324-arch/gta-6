@@ -8,7 +8,9 @@
 #import "GameMenu.h"
 #import "LogBuffer.h"
 #import "PadHub.h"
+#import "PerformancePanel.h"
 #include "PadProfile.h"
+#include <gta6rt_hud/stats.h>
 #import "Settings.h"
 #import "Theme.h"
 
@@ -17,6 +19,8 @@
     VIaTouchControlsView* _pad;
     UILabel* _hud;
     UIButton* _menu;
+    VIaPerformancePanel* _performance;
+    CADisplayLink* _demoFrames;
     NSTimer* _timer;
     BOOL _engineRunning;
     BOOL _onScreen;
@@ -65,6 +69,16 @@ static void PushTouchState(const via::app::TouchState& t) {
     _hud.numberOfLines = 0;
     _hud.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:_hud];
+    _performance = [VIaPerformancePanel new];
+    _performance.surface = (CAMetalLayer*)_surface.layer;
+    [self.view addSubview:_performance];
+#if TARGET_OS_SIMULATOR
+    if ([NSUserDefaults.standardUserDefaults boolForKey:@"via-demo-frames"]) {  // the screen's own rate, to look at the panel without a game
+        _demoFrames = [CADisplayLink displayLinkWithTarget:self selector:@selector(demoFrame)];
+        _demoFrames.preferredFrameRateRange = CAFrameRateRangeMake(30, 30, 30);
+        [_demoFrames addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    }
+#endif
 
     UILayoutGuide* g = self.view.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
@@ -72,8 +86,7 @@ static void PushTouchState(const via::app::TouchState& t) {
         [_pad.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
         [_pad.topAnchor constraintEqualToAnchor:self.view.topAnchor],
         [_pad.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
-        // Top right: the menu button while the on-screen ones are away, and this screen's own readout. The top left belongs to the engine's overlay
-        // (hud/src/hud_ios.mm puts its label in this view at the safe area's top left).
+        // Top right: the menu button while the on-screen ones are away, and what the game waits for.
         [_menu.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-12],
         [_menu.topAnchor constraintEqualToAnchor:g.topAnchor constant:8],
         [_menu.widthAnchor constraintEqualToConstant:36],
@@ -99,6 +112,8 @@ static void PushTouchState(const via::app::TouchState& t) {
 - (void)viewDidDisappear:(BOOL)animated {
     [super viewDidDisappear:animated];
     _onScreen = NO;
+    _performance.shown = NO;
+    [_demoFrames invalidate];
     [self routeTouch];
     [VIaDeviceInfo keepAwake:NO for:@"game"];
     [_timer invalidate];
@@ -124,6 +139,7 @@ static void PushTouchState(const via::app::TouchState& t) {
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
     _onScreen = YES;
+    _performance.shown = YES;
     [self routeTouch];
 }
 
@@ -132,23 +148,15 @@ static void PushTouchState(const via::app::TouchState& t) {
     _surface.externallyDriven = YES;  // the engine's swapchain sets the layer's drawable size from here on
 }
 
+- (void)demoFrame { gta6rt_hud_note_present(); }
+
 - (void)tick {
-    const std::string mode = [VIaSettings.shared valueOf:"hud"];
-    NSMutableString* t = [NSMutableString new];
-    // With the engine running, the frame rate is the engine's overlay (top left of this screen, drawn by the host from the title's
-    // own frames). This label does not claim one: it keeps what only the app knows, the phone's memory and heat.
-    if (!_engineRunning) [t appendString:@"No game is running"];
-    else if (mode != "off" && [VIaSettings.shared valueOf:"boost"] == "on") [t appendString:@"FPS Boost"];
-    // What is missing in the picture, or why it stands still.
-    const int waiting = _engineRunning && gta6rt_d3d12_metal_shaders_waiting ? gta6rt_d3d12_metal_shaders_waiting() : 0;
-    if (waiting) [t appendFormat:@"%@Preparing %d shader%@", t.length ? @"\n" : @"", waiting, waiting == 1 ? @"" : @"s"];
-    if (mode == "full") {
-        if (t.length) [t appendString:@"\n"];
-        [t appendFormat:@"mem %.0f MB  ·  avail %.0f MB", [VIaDeviceInfo residentMemory] / 1e6, [VIaDeviceInfo availableMemory] / 1e6];
-        [t appendFormat:@"\nthermal %@%@", [VIaDeviceInfo thermalStateName], [VIaDeviceInfo lowPowerMode] ? @"  ·  low power" : @""];
-    }
-    _hud.hidden = t.length == 0 || (mode == "off" && !waiting);
-    _hud.text = t;
+    NSString* text = _engineRunning ? nil : @"No game is running";
+    // Why the picture stands still, or what is missing in it.
+    if (const int waiting = _engineRunning && gta6rt_d3d12_metal_shaders_waiting ? gta6rt_d3d12_metal_shaders_waiting() : 0)
+        text = [NSString stringWithFormat:@"Preparing %d shader%@", waiting, waiting == 1 ? @"" : @"s"];
+    _hud.hidden = !text;
+    _hud.text = text;
 }
 
 - (void)openMenu {

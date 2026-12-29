@@ -20,8 +20,9 @@
 extern "C" {
 #endif
 
-#define GTA6RT_HUD_STATS_VERSION 1
+#define GTA6RT_HUD_STATS_VERSION 2
 #define GTA6RT_HUD_STRING_LEN 64
+#define GTA6RT_HUD_FRAMES 512
 
 enum {
     GTA6RT_HUD_HAVE_SUBMISSIONS = 1u << 0,
@@ -81,6 +82,8 @@ typedef struct gta6rt_hud_stats {
     uint64_t governor_level;
     uint64_t mem_warning;
     gta6rt_hud_string mem_note;
+
+    uint32_t frame_us[GTA6RT_HUD_FRAMES]; /* the newest intervals; the n-th of them (from 0) is at n % GTA6RT_HUD_FRAMES */
 } gta6rt_hud_stats;
 
 /* One weak definition per translation unit; the linker keeps a single copy, so C and C++ producers share the block. */
@@ -123,7 +126,9 @@ static inline void gta6rt_hud_note_present(void) {
     GTA6RT_HUD_ADD_(&b->presents, 1);
     if (prev && now > prev) {
         const uint64_t gap = now - prev;
-        GTA6RT_HUD_ADD_(&b->frame_intervals, 1);
+        const uint64_t us = gap / 1000;
+        GTA6RT_HUD_STORE_(&b->frame_us[GTA6RT_HUD_LOAD_(&b->frame_intervals) % GTA6RT_HUD_FRAMES], us < UINT32_MAX ? (uint32_t)us : UINT32_MAX);
+        __atomic_fetch_add(&b->frame_intervals, 1, __ATOMIC_RELEASE);
         GTA6RT_HUD_ADD_(&b->frame_ns_sum, gap);
         gta6rt_hud_raise_max_(&b->frame_ns_max, gap);
     }

@@ -23023,6 +23023,33 @@ extern "C" __attribute__((visibility("default"))) int gta6rt_d3d12_metal_shaders
     return int(n);
 }
 
+// For the iPhone app's performance panel: the bytes Metal holds for the title, and in `parts` textures, targets, geometry, tables, copies on
+// their way to the GPU, and the rest. Title memory that the GPU reads in place is not in it.
+extern "C" __attribute__((visibility("default"))) std::uint64_t gta6rt_d3d12_metal_memory_split(std::uint64_t parts[6]) {
+    namespace L = leonida::metal_ledger;
+    std::uint64_t all = 0;
+    {
+        std::lock_guard lock(live_devices_mutex);
+        for (DeviceState* d : live_devices)
+            if (d->gpu) {
+                const auto mb = d->gpu->memory_budget();
+                const std::uint64_t mapped = mb.bytes[std::size_t(leonida::gpu::MemoryCategory::host_window)];
+                all = mb.device_allocated > mapped ? mb.device_allocated - mapped : 0;
+                break;
+            }
+    }
+    const auto held = [](L::Category c) { return std::uint64_t(std::max<std::int64_t>(L::state().bytes[c].load(std::memory_order_relaxed), 0)); };
+    parts[0] = held(L::title_copy) + held(L::texture);
+    parts[1] = held(L::render_target);
+    parts[2] = held(L::buffer) + held(L::title_shadow);
+    parts[3] = held(L::descriptor);
+    parts[4] = held(L::staging);
+    std::uint64_t known = 0;
+    for (int i = 0; i < 5; ++i) known += parts[i];
+    parts[5] = all > known ? all - known : 0;
+    return std::max(all, known);
+}
+
 // The iPhone app's console, command "missing": a line on stderr for everything that was left out of the picture in the last seconds.
 // Returns how many those are, or -1 while the engine has no Metal device or keeps no such lines (GTA6RT_METAL_LEFT_OUT).
 extern "C" __attribute__((visibility("default"))) int gta6rt_d3d12_metal_left_out() {

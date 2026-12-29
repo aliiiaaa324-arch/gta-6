@@ -58,17 +58,18 @@ target_link_libraries(via_ios_shader_maker PUBLIC via_ios_spirv_cross)
 option(VIA_IOS_BUILD_APP "Build the PortBeta app bundle" ON)
 if(VIA_IOS_BUILD_APP)
   file(GLOB VIA_UI_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/App/UI/*.mm)
-  set(VIA_APP_SOURCES App/main.mm App/AppDelegate.mm App/EngineBridge.mm App/JitBridge.mm App/JitSetup.cpp App/GameFolder.cpp App/ArchiveExtract.cpp App/LibArchiveApi.cpp App/MemoryProbe.cpp App/GpuProbe.cpp App/TargetPhones.cpp App/RunLog.cpp App/LogLines.cpp App/SigningInfo.cpp App/PadProfile.cpp App/DevTests.cpp App/DevCode.cpp App/CodeDiff.cpp App/CodeEdits.cpp App/CodeText.cpp App/SetupChecks.cpp App/Options.cpp App/PadLayout.cpp ${VIA_UI_SOURCES})
+  set(VIA_APP_SOURCES App/main.mm App/AppDelegate.mm App/EngineBridge.mm App/JitBridge.mm App/JitSetup.cpp App/GameFolder.cpp App/ArchiveExtract.cpp App/LibArchiveApi.cpp App/MemoryProbe.cpp App/GpuProbe.cpp App/TargetPhones.cpp App/RunLog.cpp App/LogLines.cpp App/SigningInfo.cpp App/PadProfile.cpp App/DevTests.cpp App/DevCode.cpp App/CodeDiff.cpp App/CodeEdits.cpp App/CodeText.cpp App/SetupChecks.cpp App/Options.cpp App/PadLayout.cpp App/PerfMeter.cpp ${VIA_UI_SOURCES})
   add_executable(PortBeta MACOSX_BUNDLE ${VIA_APP_SOURCES})
   set_source_files_properties(App/main.mm App/AppDelegate.mm App/EngineBridge.mm App/JitBridge.mm ${VIA_UI_SOURCES}
                               PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
   target_compile_features(PortBeta PRIVATE cxx_std_20)
   # GpuProbe.cpp reads the Vulkan driver through function pointers only (dlopen): the headers are all it needs.
+  # ../hud/include: the numbers the engine counts for the performance panel.
   # ../include is only for gta6rt/ios_jit.h, the record the engine fills in about its code memory (App/EngineBridge.h); ../portable/src
   # for the hash, the inflate and the table names that the code editor reads shader files with (App/CodeEdits.cpp).
   target_include_directories(PortBeta PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/App ${CMAKE_CURRENT_SOURCE_DIR}/App/UI
                              ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/Vulkan-Headers/include ${CMAKE_CURRENT_SOURCE_DIR}/../include
-                             ${CMAKE_CURRENT_SOURCE_DIR}/../portable/src)
+                             ${CMAKE_CURRENT_SOURCE_DIR}/../portable/src ${CMAKE_CURRENT_SOURCE_DIR}/../hud/include)
   target_link_libraries(PortBeta PRIVATE via_ios_surface via_ios_shader_maker
     "-framework UIKit" "-framework Foundation" "-framework UniformTypeIdentifiers" "-framework Metal" "-framework QuartzCore"
     "-framework GameController" "-framework CoreHaptics" "-framework OSLog"
@@ -121,6 +122,7 @@ if(VIA_IOS_BUILD_APP)
   add_executable(portbeta_pad_profile_test App/tests/pad_profile_test.cpp App/PadProfile.cpp)
   # The places, sizes and inputs of the on-screen buttons.
   add_executable(portbeta_pad_layout_test App/tests/pad_layout_test.cpp App/PadLayout.cpp)
+  add_executable(portbeta_perf_meter_test App/tests/perf_meter_test.cpp App/PerfMeter.cpp)
   add_executable(portbeta_memory_probe_test App/tests/memory_probe_test.cpp App/MemoryProbe.cpp)
   target_include_directories(portbeta_memory_probe_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include)
   add_executable(portbeta_gpu_probe_test App/tests/gpu_probe_test.cpp App/GpuProbe.cpp)
@@ -147,7 +149,7 @@ if(VIA_IOS_BUILD_APP)
   add_executable(portbeta_archive_extract_test App/tests/archive_extract_test.cpp App/ArchiveExtract.cpp App/LibArchiveApi.cpp)
   target_include_directories(portbeta_archive_extract_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/App)
   target_include_directories(portbeta_gpu_probe_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/Vulkan-Headers/include)
-  foreach(t portbeta_pad_profile_test portbeta_pad_layout_test portbeta_memory_probe_test portbeta_gpu_probe_test portbeta_target_phones_test portbeta_run_log_test portbeta_log_lines_test portbeta_signing_info_test portbeta_jit_setup_test portbeta_setup_checks_test portbeta_options_test portbeta_archive_extract_test portbeta_dev_tests_test portbeta_dev_code_test portbeta_code_edits_test portbeta_code_text_test portbeta_code_diff_test)
+  foreach(t portbeta_pad_profile_test portbeta_pad_layout_test portbeta_perf_meter_test portbeta_memory_probe_test portbeta_gpu_probe_test portbeta_target_phones_test portbeta_run_log_test portbeta_log_lines_test portbeta_signing_info_test portbeta_jit_setup_test portbeta_setup_checks_test portbeta_options_test portbeta_archive_extract_test portbeta_dev_tests_test portbeta_dev_code_test portbeta_code_edits_test portbeta_code_text_test portbeta_code_diff_test)
     target_compile_features(${t} PRIVATE cxx_std_20)
   endforeach()
   # The engine's window shim (d3d12_vulkan/platform/ios_window.mm) on its own: windows made on the title's thread, the layer the app

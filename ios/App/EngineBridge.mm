@@ -23,10 +23,9 @@ static BOOL gRunning = NO;
 + (void)settingsChanged {
     if (!gRunning) return;
     const via::app::ValueOf value_of = [](const std::string& key) { return [VIaSettings.shared valueOf:key]; };
-    const std::string fps = via::app::in_force("fps", value_of), hud = via::app::in_force("hud", value_of);
+    const std::string fps = via::app::in_force("fps", value_of);
     if (gta6rt_frame_limit_set) gta6rt_frame_limit_set(fps == "max" ? 0 : fps == "steady" ? 1 : atoi(fps.c_str()));
     if (gta6rt_title_graphics_set) gta6rt_title_graphics_set(via::app::title_graphics(value_of).c_str());
-    if (gta6rt_hud_set_mode) gta6rt_hud_set_mode(hud == "off" ? 0 : hud == "fps" ? 1 : 2);
 }
 
 + (VIaEngineState)state {

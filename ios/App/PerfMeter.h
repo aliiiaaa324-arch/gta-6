@@ -1,0 +1,46 @@
+#pragma once
+
+// The numbers of the performance panel over the game, from what the engine and the phone count.
+
+#include <cstdint>
+#include <deque>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace via::app {
+
+struct PerfReading {
+    double at = 0;                 // seconds
+    std::vector<float> frames;     // milliseconds of each frame shown since the last reading, oldest first
+    std::uint64_t gpu_ns = 0;      // the rest counts up from the start
+    double cpu_s = 0;              // of this app, all its threads
+    int cores = 1;
+    std::uint64_t phone_busy = 0, phone_all = 0;  // ticks of all cores, of every app
+    double thread = -1;            // of one core, the busiest thread; below 0: not known
+};
+
+struct PerfNumbers {
+    double fps = 0, ms = 0;                       // of the last second; 0: nothing was shown
+    double low1 = 0, low01 = 0, longest_ms = 0;   // frame rate of the slowest 1 % and 0.1 %, the longest frame: of the last minute
+    std::vector<float> graph;                     // the newest frames, oldest first
+    double gpu = -1, cpu = -1, phone = -1, thread = -1;  // 0 to 1; below 0: not known
+};
+
+class PerfMeter {
+public:
+    void add(const PerfReading& reading);
+    PerfNumbers numbers() const;
+    static constexpr std::size_t kGraph = 120;
+
+private:
+    std::deque<std::pair<double, float>> minute_;  // when it was read, milliseconds
+    std::deque<PerfReading> readings_;             // without their frames; a second of them
+    double shown_ = 0;                             // when the last frame came
+};
+
+// "Steady", "Capped at 30 FPS" or "No limit", and a line about it. `limit` is the value of the option "fps".
+std::pair<std::string, std::string> limit_words(const std::string& limit, bool boost);
+std::string with_commas(std::uint64_t n);  // 23,260
+
+}  // namespace via::app
