@@ -360,8 +360,11 @@ private:
             }
         if (h->done.exchange(true)) return;
         if (h->before_commit) h->before_commit();
-        if (WireReady* rule = wire_ready()) rule->before_commands();
-        [h->cb commit];
+        {
+            FrontGate::Pass in_front(FrontGate::get());
+            if (WireReady* rule = wire_ready()) rule->before_commands();
+            [h->cb commit];
+        }
         const double ms = double(mono_ns() - h->since) / 1e6;
         std::lock_guard lock(mutex_);
         hold_ms_.push_back(ms);
@@ -768,6 +771,16 @@ public:
                 (unsigned long long)serial, double(now - it->second.start_ns) / 1e6, gpu_ms);
         live_.erase(it);
     }
+    bool wait_empty(double seconds) {
+        const std::uint64_t until = now_ns() + std::uint64_t(seconds * 1e9);
+        for (;; std::this_thread::sleep_for(std::chrono::milliseconds(2))) {
+            {
+                std::lock_guard lock(mutex_);
+                if (std::none_of(live_.begin(), live_.end(), [](const auto& x) { return !x.second.held; })) return true;
+            }
+            if (now_ns() >= until) return false;
+        }
+    }
 
 private:
     struct Entry {
@@ -805,6 +818,11 @@ private:
             }
             std::lock_guard lock(mutex_);
             const std::uint64_t now = now_ns();
+            if (FrontGate::get().away()) continue;
+            if (const std::uint64_t returns = FrontGate::get().returns(); returns != seen_returns_) {  // the time away is nobody's
+                seen_returns_ = returns;
+                for (auto& [key, e] : live_) e.committed_ns = now;
+            }
             const void* queue = nullptr;
             for (auto& [key, e] : live_) {
                 if (key.first == queue) continue;
@@ -836,12 +854,14 @@ private:
     std::map<const void*, std::uint64_t> last_done_ns_;
     bool started_ = false;
     double budget_ms_ = 0, report_s_ = 10, abort_ms_ = 0;
-    std::uint64_t over_ = 0;
+    std::uint64_t over_ = 0, seen_returns_ = 0;
 };
 int budget_cb_window();
 void budget_cb_done(int window, const std::string& queue, const void* key, std::uint64_t serial, id<MTLCommandBuffer> done,
                     const std::string& summary, double encoded_at, double held_ms);
 }  // namespace
+
+bool wait_for_committed(double seconds) { return InFlight::get().wait_empty(seconds); }
 
 static const char* encoder_state_name(MTLCommandEncoderErrorState s) {
     switch (s) {
@@ -904,7 +924,8 @@ void MetalQueue::end_command_buffer(id<MTLCommandBuffer> cb, std::span<const Eve
 #else
           const bool device_removed = e && e.code == MTLCommandBufferErrorDeviceRemoved;
 #endif
-          const bool lost = !victim && e &&
+          const bool away = e && e.code == MTLCommandBufferErrorNotPermitted;  // in the background, past FrontGate: work lost, not the GPU
+          const bool lost = !victim && !away && e &&
                             (!go_on || e.code == MTLCommandBufferErrorTimeout ||
                              e.code == MTLCommandBufferErrorAccessRevoked || device_removed);
           stats->command_buffer_errors++;
@@ -968,6 +989,7 @@ void MetalQueue::end_command_buffer(id<MTLCommandBuffer> cb, std::span<const Eve
             if (in_flight->on()) in_flight->release(queue_key, serial);
         });
     } else {
+        FrontGate::Pass in_front(FrontGate::get());
         if (WireReady* rule = wire_ready()) rule->before_commands();
         [cb commit];
     }

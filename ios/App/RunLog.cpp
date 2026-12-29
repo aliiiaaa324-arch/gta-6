@@ -375,6 +375,16 @@ RunEnd run_end(const std::string& log) {
         }
         return {"The phone's GPU refused something", what};
     }
+    // metal/src/mtl_queue.mm: work that never ended, and work the GPU failed
+    if (!last_line_from(log, "past GTA6RT_METAL_CB_ABORT_MS").empty())
+        return {"The phone's GPU stopped answering", "Its work did not end. Restart the iPhone, set Game graphics to Lightest and play again."};
+    if (std::string line = last_line_from(log, "Metal stopped running this process's work (code "); !line.empty()) {
+        const int code = std::atoi(line.c_str() + 48);
+        const std::string next = " Close the app, set Game graphics to Lightest and play again.";
+        return {"The phone's GPU ended the game's work", code == 2   ? "A frame took longer than iOS allows." + next
+                                                         : code == 8 ? "There was not enough memory for a frame." + next
+                                                                     : "Metal's code " + std::to_string(code) + ". Share the log." + next};
+    }
     if (std::string line = last_line_from(log, "[host] fatal signal "); !line.empty()) return {"The engine crashed", line.substr(7)};
 
     // host/src/governor: "[gov] memory +30s (WHERE): footprint 11800 MiB (budget 12000, 98%), ..."

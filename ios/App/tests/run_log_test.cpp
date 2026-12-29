@@ -57,6 +57,12 @@ static void test_run_end() {
     e = run_end("[rt] x\n-[MTLThing validate]:14: failed assertion `Texture Descriptor Validation\nthis kind is not supported on this device\n'\n[d3m-crash] SIGABRT on thread 1\n"
                 "[host] fatal signal 6 (Abort trap: 6)\n");
     CHECK(e.headline == "The phone's GPU refused something" && e.detail == "Texture Descriptor Validation. this kind is not supported on this device");
+    e = run_end("[metal] command buffer 7 failed (own error): code 2: Caused GPU Timeout Error; GPU time 5000 ms\n[metal] Metal stopped running this process's work (code 2); every later submission answers device_lost\n[host] fatal signal 6 (Abort trap: 6)\n");
+    CHECK(e.headline == "The phone's GPU ended the game's work" && e.detail.rfind("A frame took longer than iOS allows. Close", 0) == 0);
+    e = run_end("[metal] Metal stopped running this process's work (code 3); every");
+    CHECK(e.detail.rfind("Metal's code 3.", 0) == 0);
+    e = run_end("[metal] command buffer 9 has run 45010 ms without completing, past GTA6RT_METAL_CB_ABORT_MS 45000: ending the process before the GPU watchdog does: x\n");
+    CHECK(e.headline == "The phone's GPU stopped answering");
     e = run_end("a\n[host] fatal signal 11 (Segmentation fault: 11) addr=0x10 pc=0x1");  // cut off in the middle of a line
     CHECK(e.headline == "The engine crashed" && e.detail == "fatal signal 11 (Segmentation fault: 11) addr=0x10 pc=0x1");
 

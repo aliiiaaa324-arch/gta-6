@@ -86,6 +86,7 @@ jobs:
             done
           done
           clang++ -std=c++20 -O1 -Wall -Wextra metal/tests/wire_ready_test.cpp -o /tmp/wire_ready_test && /tmp/wire_ready_test
+          clang++ -std=c++20 -O1 -Wall -Wextra metal/tests/front_gate_test.cpp -o /tmp/front_gate_test && /tmp/front_gate_test
           clang++ -std=c++20 -O1 -Id3d12_metal/src d3d12_metal/tests/frame_pacer_console_test.cpp -o /tmp/frame_pacer_console_test
           env -u GTA6RT_FRAME_STATS /tmp/frame_pacer_console_test
           GTA6RT_FRAME_STATS=console /tmp/frame_pacer_console_test
@@ -190,7 +191,7 @@ jobs:
       - name: iOS renderer choice test (Metal when its shader texts are there, and every setting one the engine reads)
         run: |
           clang++ -std=c++20 -Wall -Wextra -Werror host/tests/ios_metal_route_test.cpp -o /tmp/ios_metal_route_test
-          /tmp/ios_metal_route_test d3d12_metal/platform/backend_select.cpp d3d12_metal/shims/d3d12_metal_device.cpp shims_core/src/xmem.cpp host/src/title_fixes.cpp
+          /tmp/ios_metal_route_test d3d12_metal/platform/backend_select.cpp d3d12_metal/shims/d3d12_metal_device.cpp shims_core/src/xmem.cpp host/src/title_fixes.cpp metal/src/mtl_queue.mm
       - name: iOS launch arguments test (the overlay mapping, the title's hang watchdog kept kicked, every option one main.cpp parses)
         run: |
           clang++ -std=c++17 -Wall -Wextra -Werror host/tests/ios_launch_args_test.cpp -o /tmp/ios_launch_args_test

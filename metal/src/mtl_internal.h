@@ -6,6 +6,7 @@
 #include "gta6rt_metal/gpu.h"
 #include "gta6rt_metal/metal_backend.h"
 #include "gta6rt_metal/rect_list.h"
+#include "front_gate.h"
 #include "msl_rewrite.h"
 #include "wire_ready.h"
 
@@ -28,6 +29,7 @@ namespace gta6rt::metal {
 
 using namespace gta6rt::gpu;
 
+bool wait_for_committed(double seconds);  // until no committed command buffer is unfinished; false: some still are
 WireReady* wire_ready();  // null: switched off (GTA6RT_METAL_WIRE_READY=0)
 
 class MetalDevice;

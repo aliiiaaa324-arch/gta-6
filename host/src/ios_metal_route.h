@@ -48,6 +48,9 @@ inline std::vector<std::pair<std::string, std::string>> metal_env(const std::str
         // Streamed textures and models at a time; the title's own is 3,977. BareMetalVI-iOS runs with this on an iPhone 17 Pro Max, and
         // found 1,792 to be the least with which a story still loads.
         {"GTA6RT_TITLE_STREAM_MIB", "2048"},
+        // iOS fails GPU work after some 5 s by itself. Work that is neither done nor failed after this long never will be: a line in the log
+        // and the end of the run, not a black screen until the app is closed by hand.
+        {"GTA6RT_METAL_CB_ABORT_MS", "45000"},
     };
     const uint64_t margin = 300ull << 20, limit = footprint + available;
     if (available && limit > 2 * margin) env.emplace_back("GTA6RT_METAL_FOOTPRINT_CAP_MB", std::to_string((limit - margin) >> 20));

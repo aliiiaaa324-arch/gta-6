@@ -235,7 +235,28 @@ bool env_flag(const char* name) {
     return v && *v && *v != '0';
 }
 
+#if TARGET_OS_IPHONE
+static void watch_the_background() {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+      NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
+      [center addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:nil usingBlock:^(NSNotification*) {
+        FrontGate::get().leave();
+        const bool done = wait_for_committed(1.0);  // iOS gives a few seconds before it stops the process
+        log("the app is in the background: no GPU work until it is back%s", done ? "" : " (some was still unfinished)");
+      }];
+      [center addObserverForName:UIApplicationWillEnterForegroundNotification object:nil queue:nil usingBlock:^(NSNotification*) {
+        FrontGate::get().come_back();
+        log("the app is back in front");
+      }];
+    });
+}
+#endif
+
 MetalDevice::MetalDevice(id<MTLDevice> device, const DeviceOptions& options) : device_(device), options_(options) {
+#if TARGET_OS_IPHONE
+    watch_the_background();
+#endif
     va_.init(options.va_base, options.va_size);
     compiler_.init(options.compile_threads);
     const bool no_residency = env_flag("GTA6RT_METAL_NO_RESIDENCY");
@@ -719,6 +740,17 @@ MTLTextureDescriptor* MetalDevice::texture_descriptor(const TextureDesc& desc, c
     if (desc.usage & usage::unordered_access) u |= MTLTextureUsageShaderWrite | MTLTextureUsageShaderRead;
     if (nf.info.depth || nf.info.stencil || nf.swizzled || (desc.usage & usage::pixel_format_view))
         u |= MTLTextureUsagePixelFormatView;
+    // The GPU keeps a target's memory compressed unless it is declared for shader writes or for views in other formats. Metal has neither for
+    // a depth texture without a stencil plane, so it is not declared for them (the rule is BareMetalVI-iOS's, texture_usage.rs).
+    // GTA6RT_METAL_DEPTH_COMPRESS=0: as before.
+    static const bool compress_depth = [] {
+        const char* v = std::getenv("GTA6RT_METAL_DEPTH_COMPRESS");
+        return !v || std::strcmp(v, "0") != 0;
+    }();
+    if (compress_depth && nf.info.depth && !nf.info.stencil) {
+        u &= ~(MTLTextureUsageShaderWrite | MTLTextureUsagePixelFormatView);
+        if (desc.usage & usage::unordered_access) u |= MTLTextureUsageShaderRead;
+    }
     td.usage = u ? u : MTLTextureUsageShaderRead;
     td.storageMode = storage_mode(desc.memory);
     if (desc.width == 0 || desc.height == 0) err = "zero extent";
@@ -1132,6 +1164,8 @@ std::unique_ptr<gpu::Texture> MetalDevice::create_texture_view(gpu::Texture* tex
     NativeFormat nf = mt->format();
     if (desc.format && desc.format != mt->desc().format && !native_format(desc.format, nf))
         return fail("view format " + std::to_string(desc.format) + " not mapped");
+    // A depth texture shows its own format whatever is asked (D3D's R32_FLOAT over a depth buffer): shaders read it as the float it holds.
+    if (mt->format().info.depth && !mt->format().info.stencil && !(base.usage & MTLTextureUsagePixelFormatView)) nf = mt->format();
     // Metal aborts the process on a view it cannot make (no error object): a block-compressed texture only views as
     // itself or its sRGB/linear twin, and a view of another format has the texture's texel size.
     if (nf.pixel != base.pixelFormat) {
