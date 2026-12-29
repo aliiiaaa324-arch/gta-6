@@ -254,6 +254,16 @@ static DWORD WINAPI fls_worker(LPVOID p) {
     return FlsGetValue(g_fls) == p ? 0 : 1;
 }
 
+// After 128 yields in a tight loop the further ones rest.
+static void test_yields() {
+    const uint64_t began = gta6rt_time_monotonic_ns();
+    for (int i = 0; i < 168; ++i) {
+        if (i & 1) SwitchToThread();
+        else Sleep(0);
+    }
+    CHECK(gta6rt_time_monotonic_ns() - began >= 38 * 1000000ull);
+}
+
 static void test_tls_fls() {
     SECTION("TLS and FLS");
     g_tls = TlsAlloc();
@@ -534,11 +544,13 @@ static void test_threadpool() {
 }
 
 int main() {
+    setenv("LEONIDA_YIELD_NAP_US", "1000", 1);
     gta6rt_thread_adopt_current(0, nullptr);
     test_create_and_exit_codes();
     test_exit_thread_and_open();
     test_suspend_resume();
     test_priority_affinity();
+    test_yields();
     test_tls_fls();
     test_hooks_and_direct_api();
     test_invoker();

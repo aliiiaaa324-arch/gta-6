@@ -1,5 +1,6 @@
 #include "internal.h"
 
+#include <TargetConditionals.h>
 #include <os/os_sync_wait_on_address.h>
 
 #include <tlhelp32.h>
@@ -442,13 +443,38 @@ gta6rt_status gta6rt_thread_set_priority(gta6rt_thread* t, int win32_priority) {
     return GTA6RT_OK;
 }
 
-void gta6rt_thread_yield(void) { sched_yield(); }
-
-void gta6rt_sleep_ns(uint64_t ns) {
-    if (ns == 0) {
+// Sleep(0) and SwitchToThread. A thread that yields again and again in a tight loop waits for something: after 128 in a row, none more than
+// 200 us after the last, its further ones rest for LEONIDA_YIELD_NAP_US (250 on the iPhone, which has two fast cores to share; 0 elsewhere).
+// What it waits for is seen that much later at most. From BareMetalVI-iOS (GPL-3.0, crates/baremetal-hle/src/host_posix.rs).
+void gta6rt_thread_yield(void) {
+    static const uint64_t nap = [] {
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+        uint64_t us = 250;
+#else
+        uint64_t us = 0;
+#endif
+        if (const char* v = getenv("LEONIDA_YIELD_NAP_US")) us = strtoul(v, nullptr, 10);
+        return (us < 10000 ? us : 10000) * 1000;
+    }();
+    thread_local uint64_t last = 0;
+    thread_local uint32_t in_a_row = 0;
+    if (!nap) {
         sched_yield();
         return;
     }
+    const bool resting = in_a_row >= 128;
+    in_a_row = gta6rt_time_monotonic_ns() - last < 200000 + (resting ? nap : 0) ? in_a_row + 1 : 0;
+    if (in_a_row >= 128) {
+        const struct timespec ts = {0, (long)nap};
+        nanosleep(&ts, nullptr);
+    } else {
+        sched_yield();
+    }
+    last = gta6rt_time_monotonic_ns();
+}
+
+void gta6rt_sleep_ns(uint64_t ns) {
+    if (ns == 0) return gta6rt_thread_yield();
     if (ns == GTA6RT_WAIT_INFINITE) {
         for (;;) pause();
     }
@@ -741,7 +767,7 @@ BOOL WINAPI SetThreadContext(HANDLE, const CONTEXT*) {
 }
 
 BOOL WINAPI SwitchToThread(void) {
-    sched_yield();
+    gta6rt_thread_yield();
     return TRUE;
 }
 
