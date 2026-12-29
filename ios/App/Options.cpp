@@ -39,6 +39,10 @@ const std::vector<Option>& options() {
          .values = {{"150", "On"}, {"0", "Off"}}, .usual = "150", .variable = "GTA6RT_TITLE_STEP_MS"},
         {.key = "size", .group = "Performance", .title = "Picture size", .hint = "What the game draws before it is made as large as the screen.",
          .values = {{"360p", "360p"}, {"480p", "480p"}, {"540p", "540p"}, {"720p", "720p"}}, .usual = "360p", .word = "size"},
+        {.key = "enlarged", .group = "Performance", .title = "Enlarged to", .hint = "What MetalFX makes of that picture. 720p costs less in every frame, 1080p is sharper.",
+         .values = {{"720", "720p"}, {"1080", "1080p"}}, .usual = "720", .variable = "GTA6RT_TITLE_LINES"},
+        {.key = "menus", .group = "Performance", .title = "Menus and text", .hint = "Of the game itself. 1080p leaves far more memory for the city and shows them larger.",
+         .values = {{"1080", "1080p"}, {"1440", "1440p"}, {"2160", "4K"}}, .usual = "1080", .variable = "GTA6RT_TITLE_MENU_LINES"},
         {.key = "people", .group = "Performance", .title = "People", .hint = "In the streets.",
          .values = {{"fewest", "Fewest"}, {"few", "Few"}, {"half", "Half"}, {"all", "All"}}, .usual = "fewest", .live = true, .word = "people"},
         {.key = "cars", .group = "Performance", .title = "Cars", .hint = "Traffic and parked cars.",
@@ -142,7 +146,7 @@ const std::vector<Preset>& presets() {
         {"Fastest", "As many frames as the phone can make: no limit, no sun shadows, the simplest models, details only from very near.",
          {{"fps", "max"}, {"sun_shadows", "off"}, {"far_models", "simplest"}, {"detail", "0.25"}}},
         {"Best quality", "The game as it was made: full streets, all shadows, its own graphics. Far fewer frames.",
-         {{"size", "720p"}, {"people", "all"}, {"cars", "all"}, {"sun_shadows", "all"}, {"far_models", "all"}, {"detail", "title"}, {"graphics", "game"}}},
+         {{"size", "720p"}, {"enlarged", "1080"}, {"menus", "2160"}, {"people", "all"}, {"cars", "all"}, {"sun_shadows", "all"}, {"far_models", "all"}, {"detail", "title"}, {"graphics", "game"}}},
     };
     return all;
 }
@@ -150,7 +154,7 @@ const std::vector<Preset>& presets() {
 std::vector<std::pair<std::string, std::string>> all_values(const Preset& p) {
     std::vector<std::pair<std::string, std::string>> out;
     for (const Option& o : options()) {
-        if (o.key != "fps" && o.key != "graphics" && o.key != "upscaler" && o.word.empty()) continue;
+        if (o.key != "fps" && o.key != "graphics" && o.key != "upscaler" && o.key != "enlarged" && o.key != "menus" && o.word.empty()) continue;
         const auto it = std::find_if(p.values.begin(), p.values.end(), [&](const auto& v) { return v.first == o.key; });
         out.emplace_back(o.key, it == p.values.end() ? o.usual : it->second);
     }

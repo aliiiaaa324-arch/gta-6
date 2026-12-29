@@ -48,6 +48,10 @@ inline std::vector<std::pair<std::string, std::string>> metal_env(const std::str
         // Streamed textures and models at a time; the title's own is 3,977. BareMetalVI-iOS runs with this on an iPhone 17 Pro Max, and
         // found 1,792 to be the least with which a story still loads.
         {"GTA6RT_TITLE_STREAM_MIB", "2048"},
+        // The world is enlarged to 1280x720, not 1920x1080, before the last steps of a picture, and the menus are drawn at 1920x1080, not
+        // 3840x2160: fewer milliseconds a frame, and some 230 MiB less.
+        {"GTA6RT_TITLE_LINES", "720"},
+        {"GTA6RT_TITLE_MENU_LINES", "1080"},
         // Under 15 frames a second the title's world goes in slow motion: it keeps time down to 6.7 with this. Its sound is worked out 16 times
         // a second in place of up to 66.
         {"GTA6RT_TITLE_STEP_MS", "150"},

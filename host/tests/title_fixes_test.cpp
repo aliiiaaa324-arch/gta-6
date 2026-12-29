@@ -29,6 +29,7 @@ constexpr std::uint32_t kLockObject = 0x76B8E70, kDetail = 0xA15E200, kPoolCalle
 constexpr std::uint32_t kLoader = 0x7BC5D90, kUsed = 0x98D26D8, kBudget = 0x9C3E060, kRefused = 0x98D26D0, kKinds = 0x98D26E0, kPool = 0x1E6C110;
 constexpr std::uint32_t kStep = 0x2226040, kWay = 0x102FFA0, kTurn = 0x4B4FC60, kAim = 0x2C8FE70, kFifteenth = 0x6159EC0, kEighteen = 0x615D84C, kTen = 0x6159BD0;
 constexpr std::uint32_t kSleep = 0x92ECA0, kRest = 0x25A5957, kWaits[] = {0x89A3C2, 0x89A586}, kRoundWanted = 0xAA31C1A;
+constexpr std::uint32_t kStart = 0x19F4DF0, kDevice = 0xA9437B8, kApplySize = 0x2243520, kScreen = 0xA9438CC, kSetScreen = 0x2478130, kChanged = 0xD8C3A0, kLeftOver = 0x247AF22, kCalls = 0x4000;
 constexpr std::uint32_t kResetAsked = 0x75DE420, kFrameEnds = 0x23CF529, kMethods = 0x3000, kPeople = 0x6DD5870;
 std::uint8_t* g_image;
 
@@ -99,6 +100,20 @@ void build_the_image() {
     lay(kAim, {{0xC5, 0x7A, 0x10, 0x09, 0xC5, 0xFA, 0x10, 0x05}, to(kTen, kAim + 12), {0xC5, 0xB2, 0x59, 0xC0, 0xC4, 0xE2, 0x79, 0x18, 0xC0, 0xC5, 0xF8, 0x11, 0x02, 0xC3}});
     const float constants[] = {1.0f / 15, 18, 10};
     std::memcpy(g_image + kFifteenth, &constants[0], 4), std::memcpy(g_image + kEighteen, &constants[1], 4), std::memcpy(g_image + kTen, &constants[2], 4);
+    // start(device): copies the 1E8h bytes of the device's description to kDevice
+    lay(kStart, {{0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x70, 0xC5, 0xF8, 0x29, 0x74, 0x24, 0x60, 0x48, 0x89, 0xCA},
+                 {0x48, 0x8D, 0x0D, 0xAE, 0xE9, 0xF4, 0x08, 0x41, 0xB8, 0xE8, 0x01, 0x00, 0x00},
+                 {0x48, 0x89, 0xCF, 0x48, 0x89, 0xD6, 0x44, 0x89, 0xC1, 0xFC, 0xF3, 0xA4},  // mov rdi, rcx; mov rsi, rdx; mov ecx, r8d; cld; rep movsb
+                 {0xC5, 0xF8, 0x28, 0x74, 0x24, 0x60, 0x48, 0x83, 0xC4, 0x70, 0x5B, 0x5D, 0x5F, 0x5E, 0x41, 0x5E, 0xC3}});
+    // apply_size(settings): the size in the settings becomes the screen's
+    lay(kApplySize, {{0x56, 0x57, 0x55, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x89, 0xCE, 0x90},
+                     {0x8B, 0x0D, 0x9B, 0x03, 0x70, 0x08, 0x8B, 0x86, 0x04, 0x02, 0x00, 0x00, 0x39, 0xC1, 0x75, 0x0D, 0x8B, 0x96, 0x08, 0x02, 0x00, 0x00, 0xE8, 0xEA, 0x4B,
+                      0x23, 0x00, 0xEB, 0x20, 0x8B, 0xBE, 0x08, 0x02, 0x00, 0x00, 0x8B, 0x2D, 0x7C, 0x03, 0x70, 0x08, 0x89, 0xC1, 0x89, 0xFA, 0xE8, 0xD3, 0x4B, 0x23, 0x00,
+                      0x39, 0xFD, 0x74, 0x07, 0xB1, 0x01, 0xE8, 0x38, 0x8E, 0xB4, 0xFE},
+                     {0x48, 0x83, 0xC4, 0x20, 0x5D, 0x5F, 0x5E, 0xC3}});
+    lay(kSetScreen, {{0x89, 0x0D}, to(kScreen, kSetScreen + 6), {0x89, 0x15}, to(kScreen + 4, kSetScreen + 12), {0xC3}});
+    lay(kChanged, {{0xFF, 0x05}, to(kCalls, kChanged + 6), {0x88, 0x0D}, to(kCalls + 4, kChanged + 12), {0xC3}});  // counts, and keeps cl
+    lay(kLeftOver, {{0x48, 0x89, 0xC8}, {0x48, 0x3D, 0xFF, 0xFF, 0x1F, 0x00, 0x76, 0x01, 0xCC}, {0xB8, 0x05, 0x00, 0x00, 0x00, 0xC3}});
     // Three functions that call Sleep with their first argument.
     for (const std::uint32_t site : {kRest, kWaits[0], kWaits[1]})
         lay(site - 4, {{0x48, 0x83, 0xEC, 0x28, 0xE8}, to(kSleep, site + 5), {0x48, 0x83, 0xC4, 0x28, 0xC3}});
@@ -208,6 +223,31 @@ void test_rounds() {
     CHECK((rest(), g_sleeps > 1));
 }
 
+// The world's picture gets its size at the title's own place, the menus' picture before anything is made from it; both only ever smaller.
+void test_sizes() {
+    alignas(16) std::uint8_t settings[0x220] = {}, device[0x1E8];
+    in<std::uint32_t>(settings, 0x204) = 1920, in<std::uint32_t>(settings, 0x208) = 1080;
+    in<std::uint32_t>(g_image, kScreen + 4) = 1080;
+    const auto screen = [&] {
+        call(at(kApplySize), {reinterpret_cast<std::uint64_t>(settings)});
+        return std::pair(in<std::uint32_t>(g_image, kScreen), in<std::uint32_t>(g_image, kScreen + 4));
+    };
+    CHECK(screen() == std::pair(1280u, 720u) && in<std::uint32_t>(settings, 0x204) == 1280 && in<std::uint32_t>(settings, 0x208) == 720);
+    CHECK(in<std::uint32_t>(g_image, kCalls) == 1 && g_image[kCalls + 4] == 1);
+    CHECK(screen() == std::pair(1280u, 720u) && in<std::uint32_t>(g_image, kCalls) == 1);  // not told again of what did not change
+
+    const auto menus = [&](std::uint32_t width, std::uint32_t lines, std::uint8_t shown) {
+        for (std::size_t i = 0; i < sizeof device; ++i) device[i] = static_cast<std::uint8_t>(i * 7);
+        in<std::uint32_t>(device, 0x134) = width, in<std::uint32_t>(device, 0x138) = lines, device[0x13C] = shown;
+        call(at(kStart), {reinterpret_cast<std::uint64_t>(device)});
+        CHECK(!std::memcmp(g_image + kDevice, device, sizeof device) && device[0x133] == static_cast<std::uint8_t>(0x133 * 7) && device[0x1E7] == static_cast<std::uint8_t>(0x1E7 * 7));
+        return std::pair(in<std::uint32_t>(g_image, kDevice + 0x134), in<std::uint32_t>(g_image, kDevice + 0x138));
+    };
+    CHECK(menus(3840, 2160, 1) == std::pair(1920u, 1080u));
+    CHECK(menus(3840, 2160, 0) == std::pair(3840u, 2160u) && menus(1280, 720, 1) == std::pair(1280u, 720u));
+    CHECK(call(at(kLeftOver), {49u << 20}) == 5 && call(at(kLeftOver), {1000}) == 5);
+}
+
 // The pool keeps the size it was asked for; what may be handed out of it, in all and to each kind, is lowered.
 void test_budget() {
     constexpr std::uint64_t kMiB = 1 << 20;
@@ -302,6 +342,8 @@ int main() {
     setenv("GTA6RT_TITLE_STREAM_MIB", "2048", 1);
     setenv("GTA6RT_TITLE_STEP_MS", "150", 1);
     setenv("GTA6RT_TITLE_SOUND_ROUND_MS", "60", 1);
+    setenv("GTA6RT_TITLE_LINES", "720", 1);
+    setenv("GTA6RT_TITLE_MENU_LINES", "1080", 1);
     const gta6rt_thunk_desc sleep{GTA6RT_THUNK_FRAME, reinterpret_cast<const void*>(&on_sleep), nullptr, "test!Sleep"};
     gta6rt_gva sleeps = 0;
     CHECK(gta6rt_isa_make_thunk(&sleep, &sleeps) == GTA6RT_OK);
@@ -310,6 +352,7 @@ int main() {
     test_detour();
     host::title::install_fixes(at(0), dir);
     test_faults();
+    test_sizes();
     test_budget();
     test_loader();
     test_time();

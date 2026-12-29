@@ -110,17 +110,16 @@ constexpr const char* kLightest =
     "imposter_quality=low;people_texture_limit=low;people_props_texture_limit=low;vehicle_texture_limit=low;weapon_texture_limit=low;"
     "lamp_views=1;lamp_distance=0;decal_dist=0.3;far_faces=5;people_lod=0.5;vehicle_lod=0.5;queue_mask=0";
 
-// The choices of the app's menu, a word for a group of values. The sizes are parts of 1080 lines, and MetalFX enlarges a picture at most
-// three times.
+// The choices of the app's menu, a word for a group of values. MetalFX enlarges a picture at most three times: 360 lines to 1080.
 struct Word {
     std::string_view word;
     const char* stands_for;
 };
 constexpr Word kWords[] = {
-    {"size=360p", "render_scale=0.33334"},
-    {"size=480p", "render_scale=0.4444"},
-    {"size=540p", "render_scale=0.5"},
-    {"size=720p", "render_scale=0.6667"},
+    {"size=360p", "render_lines=360"},
+    {"size=480p", "render_lines=480"},
+    {"size=540p", "render_lines=540"},
+    {"size=720p", "render_lines=720"},
     {"people=fewest", "people=0;people2=0;scenario_people=0.25;scenario2=0.25"},
     {"people=few", "people=0.25;people2=0.25;scenario_people=0.5;scenario2=0.5"},
     {"people=half", "people=0.5;people2=0.5;scenario_people=0.5;scenario2=0.5"},
@@ -224,6 +223,7 @@ std::string Graphics::choose(std::string_view text) {
             if (bits) held_.push_back({v, *bits});
         } else if (key == "render_scale" && text == "title") scale_ = 0;
         else if (value && key == "render_scale" && *value >= 0.25 && *value <= 1) scale_ = *value;
+        else if (value && key == "render_lines" && *value >= 360 && *value <= 1080) scale_ = *value;
         else if (s && text == "title") {
             if (const auto it = words_.find(std::string_view(s->key)); it != words_.end()) it->second.chosen.reset();
         }
@@ -287,7 +287,7 @@ std::string Graphics::summary() const {
         }
     }
     if (scale_ > 0) {
-        std::snprintf(text, sizeof text, "%srender_scale %g", out.empty() ? "" : ", ", scale_);
+        std::snprintf(text, sizeof text, "%s%s %g", out.empty() ? "" : ", ", scale_ > 1 ? "render_lines" : "render_scale", scale_);
         out += text;
     }
     return out.empty() ? "the title's own" : out;
@@ -306,7 +306,8 @@ std::optional<float> Graphics::detail_distance() const {
 
 std::pair<std::int32_t, std::int32_t> drawn_size(double scale, std::int32_t out_width, std::int32_t out_height) {
     const auto side = [&](std::int32_t out) {
-        return std::clamp(static_cast<std::int32_t>(std::floor(out * scale / 16 + 0.5)), 1, std::max(out / 16, 1)) * 16;
+        const double drawn = scale > 1 ? out * scale / std::max(out_height, 1) : out * scale;
+        return std::clamp(static_cast<std::int32_t>(std::floor(drawn / 16 + 0.5)), 1, std::max(out / 16, 1)) * 16;
     };
     return {side(out_width), side(out_height)};
 }

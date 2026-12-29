@@ -79,8 +79,11 @@ int main() {
                     for (const char* far : {"simplest", "simple", "all"})
                         CHECK(g.choose(std::string("lightest;size=") + size + ";people=" + many + ";cars=" + many + ";sun_shadows=" + shadows + ";far_models=" + far).empty());
         CHECK(g.choose("size=360p") == "" && drawn_size(g.drawn_scale(), 1920, 1080) == std::pair(640, 368));  // at most three times enlarged
-        CHECK(g.choose("size=480p") == "" && drawn_size(g.drawn_scale(), 1920, 1080) == std::pair(848, 480));
-        CHECK(g.choose("size=720p") == "" && drawn_size(g.drawn_scale(), 1920, 1080) == std::pair(1280, 720));
+        CHECK(drawn_size(g.drawn_scale(), 1280, 720) == std::pair(640, 368) && g.summary() == "render_lines 360");
+        CHECK(g.choose("size=480p") == "" && drawn_size(g.drawn_scale(), 1920, 1080) == std::pair(848, 480) && drawn_size(g.drawn_scale(), 1280, 720) == std::pair(848, 480));
+        CHECK(g.choose("size=540p") == "" && drawn_size(g.drawn_scale(), 1920, 1080) == std::pair(960, 544) && drawn_size(g.drawn_scale(), 1280, 720) == std::pair(960, 544));
+        CHECK(g.choose("size=720p") == "" && drawn_size(g.drawn_scale(), 1920, 1080) == std::pair(1280, 720) && drawn_size(g.drawn_scale(), 1280, 720) == std::pair(1280, 720));
+        CHECK(drawn_size(1080, 1280, 720) == std::pair(1280, 720) && drawn_size(360, 0, 0) == std::pair(16, 16));  // never above the output
         CHECK(g.choose("people=few;cars=fewest") == "" && held(g) == "people 0.25, people2 0.25, scenario_people 0.5, scenario2 0.5, traffic 0, parked 0.25");
         CHECK(g.choose("people=few;cars=half;people=all") == "" && held(g) == "traffic 0.5, parked 0.5");
         CHECK(g.choose("sun_shadows=off;sun_shadows=near") == "" && held(g) == "cascades 241, cascade_dist 0.5");

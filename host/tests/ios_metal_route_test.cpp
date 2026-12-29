@@ -37,6 +37,7 @@ int main(int argc, char** argv) {
     CHECK(value(env, "GTA6RT_METAL_ARENA_DIR") == value(env, "GTA6RT_XMEM_POOL_DIR"));
     CHECK(value(env, "GTA6RT_METAL_CB_ABORT_MS") == "45000");
     CHECK(value(env, "GTA6RT_TITLE_STEP_MS") == "150" && value(env, "GTA6RT_TITLE_SOUND_ROUND_MS") == "60");
+    CHECK(value(env, "GTA6RT_TITLE_LINES") == "720" && value(env, "GTA6RT_TITLE_MENU_LINES") == "1080");
     CHECK(value(env, "GTA6RT_METAL_FOOTPRINT_CAP_MB") == std::to_string(12 * 1024 - 300));
     CHECK(value(metal_env(want, home, gib, 0), "GTA6RT_METAL_FOOTPRINT_CAP_MB") == "<none>");       // iOS said nothing
     CHECK(value(metal_env(want, home, 1 << 20, 1 << 20), "GTA6RT_METAL_FOOTPRINT_CAP_MB") == "<none>");  // no sense in a cap of zero

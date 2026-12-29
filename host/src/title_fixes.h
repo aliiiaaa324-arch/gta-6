@@ -6,7 +6,8 @@ namespace host::title {
 
 // Before any code of the title (build 1.0.2.1, mapped at exe_base) runs: repairs five faults of its own, puts its graphics settings and the
 // numbers of its world under GTA6RT_TITLE_GRAPHICS (title_graphics.h), and lets it use GTA6RT_TITLE_STREAM_MIB of memory for streamed
-// textures and models at a time. GTA6RT_TITLE_FIXES=off leaves the faults in. Its own values are kept in state_dir.
+// textures and models at a time. GTA6RT_TITLE_LINES (720, 936 or 1080) and GTA6RT_TITLE_MENU_LINES are the sizes of the two pictures it
+// shows, of the world and of the menus. GTA6RT_TITLE_FIXES=off leaves the faults in. Its own values are kept in state_dir.
 void install_fixes(std::uint64_t exe_base, const std::string& state_dir);
 
 }  // namespace host::title

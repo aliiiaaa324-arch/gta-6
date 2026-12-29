@@ -342,15 +342,71 @@ bool take_the_world() {
     return detour(0x2473680, {0x8A, 0x05, 0x9A, 0xAD, 0x16, 0x05}, thunk(&on_reset_asked, "title!reset asked"), &g_reset_asked, {2});
 }
 
+int asked_number(const char* name) {
+    const char* v = std::getenv(name);
+    return v ? std::atoi(v) : 0;
+}
+
+// ---- the sizes of what is shown ----
+//
+// As a Series S the title shows the world in a picture of 1920x1080 and over it the menus and the text in one of 3840x2160, whatever the
+// screen. On an M4 Pro the last step for a world picture of that size took 10 ms a frame, and the targets of the other size take 307 MiB.
+// Where both are set was found by BareMetalVI-iOS (GPL-3.0; crates/baremetal-loader/src/resolution.rs, crates/baremetal-hle/src/modules/
+// ui_size.rs), which runs with 1280x720 and 1920x1080 on an iPhone 17 Pro Max.
+
+// The title stops when more than 2 MiB of the memory for the two are left over: jbe -> jmp.
+bool allow_smaller_pictures() {
+    return replace(0x247AF25, {0x48, 0x3D, 0xFF, 0xFF, 0x1F, 0x00, 0x76, 0x01, 0xCC}, {0x48, 0x3D, 0xFF, 0xFF, 0x1F, 0x00, 0xEB, 0x01, 0xCC});
+}
+
+// The title takes the size of the world's picture from its settings (rsi) when they are applied. Ours goes into them first, and then the
+// title's own way for a size that changed is taken.
+bool set_the_world_size() {
+    constexpr std::uint32_t kSite = 0x224352B, kSetScreen = 0x2478130, kScreenLines = 0xA9438D0, kLinesChanged = 0xD8C3A0;
+    const Bytes was = {0x8B, 0x0D, 0x9B, 0x03, 0x70, 0x08, 0x8B, 0x86, 0x04, 0x02, 0x00, 0x00, 0x39, 0xC1, 0x75, 0x0D, 0x8B, 0x96, 0x08, 0x02, 0x00,
+                       0x00, 0xE8, 0xEA, 0x4B, 0x23, 0x00, 0xEB, 0x20, 0x8B, 0xBE, 0x08, 0x02, 0x00, 0x00, 0x8B, 0x2D, 0x7C, 0x03, 0x70, 0x08, 0x89,
+                       0xC1, 0x89, 0xFA, 0xE8, 0xD3, 0x4B, 0x23, 0x00, 0x39, 0xFD, 0x74, 0x07, 0xB1, 0x01, 0xE8, 0x38, 0x8E, 0xB4, 0xFE};
+    const std::uint32_t lines = static_cast<std::uint32_t>(asked_number("GTA6RT_TITLE_LINES"));
+    Bytes now;
+    const auto put = [&](std::initializer_list<std::uint8_t> b) { now.insert(now.end(), b); };
+    const auto word = [&](std::uint32_t v) { put({static_cast<std::uint8_t>(v), static_cast<std::uint8_t>(v >> 8), static_cast<std::uint8_t>(v >> 16), static_cast<std::uint8_t>(v >> 24)}); };
+    const auto to = [&](std::uint32_t rva) { word(rva - (kSite + static_cast<std::uint32_t>(now.size()) + 4)); };
+    put({0xB8}), word(lines * 16 / 9), put({0x89, 0x86, 0x04, 0x02, 0x00, 0x00});  // mov eax, width; mov [rsi + 204h], eax
+    put({0xBF}), word(lines), put({0x89, 0xBE, 0x08, 0x02, 0x00, 0x00});           // mov edi, lines; mov [rsi + 208h], edi
+    put({0x8B, 0x2D}), to(kScreenLines);                                           // mov ebp, [the lines so far]
+    put({0x89, 0xC1, 0x89, 0xFA, 0xE8}), to(kSetScreen);                           // mov ecx, eax; mov edx, edi; call
+    put({0x39, 0xFD, 0x74, 0x07, 0xB1, 0x01, 0xE8}), to(kLinesChanged);            // cmp ebp, edi; je over the call; mov cl, 1; call
+    put({0xEB, static_cast<std::uint8_t>(was.size() - now.size() - 2)});           // jmp to the end
+    now.resize(was.size(), 0xCC);
+    return replace(kSite, was, now);
+}
+
+// The start of its graphics is given the size of the other one in a description of the device and copies that first; everything is made from
+// the copy. What is drawn by that size, prompts and panels, comes out larger: at 1080 lines twice as large.
+gta6rt_gva g_start_graphics;
+
+void on_start_graphics(gta6rt_guest_frame* f, void*) {
+    auto* const device = reinterpret_cast<std::uint8_t*>(f->rcx);
+    constexpr std::size_t kSize = 0x134, kShown = 0x13C;
+    const std::uint32_t lines = static_cast<std::uint32_t>(asked_number("GTA6RT_TITLE_MENU_LINES")), now[] = {lines * 16 / 9, lines};
+    std::uint32_t own[2];
+    std::memcpy(own, device + kSize, sizeof own);
+    if (!device[kShown] || now[0] >= own[0] || now[1] >= own[1]) return;
+    std::memcpy(device + kSize, now, sizeof now);
+    say("menus and text: drawn at %ux%u instead of %ux%u", now[0], now[1], own[0], own[1]);
+}
+
+bool show_the_menus_smaller() {
+    constexpr std::uint32_t kStart = 0x19F4DF0;
+    const Bytes entry = {0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x70};
+    return holds(kStart + 10, {0xC5, 0xF8, 0x29, 0x74, 0x24, 0x60, 0x48, 0x89, 0xCA, 0x48, 0x8D, 0x0D, 0xAE, 0xE9, 0xF4, 0x08, 0x41, 0xB8, 0xE8, 0x01, 0x00, 0x00}) &&
+           detour(kStart, entry, before(thunk(&on_start_graphics, "title!start of the graphics"), &g_start_graphics), &g_start_graphics);
+}
+
 // ---- the pace of the world and of the sound ----
 //
 // Found by BareMetalVI-iOS (GPL-3.0; crates/baremetal-hle/src/modules/title_clock.rs, tools/lift-win/step_patch.h), which answers the
 // title's clock and changes its translated code. Here the title's own code is changed.
-
-int asked_ms(const char* name) {
-    const char* v = std::getenv(name);
-    return v ? std::atoi(v) : 0;
-}
 
 // `vmulss xmmR, xmmA, [rate]` in the function of `size` bytes at `rva`, the only one there: it gives no more than 1.
 bool at_most_the_whole(std::uint32_t rva, std::uint32_t size, std::uint8_t sources, std::uint32_t rate) {
@@ -402,7 +458,7 @@ bool keep_the_time() {
     constexpr std::uint32_t kRule = 0x2226040, kFifteenth = 0x6159EC0;
     const Bytes rule = {0x45, 0x84, 0xC9, 0x74, 0x51, 0xC5, 0xFA, 0x10, 0x1D, 0x73, 0x3E, 0xF3, 0x03};
     if (!holds(kRule, rule) || in_image<float>(kFifteenth) != 1.0f / 15) return false;
-    int ms = asked_ms("GTA6RT_TITLE_STEP_MS");
+    int ms = asked_number("GTA6RT_TITLE_STEP_MS");
     // 18 times the step for a person's place, 10 for the turn along a line of points, 10 or 2 for the direction somebody keeps.
     const bool whole = at_most_the_whole(0x102FFA0, 0x327, 0xFA, 0x615D84C) && at_most_the_whole(0x4B4FC60, 0x13C, 0xF2, 0x6159BD0) && aim_at_most_the_whole();
     ms = std::min(ms, whole ? 250 : 100);
@@ -446,7 +502,7 @@ void on_round_wait(gta6rt_guest_frame* f, void*) {
 bool fewer_rounds_of_sound() {
     constexpr std::uint8_t kRest[] = {0xE8, 0x44, 0x93, 0x38, 0xFE}, kWaits[][5] = {{0xE8, 0xD9, 0x48, 0x09, 0x00}, {0xE8, 0x15, 0x47, 0x09, 0x00}};
     constexpr std::uint32_t kRestCall = 0x25A5957, kWaitCalls[] = {0x89A3C2, 0x89A586};
-    g_round = std::chrono::milliseconds(std::min(asked_ms("GTA6RT_TITLE_SOUND_ROUND_MS"), 100));
+    g_round = std::chrono::milliseconds(std::min(asked_number("GTA6RT_TITLE_SOUND_ROUND_MS"), 100));
     if (!holds(kRestCall, Bytes(kRest, kRest + 5)) || !holds(kWaitCalls[0], Bytes(kWaits[0], kWaits[0] + 5)) || !holds(kWaitCalls[1], Bytes(kWaits[1], kWaits[1] + 5)))
         return false;
     const gta6rt_gva wait = thunk(&on_round_wait, "title!wait for a round"), rest = thunk(&on_round_rest, "title!rest between rounds");
@@ -478,8 +534,15 @@ void install_fixes(std::uint64_t exe_base, const std::string& state_dir) {
               {"sound mixer gives its lock back", &unlock_the_sound_mixer},
               {"larger job pool", &enlarge_the_job_pool},
               {"loader rests when memory is refused", &rest_the_loader}});
-    if (asked_ms("GTA6RT_TITLE_STEP_MS") > 66) make({{"the world keeps time in long frames", &keep_the_time}});
-    if (asked_ms("GTA6RT_TITLE_SOUND_ROUND_MS") > 15) make({{"fewer rounds of sound", &fewer_rounds_of_sound}});
+    if (asked_number("GTA6RT_TITLE_STEP_MS") > 66) make({{"the world keeps time in long frames", &keep_the_time}});
+    if (asked_number("GTA6RT_TITLE_SOUND_ROUND_MS") > 15) make({{"fewer rounds of sound", &fewer_rounds_of_sound}});
+    const int lines = asked_number("GTA6RT_TITLE_LINES"), menu_lines = asked_number("GTA6RT_TITLE_MENU_LINES");
+    // Its own 1080 lines too: the title keeps the size in its settings file and would read an earlier run's 720 back from there.
+    const bool world = lines == 720 || lines == 936 || lines == 1080, menus = menu_lines >= 720 && menu_lines < 2160 && menu_lines % 9 == 0;
+    if ((world || menus) && allow_smaller_pictures()) {
+        if (world) make({{"the size of the world's picture", &set_the_world_size}});
+        if (menus) make({{"a smaller picture for the menus", &show_the_menus_smaller}});
+    }
 
     if (!state_dir.empty()) {
         g_file = state_dir + "/title-graphics.txt";

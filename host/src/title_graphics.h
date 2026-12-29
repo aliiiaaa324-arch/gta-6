@@ -38,7 +38,8 @@ public:
 
     // The world's detail distance to hold: the title's start-up overwrites what its setting asked for.
     std::optional<float> detail_distance() const;
-    double drawn_scale() const { return scale_; }  // the part of the output the title draws at before it is scaled up, 0: its own (0.6667)
+    // What the title draws at before it is scaled up: a part of the output, above 1 a number of lines, 0: its own (0.6667).
+    double drawn_scale() const { return scale_; }
     const std::vector<Held>& held() const { return held_; }
 
 private:
