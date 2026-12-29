@@ -360,6 +360,7 @@ private:
             }
         if (h->done.exchange(true)) return;
         if (h->before_commit) h->before_commit();
+        if (WireReady* rule = wire_ready()) rule->before_commands();
         [h->cb commit];
         const double ms = double(mono_ns() - h->since) / 1e6;
         std::lock_guard lock(mutex_);
@@ -967,6 +968,7 @@ void MetalQueue::end_command_buffer(id<MTLCommandBuffer> cb, std::span<const Eve
             if (in_flight->on()) in_flight->release(queue_key, serial);
         });
     } else {
+        if (WireReady* rule = wire_ready()) rule->before_commands();
         [cb commit];
     }
     if (cb == injected_) {

@@ -24,6 +24,7 @@
 #include <cerrno>
 #include <atomic>
 #include <fcntl.h>
+#include <mach/mach.h>
 #include <functional>
 #include <string>
 #include <sys/mman.h>
@@ -329,7 +330,50 @@ id<MTLBuffer> MetalDevice::quad_pattern(std::uint32_t quads) {
     return b;
 }
 
+namespace {
+struct SystemPages final : Pages {
+    std::uint64_t now_ns() override { return clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW); }
+    std::size_t page_size() override { return static_cast<std::size_t>(getpagesize()); }
+    bool file_backed(std::uintptr_t at) override {
+        vm_address_t from = at;
+        vm_size_t bytes = 0;
+        vm_region_extended_info_data_t info = {};
+        mach_msg_type_number_t count = VM_REGION_EXTENDED_INFO_COUNT;
+        mach_port_t name = MACH_PORT_NULL;
+        const kern_return_t rc = vm_region_64(mach_task_self(), &from, &bytes, VM_REGION_EXTENDED_INFO, reinterpret_cast<vm_region_info_t>(&info), &count, &name);
+        return rc == KERN_SUCCESS && from <= at && info.external_pager;
+    }
+    bool in_memory(std::uintptr_t at, std::size_t pages, unsigned char* out) override {
+        return mincore(reinterpret_cast<const void*>(at), pages * page_size(), reinterpret_cast<char*>(out)) == 0;
+    }
+    void read(std::uintptr_t at) override {
+        char byte;
+        vm_size_t got = 0;
+        vm_read_overwrite(mach_task_self(), at, 1, reinterpret_cast<vm_address_t>(&byte), &got);
+    }
+};
+}  // namespace
+
+WireReady* wire_ready() {
+    static SystemPages pages;
+    static WireReady rule(pages);
+    static const bool on = [] {
+        const char* v = std::getenv("GTA6RT_METAL_WIRE_READY");
+        return !v || std::strcmp(v, "0") != 0;
+    }();
+    return on ? &rule : nullptr;
+}
+
+// Memory the title owns lies under a buffer over it; a heap's and a private buffer's is the driver's.
+static const void* title_memory(id<MTLAllocation> allocation) {
+    if (![allocation conformsToProtocol:@protocol(MTLBuffer)]) return nullptr;
+    id<MTLBuffer> b = (id<MTLBuffer>)allocation;
+    return b.storageMode == MTLStorageModeShared && !b.heap ? b.contents : nullptr;
+}
+
 void MetalDevice::make_resident(id<MTLAllocation> allocation) {
+    if (WireReady* rule = wire_ready(); rule && allocation)
+        if (const void* memory = title_memory(allocation)) rule->add(memory, ((id<MTLBuffer>)allocation).length);
     if (no_residency_sets_) name_in_encoders(allocation, true);
     if (!resident_ || !allocation) return;
     std::lock_guard lock(residency_mutex_);
@@ -373,6 +417,8 @@ std::uint64_t MetalDevice::encoder_resource_count() {
 }
 
 void MetalDevice::evict(id<MTLAllocation> allocation) {
+    if (WireReady* rule = wire_ready(); rule && allocation)
+        if (const void* memory = title_memory(allocation)) rule->remove(memory);
     if (no_residency_sets_) name_in_encoders(allocation, false);
     if (!resident_ || !allocation) return;
     std::lock_guard lock(residency_mutex_);
@@ -456,6 +502,7 @@ void MetalDevice::commit_residency() {
     if (!resident_) return;
     std::lock_guard lock(residency_mutex_);
     if (!resident_dirty_) return;
+    if (WireReady* rule = wire_ready()) rule->before_set();
     [resident_ commit];
     resident_dirty_ = false;
     stats_.residency_commits++;
