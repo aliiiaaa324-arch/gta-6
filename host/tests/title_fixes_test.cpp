@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -26,6 +27,8 @@ using Bytes = std::vector<std::uint8_t>;
 constexpr std::uint32_t kImage = 0xABCF000;
 constexpr std::uint32_t kLockObject = 0x76B8E70, kDetail = 0xA15E200, kPoolCaller = 0x5ADA15C, kSet = 0x1000, kPlain = 0x2000;
 constexpr std::uint32_t kLoader = 0x7BC5D90, kUsed = 0x98D26D8, kBudget = 0x9C3E060, kRefused = 0x98D26D0, kKinds = 0x98D26E0, kPool = 0x1E6C110;
+constexpr std::uint32_t kStep = 0x2226040, kWay = 0x102FFA0, kTurn = 0x4B4FC60, kAim = 0x2C8FE70, kFifteenth = 0x6159EC0, kEighteen = 0x615D84C, kTen = 0x6159BD0;
+constexpr std::uint32_t kSleep = 0x92ECA0, kRest = 0x25A5957, kWaits[] = {0x89A3C2, 0x89A586}, kRoundWanted = 0xAA31C1A;
 constexpr std::uint32_t kResetAsked = 0x75DE420, kFrameEnds = 0x23CF529, kMethods = 0x3000, kPeople = 0x6DD5870;
 std::uint8_t* g_image;
 
@@ -38,6 +41,14 @@ void lay(std::uint32_t rva, std::initializer_list<Bytes> parts) {
 Bytes address(std::uint64_t v) {
     Bytes b(8);
     std::memcpy(b.data(), &v, 8);
+    return b;
+}
+
+// The displacement of an operand that ends at `next`.
+Bytes to(std::uint32_t target, std::uint32_t next) {
+    const std::uint32_t d = target - next;
+    Bytes b(4);
+    std::memcpy(b.data(), &d, 4);
     return b;
 }
 
@@ -79,6 +90,18 @@ void build_the_image() {
     lay(kFrameEnds, {{0x48, 0x83, 0xEC, 0x28, 0x48, 0xB8}, address(at(kMethods)), {0xFF, 0x90, 0xA0, 0x00, 0x00, 0x00, 0x48, 0x83, 0xC4, 0x28, 0xC3}});
     lay(kPool, {{0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54}, {0x48, 0x89, 0xC8, 0x41, 0x5C, 0x41, 0x5D, 0x41, 0x5E, 0x41, 0x5F, 0xC3}});  // its first argument
     lay(0x28EF680, {{0x41, 0x56, 0x56, 0x57, 0x53}, {0x44, 0x89, 0x0A, 0x8B, 0x44, 0x24, 0x48, 0x41, 0x89, 0x00, 0x5B, 0x5F, 0x5E, 0x41, 0x5E, 0xC3}});
+    // step(passed*, out*, -, limited): min(1/15, passed), or passed itself
+    lay(kStep, {{0x45, 0x84, 0xC9, 0x74, 0x51, 0xC5, 0xFA, 0x10, 0x1D, 0x73, 0x3E, 0xF3, 0x03}, {0xC5, 0xFA, 0x10, 0x01, 0xC5, 0xE2, 0x5D, 0xC0, 0xC5, 0xFA, 0x11, 0x02, 0xC3}});
+    lay(kStep + 0x56, {{0xC5, 0xFA, 0x10, 0x01, 0xC5, 0xFA, 0x11, 0x02, 0xC3}});
+    // way, turn, aim(step*, share*): 18 or 10 times the step; the last one in four floats
+    lay(kWay, {{0xC5, 0xFA, 0x10, 0x01, 0xC5, 0xFA, 0x59, 0x0D}, to(kEighteen, kWay + 12), {0xC5, 0xFA, 0x11, 0x0A, 0xC3}});
+    lay(kTurn, {{0xC5, 0xFA, 0x10, 0x09, 0xC5, 0xF2, 0x59, 0x0D}, to(kTen, kTurn + 12), {0xC5, 0xFA, 0x11, 0x0A, 0xC3}});
+    lay(kAim, {{0xC5, 0x7A, 0x10, 0x09, 0xC5, 0xFA, 0x10, 0x05}, to(kTen, kAim + 12), {0xC5, 0xB2, 0x59, 0xC0, 0xC4, 0xE2, 0x79, 0x18, 0xC0, 0xC5, 0xF8, 0x11, 0x02, 0xC3}});
+    const float constants[] = {1.0f / 15, 18, 10};
+    std::memcpy(g_image + kFifteenth, &constants[0], 4), std::memcpy(g_image + kEighteen, &constants[1], 4), std::memcpy(g_image + kTen, &constants[2], 4);
+    // Three functions that call Sleep with their first argument.
+    for (const std::uint32_t site : {kRest, kWaits[0], kWaits[1]})
+        lay(site - 4, {{0x48, 0x83, 0xEC, 0x28, 0xE8}, to(kSleep, site + 5), {0x48, 0x83, 0xC4, 0x28, 0xC3}});
 }
 
 template <class T>
@@ -142,6 +165,47 @@ void test_loader() {
     CHECK(shortest(loader + 0xB0) < kRest);
     in<std::uint64_t>(g_image, kLoader) = 0;
     CHECK(shortest(loader + 0x400) < kRest);
+}
+
+// The world takes the time that passed, up to the longest step; no share of a way is over the whole.
+void test_time() {
+    const auto of = [](std::uint32_t function, float value, std::uint64_t limited) {
+        float out[4] = {-1, -1, -1, -1};
+        call(at(function), {reinterpret_cast<std::uint64_t>(&value), reinterpret_cast<std::uint64_t>(out), 0, limited});
+        if (function == kAim) CHECK(out[1] == out[0] && out[2] == out[0] && out[3] == out[0]);
+        return out[0];
+    };
+    CHECK(of(kStep, 0.02f, 1) == 0.02f && of(kStep, 0.12f, 1) == 0.12f && of(kStep, 0.5f, 1) == 0.15f && of(kStep, 0.5f, 0) == 0.5f);
+    CHECK(of(kWay, 0.02f, 0) == 0.02f * 18 && of(kWay, 0.12f, 0) == 1);
+    CHECK(of(kTurn, 0.05f, 0) == 0.5f && of(kTurn, 0.12f, 0) == 1);
+    CHECK(of(kAim, 0.05f, 0) == 0.5f && of(kAim, 0.12f, 0) == 1);
+    CHECK(in<float>(g_image, kFifteenth) == 1.0f / 15);
+}
+
+int g_sleeps = 0;
+void on_sleep(gta6rt_guest_frame* f, void*) {
+    ++g_sleeps;
+    std::this_thread::sleep_for(std::chrono::milliseconds(static_cast<std::uint32_t>(f->rcx)));
+}
+
+// Rounds of sound start 60 ms apart, and sooner when somebody wants the lock or waits for a round.
+void test_rounds() {
+    const auto rest = [] {
+        g_sleeps = 0;
+        const auto began = std::chrono::steady_clock::now();
+        call(at(kRest - 4), {2});
+        return std::chrono::steady_clock::now() - began;
+    };
+    rest();
+    CHECK(rest() >= std::chrono::milliseconds(59) && g_sleeps > 1);
+    in<std::uint8_t>(g_image, kRoundWanted) = 1;
+    CHECK((rest(), g_sleeps == 1));
+    in<std::uint8_t>(g_image, kRoundWanted) = 0;
+    for (const std::uint32_t site : kWaits) {
+        call(at(site - 4), {1});
+        CHECK((rest(), g_sleeps == 1));
+    }
+    CHECK((rest(), g_sleeps > 1));
 }
 
 // The pool keeps the size it was asked for; what may be handed out of it, in all and to each kind, is lowered.
@@ -236,12 +300,20 @@ int main() {
     const std::string kept = dir + "/title-graphics.txt";
     setenv("GTA6RT_TITLE_GRAPHICS", "lightest;people=few", 1);
     setenv("GTA6RT_TITLE_STREAM_MIB", "2048", 1);
+    setenv("GTA6RT_TITLE_STEP_MS", "150", 1);
+    setenv("GTA6RT_TITLE_SOUND_ROUND_MS", "60", 1);
+    const gta6rt_thunk_desc sleep{GTA6RT_THUNK_FRAME, reinterpret_cast<const void*>(&on_sleep), nullptr, "test!Sleep"};
+    gta6rt_gva sleeps = 0;
+    CHECK(gta6rt_isa_make_thunk(&sleep, &sleeps) == GTA6RT_OK);
+    lay(kSleep, {{0x48, 0xB8}, address(sleeps), {0xFF, 0xE0}});
 
     test_detour();
     host::title::install_fixes(at(0), dir);
     test_faults();
     test_budget();
     test_loader();
+    test_time();
+    test_rounds();
     test_world();
     test_settings(kept);
 

@@ -35,6 +35,8 @@ const std::vector<Option>& options() {
         {.key = "fps", .group = "Performance", .title = "Frame rate",
          .hint = "Steady finds the highest rate the phone keeps up with and shows every frame equally long. Max has no limit: more frames, but uneven.",
          .values = {{"steady", "Steady"}, {"30", "30"}, {"max", "Max"}}, .usual = "steady", .live = true},
+        {.key = "pace", .group = "Performance", .title = "Real-time pace", .hint = "Under 15 frames a second the game goes into slow motion. This keeps its speed right.",
+         .values = {{"150", "On"}, {"0", "Off"}}, .usual = "150", .variable = "GTA6RT_TITLE_STEP_MS"},
         {.key = "size", .group = "Performance", .title = "Picture size", .hint = "What the game draws before it is made as large as the screen.",
          .values = {{"360p", "360p"}, {"480p", "480p"}, {"540p", "540p"}, {"720p", "720p"}}, .usual = "360p", .word = "size"},
         {.key = "people", .group = "Performance", .title = "People", .hint = "In the streets.",

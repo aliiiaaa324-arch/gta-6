@@ -342,6 +342,118 @@ bool take_the_world() {
     return detour(0x2473680, {0x8A, 0x05, 0x9A, 0xAD, 0x16, 0x05}, thunk(&on_reset_asked, "title!reset asked"), &g_reset_asked, {2});
 }
 
+// ---- the pace of the world and of the sound ----
+//
+// Found by BareMetalVI-iOS (GPL-3.0; crates/baremetal-hle/src/modules/title_clock.rs, tools/lift-win/step_patch.h), which answers the
+// title's clock and changes its translated code. Here the title's own code is changed.
+
+int asked_ms(const char* name) {
+    const char* v = std::getenv(name);
+    return v ? std::atoi(v) : 0;
+}
+
+// `vmulss xmmR, xmmA, [rate]` in the function of `size` bytes at `rva`, the only one there: it gives no more than 1.
+bool at_most_the_whole(std::uint32_t rva, std::uint32_t size, std::uint8_t sources, std::uint32_t rate) {
+    std::uint32_t site = 0, found = 0;
+    for (std::uint32_t at = rva; at + 8 <= rva + size; ++at) {
+        const std::uint32_t to = rate - (at + 8);
+        const auto b = [&](int i) { return static_cast<std::uint8_t>(to >> (8 * i)); };
+        if (holds(at, {0xC5, sources, 0x59, 0x0D, b(0), b(1), b(2), b(3)})) site = at, ++found;
+    }
+    if (found != 1) return false;
+    Code c;
+    c({0xC5, sources, 0x59, 0x0D, 22, 0, 0, 0});  // vmulss xmm1, xmmA, [the rate's copy]
+    c({0xC5, 0xF2, 0x5D, 0x0D, 18, 0, 0, 0});     // vminss xmm1, xmm1, [1]
+    c({0xFF, 0x25, 0, 0, 0, 0}).address(g_base + site + 8);
+    const float data[] = {in_image<float>(rate), 1.0f};
+    const auto* d = reinterpret_cast<const std::uint8_t*>(data);
+    c.bytes.insert(c.bytes.end(), d, d + sizeof data);
+    const gta6rt_gva stub = c.place();
+    if (!stub) return false;
+    const auto to = static_cast<std::uint32_t>(stub - (g_base + site + 5));
+    const std::uint8_t jump[] = {0xE9, static_cast<std::uint8_t>(to), static_cast<std::uint8_t>(to >> 8), static_cast<std::uint8_t>(to >> 16),
+                                 static_cast<std::uint8_t>(to >> 24), 0x0F, 0x1F, 0x00};
+    return gta6rt_isa_patch_code(g_base + site, jump, sizeof jump) == GTA6RT_OK;
+}
+
+// `vmulss xmm0, xmm9, xmm0; vbroadcastss xmm0, xmm0`, the only pair in the function.
+bool aim_at_most_the_whole() {
+    constexpr std::uint32_t kAim = 0x2C8FE70, kSize = 0x4BC;
+    const Bytes pair = {0xC5, 0xB2, 0x59, 0xC0, 0xC4, 0xE2, 0x79, 0x18, 0xC0};
+    std::uint32_t site = 0, found = 0;
+    for (std::uint32_t at = kAim; at + pair.size() <= kAim + kSize; ++at)
+        if (holds(at, pair)) site = at, ++found;
+    if (found != 1) return false;
+    Code c;
+    c({0xC5, 0xB2, 0x59, 0xC0, 0xC5, 0xFA, 0x5D, 0x05, 19, 0, 0, 0, 0xC4, 0xE2, 0x79, 0x18, 0xC0});  // vminss xmm0, xmm0, [1] between them
+    c({0xFF, 0x25, 0, 0, 0, 0}).address(g_base + site + static_cast<std::uint32_t>(pair.size()))({0x00, 0x00, 0x80, 0x3F});
+    const gta6rt_gva stub = c.place();
+    if (!stub) return false;
+    const auto to = static_cast<std::uint32_t>(stub - (g_base + site + 5));
+    const std::uint8_t jump[] = {0xE9, static_cast<std::uint8_t>(to), static_cast<std::uint8_t>(to >> 8), static_cast<std::uint8_t>(to >> 16),
+                                 static_cast<std::uint8_t>(to >> 24), 0x0F, 0x1F, 0x40, 0x00};
+    return gta6rt_isa_patch_code(g_base + site, jump, sizeof jump) == GTA6RT_OK;
+}
+
+// Once a frame the title steps its clocks by the time that passed, but by 1/15 s at most: under 15 frames a second its world goes in slow
+// motion. 62 other places read that constant, so the rule gets one of its own. Three places go a rate times the step of the way to a
+// goal: beyond the whole way they swing about it, so that without limits there the step stays at 100 ms.
+bool keep_the_time() {
+    constexpr std::uint32_t kRule = 0x2226040, kFifteenth = 0x6159EC0;
+    const Bytes rule = {0x45, 0x84, 0xC9, 0x74, 0x51, 0xC5, 0xFA, 0x10, 0x1D, 0x73, 0x3E, 0xF3, 0x03};
+    if (!holds(kRule, rule) || in_image<float>(kFifteenth) != 1.0f / 15) return false;
+    int ms = asked_ms("GTA6RT_TITLE_STEP_MS");
+    // 18 times the step for a person's place, 10 for the turn along a line of points, 10 or 2 for the direction somebody keeps.
+    const bool whole = at_most_the_whole(0x102FFA0, 0x327, 0xFA, 0x615D84C) && at_most_the_whole(0x4B4FC60, 0x13C, 0xF2, 0x6159BD0) && aim_at_most_the_whole();
+    ms = std::min(ms, whole ? 250 : 100);
+    const float longest = static_cast<float>(ms) / 1000;
+    Code c;
+    const auto* f = reinterpret_cast<const std::uint8_t*>(&longest);
+    c.bytes.assign(f, f + sizeof longest);
+    const gta6rt_gva at = c.place();
+    if (!at) return false;
+    const auto to = static_cast<std::uint32_t>(at - (g_base + kRule + rule.size()));
+    Bytes now = rule;
+    std::memcpy(now.data() + 9, &to, 4);
+    if (!replace(kRule, rule, now)) return false;
+    say("a frame moves the world by up to %d ms", ms);
+    return true;
+}
+
+// The sound's thread works out every sound of the world again and again, resting what is left of 15 ms: up to 66 rounds a second, while the
+// world they follow moves with the frames. Its rounds start further apart. It rests with the lock of the sounds held, so a rest ends when
+// somebody wants that lock, or waits for one more round.
+constexpr std::uint32_t kSleep = 0x92ECA0, kRoundWanted = 0xAA31C1A;
+std::chrono::milliseconds g_round{0};
+std::atomic<bool> g_round_waited{false};
+
+void on_round_rest(gta6rt_guest_frame* f, void*) {
+    static std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();  // the sound's thread alone comes here
+    f->rax = gta6rt_isa_call_guest4(g_base + kSleep, f->rcx, 0, 0, 0);
+    for (;;) {
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(began + g_round - std::chrono::steady_clock::now()).count();
+        if (left <= 0 || g_round_waited.exchange(false) || in_image<std::uint8_t>(kRoundWanted)) break;
+        gta6rt_isa_call_guest4(g_base + kSleep, static_cast<std::uint64_t>(std::min<long long>(left, 10)), 0, 0, 0);
+    }
+    began = std::chrono::steady_clock::now();
+}
+
+void on_round_wait(gta6rt_guest_frame* f, void*) {
+    g_round_waited.store(true);
+    f->rax = gta6rt_isa_call_guest4(g_base + kSleep, f->rcx, 0, 0, 0);
+}
+
+bool fewer_rounds_of_sound() {
+    constexpr std::uint8_t kRest[] = {0xE8, 0x44, 0x93, 0x38, 0xFE}, kWaits[][5] = {{0xE8, 0xD9, 0x48, 0x09, 0x00}, {0xE8, 0x15, 0x47, 0x09, 0x00}};
+    constexpr std::uint32_t kRestCall = 0x25A5957, kWaitCalls[] = {0x89A3C2, 0x89A586};
+    g_round = std::chrono::milliseconds(std::min(asked_ms("GTA6RT_TITLE_SOUND_ROUND_MS"), 100));
+    if (!holds(kRestCall, Bytes(kRest, kRest + 5)) || !holds(kWaitCalls[0], Bytes(kWaits[0], kWaits[0] + 5)) || !holds(kWaitCalls[1], Bytes(kWaits[1], kWaits[1] + 5)))
+        return false;
+    const gta6rt_gva wait = thunk(&on_round_wait, "title!wait for a round"), rest = thunk(&on_round_rest, "title!rest between rounds");
+    return wait && rest && gta6rt_isa_retarget_call(g_base + kWaitCalls[0], kWaits[0], wait) == GTA6RT_OK &&
+           gta6rt_isa_retarget_call(g_base + kWaitCalls[1], kWaits[1], wait) == GTA6RT_OK && gta6rt_isa_retarget_call(g_base + kRestCall, kRest, rest) == GTA6RT_OK;
+}
+
 void choose(const char* text) {
     std::lock_guard lk(g_mu);
     if (const std::string refused = g_graphics.choose(text ? text : ""); !refused.empty()) say("graphics settings not taken: %s", refused.c_str());
@@ -366,6 +478,8 @@ void install_fixes(std::uint64_t exe_base, const std::string& state_dir) {
               {"sound mixer gives its lock back", &unlock_the_sound_mixer},
               {"larger job pool", &enlarge_the_job_pool},
               {"loader rests when memory is refused", &rest_the_loader}});
+    if (asked_ms("GTA6RT_TITLE_STEP_MS") > 66) make({{"the world keeps time in long frames", &keep_the_time}});
+    if (asked_ms("GTA6RT_TITLE_SOUND_ROUND_MS") > 15) make({{"fewer rounds of sound", &fewer_rounds_of_sound}});
 
     if (!state_dir.empty()) {
         g_file = state_dir + "/title-graphics.txt";
