@@ -1,25 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <!-- Pocket VI app icon: the game's name as plain lettering, drawn for this app (not Rockstar's logo artwork). -->
+  <!-- Pocket VI's icon: its name in outlines of Antonio Bold (OFL, Fonts/Antonio-OFL.txt) over the colours of the app's home page. -->
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#7C5CFF"/>
-      <stop offset="1" stop-color="#00C2FF"/>
+    <linearGradient id="c" x1="0.05" y1="0" x2="0.95" y2="1">
+      <stop offset="0" stop-color="#5A1E9E"/><stop offset="0.5" stop-color="#F0246E"/><stop offset="1" stop-color="#FF9A3D"/>
     </linearGradient>
-    <radialGradient id="glow" cx="0.2" cy="0.12" r="0.75">
-      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.28"/>
-      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
-    </radialGradient>
-    <filter id="soft" x="-20%" y="-20%" width="140%" height="150%">
-      <feDropShadow dx="0" dy="24" stdDeviation="26" flood-color="#0A0C12" flood-opacity="0.40"/>
-    </filter>
   </defs>
-  <rect width="1024" height="1024" fill="url(#bg)"/>
-  <rect width="1024" height="1024" fill="url(#glow)"/>
-  <g transform="translate(0,-52)" filter="url(#soft)">
-    <text x="527" y="372" text-anchor="middle" font-family="DejaVu Sans, Helvetica, Arial, sans-serif" font-weight="700"
-          font-size="132" letter-spacing="30" fill="#FFFFFF" fill-opacity="0.94">GTA</text>
-    <!-- V and I built from rounded strokes -->
-    <path d="M 317 470 L 432 810 L 547 470" fill="none" stroke="#FFFFFF" stroke-width="104" stroke-linecap="round" stroke-linejoin="round"/>
-    <line x1="707" y1="470" x2="707" y2="810" stroke="#FFFFFF" stroke-width="104" stroke-linecap="round"/>
-  </g>
+  <rect width="1024" height="1024" fill="url(#c)"/>
+  <path d="M330 0H470L290 1024H150Z" fill="#fff" fill-opacity=".09"/>
+  <path d="M640 0H710L530 1024H460Z" fill="#000" fill-opacity=".13"/>
+  <path d="M900 0H1080L900 1024H720Z" fill="#fff" fill-opacity=".12"/>
+  <path d="M223.8 322V158.7H261.3Q271 158.7 277.5 161.7Q283.9 164.7 287.6 170.5Q291.3 176.3 292.9 184.9Q294.5 193.5 294.5 204.7V208.2Q294.5 223.9 291.8 235Q289 246.1 282 251.9Q274.9 257.6 262.1 257.6H248.7V322ZM248.7 237.1H257.2Q262.7 237.1 265.4 234.3Q268.1 231.5 268.9 225.1Q269.8 218.7 269.8 207.9V204.7Q269.7 191.5 267.5 184.6Q265.3 177.8 257.4 177.8H248.7Z M365.6 323.9Q352.9 323.9 344.9 318.5Q336.9 313.1 333.1 302.5Q329.2 291.9 329.2 276.4V201.7Q329.2 187.6 333 177.6Q336.7 167.5 344.7 162.2Q352.8 156.8 365.9 156.8Q375.7 156.8 382.5 159.8Q389.3 162.9 393.4 168.7Q397.6 174.5 399.5 182.8Q401.4 191.1 401.4 201.7V276.4Q401.4 291.9 397.8 302.5Q394.1 313.1 386.2 318.5Q378.3 323.9 365.6 323.9ZM365.6 302.3Q370.3 302.3 372.6 299.5Q374.9 296.8 375.7 291.1Q376.5 285.4 376.5 276.6V200.6Q376.5 189.9 374.5 184.1Q372.5 178.3 365.9 178.3Q359.1 178.3 356.7 183.9Q354.3 189.5 354.3 200.5V276.6Q354.3 285.5 355.1 291.2Q355.9 297 358.3 299.6Q360.8 302.3 365.6 302.3Z M477.5 323.9Q465.6 323.9 457.7 318.4Q449.8 312.9 445.9 302.4Q441.9 291.8 441.9 276.9V205.8Q441.9 194.5 443.8 185.5Q445.6 176.5 449.8 170.1Q454 163.7 460.9 160.3Q467.9 156.9 478.1 156.9Q487.4 156.9 493.9 159.9Q500.5 162.9 504.6 168.6Q508.7 174.2 510.6 182.2Q512.5 190.3 512.5 200.3V222.7H488.5V201.9Q488.5 189.8 486.5 184.1Q484.4 178.4 478.3 178.4Q471.5 178.4 469.3 184.6Q467 190.7 467 201.8V278Q467 286.6 468 292Q468.9 297.4 471.2 300Q473.6 302.5 477.7 302.5Q484 302.5 486.3 296.6Q488.5 290.6 488.5 277.7V254.4H512.9V277.5Q512.9 293 509.3 303.3Q505.7 313.7 497.8 318.8Q490 323.9 477.5 323.9Z M553.9 322V158.7H578.7V233.9L603.6 158.7H629.3L602.2 239.2L631.4 322H605.2L578.9 245.7V322Z M664.9 322V158.7H719.6V180.1H689.7V227.6H718.1V248.6H689.7V300.6H720.7V322Z M767.6 322V180.2H748.5V158.7H810.8V180.2H792.4V322Z" fill="#F3EEE6"/>
+  <path d="M372.3 892 292.4 376.4H367.1L400.8 609.3L421.6 773.3H423.6L441.5 609.3L469.6 376.4H542.8L469.3 892Z M624.1 892V376.4H702.6V892Z" fill="#F3EEE6"/>
 </svg>
