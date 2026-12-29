@@ -1,5 +1,6 @@
 #include "metal_upscaler.h"
 
+#include <gta6rt_metal/compile_again.h>
 #include <gta6rt_metal/own_programs.h>
 
 #import <CoreGraphics/CoreGraphics.h>
@@ -102,7 +103,7 @@ const gta6rt::metal::OwnProgram kUpscaler("upscaler", "Enlarges a picture drawn 
 id<MTLLibrary> kernel_library(id<MTLDevice> device, std::string& why) {
     return kUpscaler.library([&](const char* text, std::string* w) {
         NSError* error = nil;
-        id<MTLLibrary> lib = [device newLibraryWithSource:@(text) options:nil error:&error];
+        id<MTLLibrary> lib = gta6rt::metal::compile_again([&](NSError** e) { return [device newLibraryWithSource:@(text) options:nil error:e]; }, &error);
         if (!lib) *w = error ? error.localizedDescription.UTF8String : "?";
         return lib;
     }, &why);
@@ -156,7 +157,8 @@ struct MetalUpscaler::Impl {
         auto make = [&](const char* name) -> id<MTLComputePipelineState> {
             id<MTLFunction> fn = [lib newFunctionWithName:[NSString stringWithUTF8String:name]];
             NSError* e = nil;
-            id<MTLComputePipelineState> ps = fn ? [device newComputePipelineStateWithFunction:fn error:&e] : nil;
+            id<MTLComputePipelineState> ps = nil;
+            if (fn) ps = gta6rt::metal::compile_again([&](NSError** x) { return [device newComputePipelineStateWithFunction:fn error:x]; }, &e);
             if (!ps) why = std::string("upscale kernel ") + name + ": " + (e ? e.localizedDescription.UTF8String : "no function");
             return ps;
         };

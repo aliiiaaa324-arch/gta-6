@@ -87,6 +87,7 @@ jobs:
           done
           clang++ -std=c++20 -O1 -Wall -Wextra metal/tests/wire_ready_test.cpp -o /tmp/wire_ready_test && /tmp/wire_ready_test
           clang++ -std=c++20 -O1 -Wall -Wextra metal/tests/front_gate_test.cpp -o /tmp/front_gate_test && /tmp/front_gate_test
+          clang++ -std=c++20 -O1 -Wall -Wextra metal/tests/compile_again_test.cpp -o /tmp/compile_again_test && /tmp/compile_again_test
           clang++ -std=c++20 -O1 -Id3d12_metal/src d3d12_metal/tests/frame_pacer_console_test.cpp -o /tmp/frame_pacer_console_test
           env -u GTA6RT_FRAME_STATS /tmp/frame_pacer_console_test
           GTA6RT_FRAME_STATS=console /tmp/frame_pacer_console_test

@@ -19,6 +19,7 @@
 #include <unistd.h>
 
 #include <gta6rt_hud/stats.h>
+#include <gta6rt_metal/compile_again.h>
 
 namespace gta6rt::gpu {
 
@@ -404,6 +405,7 @@ id<MTLLibrary> MetalLibrary::mtl(std::string* error) {
         }
         if (!library_ && error) *error = error_;
         out = library_;
+        if (compiler_went_away(error_)) error_.clear();  // it says nothing about this text: who needs it next asks again
     }
     if (out && (options_.read || !source_.empty())) device_->text_libraries().used(this);
     return out;
@@ -1103,6 +1105,7 @@ void CompileQueue::forget(PipelineCore* p) {
 
 void CompileQueue::run() {
     pthread_setname_np("gta6rt pipeline compile");
+    compile_thread = true;
     std::unique_lock lock(mutex_);
     int qos_now = -1;
     const auto set_qos = [&](std::size_t pr) {
@@ -1762,7 +1765,7 @@ P MetalDevice::archive_build(id descriptor, bool* hit, NSError** error, Make&& m
     }
     [descriptor setBinaryArchives:nil];
     const double t1 = now_seconds();
-    P p = make(kReflect, error);
+    P p = compile_again([&](NSError** e) { return make(kReflect, e); }, error);
     const double compile_dt = now_seconds() - t1;
     if (!lookup) return p;
     {

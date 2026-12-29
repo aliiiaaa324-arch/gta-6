@@ -3,6 +3,7 @@
 #import <objc/message.h>
 
 #include <gta6rt_hud/stats.h>
+#include <gta6rt_metal/compile_again.h>
 #include <gta6rt_metal/own_programs.h>
 
 #include <TargetConditionals.h>
@@ -320,9 +321,10 @@ id<MTLComputePipelineState> MetalDevice::builtin_kernel(const char* name) {
         MTLComputePipelineDescriptor* d = [MTLComputePipelineDescriptor new];
         d.computeFunction = [builtin_library_ newFunctionWithName:@(name)];
         d.label = @(name);
-        p = d.computeFunction ? [device_ newComputePipelineStateWithDescriptor:d options:MTLPipelineOptionNone
-                                                                    reflection:nil error:&error]
-                              : nil;
+        if (d.computeFunction)
+            p = compile_again([&](NSError** e) {
+                return [device_ newComputePipelineStateWithDescriptor:d options:MTLPipelineOptionNone reflection:nil error:e];
+            }, &error);
         if (!p) log("builtin kernel %s: %s", name, error.localizedDescription.UTF8String);
     }
     kernels_[name] = p;
@@ -682,7 +684,8 @@ id<MTLLibrary> MetalDevice::compile_msl(const std::string& source, std::uint32_t
     NSError* err = nil;
     const double t0 = now_seconds();
     NSString* text = [[NSString alloc] initWithBytes:source.data() length:source.size() encoding:NSUTF8StringEncoding];
-    id<MTLLibrary> lib = text ? [device_ newLibraryWithSource:text options:options error:&err] : nil;
+    id<MTLLibrary> lib = nil;
+    if (text) lib = compile_again([&](NSError** e) { return [device_ newLibraryWithSource:text options:options error:e]; }, &err);
     if (seconds) *seconds = now_seconds() - t0;
     if (!lib && error) *error = err ? err.localizedDescription.UTF8String : "source is not UTF-8";
     return lib;
@@ -1089,7 +1092,7 @@ id<MTLRenderPipelineState> MetalDevice::compose_pipeline(MTLPixelFormat format, 
         ca.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
     }
     NSError* error = nil;
-    id<MTLRenderPipelineState> pso = [device_ newRenderPipelineStateWithDescriptor:pd error:&error];
+    id<MTLRenderPipelineState> pso = compile_again([&](NSError** e) { return [device_ newRenderPipelineStateWithDescriptor:pd error:e]; }, &error);
     if (!pso) log("compose pipeline: %s", error.localizedDescription.UTF8String);
     compose_[{format, blend}] = pso;
     return pso;

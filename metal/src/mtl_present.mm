@@ -13,6 +13,7 @@
 #include <mutex>
 
 #include <gta6rt_hud/stats.h>
+#include <gta6rt_metal/compile_again.h>
 #include <gta6rt_metal/own_programs.h>
 
 namespace gta6rt::metal {
@@ -102,7 +103,7 @@ id<MTLRenderPipelineState> tone_pipeline(id<MTLDevice> device, MTLPixelFormat fo
     NSError* error = nil;
     std::string why = "no library";
     id<MTLLibrary> lib = kTone.library([&](const char* text, std::string* w) {
-        id<MTLLibrary> l = [device newLibraryWithSource:@(text) options:nil error:&error];
+        id<MTLLibrary> l = compile_again([&](NSError** e) { return [device newLibraryWithSource:@(text) options:nil error:e]; }, &error);
         if (!l && error) *w = error.localizedDescription.UTF8String;
         return l;
     }, &why);
@@ -112,7 +113,7 @@ id<MTLRenderPipelineState> tone_pipeline(id<MTLDevice> device, MTLPixelFormat fo
         pd.vertexFunction = [lib newFunctionWithName:@"tone_vs"];
         pd.fragmentFunction = [lib newFunctionWithName:@"tone_ps"];
         pd.colorAttachments[0].pixelFormat = format;
-        pso = [device newRenderPipelineStateWithDescriptor:pd error:&error];
+        pso = compile_again([&](NSError** e) { return [device newRenderPipelineStateWithDescriptor:pd error:e]; }, &error);
     }
     if (!pso) log("tone-mapped compose pipeline: %s", lib && error ? error.localizedDescription.UTF8String : why.c_str());
     cache[key] = pso;
