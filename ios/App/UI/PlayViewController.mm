@@ -85,16 +85,13 @@ static const via::app::ValueOf kChosen = [](const std::string& key) { return [VI
         self->_round.transform = highlighted ? CGAffineTransformMakeScale(0.93, 0.93) : CGAffineTransformIdentity;
     }];
 }
-- (void)setEnabled:(BOOL)enabled {
-    [super setEnabled:enabled];
-    self.alpha = enabled ? 1 : 0.45;
-}
 @end
 
 @implementation VIaPlayViewController {
     UILabel *_title, *_detail;
     UIView *_state, *_note, *_debugger;
     UISwitch* _boost;
+    NSArray<UIView*>*_parts, *_lines;  // the rows in _state, and what is between them
 }
 
 - (void)viewDidLoad {
@@ -149,7 +146,7 @@ static RunLogState BadEnd() {
 
     [_play removeFromSuperview];
     const BOOL starts = step.starts_game && step.fix == Check::Fix::None;
-    NSString* symbol = starts || waiting ? @"play.fill" : step.fix == Check::Fix::AddGame ? @"folder.fill" : step.fix == Check::Fix::EnableJit ? @"bolt.fill" : @"arrow.right";
+    NSString* symbol = step.fix == Check::Fix::None || waiting ? @"play.fill" : step.fix == Check::Fix::AddGame ? @"folder.fill" : step.fix == Check::Fix::EnableJit ? @"bolt.fill" : @"arrow.right";
     VIaPlayButton* b = [[VIaPlayButton alloc] initWithName:starts && [VIaSaves inUse].files ? @"Continue" : ns_of(step.button) symbol:symbol waiting:waiting];
     [b addAction:[UIAction actionWithHandler:^(UIAction*) {
         if (weak) [VIaSetup.shared goFrom:weak];
@@ -188,10 +185,14 @@ static RunLogState BadEnd() {
     UILabel* name = [VIaRows label:@"FPS Boost" size:U(13.4) weight:UIFontWeightSemibold color:VIaTheme.textPrimary];
     UIStackView* boost = [[UIStackView alloc] initWithArrangedSubviews:@[ name, [VIaRows caption:@"Lighter picture, more frames"], _boost ]];
     [name setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [_boost setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     boost.spacing = U(9);
     boost.alignment = UIStackViewAlignmentCenter;
     [rows addObject:boost];
     for (UIView* row in rows) [_state addSubview:row];
+    _lines = @[ [VIaRows separator], [VIaRows separator], [VIaRows separator] ];
+    for (UIView* line in _lines) [_state addSubview:line];
+    _parts = rows;
     [self.view addSubview:_state];
 
     [_note removeFromSuperview];
@@ -324,8 +325,9 @@ static RunLogState BadEnd() {
     _detail.frame = CGRectMake(m, under, wide, high);
     _note.frame = CGRectMake(m, under, wide, U(38));
     _state.frame = CGRectMake(m, card, wide, bottom - card);
-    const CGFloat step = (bottom - card) / _state.subviews.count, in = U(15);
-    [_state.subviews enumerateObjectsUsingBlock:^(UIView* row, NSUInteger i, BOOL*) { row.frame = CGRectMake(in, step * i, wide - 2 * in, step); }];
+    const CGFloat step = (bottom - card) / MAX(_parts.count, 1), in = U(15);
+    [_parts enumerateObjectsUsingBlock:^(UIView* row, NSUInteger i, BOOL*) { row.frame = CGRectMake(in, step * i, wide - 2 * in, step); }];
+    [_lines enumerateObjectsUsingBlock:^(UIView* line, NSUInteger i, BOOL*) { line.frame = CGRectMake(in, step * (i + 1), wide - 2 * in, 1); }];
     if (CGAffineTransformIsIdentity(_play.transform)) _play.frame = CGRectMake(right, top, w - m - right, bottom - top);
     const CGSize d = [_debugger systemLayoutSizeFittingSize:UILayoutFittingCompressedSize];
     _debugger.frame = CGRectMake(w - m - d.width - U(14), top + U(14), d.width, d.height);
