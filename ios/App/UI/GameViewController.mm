@@ -124,6 +124,7 @@ static void PushTouchState(const via::app::TouchState& t) {
     const BOOL hardware = VIaPadHub.shared.primary != nil;
     _pad.hidden = !VIaSettings.shared.touchControlsEnabled || hardware;
     _menu.hidden = !_pad.hidden;  // they have their own
+    _performance.amongButtons = !_pad.hidden;
     [self routeTouch];
 }
 

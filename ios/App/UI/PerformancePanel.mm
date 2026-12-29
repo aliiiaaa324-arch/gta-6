@@ -104,6 +104,11 @@ NSString* percent(double part) { return part < 0 ? @"–" : [NSString stringWith
     [self follow];
 }
 
+- (void)setAmongButtons:(BOOL)among {
+    _amongButtons = among;
+    [self setNeedsLayout];
+}
+
 - (void)follow {
     const std::string mode = [VIaSettings.shared valueOf:"hud"];
     const BOOL on = _shown && mode != "off";
@@ -166,11 +171,19 @@ NSString* percent(double part) { return part < 0 ? @"–" : [NSString stringWith
     if (!over) return;
     const CGFloat u = VIaTheme.unit;
     const UIEdgeInsets safe = over.safeAreaInsets;
-    const CGSize size = _full ? CGSizeMake(184 * u, 351 * u) : CGSizeMake(104 * u, 25 * u);
+    const CGSize size = _full ? CGSizeMake(184 * u, 356 * u) : CGSizeMake(104 * u, 25 * u);
     const BOOL right = [VIaSettings.shared valueOf:"hud_side"] == "right";
     const CGFloat side = std::max<CGFloat>(right ? safe.right : safe.left, 10) + 4;
-    const CGRect frame = CGRectMake(right ? over.bounds.size.width - side - size.width : side, 10 * u, size.width, size.height);
-    if (!CGRectEqualToRect(frame, self.frame)) self.frame = frame;
+    const CGFloat w = over.bounds.size.width, h = over.bounds.size.height;
+    CGFloat x = right ? w - side - size.width : side, y = 10 * u, scale = 1;
+    if (_full && _amongButtons) {
+        y = 52 * u;  // under their upper row
+        scale = std::min<CGFloat>(1, (h - y - 6 * u) / size.height);
+        x = right ? w * 0.66 - size.width * scale : w * 0.305;
+    }
+    self.transform = CGAffineTransformMakeScale(scale, scale);
+    self.bounds = CGRectMake(0, 0, size.width, size.height);
+    self.center = CGPointMake(x + size.width * scale / 2, y + size.height * scale / 2);
 }
 
 // ---- drawing, in units of the theme

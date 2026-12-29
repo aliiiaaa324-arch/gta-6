@@ -8,6 +8,7 @@ NS_ASSUME_NONNULL_BEGIN
 // this phone; what is not known is a dash. Touches go through it to the game.
 @interface VIaPerformancePanel : UIView
 @property(nonatomic, weak) CAMetalLayer* surface;  // the game's picture
+@property(nonatomic) BOOL amongButtons;            // the on-screen buttons are there: everything goes between them
 @property(nonatomic) BOOL shown;                   // whether its screen is in front: it measures only then
 @end
 
