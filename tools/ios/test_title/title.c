@@ -4,9 +4,10 @@
 // It does what the retail title does, with the console's calls (vtable slots of the Xbox D3D12, docs in d3d12_vulkan/shims): a window
 // through user32, D3D12XboxCreateDevice, resources through device slot 127, the console's frame loop (device slots 78 to 80), barriers
 // through list slot 146, a pipeline through slot 57 (the native description) and one through slot 10, textures read through descriptor
-// tables, buffers placed on its own memory (device slot 133), a compute pass, and PresentX with a frame token.
+// tables, buffers placed on its own memory (device slot 133), a compute pass, lists recorded by several threads at once, two queues that
+// wait for each other's values in memory (list slots 71 to 74), and PresentX with a frame token.
 //
-// Command line, all optional: "scene=clear|draw|native|texture|memory|compute|all" (all), "frames=N" (0: until the window closes). The
+// Command line, all optional: "scene=clear|draw|native|texture|memory|compute|threads|all" (all), "frames=N" (0: until the window closes). The
 // exit code is 0, or the number of the step that failed (enum Step); the last step is also in the log.
 typedef unsigned char u8;
 typedef unsigned short u16;
@@ -22,6 +23,13 @@ IMPORT const char* GetCommandLineA(void);
 IMPORT u64 GetTickCount64(void);
 IMPORT void* CreateEventA(void*, i32, i32, const char*);
 IMPORT u32 WaitForSingleObject(void*, u32);
+IMPORT void* CreateSemaphoreW(void*, i32, i32, const u16*);
+IMPORT i32 ReleaseSemaphore(void*, i32, i32*);
+IMPORT i32 SetEvent(void*);
+IMPORT void* CreateThread(void*, u64, u32 (*)(void*), void*, u32, u32*);
+IMPORT i32 SwitchToThread(void);
+IMPORT void AcquireSRWLockExclusive(void**);
+IMPORT void ReleaseSRWLockExclusive(void**);
 
 typedef struct { u32 size, style; void* proc; i32 cls_extra, wnd_extra; void *instance, *icon, *cursor, *brush; const char *menu, *name; void* small; } WndClass;
 typedef struct { void* window; u32 message; u64 wparam, lparam; u32 time; i32 x, y; u32 pad; } Msg;
@@ -57,18 +65,21 @@ static const Guid kFence = {0x0a753dcf, 0xc4d8, 0x4b91, {0xad, 0xf6, 0xbe, 0x5a,
 #define CALL0(ret, object, slot) (((ret(*)(void*))(*(void***)(object))[slot])(object))
 enum {
     kBlobPointer = 3, kBlobSize = 4, kResourceMap = 8, kHeapCpuStart = 9, kHeapGpuStart = 10, kAllocatorReset = 8,
-    kFenceValue = 8, kFenceEvent = 9, kQueueExecute = 10, kQueueSignal = 16, kQueuePresent = 32,
+    kRelease = 2, kFenceValue = 8, kFenceEvent = 9, kQueueExecute = 10, kQueueSignal = 16, kQueuePresent = 32,
     kDevQueue = 8, kDevAllocator = 9, kDevPipeline = 10, kDevList = 12, kDevHeap = 14, kDevIncrement = 15, kDevRoot = 16, kDevSrv = 18,
-    kDevUav = 19, kDevRtv = 20, kDevCommitted = 27, kDevFence = 36, kDevNative = 57, kDevCompute = 62, kDevInterval = 78,
+    kDevUav = 19, kDevRtv = 20, kDevCommitted = 27, kDevFence = 36, kDevQueueX = 48, kDevNative = 57, kDevCompute = 62, kDevListX = 73,
+    kDevInterval = 78,
     kDevSchedule = 79, kDevWaitFrame = 80, kDevCommittedX = 127, kDevPlacedX = 133,
     kListClose = 9, kListDraw = 12, kListDispatch = 14, kListCopyTexture = 16, kListTopology = 20, kListViewports = 21, kListScissors = 22,
     kListPipeline = 25, kListHeaps = 32, kListComputeRoot = 33, kListRoot = 34, kListComputeTable = 35, kListTable = 36,
-    kListComputeConstants = 39, kListConstants = 40, kListTargets = 50, kListClear = 52, kListReset = 139, kListBarrier = 146,
+    kListComputeConstants = 39, kListConstants = 40, kListTargets = 50, kListClear = 52, kListWrite32 = 71, kListWrite64 = 72,
+    kListWait64 = 74, kListReset = 139, kListBarrier = 146,
 };
 
 typedef struct { u32 type, cpu_page, pool, node, visible; } HeapProperties;
 typedef struct { u32 dimension; u64 alignment, width; u32 height; u16 depth, mips; u32 format, samples, quality, layout, flags; } ResourceDesc;
-typedef struct { ResourceDesc base; u32 mip_region[3]; } ResourceDesc1;
+typedef struct { u32 dimension; u64 alignment, width; u32 height; u16 depth, mips; u32 format, samples, quality, layout, flags, mip_region[3]; } ResourceDesc1;
+_Static_assert(sizeof(ResourceDesc1) == 64, "D3D12_RESOURCE_DESC1");
 typedef struct { u32 format; f32 colour[4]; } ClearValue;
 typedef struct { u32 sync_before, sync_after, access_before, access_after, layout_before, layout_after; void* resource; u32 range[6], flags; } TextureBarrier;
 typedef struct { u32 type, count; const void* barriers; } BarrierGroup;
@@ -100,11 +111,12 @@ typedef struct { u64 token; u32 count; void* const* resources; const i32* source
 
 enum Step {
     kStepWindow = 1, kStepMemory, kStepDevice, kStepQueue, kStepFence, kStepList, kStepTargets, kStepRoot, kStepPipeline, kStepNative,
-    kStepTexture, kStepCompute, kStepInterval, kStepFrame, kStepPresent, kStepWait,
+    kStepTexture, kStepCompute, kStepInterval, kStepFrame, kStepPresent, kStepWait, kStepThreads, kStepOrder,
 };
 enum { kWidth = 1280, kHeight = 720, kTextW = 256, kTextH = 64, kPitch = 1024, kFrames = 2, kRgba8 = 28 };
-enum { kClear = 0, kDraw = 1, kNative = 2, kTexture = 4, kCompute = 8, kMemory = 16, kAll = 31 };
-enum { kSrvText = 0, kSrvWaves = 1, kUavWaves = 2 };
+enum { kClear = 0, kDraw = 1, kNative = 2, kTexture = 4, kCompute = 8, kMemory = 16, kThreads = 32, kAll = 63 };
+enum { kWorkers = 4, kJobs = 8, kTile = 32 };
+enum { kSrvText = 0, kSrvWaves = 1, kUavWaves = 2, kSrvTiles = 3, kViews = kSrvTiles + kFrames * kJobs };
 
 int _fltused = 0;
 void* memset(void* to, int value, u64 n) { u8* p = to; while (n--) *p++ = (u8)value; return to; }
@@ -184,10 +196,10 @@ static u8* g_upload_pixels[kFrames];
 static u64 g_rtv_start, g_view_cpu, g_view_gpu;
 static u32 g_rtv_step, g_view_step;
 
-static void barrier(void* resource, u32 sync_before, u32 access_before, u32 layout_before, u32 sync_after, u32 access_after, u32 layout_after) {
+static void barrier(void* list, void* resource, u32 sync_before, u32 access_before, u32 layout_before, u32 sync_after, u32 access_after, u32 layout_after) {
     TextureBarrier b = {sync_before, sync_after, access_before, access_after, layout_before, layout_after, resource, {0, 1, 0, 1, 0, 1}, 0};
     BarrierGroup group = {1, 1, &b};
-    CALL(void, g_list, kListBarrier, u32, const BarrierGroup*)(g_list, 1, &group);
+    CALL(void, list, kListBarrier, u32, const BarrierGroup*)(list, 1, &group);
 }
 enum { kAnyLayout = -1, kCommon = 0, kRenderTarget = 2, kUnordered = 3, kShaderRead = 6, kCopyDest = 8 };
 enum { kSyncNone = 0, kSyncPixel = 0x10, kSyncTarget = 0x40, kSyncCompute = 0x80, kSyncCopy = 0x200 };
@@ -196,7 +208,7 @@ enum { kNoAccess = (int)0x80000000, kTargetAccess = 8, kUnorderedAccess = 0x10, 
 static void* make_texture(u32 width, u32 height, u32 flags, u32 heap_flags, enum Step step) {
     // As the retail title makes its render targets: slot 127, the console's layout word and a console bit above the PC flags.
     const HeapProperties heap = {1, 0, 0, 0, 0};
-    const ResourceDesc1 desc = {{3, 0, width, height, 1, 1, kRgba8, 1, 0, 0x101, flags | 0x200000}, {0, 0, 0}};
+    const ResourceDesc1 desc = {3, 0, width, height, 1, 1, kRgba8, 1, 0, 0x101, flags | 0x200000, {0, 0, 0}};
     const ClearValue clear = {kRgba8, {0, 0, 0, 1}};
     void* made = 0;
     const i32 hr = CALL(i32, g_device, kDevCommittedX, const HeapProperties*, u32, const ResourceDesc1*, u32, const ClearValue*, void*, u32, const u32*,
@@ -207,31 +219,33 @@ static void* make_texture(u32 width, u32 height, u32 flags, u32 heap_flags, enum
 
 // A buffer for the text's pixels. On the title's own memory, which is how the retail title hands the GPU what it reads: physical pages
 // mapped into a window for one frame, a committed block for the other. Else in an upload heap.
-static void make_upload(u32 i, int own_memory) {
+static void* make_upload(u32 i, int own_memory, u8** pixels) {
     const u64 bytes = kPitch * kTextH;
     const ResourceDesc desc = {1, 0, bytes, 1, 1, 1, 0, 1, 0, 1, 0};
+    void* made = 0;
     i32 hr;
     if (own_memory) {
         u64 count = 1, page = 0;
         if (i & 1) {
-            g_upload_pixels[i] = XMemVirtualAlloc(0, bytes, 0x3000, 1, 4);
+            *pixels = XMemVirtualAlloc(0, bytes, 0x3000, 1, 4);
         } else {
             need(XMemAllocatePhysicalPages(0, &count, &page) && count == 1, kStepTexture, "XMemAllocatePhysicalPages", 0);
             void* const window = XMemVirtualAlloc(0, bytes, 0x20402000, 1, 4);
-            g_upload_pixels[i] = window ? XMemMapPhysicalPages(window, count, &page) : 0;
+            *pixels = window ? XMemMapPhysicalPages(window, count, &page) : 0;
         }
-        need(g_upload_pixels[i] != 0, kStepTexture, "memory of the title's own", (i32)i);
-        hr = CALL(i32, g_device, kDevPlacedX, void*, const ResourceDesc*, u32, const void*, const Guid*, void**)(g_device, g_upload_pixels[i], &desc,
-                                                                                                               (u32)kAnyLayout, 0, &kResource, &g_upload[i]);
-        need(hr >= 0 && g_upload[i], kStepTexture, "a buffer on the title's memory (device slot 133)", hr);
-        return;
+        need(*pixels != 0, kStepTexture, "memory of the title's own", (i32)i);
+        hr = CALL(i32, g_device, kDevPlacedX, void*, const ResourceDesc*, u32, const void*, const Guid*, void**)(g_device, *pixels, &desc,
+                                                                                                               (u32)kAnyLayout, 0, &kResource, &made);
+        need(hr >= 0 && made, kStepTexture, "a buffer on the title's memory (device slot 133)", hr);
+        return made;
     }
     const HeapProperties heap = {2, 0, 0, 0, 0};
     hr = CALL(i32, g_device, kDevCommitted, const HeapProperties*, u32, const ResourceDesc*, u32, const void*, const Guid*, void**)(
-        g_device, &heap, 0, &desc, 0xAC3, 0, &kResource, &g_upload[i]);
-    need(hr >= 0 && g_upload[i], kStepTexture, "an upload buffer", hr);
-    hr = CALL(i32, g_upload[i], kResourceMap, u32, const void*, void**)(g_upload[i], 0, 0, (void**)&g_upload_pixels[i]);
-    need(hr >= 0 && g_upload_pixels[i], kStepTexture, "Map", hr);
+        g_device, &heap, 0, &desc, 0xAC3, 0, &kResource, &made);
+    need(hr >= 0 && made, kStepTexture, "an upload buffer", hr);
+    hr = CALL(i32, made, kResourceMap, u32, const void*, void**)(made, 0, 0, (void**)pixels);
+    need(hr >= 0 && *pixels, kStepTexture, "Map", hr);
+    return made;
 }
 
 static void make_device(void) {
@@ -281,7 +295,7 @@ static void make_device(void) {
 }
 
 static void* make_pipeline(const Bytecode* vs, const Bytecode* ps, int blended) {
-    static PipelineDesc d;  // too large for a stack frame without a probe
+    PipelineDesc d;
     memset(&d, 0, sizeof d);
     d.root = g_root;
     d.vs = *vs;
@@ -362,9 +376,9 @@ static void make_content(u32 scene) {
         g_triangle = make_native_pipeline();
         say("native pipeline made", 0, 0);
     }
-    if (!(scene & (kTexture | kCompute))) return;
+    if (!(scene & (kTexture | kCompute | kThreads))) return;
 
-    const u32 view_desc[4] = {0, 4, 1, 0};
+    const u32 view_desc[4] = {0, kViews, 1, 0};
     hr = CALL(i32, g_device, kDevHeap, const u32*, const Guid*, void**)(g_device, view_desc, &kHeap, &g_view_heap);
     need(hr >= 0 && g_view_heap, kStepTexture, "CreateDescriptorHeap", hr);
     g_view_cpu = CALL0(u64, g_view_heap, kHeapCpuStart);
@@ -375,7 +389,7 @@ static void make_content(u32 scene) {
     if (scene & kTexture) {
         g_text = make_texture(kTextW, kTextH, 0, 0, kStepTexture);
         CALL(void, g_device, kDevSrv, void*, const SrvDesc*, u64)(g_device, g_text, &srv, g_view_cpu + kSrvText * g_view_step);
-        for (u32 i = 0; i < kFrames; ++i) make_upload(i, scene & kMemory);
+        for (u32 i = 0; i < kFrames; ++i) g_upload[i] = make_upload(i, scene & kMemory, &g_upload_pixels[i]);
         say("text texture made", 0, 0);
     }
     if (scene & kCompute) {
@@ -392,23 +406,201 @@ static void make_content(u32 scene) {
 
 typedef struct { f32 seconds, aspect, rect[4]; u32 texture, frame; } Constants;
 
-static void draw_quad(Constants* c, f32 left, f32 bottom, f32 right, f32 top, u32 texture) {
+static void draw_quad(void* list, Constants* c, f32 left, f32 bottom, f32 right, f32 top, u32 texture) {
     c->rect[0] = left;
     c->rect[1] = bottom;
     c->rect[2] = right;
     c->rect[3] = top;
     c->texture = texture;
-    CALL(void, g_list, kListConstants, u32, u32, const void*, u32)(g_list, 0, 8, c, 0);
-    CALL(void, g_list, kListDraw, u32, u32, u32, u32)(g_list, 6, 1, 0, 0);
+    CALL(void, list, kListConstants, u32, u32, const void*, u32)(list, 0, 8, c, 0);
+    CALL(void, list, kListDraw, u32, u32, u32, u32)(list, 6, 1, 0, 0);
+}
+
+static void begin(void* list, void* allocator) {
+    i32 hr = CALL0(i32, allocator, kAllocatorReset);
+    need(hr >= 0, kStepFrame, "the allocator's Reset", hr);
+    hr = CALL(i32, list, kListReset, void*, void*)(list, allocator, 0);
+    need(hr >= 0, kStepFrame, "the list's Reset (slot 139)", hr);
+    if (g_view_heap) CALL(void, list, kListHeaps, u32, void* const*)(list, 1, &g_view_heap);
+}
+static void end(void* list) {
+    const i32 hr = CALL0(i32, list, kListClose);
+    need(hr >= 0, kStepFrame, "the list's Close", hr);
+}
+
+static void draw_on(void* list, u64 target) {
+    const f32 viewport[6] = {0, 0, kWidth, kHeight, 0, 1};
+    const i32 scissor[4] = {0, 0, kWidth, kHeight};
+    CALL(void, list, kListTargets, u32, const u64*, u32, const u64*)(list, 1, &target, 0, 0);
+    CALL(void, list, kListViewports, u32, const f32*)(list, 1, viewport);
+    CALL(void, list, kListScissors, u32, const i32*)(list, 1, scissor);
+    CALL(void, list, kListTopology, u32)(list, 4);
+    if (g_root) CALL(void, list, kListRoot, void*)(list, g_root);
+}
+
+static void dispatch_waves(void* list, const Constants* c) {
+    barrier(list, g_waves, kSyncNone, kNoAccess, (u32)kAnyLayout, kSyncCompute, kUnorderedAccess, kUnordered);
+    CALL(void, list, kListComputeRoot, void*)(list, g_root);
+    CALL(void, list, kListPipeline, void*)(list, g_waves_pipeline);
+    CALL(void, list, kListComputeConstants, u32, u32, const void*, u32)(list, 0, 8, c, 0);
+    CALL(void, list, kListComputeTable, u32, u64)(list, 2, g_view_gpu + kUavWaves * g_view_step);
+    CALL(void, list, kListDispatch, u32, u32, u32)(list, 32, 32, 1);
+}
+
+// ---- threads: in small, how the retail title makes a frame. Threads take jobs from a counter; each job makes a texture, a descriptor and
+// its own memory and records a list with them while the others do the same. The waves go to a second queue, and the two queues wait for
+// each other's values in memory. The main thread polls memory for what the jobs and the GPU write: on a phone's processor that only works
+// when every store that says "ready" is seen after the ones before it.
+typedef struct {
+    void *list, *pipeline, *allocator[kFrames], *upload[kFrames], *texture[kFrames];
+    u8* pixels[kFrames];
+    u64 note[4];         // what the job did, written before
+    volatile u64 ready;  // the frame it did it for, plus one
+} Job;
+static Job g_job[kJobs];
+static struct { u64 frame; u32 slot; f32 seconds; } g_now;
+static volatile i32 g_next, g_left;
+static void *g_work, *g_jobs_done, *g_lock;
+static u64 g_jobs_of[kWorkers + 1];  // under g_lock
+static void *g_waves_queue, *g_waves_list, *g_waves_allocator[kFrames], *g_end_list, *g_end_allocator[kFrames];
+enum { kBegun, kComputed, kDrawn, kValues, kAtLeast = 7 };
+static volatile u64* g_values;  // in the title's own memory: what the first queue has begun, the second has computed, the first has drawn
+
+static void* make_list(u32 type, void** allocators) {
+    for (u32 i = 0; i < kFrames; ++i) {
+        const i32 hr = CALL(i32, g_device, kDevAllocator, u32, const Guid*, void**)(g_device, type, &kAllocator, &allocators[i]);
+        need(hr >= 0 && allocators[i], kStepThreads, "CreateCommandAllocator", hr);
+    }
+    const u32 desc[2] = {type, 0};
+    void* list = 0;
+    const i32 hr = CALL(i32, g_device, kDevListX, const u32*, void*, void*, const Guid*, void**)(g_device, desc, allocators[0], 0, &kList, &list);
+    need(hr >= 0 && list, kStepThreads, "CreateCommandListX (device slot 73)", hr);
+    end(list);
+    return list;
+}
+
+static void do_job(u32 id, u32 thread) {
+    Job* const j = &g_job[id];
+    const u64 frame = g_now.frame;
+    const u32 slot = g_now.slot, view = kSrvTiles + slot * kJobs + id;
+    if (!j->list) {
+        j->pipeline = make_pipeline(&kQuadVs, &kQuadPs, 1);
+        j->list = make_list(0, j->allocator);
+    }
+    if (!j->upload[slot]) j->upload[slot] = make_upload(id + slot, 1, &j->pixels[slot]);
+    if (j->texture[slot]) CALL0(u32, j->texture[slot], kRelease);  // the frame that drew it is done
+    j->texture[slot] = make_texture(kTile, kTile, 0, 0, kStepThreads);
+    const SrvDesc srv = {kRgba8, 4, 0x1688, 0, {{0, 1, 0, 0}}};
+    CALL(void, g_device, kDevSrv, void*, const SrvDesc*, u64)(g_device, j->texture[slot], &srv, g_view_cpu + view * g_view_step);
+
+    u8* const pixels = j->pixels[slot];
+    const u32 colour = 0xFF000000 | (id & 1 ? 0xC0 : 0x30) | (id & 2 ? 0xC000 : 0x3000) | (id & 4 ? 0xC00000 : 0x300000);
+    for (u32 y = 0; y < kTile; ++y)
+        for (u32 x = 0; x < kTile; ++x) ((u32*)(pixels + y * kPitch))[x] = x % (kTile - 1) && y % (kTile - 1) ? colour : 0xFFFFFFFF;
+    char number[4] = "0";
+    number[0] = (char)('1' + thread);
+    draw_text(pixels, 13, 12, number, 0xFFFFFFFF);
+
+    begin(j->list, j->allocator[slot]);
+    barrier(j->list, j->texture[slot], kSyncNone, kNoAccess, (u32)kAnyLayout, kSyncCopy, kCopyAccess, kCopyDest);
+    const CopyLocation to = {j->texture[slot], 0, {{0}}}, from = {j->upload[slot], 1, {{0, kRgba8, kTile, kTile, 1, kPitch}}};
+    CALL(void, j->list, kListCopyTexture, const CopyLocation*, u32, u32, u32, const CopyLocation*, const void*)(j->list, &to, 0, 0, 0, &from, 0);
+    barrier(j->list, j->texture[slot], kSyncCopy, kCopyAccess, kCopyDest, kSyncPixel, kReadAccess, kShaderRead);
+    draw_on(j->list, g_rtv_start + slot * g_rtv_step);
+    CALL(void, j->list, kListPipeline, void*)(j->list, j->pipeline);
+    CALL(void, j->list, kListTable, u32, u64)(j->list, 1, g_view_gpu + view * g_view_step);
+    Constants c = {g_now.seconds, (f32)kWidth / kHeight, {0, 0, 0, 0}, 0, (u32)frame};
+    const u32 turn = (u32)(frame + id * 8) % 64;
+    const f32 left = -0.9625f + 0.17f * (f32)id, bottom = -0.93f + 0.004f * (f32)(turn < 32 ? turn : 64 - turn);
+    draw_quad(j->list, &c, left, bottom, left + 0.15f, bottom + 0.2666667f, 0);
+    end(j->list);
+
+    AcquireSRWLockExclusive(&g_lock);
+    ++g_jobs_of[thread];
+    ReleaseSRWLockExclusive(&g_lock);
+    for (u32 i = 0; i < 4; ++i) j->note[i] = (frame + 1) * 4 + i + id;
+    j->ready = frame + 1;
+    if (__sync_sub_and_fetch(&g_left, 1) == 0) SetEvent(g_jobs_done);
+}
+
+static void take_jobs(u32 thread) {
+    for (i32 id; (id = __sync_fetch_and_add(&g_next, 1)) < kJobs;) do_job((u32)id, thread);
+}
+static u32 worker(void* argument) {
+    for (;;) {
+        WaitForSingleObject(g_work, 0xFFFFFFFF);
+        take_jobs((u32)(u64)argument);
+    }
+}
+
+static void make_threads(void) {
+    const u32 desc[8] = {2, 0, 0, 0, 0, 0, 0, 0};
+    const i32 hr = CALL(i32, g_device, kDevQueueX, const u32*, const Guid*, void**)(g_device, desc, &kQueue, &g_waves_queue);
+    need(hr >= 0 && g_waves_queue, kStepThreads, "CreateCommandQueueX (device slot 48)", hr);
+    g_waves_list = make_list(2, g_waves_allocator);
+    g_end_list = make_list(0, g_end_allocator);
+    g_values = XMemVirtualAlloc(0, 0x10000, 0x3000, 1, 4);
+    g_work = CreateSemaphoreW(0, 0, 0x7FFFFFFF, 0);
+    g_jobs_done = CreateEventA(0, 0, 0, 0);
+    need(g_values && g_work && g_jobs_done, kStepThreads, "memory, a semaphore and an event", 0);
+    for (u32 i = 0; i < kWorkers; ++i) need(CreateThread(0, 0x20000, worker, (void*)(u64)i, 0, 0) != 0, kStepThreads, "CreateThread", (i32)i);
+    say("threads started: ", kWorkers, 10);
+}
+
+// Polls a value that another thread or the GPU raises.
+static void wait_for(const volatile u64* at, u64 value, const char* what) {
+    const u64 began = GetTickCount64();
+    for (u32 turn = 1; *at < value; ++turn) {
+        __builtin_ia32_pause();
+        if (turn % 256) continue;
+        SwitchToThread();
+        need(GetTickCount64() - began < 20000, kStepWait, what, (i32)*at);
+    }
+}
+
+static void do_jobs(u64 frame, u32 slot, f32 seconds) {
+    g_now.frame = frame;
+    g_now.slot = slot;
+    g_now.seconds = seconds;
+    g_left = kJobs;
+    g_next = 0;  // the jobs can be taken from here on
+    ReleaseSemaphore(g_work, kWorkers, 0);
+    take_jobs(kWorkers);
+    for (u32 id = 0; id < kJobs; ++id) {
+        const Job* const j = &g_job[id];
+        wait_for(&j->ready, frame + 1, "a job was not done in 20 s");
+        for (u32 i = 0; i < 4; ++i) need(j->note[i] == (frame + 1) * 4 + i + id, kStepOrder, "a job said ready before its results were there", (i32)i);
+    }
+    need(WaitForSingleObject(g_jobs_done, 20000) == 0, kStepThreads, "the event of the last job", 0);
+}
+
+static void submit_threads(u64 frame, u32 slot, f32 seconds) {
+    const Constants c = {seconds, (f32)kWidth / kHeight, {0, 0, 0, 0}, 0, (u32)frame};
+    begin(g_waves_list, g_waves_allocator[slot]);
+    CALL(void, g_waves_list, kListWait64, volatile u64*, u32, u64, u32)(g_waves_list, &g_values[kBegun], kAtLeast, frame + 1, 0);
+    dispatch_waves(g_waves_list, &c);
+    CALL(void, g_waves_list, kListWrite64, volatile u64*, u64, u32, u32)(g_waves_list, &g_values[kComputed], frame + 1, 0, 0);
+    end(g_waves_list);
+    CALL(void, g_waves_queue, kQueueExecute, u32, void* const*)(g_waves_queue, 1, &g_waves_list);  // waits for the lists below
+
+    begin(g_end_list, g_end_allocator[slot]);
+    barrier(g_end_list, g_target[slot], kSyncTarget, kTargetAccess, kRenderTarget, kSyncNone, kNoAccess, kCommon);
+    CALL(void, g_end_list, kListWrite32, volatile u64*, u32, u32, u32)(g_end_list, &g_values[kDrawn], (u32)frame + 1, 0, 0);
+    end(g_end_list);
+    void* lists[kJobs + 2] = {g_list};
+    for (u32 id = 0; id < kJobs; ++id) lists[1 + id] = g_job[id].list;
+    lists[kJobs + 1] = g_end_list;
+    CALL(void, g_queue, kQueueExecute, u32, void* const*)(g_queue, kJobs + 2, lists);
 }
 
 static void record(u32 scene, u64 frame, u32 slot, f32 seconds) {
-    i32 hr = CALL0(i32, g_allocator[slot], kAllocatorReset);
-    need(hr >= 0, kStepFrame, "the allocator's Reset", hr);
-    hr = CALL(i32, g_list, kListReset, void*, void*)(g_list, g_allocator[slot], 0);
-    need(hr >= 0, kStepFrame, "the list's Reset (slot 139)", hr);
+    begin(g_list, g_allocator[slot]);
     Constants c = {seconds, (f32)kWidth / kHeight, {0, 0, 0, 0}, 0, (u32)frame};
-    if (g_view_heap) CALL(void, g_list, kListHeaps, u32, void* const*)(g_list, 1, &g_view_heap);
+    if (scene & kThreads) {
+        // The retail title's order: a list says first what it has begun, then waits for the results of lists that wait for that.
+        CALL(void, g_list, kListWrite64, volatile u64*, u64, u32, u32)(g_list, &g_values[kBegun], frame + 1, 0, 0);
+        CALL(void, g_list, kListWait64, volatile u64*, u32, u64, u32)(g_list, &g_values[kComputed], kAtLeast, frame + 1, 0);
+    }
     if (scene & kTexture) {
         u8* const pixels = g_upload_pixels[slot];
         for (u32 i = 0; i < kPitch * kTextH / 4; ++i) ((u32*)pixels)[i] = 0xB0000000;
@@ -418,33 +610,22 @@ static void record(u32 scene, u64 frame, u32 slot, f32 seconds) {
         draw_text(pixels, 8, 34, "X86-64 WINDOWS CODE ON ARM64", 0xFFC0C0C0);
         put_number(put(line, "FRAME "), frame, 10, 6);
         draw_text(pixels, 8, 48, line, 0xFF80FF80);
-        barrier(g_text, kSyncNone, kNoAccess, (u32)kAnyLayout, kSyncCopy, kCopyAccess, kCopyDest);
+        barrier(g_list, g_text, kSyncNone, kNoAccess, (u32)kAnyLayout, kSyncCopy, kCopyAccess, kCopyDest);
         const CopyLocation to = {g_text, 0, {{0}}}, from = {g_upload[slot], 1, {{0, kRgba8, kTextW, kTextH, 1, kPitch}}};
         CALL(void, g_list, kListCopyTexture, const CopyLocation*, u32, u32, u32, const CopyLocation*, const void*)(g_list, &to, 0, 0, 0, &from, 0);
-        barrier(g_text, kSyncCopy, kCopyAccess, kCopyDest, kSyncPixel, kReadAccess, kShaderRead);
+        barrier(g_list, g_text, kSyncCopy, kCopyAccess, kCopyDest, kSyncPixel, kReadAccess, kShaderRead);
     }
     if (scene & kCompute) {
-        barrier(g_waves, kSyncNone, kNoAccess, (u32)kAnyLayout, kSyncCompute, kUnorderedAccess, kUnordered);
-        CALL(void, g_list, kListComputeRoot, void*)(g_list, g_root);
-        CALL(void, g_list, kListPipeline, void*)(g_list, g_waves_pipeline);
-        CALL(void, g_list, kListComputeConstants, u32, u32, const void*, u32)(g_list, 0, 8, &c, 0);
-        CALL(void, g_list, kListComputeTable, u32, u64)(g_list, 2, g_view_gpu + kUavWaves * g_view_step);
-        CALL(void, g_list, kListDispatch, u32, u32, u32)(g_list, 32, 32, 1);
-        barrier(g_waves, kSyncCompute, kUnorderedAccess, kUnordered, kSyncPixel, kReadAccess, kShaderRead);
+        if (!(scene & kThreads)) dispatch_waves(g_list, &c);  // else on the second queue
+        barrier(g_list, g_waves, kSyncCompute, kUnorderedAccess, kUnordered, kSyncPixel, kReadAccess, kShaderRead);
     }
     const u64 target = g_rtv_start + slot * g_rtv_step;
-    barrier(g_target[slot], kSyncNone, kNoAccess, (u32)kAnyLayout, kSyncTarget, kTargetAccess, kRenderTarget);
-    CALL(void, g_list, kListTargets, u32, const u64*, u32, const u64*)(g_list, 1, &target, 0, 0);
+    barrier(g_list, g_target[slot], kSyncNone, kNoAccess, (u32)kAnyLayout, kSyncTarget, kTargetAccess, kRenderTarget);
+    draw_on(g_list, target);
     const u32 step = (u32)(frame / 30 % 3);  // red, green, blue: half a second each
     const f32 colour[4] = {step == 0 ? 0.8f : 0.1f, step == 1 ? 0.6f : 0.1f, step == 2 ? 0.9f : 0.1f, 1};
     CALL(void, g_list, kListClear, u64, const f32*, u32, const void*)(g_list, target, colour, 0, 0);
     if (scene & kDraw) {
-        const f32 viewport[6] = {0, 0, kWidth, kHeight, 0, 1};
-        const i32 scissor[4] = {0, 0, kWidth, kHeight};
-        CALL(void, g_list, kListViewports, u32, const f32*)(g_list, 1, viewport);
-        CALL(void, g_list, kListScissors, u32, const i32*)(g_list, 1, scissor);
-        CALL(void, g_list, kListTopology, u32)(g_list, 4);
-        CALL(void, g_list, kListRoot, void*)(g_list, g_root);
         CALL(void, g_list, kListPipeline, void*)(g_list, g_background);
         CALL(void, g_list, kListConstants, u32, u32, const void*, u32)(g_list, 0, 8, &c, 0);
         CALL(void, g_list, kListDraw, u32, u32, u32, u32)(g_list, 3, 1, 0, 0);
@@ -455,13 +636,12 @@ static void record(u32 scene, u64 frame, u32 slot, f32 seconds) {
         if (g_quad) {
             CALL(void, g_list, kListPipeline, void*)(g_list, g_quad);
             CALL(void, g_list, kListTable, u32, u64)(g_list, 1, g_view_gpu);
-            if (scene & kTexture) draw_quad(&c, -0.9625f, 0.4f, 0.2375f, 0.933333f, kSrvText);
-            if (scene & kCompute) draw_quad(&c, 0.5f, -0.92f, 0.95f, -0.12f, kSrvWaves);
+            if (scene & kTexture) draw_quad(g_list, &c, -0.9625f, 0.4f, 0.2375f, 0.933333f, kSrvText);
+            if (scene & kCompute) draw_quad(g_list, &c, 0.5f, -0.92f, 0.95f, -0.12f, kSrvWaves);
         }
     }
-    barrier(g_target[slot], kSyncTarget, kTargetAccess, kRenderTarget, kSyncNone, kNoAccess, kCommon);
-    hr = CALL0(i32, g_list, kListClose);
-    need(hr >= 0, kStepFrame, "the list's Close", hr);
+    if (!(scene & kThreads)) barrier(g_list, g_target[slot], kSyncTarget, kTargetAccess, kRenderTarget, kSyncNone, kNoAccess, kCommon);
+    end(g_list);
 }
 
 static int closed(void) {
@@ -479,12 +659,13 @@ void start(void) {
     const char* const name = option(line, "scene=");
     const u32 scene = is(name, "clear") ? kClear : is(name, "draw") ? kDraw : is(name, "native") ? kDraw | kNative
                       : is(name, "texture") ? kDraw | kTexture : is(name, "memory") ? kDraw | kTexture | kMemory
-                      : is(name, "compute") ? kDraw | kCompute : kAll;
+                      : is(name, "compute") ? kDraw | kCompute : is(name, "threads") ? kDraw | kCompute | kThreads : kAll;
     u64 frames = 0;
     for (const char* p = option(line, "frames="); p && *p >= '0' && *p <= '9'; ++p) frames = frames * 10 + (u64)(*p - '0');
     say("scene ", scene, 10);
     make_device();
     make_content(scene);
+    if (scene & kThreads) make_threads();
 
     i32 hr = CALL(i32, g_device, kDevInterval, void*, u32, u32, u32)(g_device, 0, 16667, 1, 0);
     need(hr >= 0, kStepInterval, "SetFrameIntervalX", hr);
@@ -505,9 +686,16 @@ void start(void) {
                 need(hr >= 0, kStepWait, "SetEventOnCompletion", hr);
                 need(WaitForSingleObject(g_event, 20000) == 0, kStepWait, "the GPU did not finish a frame in 20 s", 0);
             }
+            if (scene & kThreads) wait_for(&g_values[kDrawn], value, "the value a list writes at its end did not come in 20 s");
         }
-        record(scene, frame, slot, (f32)(GetTickCount64() - began) / 1000.0f);
-        CALL(void, g_queue, kQueueExecute, u32, void* const*)(g_queue, 1, &g_list);
+        const f32 seconds = (f32)(GetTickCount64() - began) / 1000.0f;
+        record(scene, frame, slot, seconds);
+        if (scene & kThreads) {
+            do_jobs(frame, slot, seconds);
+            submit_threads(frame, slot, seconds);
+        } else {
+            CALL(void, g_queue, kQueueExecute, u32, void* const*)(g_queue, 1, &g_list);
+        }
         hr = CALL(i32, g_queue, kQueueSignal, void*, u64)(g_queue, g_fence, frame + 1);
         need(hr >= 0, kStepFrame, "Signal (queue slot 16)", hr);
         const Plane plane = {token, 1, &g_target[slot], 0, 0, 0, 0, 0, 0, 0};
@@ -520,6 +708,7 @@ void start(void) {
         need(WaitForSingleObject(g_event, 20000) == 0, kStepWait, "the GPU did not finish the last frame in 20 s", 0);
     }
     say("milliseconds ", GetTickCount64() - began, 10);
+    for (u32 i = 0; (scene & kThreads) && i <= kWorkers; ++i) say(i < kWorkers ? "jobs of a thread: " : "jobs of the main thread: ", g_jobs_of[i], 10);
     say("PASSED, frames ", frame, 10);
     ExitProcess(0);
 }

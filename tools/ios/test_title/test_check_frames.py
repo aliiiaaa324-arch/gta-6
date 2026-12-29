@@ -1,4 +1,5 @@
 """check_frames.py on pictures made here: the frame each scene should give passes, and frames that are wrong in one way do not."""
+import math
 import os
 import struct
 import sys
@@ -20,7 +21,7 @@ def png(pixels):
         chunk(b"IEND", b"")
 
 
-def frame(parts, upside_down=False, mirrored_text=False):
+def frame(parts, upside_down=False, mirrored_text=False, number=0):
     """The picture of a scene, drawn the plain way."""
     rows = []
     for y in range(H):
@@ -50,16 +51,21 @@ def frame(parts, upside_down=False, mirrored_text=False):
         for x in range(970, 1238, 4):
             for y in range(413, 681, 4):
                 box(x, y, x + 4, y + 4, (x % 256, y % 256, (x + y) % 256))
+    if "j" in parts:
+        for i in range(8):
+            x, y = (math.ceil(v - 0.5) for v in c.tile_place(i, number))
+            box(x, y, x + 96, y + 96, (255, 255, 255))
+            box(x + 3, y + 3, x + 93, y + 93, tuple(0xC0 if i >> bit & 1 else 0x30 for bit in range(3)))
     return png(rows)
 
 
 class CheckFrames(unittest.TestCase):
-    def failed(self, scene, data):
+    def failed(self, scene, data, number=0):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "present_000001.png")
             with open(path, "wb") as f:
                 f.write(data)
-            return [text for text, ok in c.checks(c.Picture(path), c.SCENES[scene]) if not ok]
+            return [text for text, ok in c.checks(c.Picture(path), c.SCENES[scene], number) if not ok]
 
     def test_the_right_frame_of_every_scene_passes(self):
         for scene, parts in c.SCENES.items():
@@ -67,13 +73,18 @@ class CheckFrames(unittest.TestCase):
 
     def test_a_missing_part_is_found(self):
         everything = c.SCENES["all"]
-        for part in "ntc":
+        for part in "ntcj":
             self.assertEqual(len(self.failed("all", frame(everything.replace(part, "")))), 1, part)
 
     def test_a_black_frame_fails_everywhere(self):
         black = png([bytearray(bytes((0, 0, 0, 255)) * W)] * H)
         for scene in c.SCENES:
             self.assertTrue(self.failed(scene, black), scene)
+
+    def test_a_frame_shown_late_is_found(self):
+        for number in (1, 9, 32, 40, 63, 90):
+            self.assertEqual(self.failed("threads", frame("bcj", number=number), number), [], number)
+            self.assertEqual(len(self.failed("threads", frame("bcj", number=number - 1), number)), 1, number)
 
     def test_orientation(self):
         self.assertTrue(self.failed("draw", frame("b", upside_down=True)))

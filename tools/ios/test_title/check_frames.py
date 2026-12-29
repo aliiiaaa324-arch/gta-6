@@ -13,7 +13,8 @@ import sys
 import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SCENES = {"clear": "", "draw": "b", "native": "bn", "texture": "bt", "memory": "bt", "compute": "bc", "all": "bntc"}
+SCENES = {"clear": "", "draw": "b", "native": "bn", "texture": "bt", "memory": "bt", "compute": "bc", "threads": "bcj",
+          "all": "bntcj"}
 
 
 class Picture:
@@ -70,7 +71,21 @@ def text_matches(p, text, x, y, colour):
     return right / total
 
 
-def checks(p, parts):
+def tile_place(i, frame):
+    """Where the title puts the tile of job i in a frame: left, top; they are 96 pixels wide and high."""
+    turn = (frame + 8 * i) % 64
+    return 24 + 108.8 * i, 598.8 - 1.44 * min(turn, 64 - turn)
+
+
+def tile_shows(p, i, frame):
+    """The tile of job i in its colour and with its white edge, within three quarters of a line of its place: a frame moves it by 1.44 lines."""
+    left, top = tile_place(i, frame)
+    white = [y for y in range(int(top) - 8, int(top) + 12) if near(p.at(left + 48, y), (255, 255, 255), 40)]
+    colour = tuple(0xC0 if i >> bit & 1 else 0x30 for bit in range(3))
+    return bool(white) and abs(white[0] - top) <= 0.75 and near(p.at(left + 48, top + 20), colour, 6)
+
+
+def checks(p, parts, frame):
     out = []
     if not parts:
         colour = p.at(640, 360)
@@ -92,6 +107,9 @@ def checks(p, parts):
         edge = [p.at(962, 540), p.at(1245, 540), p.at(1100, 405), p.at(1100, 689)]
         inner = {p.at(x, y) for x in range(980, 1230, 6) for y in range(420, 675, 6)}
         out.append(("the picture the compute pass wrote, with its white edge", all(near(c, (255, 255, 255), 12) for c in edge) and len(inner) > 60))
+    if "j" in parts:
+        wrong = [str(i + 1) for i in range(8) if not tile_shows(p, i, frame)]
+        out.append(("the tiles of the eight jobs, where frame %d puts them%s" % (frame, wrong and " (wrong: %s)" % " ".join(wrong) or ""), not wrong))
     return out
 
 
@@ -102,7 +120,7 @@ def main():
         raise SystemExit("scene %s: no frame was presented" % scene)
     p = Picture(os.path.join(folder, names[-1]))
     failed = 0
-    for text, ok in checks(p, SCENES[scene]):
+    for text, ok in checks(p, SCENES[scene], int(re.search(r"(\d+)\.png$", names[-1]).group(1)) - 1):  # the title presents once a frame
         failed += not ok
         print("%s   %s: %s" % ("ok  " if ok else "FAIL", scene, text))
     print("%s: %d frames kept, the last one %dx%d, %d checks failed" % (scene, len(names), p.w, p.h, failed))

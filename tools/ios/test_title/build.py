@@ -31,7 +31,9 @@ PACKAGE = os.path.join(HERE, "package")
 EXE, STAMP = "test_title.exe", "built_from.txt"
 IMAGE_BASE = 0x150000000  # above the first 4 GiB, which an iOS process can never map
 IMPORTS = {
-    "KERNEL32.dll": ["CreateEventA", "ExitProcess", "GetCommandLineA", "GetTickCount64", "OutputDebugStringA", "WaitForSingleObject"],
+    "KERNEL32.dll": ["AcquireSRWLockExclusive", "CreateEventA", "CreateSemaphoreW", "CreateThread", "ExitProcess", "GetCommandLineA",
+                     "GetTickCount64", "OutputDebugStringA", "ReleaseSRWLockExclusive", "ReleaseSemaphore", "SetEvent", "SwitchToThread",
+                     "WaitForSingleObject"],
     "USER32.dll": ["CreateWindowExA", "DefWindowProcA", "DispatchMessageA", "PeekMessageA", "RegisterClassExA", "ShowWindow",
                    "TranslateMessage"],
     "d3d12_xs.dll": ["D3D12ConfigureVirtualMemoryX", "D3D12SerializeRootSignature", "D3D12XboxCreateDevice"],
