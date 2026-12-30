@@ -120,15 +120,13 @@ if(VIA_IOS_BUILD_APP)
     XCODE_ATTRIBUTE_CLANG_ENABLE_OBJC_ARC "YES")
   # The app icon: loose PNGs that CFBundleIcons in Info.plist names, copied next to the executable after the link (the same on the
   # Xcode and the Ninja generators; code signing, where it happens, runs after this). tools/ios/check_bundle.py checks the result.
+  # With them the small program of ours, and its shaders, that the frame test runs (App/UI/FrameTestScreen.h).
   add_custom_command(TARGET PortBeta POST_BUILD
     COMMAND ${CMAKE_COMMAND} "-DBUNDLE=$<TARGET_BUNDLE_DIR:PortBeta>"
             "-DICON_DIR=${CMAKE_CURRENT_SOURCE_DIR}/App/Resources"
-            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/copy_app_icons.cmake"
-    COMMENT "Copying the app icon into the bundle" VERBATIM)
-  # What the frame test (App/UI/FrameTestScreen.h) runs: a small program of ours with its shaders.
-  add_custom_command(TARGET PortBeta POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/../tools/ios/test_title/package" "$<TARGET_BUNDLE_DIR:PortBeta>/FrameTest"
-    COMMENT "Copying the frame test's program into the bundle" VERBATIM)
+            "-DFRAME_TEST=${CMAKE_CURRENT_SOURCE_DIR}/../tools/ios/test_title/package"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/copy_resources.cmake"
+    COMMENT "Copying the app icon and the frame test's program into the bundle" VERBATIM)
   # Unit tests of the app's plain C++ core. They are small iOS programs; CI's sim-tests job runs every *_test it finds
   # in the iOS Simulator (tools/ios/run_sim_tests.py), and the host-tests job compiles them with clang++ on macOS.
   add_executable(portbeta_pad_profile_test App/tests/pad_profile_test.cpp App/PadProfile.cpp)

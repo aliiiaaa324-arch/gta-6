@@ -107,7 +107,7 @@ def main():
     ap.add_argument("--simulator", action="store_true")
     ap.add_argument("--processor", default="arm64", choices=("arm64", "x86_64"), help="x86_64: the Simulator of an Intel Mac")
     a = ap.parse_args()
-    # Xcode puts the bundle's real place into the environment of its script phases (ios/cmake/copy_app_icons.cmake).
+    # Xcode puts the bundle's real place into the environment of its script phases (ios/cmake/copy_resources.cmake).
     here = [os.environ.get(k) for k in ("TARGET_BUILD_DIR", "FULL_PRODUCT_NAME")]
     app = os.path.join(*here) if all(here) else a.app
     modules, ours = bundle(app, a.package, a.simulator, a.processor)
