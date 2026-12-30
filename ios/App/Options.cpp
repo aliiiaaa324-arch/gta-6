@@ -38,7 +38,7 @@ const std::vector<Option>& options() {
         {.key = "pace", .group = "Performance", .title = "Real-time pace", .hint = "Under 15 frames a second the game goes into slow motion. This keeps its speed right.",
          .values = {{"150", "On"}, {"0", "Off"}}, .usual = "150", .variable = "GTA6RT_TITLE_STEP_MS"},
         {.key = "size", .group = "Performance", .title = "Picture size", .hint = "What the game draws before it is made as large as the screen.",
-         .values = {{"360p", "360p"}, {"480p", "480p"}, {"540p", "540p"}, {"720p", "720p"}}, .usual = "360p", .word = "size"},
+         .values = {{"360p", "360p"}, {"480p", "480p"}, {"540p", "540p"}, {"720p", "720p"}}, .usual = "480p", .word = "size"},
         {.key = "enlarged", .group = "Performance", .title = "Enlarged to", .hint = "What MetalFX makes of that picture. 720p costs less in every frame, 1080p is sharper.",
          .values = {{"720", "720p"}, {"1080", "1080p"}}, .usual = "720", .variable = "GTA6RT_TITLE_LINES"},
         {.key = "menus", .group = "Performance", .title = "Menus and text", .hint = "Of the game itself. 1080p leaves far more memory for the city and shows them larger.",
@@ -50,7 +50,9 @@ const std::vector<Option>& options() {
         {.key = "cars", .group = "Performance", .title = "Cars", .hint = "Traffic and parked cars.",
          .values = {{"fewest", "Fewest"}, {"few", "Few"}, {"half", "Half"}, {"all", "All"}}, .usual = "fewest", .live = true, .word = "cars"},
         {.key = "sun_shadows", .group = "Performance", .title = "Sun shadows", .hint = "Near keeps those around you.",
-         .values = {{"off", "Off"}, {"near", "Near"}, {"all", "All"}}, .usual = "near", .live = true, .word = "sun_shadows"},
+         .values = {{"off", "Off"}, {"near", "Near"}, {"all", "All"}}, .usual = "all", .live = true, .word = "sun_shadows"},
+        {.key = "lamps", .group = "Performance", .title = "Lamp shadows", .hint = "Of street lamps and headlights. Near keeps those around you.",
+         .values = {{"off", "Off"}, {"near", "Near"}, {"all", "All"}}, .usual = "all", .live = true, .word = "lamps"},
         {.key = "far_models", .group = "Performance", .title = "Far models", .hint = "How simple things are while they are far away.",
          .values = {{"simplest", "Simplest"}, {"simple", "Simple"}, {"all", "Full"}}, .usual = "simple", .live = true, .word = "far_models"},
         {.key = "detail", .group = "Performance", .title = "Detail distance", .hint = "How close you have to come before the small things of a place appear.",
@@ -74,7 +76,7 @@ const std::vector<Option>& options() {
         levels("reflection_quality", "Reflections", "In glass, metal and wet streets."),
         levels("global_illumination_quality", "Indirect light", "Light that comes back from walls and the ground.", false),
         levels("directional_shadow_quality", "Shadow sharpness", "Of the sun and the moon."),
-        levels("local_shadow_quality", "Lamp shadows", "Of street lamps and headlights."),
+        levels("local_shadow_quality", "Lamp shadow sharpness", "Of street lamps and headlights."),
         levels("shadow_soft_shadows", "Soft shadows", "Edges that blur with the distance."),
         levels("shadow_grass_shadows", "Grass shadows", "Under grass and plants."),
         levels("volumetrics_quality", "Fog and light beams", "Haze, clouds near the ground, beams of light."),
@@ -150,11 +152,11 @@ std::string label_of(const Option& o, const std::string& value) {
 
 const std::vector<Preset>& presets() {
     static const std::vector<Preset> all = {
-        {"Recommended", "Frames first, and evenly: a small picture that MetalFX enlarges, quiet streets, shadows near you.", {}},
-        {"Fastest", "As many frames as the phone can make: no limit, no sun shadows, the simplest models, details only from very near.",
-         {{"fps", "max"}, {"sun_shadows", "off"}, {"far_models", "simplest"}, {"detail", "0.25"}, {"rays", "off"}}},
+        {"Recommended", "An even picture of 480p that MetalFX enlarges, quiet streets, the shadows of the sun and of the lamps.", {}},
+        {"Fastest", "As many frames as the phone can make: 360p, no limit, no shadows, the simplest models, details only from very near.",
+         {{"fps", "max"}, {"size", "360p"}, {"sun_shadows", "off"}, {"lamps", "off"}, {"far_models", "simplest"}, {"detail", "0.25"}, {"rays", "off"}}},
         {"Best quality", "The game as it was made: full streets, all shadows, its own graphics. Far fewer frames.",
-         {{"size", "720p"}, {"enlarged", "1080"}, {"menus", "2160"}, {"textures", "0"}, {"people", "all"}, {"cars", "all"}, {"sun_shadows", "all"}, {"far_models", "all"}, {"detail", "title"}, {"graphics", "game"}}},
+         {{"size", "720p"}, {"enlarged", "1080"}, {"menus", "2160"}, {"textures", "0"}, {"people", "all"}, {"cars", "all"}, {"far_models", "all"}, {"detail", "title"}, {"graphics", "game"}}},
     };
     return all;
 }

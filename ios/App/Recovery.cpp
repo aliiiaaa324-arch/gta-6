@@ -15,7 +15,7 @@ const std::vector<Changes> kMemory = {
     {{"size", "360p"}, {"people", "fewest"}, {"cars", "fewest"}, {"far_models", "simplest"}, {"detail", "0.25"}, {"rays", "off"}},
 };
 const std::vector<Changes> kGpu = {
-    {{"graphics", "lightest"}, {"size", "360p"}, {"enlarged", "720"}, {"sun_shadows", "off"}, {"rays", "off"}, {"far_models", "simplest"}},
+    {{"graphics", "lightest"}, {"size", "360p"}, {"enlarged", "720"}, {"sun_shadows", "off"}, {"lamps", "off"}, {"rays", "off"}, {"far_models", "simplest"}},
     {{"GTA6RT_METAL_SUBMIT_AHEAD", "0"}, {"upscaler", "metalfx-spatial"}},
 };
 const std::vector<Changes> kStoodStill = {

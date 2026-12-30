@@ -85,7 +85,7 @@ int main() {
         for (const PadButton& b : pad_buttons(driving))
             for (const auto& [id, p] : taken.places)
                 if (id == b.id) {
-                    CHECK(!p.hidden && p.input == b.input && (driving || (std::abs(p.x - b.x) < 0.02 && std::abs(p.y - b.y) < 0.02)));  // walking looks the same
+                    CHECK(!p.hidden && p.input == b.input && std::abs(p.x - b.x) < 0.001 && std::abs(p.y - b.y) < 0.002 && std::abs(p.scale - 1) < 0.02);  // the usual one is this
                     seen.push_back({p.x * 956, p.y * 440, p.scale * b.size});
                 }
         CHECK(seen.size() == pad_buttons(driving).size());

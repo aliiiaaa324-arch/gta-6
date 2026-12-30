@@ -25,7 +25,7 @@ struct PadButton {
     std::string symbol = {};  // an SF Symbol, or "own.pistol", "own.wheel"
     PadInput input = PadInput::None;
     double x = 0, y = 0;  // of its centre, parts of the screen
-    double size = 53;     // points on a screen 440 high
+    double size = 52;     // points on a screen 440 high
     bool camera = false;  // a drag that starts on it turns the camera
     bool stays = false;   // in the upper row, whatever the layout
 };

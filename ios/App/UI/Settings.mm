@@ -30,7 +30,7 @@ static NSString* const kLearned = @"via.learnedFromRun";    // when that run beg
 - (instancetype)init {
     if ((self = [super init])) {
         _d = NSUserDefaults.standardUserDefaults;
-        [_d registerDefaults:@{kTouch : @YES, kHaptics : @YES, kOpacity : @0.75, kPadScale : @1.0, kCamera : @1.0, kAim : @YES}];
+        [_d registerDefaults:@{kTouch : @YES, kHaptics : @YES, kOpacity : @0.8, kPadScale : @1.0, kCamera : @1.0, kAim : @YES}];
     }
     return self;
 }
