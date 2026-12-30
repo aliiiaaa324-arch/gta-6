@@ -75,6 +75,7 @@ struct MetalBinding {
     gpu::Texture* texture = nullptr;
     std::uint32_t format = 0;            // DXGI format of the resource
     std::uint32_t width = 1, height = 1, depth = 1, mip_levels = 1, array_layers = 1, samples = 1;
+    std::uint32_t mip_base = 0;          // a title texture without its largest levels: how many (the extent is that of the first it has)
     bool volume = false;
     bool depth_stencil = false;
     bool stencil = false;

@@ -40,6 +40,7 @@ int main() {
     CHECK(fresh.at("GTA6RT_TITLE_GRAPHICS") == "lightest;size=360p;people=fewest;cars=fewest;sun_shadows=near;far_models=simple;object_detail_distance=0.4");
     CHECK(fresh.at("GTA6RT_TITLE_LINES") == "720" && fresh.at("GTA6RT_TITLE_MENU_LINES") == "1080");
     CHECK(environment({{"enlarged", "1080"}, {"menus", "2160"}}).at("GTA6RT_TITLE_LINES") == "1080");
+    CHECK(fresh.at("GTA6RT_METAL_TEXTURE_TRIM") == "2" && environment({{"textures", "0"}}).at("GTA6RT_METAL_TEXTURE_TRIM") == "0");
     CHECK(environment({{"graphics", "game"}, {"motion_blur", "off"}}).at("GTA6RT_TITLE_GRAPHICS").rfind("game;", 0) == 0);
     CHECK(environment({{"motion_blur", "off"}}).at("GTA6RT_TITLE_GRAPHICS").ends_with(";motion_blur=off"));
     CHECK(fresh.at("GTA6RT_TITLE_STREAM_MIB").empty() && environment({{"GTA6RT_TITLE_STREAM_MIB", "3072"}}).at("GTA6RT_TITLE_STREAM_MIB") == "3072");
@@ -79,13 +80,14 @@ int main() {
     }
 
     // The boost stands over the person's own choices and gives them back.
-    const std::map<std::string, std::string> own = {{"fps", "30"}, {"people", "all"}, {"enlarged", "1080"}, {"upscaler", "bilinear"}, {"reflection_quality", "high"}};
+    const std::map<std::string, std::string> own = {{"fps", "30"}, {"people", "all"}, {"enlarged", "1080"}, {"textures", "0"}, {"upscaler", "bilinear"}, {"reflection_quality", "high"}};
     auto boosted = own;
     boosted["boost"] = "on";
     const auto fast = environment(boosted), slow = environment(own);
     CHECK(fast.at("LEONIDA_PRESENT_UNCAP") == "1" && fast.at("PORTBETA_TARGET_FPS").empty() && fast.at("GTA6RT_UPSCALER") == "bilinear");
     CHECK(fast.at("GTA6RT_TITLE_GRAPHICS") == "lightest;size=360p;people=fewest;cars=fewest;sun_shadows=off;far_models=simplest;object_detail_distance=0.25");
     CHECK(fast.at("GTA6RT_TITLE_LINES") == "720" && slow.at("GTA6RT_TITLE_LINES") == "1080");
+    CHECK(fast.at("GTA6RT_METAL_TEXTURE_TRIM") == "2" && slow.at("GTA6RT_METAL_TEXTURE_TRIM") == "0");
     CHECK(slow.at("PORTBETA_TARGET_FPS") == "30" && slow.at("GTA6RT_TITLE_GRAPHICS").find("people=all") != std::string::npos);
 
     CHECK(label_of(option("fps"), "max") == "Max" && label_of(option("sound"), "off") == "Off" && label_of(option("name"), "Ali") == "Ali");

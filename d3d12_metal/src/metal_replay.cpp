@@ -611,11 +611,12 @@ private:
 
     struct Sub {
         std::uint32_t mip = 0, layer = 0, plane = 0;
+        bool held = true;  // false: a level the texture was made without
     };
     static Sub subresource(const MetalBinding& b, std::uint32_t index) {
-        const std::uint32_t mips = std::max(1u, b.mip_levels);
-        const std::uint32_t layers = std::max(1u, b.array_layers);
-        return {index % mips, (index / mips) % layers, index / (mips * layers)};
+        const std::uint32_t mips = std::max(1u, b.mip_levels) + b.mip_base;
+        const std::uint32_t layers = std::max(1u, b.array_layers), mip = index % mips;
+        return {mip - std::min(mip, b.mip_base), (index / mips) % layers, index / (mips * layers), mip >= b.mip_base};
     }
     void record(const CopyTexture& c) {
         if (c.tile_footprint) return unsupported("CopyTiles footprint of a tiled texture");
@@ -628,6 +629,7 @@ private:
         if (!t || !t->texture || !f || !f->buffer) return unsupported("CopyTextureRegion of an unknown resource");
         const Sub sub = subresource(*t, tex.subresource);
         if (t->stencil && sub.plane == 1) return unsupported("CopyTextureRegion of a stencil plane");
+        if (!sub.held) return unsupported("CopyTextureRegion of a level the title texture was made without");
         if (t->depth24 && t->depth_stencil) return unsupported("CopyTextureRegion of a D24 texture (footprint repack)");
         std::uint32_t x = 0, y = 0, z = 0, w = foot.width, h = foot.height, d = foot.depth;
         if (to_texture) {
@@ -666,6 +668,7 @@ private:
                       const MetalBinding& s, std::uint32_t src_sub, const CopyBox* box) {
         const Sub ds = subresource(d, dst_sub), ss = subresource(s, src_sub);
         if (ds.plane || ss.plane) return unsupported("CopyTextureRegion of a stencil plane"), false;
+        if (!ds.held || !ss.held) return unsupported("CopyTextureRegion of a level the title texture was made without"), true;
         if (d.samples > 1 || s.samples > 1) return unsupported("CopyTextureRegion of a multisampled texture"), false;
         const std::uint32_t sw = std::max(1u, s.width >> ss.mip), sh = std::max(1u, s.height >> ss.mip);
         const std::uint32_t sd = s.volume ? std::max(1u, s.depth >> ss.mip) : 1;
@@ -761,7 +764,7 @@ private:
             return;
         }
         if (!d->texture || !s->texture) return unsupported("CopyResource between a buffer and a texture");
-        const std::uint32_t mips = std::max(1u, s->mip_levels), layers = s->volume ? 1 : std::max(1u, s->array_layers);
+        const std::uint32_t mips = std::max(1u, s->mip_levels) + s->mip_base, layers = s->volume ? 1 : std::max(1u, s->array_layers);
         for (std::uint32_t layer = 0; layer < layers; ++layer)
             for (std::uint32_t mip = 0; mip < mips; ++mip)
                 if (!texture_copy(*d, mip + layer * mips, 0, 0, 0, *s, mip + layer * mips, nullptr)) return;

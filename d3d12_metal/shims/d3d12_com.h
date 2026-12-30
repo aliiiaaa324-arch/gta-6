@@ -72,6 +72,8 @@ HRESULT set_event_on_multiple_fence_completion(leonida::MetalContext& context, I
                                                IUnknown* device = nullptr);
 
 bool is_sparse_image(ID3D12Resource* resource);
+// A copy that names `resource` is being recorded: a title texture has every level from now on.
+void note_texture_copy(ID3D12Resource* resource);
 
 // Colour image used for unordered accesses to an Xbox single-plane depth surface.
 struct XboxDepthStorage {

@@ -124,7 +124,7 @@ UIView* VIaProgrammingMenuChoice(BOOL hint) {
     _words = words;
     if (advanced) [self filter];
     if ([now isEqualToString:@"Performance"])
-        [self.content addArrangedSubview:[VIaRows caption:@"A running game takes these at once, but for the picture size, which counts from its next start. No phone has been measured with the game yet."]];
+        [self.content addArrangedSubview:[VIaRows caption:@"A running game takes most of these at once. The pace and the sizes of pictures, menus and textures count from its next start. No phone has been measured with the game yet."]];
 }
 
 #pragma mark - Advanced

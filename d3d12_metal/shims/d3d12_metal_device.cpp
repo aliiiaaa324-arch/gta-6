@@ -2212,6 +2212,7 @@ struct DeviceState {
         std::lock_guard lock(bink_candidate_mutex);
         return std::exchange(bink_candidates, {});
     }
+    std::function<void(Resource&)> title_texture_copied;  // Resource::note_copied, of a texture that may lack levels
     void title_texture_mapped(const void* resource, std::uint64_t address, void** slot = nullptr);
     void title_texture_unmapped(const void* resource, std::uint64_t address);  // the title wrote texels
     void title_texture_gone(const void* resource, std::uint64_t address);
@@ -8862,10 +8863,8 @@ public:
             if (!deferred_.load(std::memory_order_relaxed)) return texture_ != nullptr;
             if (!(layout && !alias_watch_ && make_in_place(*layout, cpu)) && !make_deferred_texture()) return false;
             if (in_place_) mip_base_ = 0;
-            if (mip_base_) {
-                device_.set_mip_base(texture_.get(), mip_base_);
-                bind_levels(mip_base_);
-            }
+            if (mip_base_) device_.set_mip_base(texture_.get(), mip_base_);
+            if (mip_base_ || binding_.mip_base) bind_levels(mip_base_);
             binding_.texture = texture_.get();
             device_.context->add_resource(id(), binding_);
             leonida::metal_ledger::add_deferred(deferred_bytes_, -1);
@@ -9019,6 +9018,21 @@ public:
     bool replay_seen() const { return false; }
     bool staged_title() const { return false; }
     void mark_title_texture() { title_texture_ = true; }
+    // Copies name the levels of the title's texture: a copied one is not trimmed (TitleTexture::trim), and gets the levels it lacks now,
+    // before the list the copy is recorded in can run.
+    void note_copied() {
+        if (image_address_ && shared_ && desc_.MipLevels > 1 && !copied_.load(std::memory_order_relaxed) && !copied_.exchange(true) &&
+            trim_.load())
+            device_.title_texture_copied(*this);
+    }
+    bool copied() const { return copied_.load(std::memory_order_relaxed); }
+    // The levels it goes without; none when a copy named it meanwhile (either this or note_copied sees the other).
+    std::uint32_t note_trim(std::uint32_t levels) {
+        trim_.store(levels);
+        if (levels && copied_.load()) trim_.store(levels = 0);
+        return levels;
+    }
+    std::uint32_t trim() const { return trim_.load(std::memory_order_relaxed); }
     void note_shader_view() const { shader_views_.fetch_add(1, std::memory_order_relaxed); }
     std::uint32_t shader_views() const { return shader_views_.load(std::memory_order_relaxed); }
     leonida::BlockFormat copy_element() const {
@@ -9438,8 +9452,8 @@ public:
     void publish_streamed_texture() {}
     bool back_streamed_texture() { return back_title_texture(); }
 
-    // A title texture streamed in part (TitleTexture::resident_mip): its Metal texture holds levels `base` and up
-    // only, made at its first fill; views of it are shifted (DeviceState::make_view). False once it has its texture.
+    // A title texture streamed in part (TitleTexture::resident_mip) or trimmed (TitleTexture::trim): its Metal texture holds levels `base`
+    // and up only, made at its first fill; views of it are shifted (DeviceState::make_view). False once it has its texture.
     bool want_mip_base(std::uint32_t base) {
         std::lock_guard lock(back_mutex_);
         if (!deferred_.load(std::memory_order_relaxed) || alias_watch_) return false;
@@ -9459,12 +9473,12 @@ public:
         return info.size ? info.size : deferred_bytes_;
     }
     // One level of the title's texture into its Metal texture (or the one begin_rebase made), linear rows.
-    bool upload_title_level(std::uint32_t level, const void* data, std::uint32_t row_pitch) {
+    bool upload_title_level(std::uint32_t level, std::uint32_t slice, const void* data, std::uint32_t row_pitch) {
         leonida::gpu::Texture* target = rebase_texture_ ? rebase_texture_.get() : texture_.get();
         const std::uint32_t base = rebase_texture_ ? rebase_base_ : mip_base_;
         if (!target || !shared_ || level < base) return false;
         const std::uint32_t w = std::max(1u, std::uint32_t(desc_.Width >> level)), h = std::max(1u, desc_.Height >> level);
-        return target->write_region(level - base, 0, 0, 0, w, h, static_cast<const std::uint8_t*>(data), row_pitch) ==
+        return target->write_region(level - base, slice, 0, 0, w, h, static_cast<const std::uint8_t*>(data), row_pitch) ==
                leonida::gpu::Status::ok;
     }
     // The title mapped more (or fewer) of its levels: a texture of levels `base` and up is made, filled through
@@ -9702,6 +9716,7 @@ public:
 
     HRESULT STDMETHODCALLTYPE WriteToSubresource(UINT subresource, const D3D12_BOX* box, const void* data,
                                                  UINT row_pitch, UINT depth_pitch) override {
+        if (mip_base_) note_copied();
         return cpu_copy(true, subresource, box, const_cast<void*>(data), row_pitch, depth_pitch);
     }
     HRESULT STDMETHODCALLTYPE ReadFromSubresource(void* data, UINT row_pitch, UINT depth_pitch, UINT subresource,
@@ -9752,7 +9767,8 @@ private:
         if (in_place_) return S_OK;  // the texture is the title's pages
         if (subresource >= subresources() || binding_.samples > 1) return E_INVALIDARG;
         const UINT mips = desc_.MipLevels;
-        const UINT mip = subresource % mips;
+        if (subresource % mips < mip_base_) return S_OK;  // a level it does not hold
+        const UINT mip = subresource % mips - mip_base_;
         const UINT layer = (subresource / mips) % (binding_.volume ? 1u : binding_.array_layers);
         if (subresource >= UINT(mips) * (binding_.volume ? 1u : binding_.array_layers)) {
             log_once("CPU copy of a stencil plane is not implemented on Metal; format", int(desc_.Format));
@@ -9803,6 +9819,7 @@ private:
         binding_.width = d.width;
         binding_.height = d.height;
         binding_.mip_levels = d.mip_levels;
+        binding_.mip_base = deferred_desc_.mip_levels - d.mip_levels;
     }
 
     bool make_deferred_texture() {
@@ -9964,6 +9981,8 @@ private:
     leonida::metal_ledger::Category ledger_ = leonida::metal_ledger::other;
     std::uint64_t ledger_bytes_ = 0;
     std::atomic<bool> deferred_{false};
+    std::atomic<bool> copied_{false};
+    std::atomic<std::uint32_t> trim_{0};
     leonida::gpu::TextureDesc deferred_desc_{};
     const char* deferred_label_ = nullptr;
     VkDeviceSize deferred_bytes_ = 0;
@@ -12482,7 +12501,15 @@ struct TitleTexture {
     std::uint64_t twin_of = 0;       // a format twin (GTA6RT_METAL_TSHARP_TWINS): the registered texture's address
     std::uint64_t twin_base_fills = 0;  // the registered texture's fills when the twin was last filled
     std::uint32_t view_base = ~0u;   // the lowest first level its slot-70 views named (GTA6RT_METAL_TITLE_RETIRE_USED)
-    std::uint64_t readable_span() const { return layout.layout.size - std::min(short_tail, layout.layout.size); }
+    std::uint32_t trim = 0;          // the largest levels its Metal texture goes without to save memory (trimmed_levels)
+    std::uint32_t first_kept() const { return std::max(resident_mip, trim); }
+    // The title's bytes of the levels the Metal texture can hold: the levels lie smallest first, the trimmed ones last.
+    std::uint64_t kept_span() const {
+        if (!trim || layout.array > 1) return layout.layout.size;
+        const auto& mip = layout.layout.plane[0].mips[trim];
+        return mip.in_tail ? layout.layout.size : std::min<std::uint64_t>(layout.layout.size, mip.offset + mip.size);
+    }
+    std::uint64_t readable_span() const { return std::min(kept_span(), layout.layout.size - std::min(short_tail, layout.layout.size)); }
     TitleTexture() = default;
     TitleTexture(const TitleTexture&) = delete;
     TitleTexture& operator=(const TitleTexture&) = delete;
@@ -13021,7 +13048,7 @@ TitleImage bind_title_image(DeviceState& device, const leonida::gfx10::ImageWord
         }
         note_ruled(true);
         r.note_shader_view();  // Include descriptors written directly into title heaps.
-        if (image.first_mip < r.mip_base()) note_tsharp_wanted(r.title_address());  // it may have more levels now
+        if (r.mip_base() > r.trim() && image.first_mip < r.mip_base()) note_tsharp_wanted(r.title_address());  // it may have more levels now
         if (r.sparse_image()) sparse = r.id();
     }
     (void)sparse;
@@ -13613,6 +13640,7 @@ public:
                          static_cast<unsigned long long>(state_.rt_in_place_align()));
         }
         state_.max_sampler_lod_bias = 15.99f;
+        state_.title_texture_copied = [this](Resource& r) { give_every_level(r); };
         state_.context->set_before_execute([this] {
             namespace phases = leonida::submit_phases;
             // LEONIDA_REFRESH_PER_FRAME (for runs that only need the title to go on): 1 = the slot-133 shadows, title
@@ -16238,7 +16266,7 @@ public:
             // next pass unprobed and unhashed; hashing it now would only find it changed again (measured: 10,000
             // deferred textures, 600 MiB hashed a pass, during the story load).
             const auto out_of_budget = [&] {
-                return (filled && filled + span > fill_budget) || (fill_budget_ns && fill_pass_ns >= fill_budget_ns);
+                return (filled && filled + t.readable_span() > fill_budget) || (fill_budget_ns && fill_pass_ns >= fill_budget_ns);
             };
             if (t.stale && !always && out_of_budget()) {
                 ++stats.deferred;
@@ -16264,7 +16292,7 @@ public:
                 t.hook_waiting = false;
                 ++stats.hook_released;
             }
-            checked += hashed_bytes(span);
+            checked += hashed_bytes(t.readable_span());
             ++stats.checked;
             const auto* bytes = reinterpret_cast<const std::uint8_t*>(static_cast<std::uintptr_t>(t.cpu));
             const auto timed_hash = [&](std::uint64_t& out, bool all = false) {
@@ -16372,8 +16400,8 @@ public:
             for (const auto& entry : entries) {
                 TitleTexture& t = *entry.second;
                 if (t.gpu_written || !t.layout_known) continue;
-                const std::uint64_t begin = t.cpu, end = t.cpu + t.layout.layout.size;
-                const bool remapped = leonida::title_write_overlaps(title_map_changes_, begin, end);
+                const std::uint64_t begin = t.cpu, end = t.cpu + t.kept_span();
+                const bool remapped = leonida::title_write_overlaps(title_map_changes_, begin, begin + t.layout.layout.size);
                 static const bool gone_retire = [] {
                     const char* v = std::getenv("LEONIDA_TITLE_GONE_RETIRE");
                     return !v || std::strcmp(v, "0");
@@ -17302,8 +17330,8 @@ private:
             const char* value = std::getenv("LEONIDA_TITLE_IMAGE_DEFER");
             return !value || std::strcmp(value, "0");
         }();
-        const auto origin = (defer && entry->memory.pending()) || resident_span ? TitleImageOrigin::pending_stream
-                                                                                : TitleImageOrigin::streamed;
+        const bool wait = (defer && entry->memory.pending()) || resident_span || trimmed_levels(entry->layout, d.width, d.height);
+        const auto origin = wait ? TitleImageOrigin::pending_stream : TitleImageOrigin::streamed;
         void* made = nullptr;
         const HRESULT hr = create_committed(&heap, D3D12_HEAP_FLAG_NONE, &pc, D3D12_RESOURCE_STATE_COMMON,
                                             formats.size() > 1 ? UINT32(formats.size()) : 0, formats.data(),
@@ -17457,8 +17485,47 @@ private:
         return readable;
     }
 
+    // GTA6RT_METAL_TEXTURE_TRIM (0: off): a large compressed texture of the title's is made without its largest level, which is three
+    // quarters of its memory (1), and one of 4096 texels a side or more without its two largest (2). Sampled from the next level it is a
+    // little softer right in front of the eye. The sizes are BareMetalVI's (GPL-3.0, crates/baremetal-gpu/src/native/textures.rs, which
+    // runs so on an iPhone). Not one with a few levels only: those are pictures of the interface.
+    static std::uint32_t trimmed_levels(const rt::xg_xs::Texture& layout, std::uint64_t width, std::uint32_t height) {
+        static const int asked = [] {
+            const char* v = std::getenv("GTA6RT_METAL_TEXTURE_TRIM");
+            return v ? std::atoi(v) : 0;
+        }();
+        const std::uint64_t side = std::max<std::uint64_t>(width, height);
+        if (asked <= 0 || side < 1024 || layout.layout.mips < 5 || layout.format.side != 4 ||
+            layout.layout.dimension != rt::xg_xs::kTexture2D)
+            return 0;
+        const std::uint32_t levels = side >= 4096 && asked > 1 ? 2 : 1;
+        return ((width >> levels) | (height >> levels)) & 3 ? 0 : levels;  // whole blocks only
+    }
+    // One the title writes through Map or copies keeps every level, and so does one whose Metal texture has them already.
+    static std::uint32_t trimmed_levels(const TitleTexture& t) {
+        if (!t.resource || !t.layout_known || t.layout_guessed || t.mapped || t.gpu_written || t.resource->copied()) return 0;
+        const std::uint32_t levels = trimmed_levels(t.layout, t.resource->desc().Width, t.resource->desc().Height);
+        return t.resource->unbound_bytes() ? levels : std::min(levels, t.resource->mip_base());
+    }
+    void give_every_level(Resource& r) {
+        if (t_in_title_textures) return;
+        {
+            std::lock_guard lock(state_.title_texture_mutex);
+            const InTitleTextures inside;
+            const auto it = state_.title_textures.find(reinterpret_cast<std::uint64_t>(r.title_address()));
+            if (it == state_.title_textures.end() || it->second->resource != &r) return;
+            TitleTexture& t = *it->second;
+            t.stale = true;
+            const bool readable = title_texture_readable(t);
+            if (!r.want_mip_base(readable ? t.first_kept() : 0) && readable) fill_title_texture(t, true);
+        }
+        state_.drain_titles_gone();
+    }
+    std::uint64_t trimmed_ = 0, trimmed_bytes_ = 0;  // under title_texture_mutex: Metal textures made without levels, and what they spared
+
     // A mapped texture can lose its pages between views or between refreshes.
     bool title_texture_readable(TitleTexture& t) {
+        if (const std::uint32_t levels = trimmed_levels(t); levels != t.trim) t.trim = t.resource ? t.resource->note_trim(levels) : 0;
         const bool guard = check_pages_before_read();
         if (!guard && !t.memory.pending()) return true;
         const bool mapped = t.mapped && refresh_mapped_pages();
@@ -17560,16 +17627,17 @@ private:
             return (v && *v ? std::strtoull(v, nullptr, 10) : 0ull) << 20;
         }();
         if (!budget || !t.unbound_bytes) return true;
-        if (title_back_bytes_ + t.unbound_bytes > budget) {
+        const std::uint64_t bytes = t.trim ? t.resource->levels_bytes(t.trim) : t.unbound_bytes;
+        if (title_back_bytes_ + bytes > budget) {
             if (!t.over_budget) {
                 ++title_back_refused_;
-                title_back_refused_bytes_ += t.unbound_bytes;
+                title_back_refused_bytes_ += bytes;
             }
             t.over_budget = true;
             t.stale = false;
             return false;
         }
-        title_back_bytes_ += t.unbound_bytes;
+        title_back_bytes_ += bytes;
         return true;
     }
 
@@ -17653,8 +17721,10 @@ private:
         const bool readable = title_texture_readable(t);
         // A texture streamed in part: a Metal texture of its resident levels, made at its first fill and made again
         // when the title maps more or fewer of them (begin_rebase).
-        const std::uint32_t base = readable ? t.resident_mip : 0;
-        if (readable && t.unbound_bytes) t.resource->want_mip_base(base);
+        if (readable && t.unbound_bytes && !t.resource->want_mip_base(t.first_kept()))
+            t.trim = t.resource->note_trim(trimmed_levels(t));  // it has its Metal texture since: with the levels that one has
+        const std::uint32_t base = readable ? t.first_kept() : 0;
+        const bool in_part = readable && t.resident_mip;
         // A deferred texture whose layout is the title's own (not guessed) and lets Metal alias it: made over the
         // title's pages now, never filled.
         if (t.unbound_bytes && !t.layout_guessed && readable && !base && layout.mode == rt::xg_xs::kLinear &&
@@ -17667,16 +17737,17 @@ private:
             return 0;
         }
         bool rebasing = false;
-        if (readable && !t.unbound_bytes && base < t.resource->mip_base() && partial_levels_on() && slices == 1 &&
-            !t.resource->in_place()) {
+        if (readable && !t.unbound_bytes && base < t.resource->mip_base() && !t.resource->in_place()) {
             const std::uint64_t next = t.resource->levels_bytes(base);
-            if ((next <= t.back_bytes || partial_budget_allows(next - t.back_bytes)) && t.resource->begin_rebase(base)) {
+            if ((next <= t.back_bytes || !t.back_bytes || partial_budget_allows(next - t.back_bytes)) && t.resource->begin_rebase(base)) {
                 rebasing = true;
-                partial_back_bytes_ += next - t.back_bytes;
-                t.back_bytes = next;
+                if (t.back_bytes) {  // in the budget of the textures streamed in part
+                    partial_back_bytes_ += next - t.back_bytes;
+                    t.back_bytes = next;
+                }
             }
         }
-        if (t.unbound_bytes && (base || t.base_floor_made)) {
+        if (t.unbound_bytes && (in_part || t.base_floor_made)) {
             if (!t.resource->shader_views()) {
                 t.stale = false;  // nothing samples it yet: a T# naming it marks it again (note_tsharp_wanted)
                 return 0;
@@ -17707,14 +17778,19 @@ private:
                 }
         const std::uint64_t span = layout.layout.size;
         if (!title_texture_readable(t)) return 0;
-        title_tiled_.resize(std::size_t(span));
-        if (t.short_tail) std::memset(title_tiled_.data() + t.readable_span(), 0, std::size_t(span - t.readable_span()));
+        const std::uint64_t kept = t.kept_span();
+        title_tiled_.resize(std::size_t(kept));
+        if (t.short_tail) std::memset(title_tiled_.data() + t.readable_span(), 0, std::size_t(kept - t.readable_span()));
         if (!copy_guarded(title_tiled_.data(), reinterpret_cast<const std::uint8_t*>(t.cpu), std::size_t(t.readable_span()),
                           title_memory_write_combined(t.cpu))) {
             // The section changed after VirtualQuery. Preserve the last complete upload and retry.
             t.memory.defer();
             t.stale = true;
             return 0;
+        }
+        if (t.unbound_bytes && t.trim) {
+            ++trimmed_;
+            trimmed_bytes_ += t.resource->levels_bytes(t.resident_mip) - t.resource->levels_bytes(base);
         }
         if (!t.owned && t.unbound_bytes) {
             if (!t.resource->back_streamed_texture() || !t.resource->image()) {
@@ -17751,7 +17827,7 @@ private:
         } else {
             for (std::uint32_t slice = 0; slice < slices && ok; ++slice) {
                 const bool levels = rebasing || t.resource->mip_base();
-                const std::uint32_t first = rebasing ? base : std::max(t.resident_mip, t.resource->mip_base());
+                const std::uint32_t first = rebasing ? base : std::max(t.first_kept(), t.resource->mip_base());
                 for (std::uint32_t level = first; level < mips && ok; ++level) {
                     const auto& mip = layout.layout.plane[0].mips[level];
                     const std::uint32_t row_pitch = mip.width_elements * layout.format.bytes;
@@ -17769,7 +17845,7 @@ private:
                             top_zero = std::none_of(title_linear_.begin(), title_linear_.end(), [](auto byte) { return byte != 0; });
                     }
                     if (levels) {
-                        if (!t.resource->upload_title_level(level, title_linear_.data(), row_pitch)) {
+                        if (!t.resource->upload_title_level(level, slice, title_linear_.data(), row_pitch)) {
                             log_once("a level of a title texture streamed in part could not be filled; level", int(level));
                             ok = false;
                         }
@@ -17814,8 +17890,8 @@ private:
         }
         t.filled_at = std::chrono::steady_clock::now();
         ++title_stats_.fills;
-        title_stats_.fill_bytes += span;
-        return span;
+        title_stats_.fill_bytes += t.readable_span();
+        return t.readable_span();
     }
 
     static bool title_memory_write_combined(std::uint64_t address) {
@@ -18444,8 +18520,8 @@ private:
                     ++tsharp_fill_queued_;
                     continue;
                 }
-                const std::uint64_t bytes = full && t.resident_mip ? t.resource->levels_bytes(t.resident_mip) : full;
-                if (!full && t.resource->mip_base() && t.resource->tsharp_base() < t.resource->mip_base()) {
+                const std::uint64_t bytes = full && t.first_kept() ? t.resource->levels_bytes(t.first_kept()) : full;
+                if (!full && t.resource->mip_base() > t.trim && t.resource->tsharp_base() < t.resource->mip_base()) {
                     t.memory.retry();
                     t.stale = true;
                     ++tsharp_regrow_;
@@ -18895,13 +18971,15 @@ private:
             std::fprintf(stderr,
                          "[rt] d3d12-metal: title textures streamed in part: %llu made, %llu grown, %llu with fewer "
                          "levels now (%llu of %llu levels), %llu resident but not made; Metal textures %.1f MiB of %.0f "
-                         "(GTA6RT_METAL_TITLE_BACK_MB), %llu refused past it (%.1f MiB); T#-made textures %llu (swizzle "
+                         "(GTA6RT_METAL_TITLE_BACK_MB), %llu refused past it (%.1f MiB); %llu made without their largest levels "
+                         "(GTA6RT_METAL_TEXTURE_TRIM, %.1f MiB less); T#-made textures %llu (swizzle "
                          "mode:count %s; %.1f MiB of title bytes, %llu replaced by another shape), not made: %s\n",
                          static_cast<unsigned long long>(partial_made_), static_cast<unsigned long long>(partial_rebased_),
                          static_cast<unsigned long long>(partial_now), static_cast<unsigned long long>(levels_held),
                          static_cast<unsigned long long>(levels_all), static_cast<unsigned long long>(partial_waiting),
                          double(partial_back_bytes_) / 1048576.0, double(partial_budget()) / 1048576.0,
                          static_cast<unsigned long long>(title_back_refused_), double(title_back_refused_bytes_) / 1048576.0,
+                         static_cast<unsigned long long>(trimmed_), double(trimmed_bytes_) / 1048576.0,
                          static_cast<unsigned long long>(orphan_made_), modes.c_str(), double(orphan_bytes_) / 1048576.0,
                          static_cast<unsigned long long>(orphan_replaced_), skipped.c_str());
         }
@@ -23112,6 +23190,10 @@ XboxDepthStorage xbox_depth_storage(ID3D12Resource* resource) {
 }
 
 bool is_sparse_image(ID3D12Resource*) { return false; }
+
+void note_texture_copy(ID3D12Resource* resource) {
+    if (Resource* r = Resource::from<Resource>(resource)) r->note_copied();
+}
 
 static HRESULT enable_depth_stencil_uav(ID3D12Resource* resource, D3D12_HEAP_FLAGS storage_heap_flags) {
     Resource* r = Resource::from<Resource>(resource);

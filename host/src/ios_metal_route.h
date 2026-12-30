@@ -52,6 +52,9 @@ inline std::vector<std::pair<std::string, std::string>> metal_env(const std::str
         // 3840x2160: fewer milliseconds a frame, and some 230 MiB less.
         {"GTA6RT_TITLE_LINES", "720"},
         {"GTA6RT_TITLE_MENU_LINES", "1080"},
+        // The Metal copies of the title's large textures leave out the largest sizes, three quarters of each one's memory and more, which a
+        // picture as small as the phone's hardly ever samples. They took 1.2 to 1.65 GiB in the world on the Mac.
+        {"GTA6RT_METAL_TEXTURE_TRIM", "2"},
         // Under 15 frames a second the title's world goes in slow motion: it keeps time down to 6.7 with this. Its sound is worked out 16 times
         // a second in place of up to 66.
         {"GTA6RT_TITLE_STEP_MS", "150"},

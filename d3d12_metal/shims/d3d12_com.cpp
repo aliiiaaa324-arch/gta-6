@@ -760,6 +760,8 @@ public:
         d3d12_trace::record("ID3D12GraphicsCommandList::CopyTextureRegion");
         if (type_ == D3D12_COMMAND_LIST_TYPE_BUNDLE) return check(false);
         if (!dst || !src) return check(false);
+        note_texture_copy(dst->pResource);
+        note_texture_copy(src->pResource);
         leonida::CopyTexture copy{location(*dst), x, y, z, location(*src), box != nullptr, {}};
         if (box) copy.box = {box->left, box->top, box->front, box->right, box->bottom, box->back};
         if (!list_.copy_texture(copy) && reject()) {
@@ -793,6 +795,8 @@ public:
             if (FAILED(dst->GetHeapProperties(&properties, nullptr)) ||
                 properties.Type != D3D12_HEAP_TYPE_DEFAULT) return check(false);
         }
+        note_texture_copy(dst);
+        note_texture_copy(src);
         check(list_.copy_resource({resource_id(dst), resource_id(src)}));
     }
 
