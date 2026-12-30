@@ -2002,7 +2002,7 @@ struct DeviceState {
     std::chrono::steady_clock::time_point shadow_alias_time{};  // the last refresh that copied aliased pages
     double shadow_ms = 0;               // spent since the last log line
     double shadow_max_ms = 0;           // the longest refresh since the last log line
-    double heap_ms = 0;                 // spent in refresh_console_heaps since the last log line
+    std::atomic<std::uint64_t> heap_ns{0};  // spent in refresh_console_heaps since the last log line; each queue adds its own
     std::uint64_t shadow_faults = 0;    // the write faults counted at the last log line
 
     // A copy of the title's bytes [pages, pages + size) at `shadow`: filled now, then brought up to date before every
@@ -2110,7 +2110,7 @@ struct DeviceState {
             const leonida::submit_phases::Scope timed(leonida::submit_phases::heaps);
             refresh_console_heaps(arrived);
         }
-        heap_ms += std::chrono::duration<double, std::milli>(clock::now() - heaps_start).count();
+        heap_ns.fetch_add(static_cast<std::uint64_t>(std::chrono::nanoseconds(clock::now() - heaps_start).count()), std::memory_order_relaxed);
         probe_census();  // LOCAL DIAGNOSTIC
         if (!pages) return;
         const leonida::submit_phases::Scope timed(leonida::submit_phases::shadows);
@@ -2172,7 +2172,7 @@ struct DeviceState {
                      static_cast<unsigned long long>(shadow_logged + 1),
                      static_cast<unsigned long long>(shadow_submissions),
                      static_cast<unsigned long long>(shared - shadow_shared_logged), double(shadow_bytes) / 1024.0 / count,
-                     shadow_ms / count, shadow_max_ms, heap_ms / count, double(shadow_queries) / count,
+                     shadow_ms / count, shadow_max_ms, double(heap_ns.exchange(0, std::memory_order_relaxed)) / 1e6 / count, double(shadow_queries) / count,
                      double(shadow_protects) / count, double(shadow_asks) / count, double(shadow_written) / count,
                      double(shadow_walks) / count,
                      static_cast<unsigned long long>(faults >= shadow_faults ? faults - shadow_faults : faults),
@@ -2190,7 +2190,7 @@ struct DeviceState {
         shadow_shared_logged = shared;
         shadow_log_time = now;
         shadow_bytes = shadow_queries = shadow_protects = shadow_walks = shadow_asks = shadow_written = 0;
-        shadow_ms = shadow_max_ms = heap_ms = 0;
+        shadow_ms = shadow_max_ms = 0;
         shadow_faults = faults;
     }
 
