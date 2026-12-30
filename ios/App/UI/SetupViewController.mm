@@ -60,6 +60,7 @@ using via::app::ns_of;
         [VIaSetup.shared readAgain];
         [weak rebuild];
     }]]];
+    [rows addObject:[self discordRow]];
     [self addRows:rows];
 }
 
@@ -116,6 +117,12 @@ using via::app::ns_of;
     [self addRows:rows];
 }
 
+- (UIView*)discordRow {
+    return [VIaRows row:@"Discord" detail:@"Questions, news and new versions." end:[VIaRows button:@"Join" tapped:^(UIView*) {
+        [UIApplication.sharedApplication openURL:[NSURL URLWithString:@"https://discord.gg/pKW2ngrm3"] options:@{} completionHandler:nil];
+    }]];
+}
+
 - (void)showHelp {
     __weak VIaSetupViewController* weak = self;
     NSString* log = ns_of(via::app::run_log_path([VIaEngineBridge runLogDirectory].fileSystemRepresentation));
@@ -123,6 +130,7 @@ using via::app::ns_of;
     UIButton* share = [VIaRows button:@"Share" tapped:^(UIView* b) { [weak share:[NSURL fileURLWithPath:log] from:b]; }];
     share.enabled = ran;
     [self addRows:@[
+        [self discordRow],
         [VIaRows row:@"Send the log" detail:ran ? @"What the engine wrote during the last game. Send it with a picture of what you saw." : @"There is one after the first game." end:share],
         [VIaRows row:@"Parts of the engine" detail:@"How a console game for another processor reaches this iPhone." end:[VIaRows button:@"Open" tapped:^(UIView*) { [weak openLayers]; }]],
         [VIaRows row:@"The game closes by itself" detail:@"Turn on FPS Boost, close other apps and restart the iPhone before you play." end:nil],
