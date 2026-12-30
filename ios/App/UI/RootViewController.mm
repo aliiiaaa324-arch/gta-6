@@ -17,6 +17,7 @@
 #import "SettingsViewController.h"
 #import "Setup.h"
 #import "SetupViewController.h"
+#import "Tour.h"
 
 #include <algorithm>
 
@@ -168,6 +169,7 @@ static const VIaPage kOrder[] = {VIaPagePlay, VIaPageSettings, VIaPageControls, 
 //   -via-jit-standin 1         the code memory prepared as a phone with TXM has it, minus the debugger
 //   -via-selftest 1            the engine test
 //   -via-play 1                the Play button pressed once it starts the game
+//   -via-tour FILE             a film: Tour.h; -via-tour-slow N
 //   -via-scroll POINTS, -via-scroll-card TITLE   the page on top scrolled down, 99999 to its end, or to the card with that title
 // In the developer build only:
 //   -via-developer 1           the developer options on for this launch
@@ -195,6 +197,8 @@ static const VIaPage kOrder[] = {VIaPagePlay, VIaPageSettings, VIaPageControls, 
             [self->_play.play sendActionsForControlEvents:UIControlEventTouchUpInside];
         }];
     }
+
+    if (NSString* tour = [d stringForKey:@"via-tour"]; tour.length) return [VIaTour run:tour slow:[d doubleForKey:@"via-tour-slow"] over:self];
 
     const double points = [d doubleForKey:@"via-scroll"];
     NSString* card = [d stringForKey:@"via-scroll-card"];

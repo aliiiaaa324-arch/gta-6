@@ -1,0 +1,109 @@
+# What the film of the app shows (ios/App/UI/Tour.h). TEST_ZIP is put in by ios-video.yml: the test program of tools/ios/test_title.
+wait 1.8
+flip FPS Boost
+wait 1.0
+flip FPS Boost
+wait 0.6
+tab Settings
+wait 0.9
+tap Fastest
+wait 0.9
+tap Recommended
+wait 0.7
+pick Frame rate=Max
+wait 0.6
+pick Frame rate=Steady
+wait 0.4
+scroll 230
+wait 0.7
+pick Enlarged to=1080p
+wait 0.5
+scroll 330
+wait 0.8
+pick Cars=Half
+wait 0.6
+tap Display
+wait 0.8
+pick Upscaling=Light
+wait 0.5
+pick Upscaling=MetalFX
+wait 0.5
+pick Performance panel=Full
+wait 0.6
+tap Graphics
+wait 0.7
+pick Reflections=High
+wait 0.4
+scroll 420
+wait 0.5
+scroll 600
+wait 0.7
+tap Advanced
+wait 0.6
+scroll 380
+wait 0.7
+tap Game files
+wait 0.8
+tap Select
+wait 0.9
+touch In a ZIP or RAR
+wait 0.2
+back
+import TEST_ZIP
+wait 1.2
+shaders
+wait 1.4
+scroll 200
+wait 0.8
+tap Saves
+wait 0.7
+tab Support
+wait 1.2
+tap JIT
+wait 0.8
+scroll 300
+wait 0.8
+tap This phone
+wait 1.0
+tap Help
+wait 0.9
+tab Controls
+wait 0.8
+slide Opacity=0.9
+wait 0.4
+slide Camera speed=0.55
+wait 0.4
+tap Edit
+wait 1.2
+slide All sizes=0.75
+wait 0.4
+slide All sizes=0.45
+wait 0.4
+choose fire
+wait 0.4
+slide Size=0.8
+wait 0.7
+slide Size=0.4
+wait 0.5
+tap Done
+wait 0.6
+tab Play
+wait 1.4
+game
+wait 2.2
+menu
+wait 0.9
+pick Cars=Few
+wait 0.5
+scroll 260
+wait 0.7
+scroll -400
+wait 0.3
+tap Back to the game
+wait 1.6
+menu
+wait 0.4
+scroll 900
+wait 0.4
+tap Close the game screen
+wait 2.4
