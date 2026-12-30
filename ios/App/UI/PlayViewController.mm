@@ -166,8 +166,8 @@ static RunLogState BadEnd() {
     [_state removeFromSuperview];
     _state = [UIView new];
     [VIaRows makeCard:_state];
-    NSString* place = !VIaGame.shared.name ? @"Folder, ZIP or RAR" : VIaGame.shared.unpacked ? @"In this app" : @"In the Files app";
-    const struct { const char* key; NSString* name; NSString* fine; } parts[] = {{"game", @"Game files", place}, {"shaders", @"Shaders", @"Ready"}, {"jit", @"JIT", @"On"}};
+    NSString* files = VIaGame.shared.name ? @"Found" : @"Folder, ZIP or RAR";
+    const struct { const char* key; NSString* name; NSString* fine; } parts[] = {{"game", @"Game files", files}, {"shaders", @"Shaders", @"Ready"}, {"jit", @"JIT", @"On"}};
     NSMutableArray<UIView*>* rows = [NSMutableArray new];
     for (const auto& p : parts) {
         const Check* c = via::app::find_check(checks, p.key);

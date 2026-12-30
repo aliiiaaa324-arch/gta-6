@@ -20,7 +20,7 @@ static Scan game(bool shaders) {
     s.layout = Layout::XboxPackage;
     s.package_dir = "/games/Example";
     s.executables = {"/games/Example/Example.exe"};
-    s.shaders_rpf_bytes = 3 * kGiB;
+    s.starts = {"Example.exe", "shaders.rpf"};
     if (shaders) {
         s.shader_dir = "/games/Example/apple/spirv";
         s.shader_native_hashes = s.metal_texts = s.texture_profile = true;
@@ -68,7 +68,7 @@ static void test_a_phone_that_is_ready() {
     CHECK(next_fix(all) == nullptr);
     const PlayStep s = play_step(all);
     CHECK(s.starts_game && s.headline == "Ready" && s.button == "Play" && s.detail.empty());
-    CHECK(has(find_check(all, "game")->detail, "Example.exe") && has(find_check(all, "game")->detail, "3.0 GiB"));
+    CHECK(find_check(all, "game")->detail == "Found what starts the game: Example.exe and shaders.rpf.");
 }
 
 static void test_an_incomplete_copy() {
@@ -80,6 +80,28 @@ static void test_an_incomplete_copy() {
     const PlayStep s = play_step(all);
     CHECK(s.starts_game && has(s.detail, "Incomplete copy: appdata0.rpf"));  // said before Play, not forbidden
     CHECK(find_check(setup_checks(ready()), "missing") == nullptr);
+}
+
+// The files that start the game are there: nothing about the rest of the copy keeps Play shut.
+static void test_the_files_that_start_it_are_enough() {
+    for (const auto shaders : {OwnShaders::State::Listed, OwnShaders::State::Failed, OwnShaders::State::CannotMake})
+        for (const auto textures : {OwnTextures::State::None, OwnTextures::State::Ready, OwnTextures::State::Failed})
+            for (const bool unfinished : {false, true})
+                for (const bool missing : {false, true}) {
+                    SetupFacts f = ready();
+                    f.game = game(false);
+                    f.game.shaders_rpf_bytes = 1;
+                    if (missing) f.game.missing = {"appdata0.rpf", "data/ttdb/graphics/ttdb_graphics.ttpf"};
+                    f.unpack_unfinished = unfinished;
+                    f.shaders.state = shaders;
+                    f.shaders.error = "the file ends early";
+                    f.textures.state = textures;
+                    const std::vector<Check> all = setup_checks(f);
+                    const PlayStep s = play_step(all);
+                    CHECK(s.starts_game && s.button == "Play" && s.fix == Fix::None && find_check(all, "game")->state == State::Fine);
+                    CHECK((find_check(all, "unpack") != nullptr) == unfinished && (find_check(all, "missing") != nullptr) == (missing && !unfinished));
+                    CHECK(s.detail.empty() == (!missing && !unfinished && shaders == OwnShaders::State::Listed && textures != OwnTextures::State::Failed));
+                }
 }
 
 static void test_the_way_from_a_fresh_install() {
@@ -117,7 +139,10 @@ static void test_the_game() {
     SetupFacts f = ready();
     f.unpack_unfinished = true;
     PlayStep s = play_step(setup_checks(f));
-    CHECK(s.headline == "Not ready" && s.fix == Fix::FinishUnpacking && !s.starts_game);
+    CHECK(s.starts_game && has(s.detail, "Not all unpacked: ") && next_fix(setup_checks(f))->fix == Fix::FinishUnpacking);
+    f.game.executables.clear();  // the archive has not come to what starts it
+    s = play_step(setup_checks(f));
+    CHECK(s.headline == "Not ready" && s.fix == Fix::FinishUnpacking && !s.starts_game && s.button == "Continue unpacking" && has(s.detail, "goes on where it stopped"));
 
     f = ready();
     f.game = Scan{};
@@ -144,7 +169,8 @@ static void test_the_shaders_the_app_makes() {
     f.shaders.state = Own::Failed;
     f.shaders.error = "No space left on device";
     s = play_step(setup_checks(f));
-    CHECK(s.headline == "Not ready" && s.fix == Fix::PrepareShaders && s.button == "Try again" && has(s.detail, "No space left"));
+    CHECK(s.starts_game && has(s.detail, "No space left on device. The game starts without them"));  // the start is not refused, but it says what will be missing
+    CHECK(next_fix(setup_checks(f))->fix == Fix::PrepareShaders && next_fix(setup_checks(f))->button == "Try again");
 
     f.shaders = listed(29277, 1204, 3);  // not all of them are needed to start
     s = play_step(setup_checks(f));
@@ -300,6 +326,7 @@ static void test_what_the_game_needs_comes_before_advice() {
 int main() {
     test_a_phone_that_is_ready();
     test_an_incomplete_copy();
+    test_the_files_that_start_it_are_enough();
     test_the_way_from_a_fresh_install();
     test_the_game();
     test_the_shaders_the_app_makes();

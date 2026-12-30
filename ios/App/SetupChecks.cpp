@@ -18,7 +18,19 @@ std::string gib(uint64_t bytes) {
     return b;
 }
 
-std::string file_name(const std::string& path) { return path.substr(path.find_last_of('/') + 1); }
+// "a, b and c"
+std::string list_of(const std::vector<std::string>& names) {
+    std::string out;
+    for (size_t i = 0; i < names.size(); ++i) out += (i == 0 ? "" : i + 1 == names.size() ? " and " : ", ") + names[i];
+    return out;
+}
+
+// A file gets its name only once it is unpacked in full, so the ones that start the game are whole when they are there.
+Check unpack_check(bool needed) {
+    return {needed ? "game" : "unpack", needed ? "Game files" : "Not all unpacked", std::string("The last unpack into this game did not finish. ") +
+            (needed ? "" : "You can play with what is there. ") + "Import the same archive again and it goes on where it stopped.",
+            State::Problem, needed, Fix::FinishUnpacking, "Continue unpacking"};
+}
 
 Check game_check(const SetupFacts& f) {
     Check c{"game", "Game files", "", State::Fine, true, Fix::None, ""};
@@ -27,32 +39,29 @@ Check game_check(const SetupFacts& f) {
         c.detail = "Add the folder of your own copy, the one with shaders.rpf in it, or a ZIP or RAR of it.";
         c.fix = Fix::AddGame;
         c.button = "Add your game";
+    } else if (f.game.ready()) {
+        c.detail = "Found what starts the game: " + list_of(f.game.starts) + ".";
     } else if (f.unpack_unfinished) {
-        c.state = State::Problem;
-        c.detail = "The last unpack into this game did not finish. Import the same archive again and it goes on where it stopped.";
-        c.fix = Fix::FinishUnpacking;
-        c.button = "Continue unpacking";
-    } else if (!f.game.ready()) {
+        c = unpack_check(true);
+    } else {
         c.state = State::Problem;
         c.detail = f.game.problems.empty() ? "The engine finds no game in this folder." : f.game.problems.front();
         c.fix = Fix::AddGame;
         c.button = "Choose the game again";
-    } else {
-        c.detail = file_name(f.game.executables.front()) + ", shaders.rpf " + gib(f.game.shaders_rpf_bytes);
     }
     return c;
 }
 
 // The game starts without these and stops itself soon after (RunLog.cpp has the places).
 Check missing_check(const Scan& game) {
-    std::string files;
-    for (const std::string& file : game.missing) files += (files.empty() ? "" : " and ") + file;
-    return {"missing", "Incomplete copy", files + (game.missing.size() > 1 ? " are" : " is") + " not in the game's folder, and the game stops itself without " +
+    return {"missing", "Incomplete copy", list_of(game.missing) + (game.missing.size() > 1 ? " are" : " is") + " not in the game's folder, and the game stops itself without " +
             (game.missing.size() > 1 ? "them" : "it") + ". Add the whole game from your own copy.", State::Problem, false, Fix::AddGame, "Choose the game again"};
 }
 
 // The game's shaders are machine code for the console's GPU. The engine gives this phone's GPU the Metal texts made of them: those the
 // game's folder brings along, or else the app's own.
+constexpr const char* kWithoutShaders = "The game starts without them, but nothing is drawn.";
+
 Check shader_check(const Scan& game, const OwnShaders& own) {
     Check c{"shaders", "Shaders", "", State::Fine, false, Fix::None, ""};
     if (game.brings_shaders()) {
@@ -62,7 +71,7 @@ Check shader_check(const Scan& game, const OwnShaders& own) {
     switch (own.state) {
         case OwnShaders::State::CannotMake:
             c.state = State::Problem;
-            c.detail = "This install of the app cannot prepare them: " + own.error + ". The game starts without them, but nothing is drawn.";
+            c.detail = "This install of the app cannot prepare them: " + own.error + ". " + kWithoutShaders;
             break;
         case OwnShaders::State::NotListed:
             c.state = State::ToDo;
@@ -75,7 +84,7 @@ Check shader_check(const Scan& game, const OwnShaders& own) {
             break;
         case OwnShaders::State::Failed:
             c.state = State::Problem;
-            c.detail = "They cannot be read from the game's files: " + own.error;
+            c.detail = "They cannot be read from the game's files: " + own.error + ". " + kWithoutShaders;
             break;
         case OwnShaders::State::Listed: {
             const std::string refused = own.refused ? " " + count_text(own.refused) + " cannot be translated, and what uses them is not drawn." : "";
@@ -85,7 +94,7 @@ Check shader_check(const Scan& game, const OwnShaders& own) {
             break;
         }
     }
-    c.needed = c.state != State::Problem || own.state == OwnShaders::State::Failed;
+    c.needed = c.state != State::Problem;
     if (c.state == State::ToDo || own.state == OwnShaders::State::Failed) {
         c.fix = Fix::PrepareShaders;
         c.button = own.state == OwnShaders::State::Failed ? "Try again" : "Prepare shaders";
@@ -168,7 +177,8 @@ std::vector<Check> setup_checks(const SetupFacts& f) {
         out.push_back({"engine", "Engine", "This build of the app has no engine in it, so it cannot start a game.", State::Problem, true, Fix::None, ""});
     out.push_back(game_check(f));
     if (out.back().state == State::Fine) {
-        if (!f.game.missing.empty()) out.push_back(missing_check(f.game));
+        if (f.unpack_unfinished) out.push_back(unpack_check(false));
+        else if (!f.game.missing.empty()) out.push_back(missing_check(f.game));
         out.push_back(shader_check(f.game, f.shaders));
         if (!f.game.texture_profile && f.textures.state != OwnTextures::State::None) out.push_back(texture_check(f.textures));
     }
@@ -251,7 +261,7 @@ PlayStep play_step(const std::vector<Check>& checks) {
         return s;
     }
     PlayStep s{"Ready", "", "Play", true, Fix::None, ""};
-    for (const char* key : {"missing", "shaders", "textures"})
+    for (const char* key : {"unpack", "missing", "shaders", "textures"})
         if (const Check* c = find_check(checks, key); c && c->state == State::Problem) {
             s.detail = c->title + ": " + c->detail;
             break;

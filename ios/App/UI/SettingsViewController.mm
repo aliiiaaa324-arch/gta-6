@@ -232,6 +232,10 @@ UIView* VIaProgrammingMenuChoice(BOOL hint) {
         NSString* place = !game.unpacked ? @"Read where it is, in the Files app."
                           : game.storedBytes ? [NSString stringWithFormat:@"Unpacked into this app, %@.", [VIaTheme formatBytes:game.storedBytes]] : @"Unpacked into this app.";
         [rows addObject:[VIaRows row:game.name detail:found ? [ns_of(found->detail) stringByAppendingFormat:@"\n%@", place] : place end:add(@"Change")]];
+        if (const Check* unpack = via::app::find_check(checks, "unpack"))
+            [rows addObject:[VIaRows row:ns_of(unpack->title) detail:ns_of(unpack->detail) end:[VIaRows button:@"Continue" tapped:^(UIView*) {
+                if (weak) [VIaSetup.shared fix:Check::Fix::FinishUnpacking from:weak];
+            }]]];
         if (const Check* missing = via::app::find_check(checks, "missing")) [rows addObject:[VIaRows row:ns_of(missing->title) detail:ns_of(missing->detail) end:add(@"Choose")]];
         const BOOL making = [VIaShaderCard needed];
         if (making) [self.content addArrangedSubview:[VIaShaderCard new]];

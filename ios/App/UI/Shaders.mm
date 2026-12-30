@@ -152,8 +152,8 @@ static void MakeForGame(void* maker, const char* name, gta6rt_shader_made answer
     if (_playing) return;
     VIaGame* game = VIaGame.shared;
     const Scan& scan = [game scan];
-    const bool needed = scan.ready() && !game.unpackUnfinished && !(scan.brings_shaders() && scan.texture_profile);
-    const std::string stamp = needed ? Stamp(scan) : "";
+    const bool needed = scan.ready() && !(scan.brings_shaders() && scan.texture_profile);
+    const std::string stamp = needed ? Stamp(scan) + (game.unpackUnfinished ? "in part" : "") : "";  // the rest may bring more textures
     if (stamp == _stamp) {
         if (![[self folderFor:scan] ?: @"" isEqualToString:_codeFolder ?: @""]) [self listCode];
         return;

@@ -172,9 +172,13 @@ Scan scan_game_folder(const std::string& dir, int package_depth) {
     if (s.executables.empty())
         s.problems.push_back("No .exe file was found next to the package. Pick the folder that also holds the game's "
                              "executable, or add it to the folder.");
+    else
+        s.starts = {fs::path(s.executables.front()).filename().string(), "shaders.rpf"};
     if (std::any_of(s.executables.begin(), s.executables.end(), [](const std::string& e) { return iequals(fs::path(e).filename().string(), "game_scarlett_master.exe"); }))
-        for (const char* file : {"appdata0.rpf", "data/ttdb/graphics/ttdb_graphics.ttpf"})
-            if (!has_file(s.package_dir, file)) s.missing.push_back(file);
+        for (const char* file : {"appdata0.rpf", "data/ttdb/graphics/ttdb_graphics.ttpf"}) {
+            if (has_file(s.package_dir, file)) s.starts.push_back(fs::path(file).filename().string());
+            else s.missing.push_back(file);
+        }
     return s;
 }
 

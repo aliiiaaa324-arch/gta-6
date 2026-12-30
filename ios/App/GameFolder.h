@@ -21,6 +21,7 @@ struct Scan {
     std::vector<std::string> executables;   // *.exe files found in package_dir or beside it
     uint64_t shaders_rpf_bytes = 0;
     std::vector<std::string> problems;      // human-readable reasons the folder is not ready
+    std::vector<std::string> starts;        // names of the files found that start the game: the .exe, shaders.rpf, and of the next line what is there
     std::vector<std::string> missing;       // files of a complete copy that the game stops itself without, and that are not there
     // Translated shaders that a computer made (tools/ios/build_shader_corpus.py writes them to OUT/apple/spirv: the folder with the
     // translator's index.json), found anywhere up to four levels under the picked folder. Empty when there are none, as in every game as
@@ -31,6 +32,7 @@ struct Scan {
     // Beside shader_dir, where the engine looks (host/src/ios_metal_route.h, shims_gdk/src/dstorage.cpp):
     bool metal_texts = false;               // ../metal/runs/main/manifest.tsv: the run uses the Metal renderer, the one that draws the world on a Mac
     bool texture_profile = false;           // ../bcpack/history.bcph: how packed BC7 and BC6H textures are unpacked. The app makes a missing one
+    // The files that start the game are there. How large the copy is, or what else is in it, does not count.
     bool ready() const { return layout == Layout::XboxPackage && !executables.empty() && problems.empty(); }
     bool brings_shaders() const { return metal_texts && shader_native_hashes; }  // all that the Metal renderer needs
 };
