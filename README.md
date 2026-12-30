@@ -5,7 +5,7 @@ by osama
 - `Pocket-VI-unsigned.ipa`: النسخة العادية
 - `Pocket-VI-Dev-unsigned.ipa`: نسخة المطور
 
-مبنية من الكود `c6e5fb3` في فرع `claude/ios-port-import`. غير موقعة: وقعها بشهادتك قبل التثبيت.
+مبنية من الكود `fcd2d28` في فرع `claude/ios-port-import`. غير موقعة: وقعها بشهادتك قبل التثبيت.
 
 تحتاج iOS 18 أو أحدث، وJIT من StikDebug، وملفات اللعبة من عندك (ما فيها أي ملفات من اللعبة).
 
