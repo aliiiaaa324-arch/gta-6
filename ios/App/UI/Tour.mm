@@ -10,6 +10,7 @@
 #import "PadEditorViewController.h"
 #import "PageViewController.h"
 #import "Settings.h"
+#import "Setup.h"
 #import "Shaders.h"
 
 using via::app::std_of;
@@ -19,12 +20,14 @@ using via::app::std_of;
     double _slow;
     NSArray<NSString*>* _steps;
     NSUInteger _at;
-    CFTimeInterval _began, _length;
+    CFTimeInterval _start, _began, _length;
+    NSMutableString* _marks;
     void (^_moving)(double part);
     dispatch_block_t _then;
 }
 
 static VIaTour* gTour;
+static NSString* gJit;
 
 + (void)run:(NSString*)path slow:(double)slow over:(VIaRootViewController*)root {
     gTour = [VIaTour new];
@@ -34,7 +37,17 @@ static VIaTour* gTour;
     [gTour begin];
 }
 
++ (void)showJitIn:(via::app::JitFacts&)f {
+    if (!gJit) return;
+    f.engine_linked = true;
+    f.simulator = false;
+    f.txm = via::app::Txm::Present;
+    f.arena = [gJit isEqualToString:@"ready"] ? via::app::ArenaState::Ready : [gJit isEqualToString:@"working"] ? via::app::ArenaState::WaitingForDebugger : via::app::ArenaState::Idle;
+}
+
 - (void)begin {
+    _start = CACurrentMediaTime();
+    _marks = [NSMutableString new];
     [[CADisplayLink displayLinkWithTarget:self selector:@selector(tick)] addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     [self next];
 }
@@ -175,6 +188,13 @@ static UIScrollView* ScrollOf(UIView* v) {
     NSString* rest = space.length ? [step substringFromIndex:NSMaxRange(space)] : @"";
     NSArray<NSString*>* two = [rest componentsSeparatedByString:@"="];
     [VIaLog add:@"Tour: %@", step];
+    [_marks appendFormat:@"%.3f\t%@\n", (CACurrentMediaTime() - _start) / _slow, step];
+    if ([verb isEqualToString:@"say"]) return [self next];
+    if ([verb isEqualToString:@"jit"]) {
+        gJit = [rest copy];
+        [NSNotificationCenter.defaultCenter postNotificationName:VIaSetupDidChange object:nil];
+        return [self next];
+    }
     if ([verb isEqualToString:@"wait"]) return [self take:rest.doubleValue moving:nil then:^{ [self next]; }];
     if ([verb isEqualToString:@"tap"] || [verb isEqualToString:@"tab"]) {
         UIControl* c = [self control:rest last:[verb isEqualToString:@"tab"]];
@@ -266,6 +286,7 @@ static UIScrollView* ScrollOf(UIView* v) {
 - (void)end {
     [VIaLog add:@"Tour: done"];
     NSString* documents = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    [_marks writeToFile:[documents stringByAppendingPathComponent:@"tour-marks.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
     [@"done\n" writeToFile:[documents stringByAppendingPathComponent:@"tour-done.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 

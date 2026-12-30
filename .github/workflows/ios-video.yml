@@ -13,9 +13,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mac: [macos-15, macos-26]
+        mac: [macos-26, macos-26-intel]
     runs-on: ${{ matrix.mac }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     permissions:
       contents: write
     env:
@@ -55,10 +55,11 @@ jobs:
           REC=$!
           sleep 4
           xcrun simctl launch "$UDID" "$BID" -via-tour "$PWD/tour.txt" -via-tour-slow "$SLOW"
-          for i in $(seq 1 1200); do [ -f "$DATA/Documents/tour-done.txt" ] && break; sleep 1; done
+          for i in $(seq 1 2000); do [ -f "$DATA/Documents/tour-done.txt" ] && break; sleep 1; done
           sleep 1; kill -INT $REC; wait $REC || true
           cat record.txt; ls -la film.mov; echo "the tour took $i seconds"
           xcrun simctl io "$UDID" screenshot last.png
+          cp "$DATA/Documents/tour-marks.txt" marks.txt
           find "$DATA" -name "*.log" -size -2M -exec sh -c 'echo "== $1"; tail -200 "$1"' _ {} \; > log.txt || true
 
       - name: Put it on a branch
@@ -69,5 +70,5 @@ jobs:
           split -b 80m film.mov film.mov.
           export GIT_INDEX_FILE="$RUNNER_TEMP/film.index" GIT_AUTHOR_NAME="github-actions[bot]" GIT_COMMITTER_NAME="github-actions[bot]"
           export GIT_AUTHOR_EMAIL="41898282+github-actions[bot]@users.noreply.github.com" GIT_COMMITTER_EMAIL="41898282+github-actions[bot]@users.noreply.github.com"
-          for f in README.txt log.txt last.png film.mov.*; do git update-index --add --cacheinfo "100644,$(git hash-object -w "$f"),$f"; done
+          for f in README.txt log.txt marks.txt last.png film.mov.*; do git update-index --add --cacheinfo "100644,$(git hash-object -w "$f"),$f"; done
           git push -f origin "$(git commit-tree "$(git write-tree)" -m "Film for $GITHUB_SHA"):refs/heads/ci-film-$MAC"

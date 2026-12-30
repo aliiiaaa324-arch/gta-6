@@ -1,109 +1,143 @@
-# What the film of the app shows (ios/App/UI/Tour.h). TEST_ZIP is put in by ios-video.yml: the test program of tools/ios/test_title.
-wait 1.8
-flip FPS Boost
-wait 1.0
-flip FPS Boost
-wait 0.6
+# A film that explains the app (ios/App/UI/Tour.h). TEST_ZIP is put in by ios-video.yml: the test program of tools/ios/test_title.
+jit needs
+say intro
+wait 3.6
+say home
+wait 4.4
 tab Settings
-wait 0.9
-tap Fastest
-wait 0.9
-tap Recommended
-wait 0.7
-pick Frame rate=Max
-wait 0.6
-pick Frame rate=Steady
-wait 0.4
-scroll 230
-wait 0.7
-pick Enlarged to=1080p
-wait 0.5
-scroll 330
-wait 0.8
-pick Cars=Half
-wait 0.6
-tap Display
-wait 0.8
-pick Upscaling=Light
-wait 0.5
-pick Upscaling=MetalFX
-wait 0.5
-pick Performance panel=Full
-wait 0.6
-tap Graphics
-wait 0.7
-pick Reflections=High
-wait 0.4
-scroll 420
-wait 0.5
-scroll 600
-wait 0.7
-tap Advanced
-wait 0.6
-scroll 380
-wait 0.7
 tap Game files
-wait 0.8
+say files
+wait 3.4
 tap Select
-wait 0.9
+wait 1.9
 touch In a ZIP or RAR
 wait 0.2
 back
 import TEST_ZIP
-wait 1.2
+say found
+wait 3.6
+say shaders
 shaders
-wait 1.4
-scroll 200
-wait 0.8
-tap Saves
-wait 0.7
+wait 3.4
 tab Support
-wait 1.2
 tap JIT
-wait 0.8
-scroll 300
-wait 0.8
-tap This phone
+say jit
+wait 5.0
+say jit1
+wait 4.2
+say jit2
+wait 5.2
+scroll 170
+say jit3
+wait 6.0
+scroll 200
+say jit4
+wait 4.6
+scroll -600
+say jit5
+wait 2.0
+touch Enable JIT
+jit working
+wait 2.6
+jit ready
+say jit6
+wait 4.8
+tab Play
+say play
+wait 4.0
+tab Settings
+tap Performance
+say perf
+wait 2.6
+tap Fastest
 wait 1.0
-tap Help
-wait 0.9
-tab Controls
+tap Recommended
 wait 0.8
-slide Opacity=0.9
+say boost
+flip FPS Boost
+wait 2.4
+flip FPS Boost
 wait 0.4
-slide Camera speed=0.55
-wait 0.4
-tap Edit
+say steady
+pick Frame rate=Max
+wait 0.9
+pick Frame rate=Steady
+wait 1.6
+scroll 230
+say size
+wait 1.6
+pick Enlarged to=1080p
+wait 1.8
+scroll 330
+say city
 wait 1.2
+pick Cars=Half
+wait 1.8
+tap Display
+say display
+wait 2.2
+pick Performance panel=Full
+wait 2.2
+tap Graphics
+say graphics
+wait 1.6
+pick Reflections=High
+wait 0.6
+scroll 420
+wait 0.8
+scroll 600
+wait 1.2
+tap Advanced
+say advanced
+wait 3.6
+tap Saves
+say saves
+wait 3.4
+tap Storage
+say storage
+wait 3.2
+tab Controls
+say controls
+wait 1.6
+slide Opacity=0.9
+wait 0.8
+tap Edit
+say edit
+wait 1.4
 slide All sizes=0.75
-wait 0.4
+wait 0.3
 slide All sizes=0.45
-wait 0.4
+wait 0.3
 choose fire
 wait 0.4
 slide Size=0.8
-wait 0.7
+wait 1.0
 slide Size=0.4
-wait 0.5
-tap Done
 wait 0.6
-tab Play
-wait 1.4
-game
-wait 2.2
-menu
-wait 0.9
-pick Cars=Few
+tap Done
 wait 0.5
-scroll 260
-wait 0.7
-scroll -400
-wait 0.3
-tap Back to the game
-wait 1.6
+tap Controller
+say controller
+wait 3.6
+game
+say menu
+wait 1.4
 menu
-wait 0.4
+wait 1.4
+pick Cars=Few
+wait 0.6
+scroll 260
+wait 1.2
 scroll 900
-wait 0.4
+wait 0.6
 tap Close the game screen
-wait 2.4
+wait 0.6
+tab Support
+tap Help
+say help
+wait 4.6
+tab Play
+say end
+wait 5.5
+say over
+wait 0.6
