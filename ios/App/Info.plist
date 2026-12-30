@@ -20,8 +20,8 @@
     <!-- The two builds of the app are one binary: this key tells them apart (ios/App/UI/DeveloperMode.h). false here, the normal build;
          tools/ios/make_variants.py writes true into the copy that becomes the developer IPA. -->
     <key>VIADeveloperBuild</key><false/>
-    <key>CFBundleShortVersionString</key><string>0.3.0</string>
-    <key>CFBundleVersion</key><string>3</string>
+    <key>CFBundleShortVersionString</key><string>0.4.0</string>
+    <key>CFBundleVersion</key><string>4</string>
     <key>LSRequiresIPhoneOS</key><true/>
     <!-- Xcode adds this from the deployment target (the same 18.0); a Ninja build does not, and signing tools (ESign and others) read it.
          CFBundleSupportedPlatforms is left to Xcode: it differs between the device and the Simulator. -->
