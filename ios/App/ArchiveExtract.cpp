@@ -650,6 +650,8 @@ ArchiveScan scan_archive(const std::vector<std::string>& volumes, const ArchiveO
     std::unordered_set<std::string> big_names;
     size_t best_depth = static_cast<size_t>(-1);
     uint64_t links = 0, specials = 0;
+    std::vector<std::string> inside;  // what the error says when this is no game: the first names, an archive in it, a sealed package
+    std::string inner_archive, sealed;
     for (;;) {
         archive_entry* e = nullptr;
         const Next nx = next_entry(*api, rd.a, &e, &s.error);
@@ -685,6 +687,9 @@ ArchiveScan scan_archive(const std::vector<std::string>& volumes, const ArchiveO
                 }
                 const size_t slash = en.rel.rfind('/');
                 const std::string last = lower(slash == std::string::npos ? en.rel : en.rel.substr(slash + 1));
+                if (inside.size() < 3) inside.push_back(base_name(en.rel));
+                if (inner_archive.empty() && (ends_with(last, ".zip") || ends_with(last, ".rar") || ends_with(last, ".7z"))) inner_archive = base_name(en.rel);
+                if (sealed.empty() && (ends_with(last, ".xvc") || ends_with(last, ".msixvc") || ends_with(last, ".xvs"))) sealed = base_name(en.rel);
                 if (last == "shaders.rpf") {
                     const size_t d = depth_of(en.rel);
                     if (!s.has_shaders_rpf || d < best_depth) {
@@ -711,8 +716,16 @@ ArchiveScan scan_archive(const std::vector<std::string>& volumes, const ArchiveO
     if (s.repeated_names) s.kept_files = s.kept_bytes = 0;
 
     if (opt.require_shaders_rpf && !s.has_shaders_rpf) {
-        s.error = "There is no shaders.rpf in this archive, so it is not an Xbox package this app can run. If it holds extra files for a game "
-                  "that is already imported (such as the translated shaders), add it with \u201cAdd archive to this game\u201d instead.";
+        s.not_a_game = true;
+        s.error = "It is not the whole game: there is no shaders.rpf in it. ";
+        if (!sealed.empty()) s.error += "\u201c" + sealed + "\u201d in it is a sealed Xbox package, which this app cannot open.";
+        else if (!inner_archive.empty()) s.error += "\u201c" + inner_archive + "\u201d in it is an archive too: unpack this one in the Files app and choose that one here.";
+        else if (inside.empty()) s.error += "It is empty.";
+        else {
+            s.error += "It holds " + std::string(s.files == 1 ? "one file" : std::to_string(s.files) + " files") + ": ";
+            for (size_t i = 0; i < inside.size(); ++i) s.error += (i ? ", " : "") + inside[i];
+            s.error += s.files > inside.size() ? " and so on." : ".";
+        }
         return s;
     }
     if (opt.free_bytes && s.needed_bytes() + opt.reserve_bytes > opt.free_bytes) {
@@ -720,8 +733,8 @@ ArchiveScan scan_archive(const std::vector<std::string>& volumes, const ArchiveO
         s.error = "Not enough free space. The archive unpacks to " + fmt_bytes(s.unpacked_bytes) +
                   (s.kept_bytes ? " (" + fmt_bytes(s.kept_bytes) + " of it is there already)" : std::string()) + " and the phone has " +
                   fmt_bytes(opt.free_bytes) + " free; about " + fmt_bytes(need - opt.free_bytes) +
-                  " more is needed (a small reserve is kept). An unpacked folder needs no second copy: unpack the archive on a computer, put the "
-                  "folder on the phone or on a USB-C drive, and use \u201cImport game folder\u201d.";
+                  " more is needed (a small reserve is kept). A folder needs no second copy: one that is unpacked already, on the phone or on a "
+                  "USB-C drive, can be chosen with \u201cIn a folder\u201d.";
         return s;
     }
     s.ok = true;

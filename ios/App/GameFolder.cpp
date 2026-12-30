@@ -170,8 +170,8 @@ Scan scan_game_folder(const std::string& dir, int package_depth) {
     collect_exes(fs::path(s.package_dir), &s.executables);
     if (s.executables.empty() && fs::path(s.package_dir) != root) collect_exes(root, &s.executables);
     if (s.executables.empty())
-        s.problems.push_back("No .exe file was found next to the package. Pick the folder that also holds the game's "
-                             "executable, or add it to the folder.");
+        s.problems.push_back("The game's .exe file is missing. It belongs into the folder that holds shaders.rpf, \u201c" +
+                             fs::path(s.package_dir).filename().string() + "\u201d.");
     else
         s.starts = {fs::path(s.executables.front()).filename().string(), "shaders.rpf"};
     if (std::any_of(s.executables.begin(), s.executables.end(), [](const std::string& e) { return iequals(fs::path(e).filename().string(), "game_scarlett_master.exe"); }))

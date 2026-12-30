@@ -134,6 +134,8 @@ def main():
     write_zip(z("nested.zip"), [("Releases/2026/Build/shaders.rpf", SHADERS), ("Releases/2026/Build/game.exe", EXE), ("Releases/readme.txt", README)])
     write_zip(z("two_packages.zip"), [("deep/er/shaders.rpf", b"deep"), ("top/shaders.rpf", b"top"), ("top/game.exe", EXE)])
     write_zip(z("noshaders.zip"), [("Game/game.exe", EXE), ("Game/readme.txt", README)])
+    write_zip(z("archive_in_archive.zip"), [("readme.txt", README), ("Game/Part.RAR", README)])
+    write_zip(z("sealed.zip"), [("Game/title.xvc", README)])
     write_zip(z("empty.zip"), [])
     write_zip(z("unicode.zip"), [("Game/shaders.rpf", SHADERS), ("Game/\u0645\u0644\u0641.txt", README), ("Game/\u65e5\u672c\u8a9e/\u30d5\u30a1\u30a4\u30eb.txt", README)])
     write_zip(z("many.zip"), [("Game/shaders.rpf", SHADERS)] + [("Game/f%03d.txt" % i, README) for i in range(600)])

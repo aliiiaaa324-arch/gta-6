@@ -610,7 +610,16 @@ static void test_zip_requirements() {
     {
         const Run r = unpack({zipf("noshaders.zip")}, "nosh");
         expect_refused(r, "shaders.rpf", "noshaders.zip");
-        CHECK(contains(r.res.error, "Add archive to this game"));
+        CHECK(r.scan.not_a_game);
+        CHECK_MSG(contains(r.scan.error, "It holds 2 files: ") && contains(r.scan.error, "game.exe") && contains(r.scan.error, "readme.txt."), r.scan.error);
+    }
+    {
+        const Run r = unpack({zipf("archive_in_archive.zip")}, "archive_in_archive");
+        CHECK(r.scan.not_a_game);
+        CHECK_MSG(contains(r.scan.error, "Part.RAR") && contains(r.scan.error, "is an archive too"), r.scan.error);
+        const Run r2 = unpack({zipf("sealed.zip")}, "sealed");
+        CHECK(r2.scan.not_a_game);
+        CHECK_MSG(contains(r2.scan.error, "title.xvc") && contains(r2.scan.error, "sealed Xbox package"), r2.scan.error);
     }
     {
         const Run r = unpack({zipf("noshaders.zip")}, "nosh2", loose());
@@ -765,7 +774,7 @@ static void test_resume() {
     CHECK(scan.unpacked_bytes == total && scan.kept_files == 1 && scan.kept_bytes == shaders.size() && scan.needed_bytes() == o.free_bytes);
     --o.free_bytes;
     const ArchiveScan tight = scan_archive({zip}, o);
-    CHECK(!tight.ok && contains(tight.error, "Not enough free space") && contains(tight.error, "there already") && contains(tight.error, "Import game folder"));
+    CHECK(!tight.ok && contains(tight.error, "Not enough free space") && contains(tight.error, "there already") && contains(tight.error, "In a folder"));
     ArchiveOptions fresh = o;
     fresh.resume_dir.clear();
     fresh.free_bytes = total - 1;

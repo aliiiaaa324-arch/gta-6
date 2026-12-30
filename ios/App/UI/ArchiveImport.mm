@@ -363,6 +363,10 @@ uint64_t FreeBytes(NSString* path) {
         [self finishWithRel:nil];
         return;
     }
+    if (scan->not_a_game) {
+        [self notAGame:Str(scan->error)];
+        return;
+    }
     if (!scan->ok) {
         NSString* msg = Str(scan->error);
         if (_replace && [msg hasPrefix:@"Not enough free space"])
@@ -387,6 +391,29 @@ uint64_t FreeBytes(NSString* path) {
                                                                message:text
                                                         preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:_resumeRel ? @"Continue" : _merge ? @"Add" : @"Unpack" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) { [self startUnpack]; }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction*) { [self finishWithRel:nil]; }]];
+    [[self alertHost] presentViewController:a animated:YES completion:nil];
+}
+
+// Files that belong to a game: into the one unpacked here, which the person may have meant to begin with.
+- (void)notAGame:(NSString*)what {
+    NSString* const title = @"This archive is not a whole game";
+    const BOOL game = _existingRel.length && [NSFileManager.defaultManager fileExistsAtPath:[VIaArchiveImporter absolutePathForRelative:_existingRel]];
+    if (!game) {
+        [self failTitle:title message:[what stringByAppendingString:@"\n\nIf it belongs to a game you keep in a folder, unpack it in the Files app and put what comes out into that folder. "
+                                                                    @"The game's .exe and shaders.rpf have to lie side by side."]];
+        return;
+    }
+    [VIaLog warn:@"%@: %@", title, what];
+    UIAlertController* a = [UIAlertController alertControllerWithTitle:title
+                                                               message:[what stringByAppendingFormat:@"\n\nAdd its files to “%@”?", _existingRel.lastPathComponent]
+                                                        preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Add to this game" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+        self->_merge = YES;
+        self->_replace = NO;
+        self->_resumeRel = nil;
+        [self startScan];
+    }]];
     [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction*) { [self finishWithRel:nil]; }]];
     [[self alertHost] presentViewController:a animated:YES completion:nil];
 }
