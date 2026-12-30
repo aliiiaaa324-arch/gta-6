@@ -1,0 +1,13 @@
+{
+  "name": "role-bot",
+  "private": true,
+  "type": "module",
+  "scripts": { "deploy": "wrangler deploy", "test": "node test.js" },
+  "devDependencies": { "wrangler": "^4.0.0", "ws": "^8.0.0" },
+  "cloudflare": {
+    "bindings": {
+      "DISCORD_TOKEN": { "description": "توكن البوت، من discord.com/developers ثم تطبيقك ثم Bot ثم Reset Token" },
+      "ROLE": { "description": "اسم الرول اللي ياخذه كل شخص يدخل، مثل ما هو مكتوب في السيرفر" }
+    }
+  }
+}
