@@ -63,6 +63,7 @@
 #include "../src/metal_ledger.h"
 #include "../src/metal_rt_alias.h"
 #include "../src/metal_formats.h"
+#include "../src/title_texture_registry.h"
 #include "../src/metal_shaders.h"
 #include "../src/metal_capture.h"
 #include "../src/metal_xdxr_replay.h"
@@ -2183,7 +2184,7 @@ struct DeviceState {
     // descriptor_mutex. A slot-133 texture tells the registry when the title maps it and when it goes; both are
     // defined after TitleTexture.
     std::mutex title_texture_mutex;
-    std::map<std::uint64_t, std::shared_ptr<TitleTexture>> title_textures;
+    leonida::TitleTextureRegistry<TitleTexture> title_textures;
     std::vector<std::uint64_t> mapped_titles;  // registry keys the title has mapped (title_texture_mutex)
     // Movie plane maps (find_bink_groups): pointer-like words of the guest stack around Map's ppData.
     std::mutex bink_candidate_mutex;
@@ -12445,7 +12446,7 @@ private:
 // (render targets, depth, unordered access) are never filled from memory. The approach is five-star-recomp's
 // (docs/gpu-resources.md "Textures", GpuTextures.cs / GpuTextureUploader.cs, GPL-3.0-or-later): a registry by
 // address, refreshed at every slot-70 view and once a frame for textures the title maps.
-struct TitleTexture {
+struct TitleTexture : leonida::TitleTextureEntry<TitleTexture> {
     std::uint64_t address = 0;              // the GPU address the title names it by
     std::uint64_t cpu = 0;                  // where the CPU reads its bytes (title_gpu_views::to_cpu)
     std::uint64_t span = 0;                 // title bytes it covers from address (0: not known)
@@ -12468,8 +12469,6 @@ struct TitleTexture {
     bool owned = false;                     // made here for slot-70 views (a reference is held); else slot 133's
     bool attachment_4k = false;             // slot 133: 3840x2160 color or depth attachment
     bool gpu_written = false;               // render target, depth or unordered access: never filled
-    bool mapped = false;                    // a slot-133 texture the title mapped: checked before submissions
-    bool stale = false;                     // changed bytes not uploaded yet (budget, or no host copy then)
     bool hook_marked = false;               // marked stale by a reported write (GTA6RT_METAL_TITLE_WRITE_HOOKS), not refilled yet
     bool hook_waiting = false;              // a reported write hit it while it waited for readable memory, not readable yet
     bool hook_recheck = false;              // ... and its probe is still to be made (at most kHookRechecks a pass)
@@ -15350,7 +15349,7 @@ public:
         if (sweep && heaps_seen) {
             title_sweep_serial_ = serial;
             std::uint64_t evicted_bytes = 0;
-            for (const auto& [title_address, t] : leonida::title_texture_snapshot(state_.title_textures)) {
+            for (const auto& [title_address, t] : state_.title_textures.list()) {
                 if (evicted_bytes >= kEvictBytesPerSweep) break;
                 Resource* r = t->resource;
                 if (!r || t->gpu_written || !t->layout_known || t->mapped || t->bink || t->over_budget || t->stale ||
@@ -16117,10 +16116,10 @@ public:
             }
             retire_overlapped_title_textures(address, entry->span, "a slot-133 texture");
             if (entry->gpu_written) texture->note_title_pages(entry->cpu, entry->span);
-            auto& slot = state_.title_textures[address];
-            if (slot && slot->owned) retire_title_texture(*slot, ErasureSite::RegisterSlot);
+            if (const auto old = state_.title_textures.find(address); old != state_.title_textures.end() && old->second->owned)
+                retire_title_texture(*old->second, ErasureSite::RegisterSlot);
             max_title_span_ = std::max(max_title_span_, entry->span);
-            slot = std::move(entry);
+            state_.title_textures.put(address, std::move(entry));
             ++title_stats_.registered;
         }
     }
@@ -16239,9 +16238,8 @@ public:
         ++stats.passes;
         // A fill this pass makes can submit, and a submission destroys a retired image, whose destructor reaches
         // title_texture_gone while this thread holds the registry mutex: the entry stops naming the resource and is
-        // erased by drain_titles_gone after the pass. Every walk below visits a snapshot, never an iterator into the
-        // registry, and skips an entry without a resource.
-        const auto entries = leonida::title_texture_snapshot(state_.title_textures);
+        // erased by drain_titles_gone after the pass. Every walk below visits one of the registry's lists, never an
+        // iterator into the registry, and skips an entry without a resource.
         if (fill_tsharp_textures()) take_tsharp_wanted();
         if (tsharp_textures_on()) {
             if (tsharp_worker_on()) kick_tsharp_builder();
@@ -16374,17 +16372,22 @@ public:
         if (const std::uint64_t ms = wanted_retry_ms(); ms && now - title_wanted_retry_ >= std::chrono::milliseconds(ms)) {
             title_wanted_retry_ = now;
             constexpr std::size_t kWantedCap = 512;
-            const std::size_t count = entries.size();
-            std::size_t retried = 0, scanned = 0;
-            for (; scanned < count && retried < kWantedCap; ++scanned) {
-                TitleTexture& t = *entries[(title_wanted_cursor_ + scanned) % count].second;
+            const auto& marked = state_.title_textures.marked();
+            const std::size_t count = marked.size();
+            const auto first = std::size_t(std::partition_point(marked.begin(), marked.end(), [&](const auto& e) {
+                return e.first < title_wanted_cursor_;
+            }) - marked.begin());
+            std::size_t retried = 0;
+            for (std::size_t scanned = 0; scanned < count && retried < kWantedCap; ++scanned) {
+                const auto& [address, texture] = marked[(first + scanned) % count];
+                title_wanted_cursor_ = address + 1;
+                TitleTexture& t = *texture;
                 if (!t.stale || t.fills || t.mapped || t.gpu_written || !t.layout_known || !t.resource || !t.memory.pending())
                     continue;
                 t.memory.retry();
                 t.wanted_retried = true;
                 ++retried;
             }
-            title_wanted_cursor_ = count ? (title_wanted_cursor_ + scanned) % count : 0;
             ++stats.wanted_triggers;
             stats.wanted_retried += retried;
             stats.wanted_max_ns = std::max<std::uint64_t>(
@@ -16397,7 +16400,7 @@ public:
         if (!written.empty() || overflow || map_all || !title_map_changes_.empty() || hooked_any) {
             stats.written_ranges += written.size();
             leonida::merge_title_writes(written);
-            for (const auto& entry : entries) {
+            for (const auto& entry : state_.title_textures.list()) {
                 TitleTexture& t = *entry.second;
                 if (t.gpu_written || !t.layout_known) continue;
                 const std::uint64_t begin = t.cpu, end = t.cpu + t.kept_span();
@@ -16479,14 +16482,14 @@ public:
         const auto every_start = clock::now();
         stats.written_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(every_start - now).count();
         if (bink_sets_enabled()) {
-            find_bink_groups(entries);
+            find_bink_groups();
             refresh_bink_groups([&](TitleTexture& t) {
                 bink_visit = true;
                 visit(t);
                 bink_visit = false;
             });
         }
-        for (const auto& entry : entries)
+        for (const auto& entry : state_.title_textures.marked())
             if (entry.second->mapped || entry.second->stale) {
                 ++stats.every_pass_visits;
                 visit(*entry.second);
@@ -16497,7 +16500,7 @@ public:
         const auto first_bytes = checked, first_hash_ns = stats.hash_ns;
         if (check_budget) {
             const auto sweep_start = clock::now();
-            leonida::poll_title_textures(entries, title_refresh_cursor_, visit, [&] {
+            leonida::poll_title_textures(state_.title_textures.list(), title_refresh_cursor_, visit, [&] {
                 if (checked - first_bytes >= check_budget ||
                     (hash_budget_us && (stats.hash_ns - first_hash_ns) / 1000 >= hash_budget_us)) return true;
                 if (!sweep_budget_us) return false;
@@ -16592,8 +16595,7 @@ private:
     // (DeviceState::note_bink_candidates); here, once the title has stored its pointers, a candidate c or c + 0x58 is
     // taken when its header is a BINKFRAMEBUFFERS and every plane of every set is a mapped R8 texture of the header's
     // sizes. Retried for a few passes, as the title maps the planes one after another.
-    template <class Entries>
-    void find_bink_groups(const Entries&) {
+    void find_bink_groups() {
         std::vector<std::uintptr_t> candidates = state_.take_bink_candidates();
         if (!candidates.empty()) {
             bink_candidates_.insert(bink_candidates_.end(), candidates.begin(), candidates.end());
@@ -17118,7 +17120,7 @@ private:
     std::uint64_t title_map_generation_ = 0;                       // likewise: the map changes the passes have seen
     std::chrono::steady_clock::time_point title_retry_all_{};      // likewise
     std::chrono::steady_clock::time_point title_wanted_retry_{};   // likewise
-    std::size_t title_wanted_cursor_ = 0;                          // likewise
+    std::uint64_t title_wanted_cursor_ = 0;                        // likewise
     leonida::TitleWriteRanges title_map_changes_;                  // likewise, scratch
     VkDeviceSize retired_backing_ = 0;
     std::vector<std::pair<std::vector<std::pair<leonida::gpu::Fence*, std::uint64_t>>, Resource*>>
@@ -17372,7 +17374,7 @@ private:
         }
         retire_overlapped_title_textures(address, span, "an image made for a slot-70 view");
         max_title_span_ = std::max(max_title_span_, span);
-        state_.title_textures[address] = std::move(entry);
+        state_.title_textures.put(address, std::move(entry));
         if (title_fill_async() && !t->memory.pending()) queue_title_fill(address);
         return t;
     }
