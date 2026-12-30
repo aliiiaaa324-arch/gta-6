@@ -117,9 +117,7 @@ static const via::app::ValueOf kChosen = [](const std::string& key) { return [VI
 // How the last run ended, when that was not as it should be and the person has not put it away.
 static RunLogState BadEnd() {
     const RunLogState run = via::app::run_log_state([VIaEngineBridge runLogDirectory].fileSystemRepresentation, static_cast<uint32_t>(getpid()), 0);
-    using K = RunLogState::Kind;
-    const bool bad = run.kind == K::EndedTheApp || ((run.kind == K::EndedByTitle || run.kind == K::Returned) && run.exit_code != 0);
-    if (!bad || [ns_of(run.started) isEqualToString:[NSUserDefaults.standardUserDefaults stringForKey:kHiddenRunKey]]) return {};
+    if (!ended_badly(run) || [ns_of(run.started) isEqualToString:[NSUserDefaults.standardUserDefaults stringForKey:kHiddenRunKey]]) return {};
     return run;
 }
 

@@ -50,6 +50,9 @@ RunLogState run_log_state(const std::string& dir, uint32_t own_pid, size_t max_l
 // The last `max_bytes` bytes of engine.log (from a line start), for copying or sharing. Empty when there is no log.
 std::string run_log_read_tail(const std::string& dir, size_t max_bytes);
 
+// It ended the app or came back with an error.
+bool ended_badly(const RunLogState& s);
+
 // One line for people: what happened in this run.
 std::string run_log_summary(const RunLogState& s);
 

@@ -398,6 +398,11 @@ RunEnd run_end(const std::string& log) {
                      : "The log gives no reason, so iOS probably closed it, mostly for memory. It held " + mib + " at the last report."};
 }
 
+bool ended_badly(const RunLogState& s) {
+    using K = RunLogState::Kind;
+    return s.kind == K::EndedTheApp || ((s.kind == K::EndedByTitle || s.kind == K::Returned) && s.exit_code != 0);
+}
+
 std::string run_log_summary(const RunLogState& s) {
     using K = RunLogState::Kind;
     switch (s.kind) {

@@ -4,6 +4,7 @@
 #import "UI/Console.h"
 #import "UI/ConsoleFeed.h"
 #import "UI/DeveloperMode.h"
+#import "Reports.h"
 #import "RootViewController.h"
 #import "Settings.h"
 
@@ -16,6 +17,7 @@
     self.window.rootViewController = [VIaRootViewController new];
     self.window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     [self.window makeKeyAndVisible];
+    [VIaReports startOver:self.window.rootViewController];
     return YES;
 }
 // The app is made for landscape. The code editor may stand upright too, which Info.plist leaves out so that the app starts in landscape.

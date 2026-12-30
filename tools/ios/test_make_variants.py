@@ -8,6 +8,7 @@ import plistlib
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -231,6 +232,21 @@ class SourceContract(unittest.TestCase):
     def test_the_app_reads_the_same_key(self):
         with open(os.path.join(REPO, "ios", "App", "UI", "DeveloperMode.mm"), encoding="utf-8") as f:
             self.assertIn('@"%s"' % mv.KEY, f.read())
+
+    def test_webhook_for_error_logs(self):
+        with open(os.path.join(REPO, "ios", "App", "UI", "Reports.mm"), encoding="utf-8") as f:
+            self.assertIn('@"%s"' % mv.WEBHOOK_KEY, f.read())
+        good = "https://discord.com/api/webhooks/123/ab-C_9"
+        for value, wanted in (("", None), (good + "\n", good), (good.replace("discord.com", "discordapp.com"), good)):
+            with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"LOG_WEBHOOK": value}):
+                status, normal, developer = run(tmp, make_app(tmp))
+                self.assertEqual(status, 0)
+                for ipa in (normal, developer):
+                    self.assertEqual(plist_in(ipa)[1].get(mv.WEBHOOK_KEY), wanted)
+        with mock.patch.dict(os.environ, {"LOG_WEBHOOK": "https://example.org/secret"}):
+            with self.assertRaises(SystemExit) as failed:
+                mv.build_keys()
+        self.assertNotIn("secret", str(failed.exception))
 
 
 if __name__ == "__main__":

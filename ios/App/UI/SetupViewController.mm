@@ -8,6 +8,7 @@
 #import "JitBridge.h"
 #import "LayersViewController.h"
 #import "LogBuffer.h"
+#import "Reports.h"
 #import "Setup.h"
 
 #include "RunLog.h"
@@ -129,13 +130,16 @@ using via::app::ns_of;
     const BOOL ran = [NSFileManager.defaultManager fileExistsAtPath:log];
     UIButton* share = [VIaRows button:@"Share" tapped:^(UIView* b) { [weak share:[NSURL fileURLWithPath:log] from:b]; }];
     share.enabled = ran;
-    [self addRows:@[
-        [self discordRow],
+    NSMutableArray<UIView*>* rows = [NSMutableArray arrayWithObject:[self discordRow]];
+    if (VIaReports.possible)
+        [rows addObject:[VIaRows toggle:@"Send error logs" detail:@"To the Discord, when something went wrong. Others can read them there." on:VIaReports.allowed changed:^(BOOL on) { VIaReports.allowed = on; }]];
+    [rows addObjectsFromArray:@[
         [VIaRows row:@"Send the log" detail:ran ? @"What the engine wrote during the last game. Send it with a picture of what you saw." : @"There is one after the first game." end:share],
         [VIaRows row:@"Parts of the engine" detail:@"How a console game for another processor reaches this iPhone." end:[VIaRows button:@"Open" tapped:^(UIView*) { [weak openLayers]; }]],
         [VIaRows row:@"The game closes by itself" detail:@"Turn on FPS Boost, close other apps and restart the iPhone before you play." end:nil],
         [VIaRows row:@"Nothing happens at the start" detail:@"The first start takes long: the graphics chip's programs are made then. The next ones are shorter." end:nil],
     ]];
+    [self addRows:rows];
 }
 
 - (void)openDetails { [self open:[VIaDiagnosticsViewController new]]; }

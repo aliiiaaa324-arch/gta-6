@@ -22,6 +22,7 @@ import argparse
 import hashlib
 import os
 import plistlib
+import re
 import shutil
 import stat
 import sys
@@ -30,6 +31,7 @@ import time
 import zipfile
 
 KEY = "VIADeveloperBuild"
+WEBHOOK_KEY = "VIALogWebhook"  # ios/App/UI/Reports.h; from the environment, so that it is in no file of the repository
 DEVELOPER_NAME = "Pocket VI Dev"  # at most 15 characters: CFBundleName is meant to be short
 
 
@@ -43,6 +45,19 @@ def dump_plist(original, info):
     return plistlib.dumps(info, fmt=fmt, sort_keys=False)
 
 
+def build_keys():
+    """What the environment adds to both Info.plists: the commit, and the webhook for error logs. A wrong webhook fails without being printed."""
+    keys = {}
+    if os.environ.get("GITHUB_SHA"):
+        keys["VIACommit"] = os.environ["GITHUB_SHA"][:7]
+    webhook = os.environ.get("LOG_WEBHOOK", "").strip().replace("https://discordapp.com/", "https://discord.com/")
+    if webhook:
+        if not re.fullmatch(r"https://discord\.com/api/webhooks/[0-9]+/[A-Za-z0-9_-]+", webhook):
+            raise SystemExit("make_variants: LOG_WEBHOOK is not a Discord webhook URL")
+        keys[WEBHOOK_KEY] = webhook
+    return keys
+
+
 def make_variant_tree(app, root, developer, developer_name):
     """Copies `app` to root/Payload/<name>.app and sets the variant's Info.plist keys there. Returns the copy's path."""
     dest = os.path.join(root, "Payload", os.path.basename(os.path.normpath(app)))
@@ -52,6 +67,7 @@ def make_variant_tree(app, root, developer, developer_name):
         raw = f.read()
     info = load_plist(raw)
     info[KEY] = bool(developer)
+    info.update(build_keys())
     if developer:
         info["CFBundleDisplayName"] = developer_name
         info["CFBundleName"] = developer_name

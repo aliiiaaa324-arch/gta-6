@@ -221,6 +221,8 @@ jobs:
         run: |
           clang++ -std=c++20 -Wall -Wextra -Werror -pthread ios/App/tests/run_log_test.cpp ios/App/RunLog.cpp -o /tmp/run_log_test
           /tmp/run_log_test
+          clang++ -std=c++20 -Wall -Wextra -Werror ios/App/tests/error_report_test.cpp ios/App/ErrorReport.cpp -o /tmp/error_report_test
+          /tmp/error_report_test
       - name: Title settings test (what a choice writes into the title's settings, and that the title gets its own back)
         run: |
           clang++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined host/tests/title_graphics_test.cpp host/src/title_graphics.cpp host/src/title_values.cpp -o /tmp/title_graphics_test
@@ -475,6 +477,8 @@ jobs:
           key: moltenvk-ios-${{ env.MVK_COMMIT }}-v1
       - name: The two unsigned IPAs (normal and developer) with libMoltenVK.dylib in the bundle root
         id: pack
+        env:
+          LOG_WEBHOOK: ${{ secrets.DISCORD_LOGS_WEBHOOK }}   # the app sends its error logs there (ios/App/UI/Reports.h); without it, nowhere
         run: |
           APP=build/engine-ios/ios/PortBeta.app
           cp out/device/libMoltenVK.dylib "$APP/libMoltenVK.dylib"
