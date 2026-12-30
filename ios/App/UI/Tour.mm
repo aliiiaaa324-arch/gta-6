@@ -14,30 +14,9 @@
 
 using via::app::std_of;
 
-@interface VIaTourFinger : UIViewController
-@property(nonatomic, readonly) UIView* dot;
-@end
-@implementation VIaTourFinger
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    _dot = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 44, 44)];
-    _dot.backgroundColor = [UIColor colorWithWhite:1 alpha:0.42];
-    _dot.layer.cornerRadius = 22;
-    _dot.layer.borderWidth = 1.5;
-    _dot.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.8].CGColor;
-    _dot.alpha = 0;
-    [self.view addSubview:_dot];
-}
-- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskLandscape; }
-- (BOOL)prefersStatusBarHidden { return YES; }
-- (BOOL)prefersHomeIndicatorAutoHidden { return YES; }
-@end
-
 @implementation VIaTour {
     VIaRootViewController* _root;
     double _slow;
-    UIWindow* _over;
-    VIaTourFinger* _finger;
     NSArray<NSString*>* _steps;
     NSUInteger _at;
     CFTimeInterval _began, _length;
@@ -56,12 +35,6 @@ static VIaTour* gTour;
 }
 
 - (void)begin {
-    _over = [[UIWindow alloc] initWithWindowScene:_root.view.window.windowScene];
-    _over.windowLevel = UIWindowLevelAlert + 100;
-    _over.userInteractionEnabled = NO;
-    _over.rootViewController = _finger = [VIaTourFinger new];
-    _over.hidden = NO;
-    _finger.dot.center = CGPointMake(_over.bounds.size.width * 0.5, _over.bounds.size.height * 0.75);
     [[CADisplayLink displayLinkWithTarget:self selector:@selector(tick)] addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     [self next];
 }
@@ -70,10 +43,10 @@ static VIaTour* gTour;
 
 - (void)tick {
     for (UIWindow* w in _root.view.window.windowScene.windows)
-        if (w != _over && w.layer.speed != static_cast<float>(1 / _slow)) w.layer.speed = static_cast<float>(1 / _slow);
+        if (w.layer.speed != static_cast<float>(1 / _slow)) w.layer.speed = static_cast<float>(1 / _slow);
     if (!_then) return;
     const double part = _length > 0 ? MIN((CACurrentMediaTime() - _began) / _length, 1) : 1;
-    if (_moving) _moving(part * part * part * (part * (part * 6 - 15) + 10));
+    if (_moving) _moving(part);
     if (part < 1) return;
     dispatch_block_t then = _then;
     _then = nil;
@@ -125,7 +98,7 @@ static UIControl* ControlIn(UIView* v) {
     Collect([self top].view, name, all);
     if (!all.count)
         for (UIWindow* w in _root.view.window.windowScene.windows)
-            if (w != _over) Collect(w, name, all);
+            Collect(w, name, all);
     if (!all.count) [VIaLog warn:@"Tour: nothing is called %@", name];
     return last ? all.lastObject : all.firstObject;
 }
@@ -157,58 +130,36 @@ static UIScrollView* ScrollOf(UIView* v) {
     return nil;
 }
 
-#pragma mark - the finger
+#pragma mark - what a finger does
 
 - (void)scroll:(UIScrollView*)sv to:(CGFloat)y then:(dispatch_block_t)then {
     [sv layoutIfNeeded];
     const CGFloat least = -sv.adjustedContentInset.top, most = MAX(least, sv.contentSize.height - sv.bounds.size.height + sv.adjustedContentInset.bottom);
     const CGFloat from = sv.contentOffset.y, to = MIN(MAX(y, least), most);
     if (!sv || fabs(to - from) < 1) return then();
-    UIView* dot = _finger.dot;
-    const CGPoint middle = [sv convertPoint:CGPointMake(CGRectGetMidX(sv.bounds), CGRectGetMidY(sv.bounds)) toView:nil];
-    const CGFloat drag = MIN(MAX(from - to, -90), 90);
-    [self move:CGPointMake(middle.x, middle.y - drag / 2) then:^{
-        [self take:0.45 + 0.0011 * fabs(to - from) moving:^(double part) {
-            sv.contentOffset = CGPointMake(sv.contentOffset.x, from + (to - from) * part);
-            const double hand = MIN(part * 2, 1);  // it lets go half way
-            dot.center = CGPointMake(middle.x, middle.y - drag / 2 + drag * hand);
-            dot.alpha = part < 0.5 ? 1 : MAX(0, 1 - (part - 0.5) * 4);
-        } then:then];
-    }];
-}
-
-- (void)move:(CGPoint)to then:(dispatch_block_t)then {
-    UIView* dot = _finger.dot;
-    const CGPoint from = dot.center;
-    const CGFloat shown = dot.alpha;
-    [self take:0.28 + 0.0005 * hypot(to.x - from.x, to.y - from.y) moving:^(double part) {
-        dot.center = CGPointMake(from.x + (to.x - from.x) * part, from.y + (to.y - from.y) * part);
-        dot.alpha = shown + (1 - shown) * part;
+    // As a flick goes: fast under the finger, then ever slower.
+    [self take:0.55 + 0.0012 * fabs(to - from) moving:^(double part) {
+        sv.contentOffset = CGPointMake(sv.contentOffset.x, from + (to - from) * (1 - pow(1 - part, 3.2)));
     } then:then];
 }
 
-- (void)press:(UIView*)v at:(CGFloat)across then:(dispatch_block_t)then {
+- (void)press:(UIView*)v then:(dispatch_block_t)then {
     if (!v) return [self next];
     UIScrollView* sv = ScrollOf(v.superview);
     const CGRect in = sv ? [v convertRect:v.bounds toView:sv] : CGRectZero;
     if (sv && sv.contentSize.height > sv.bounds.size.height && !CGRectContainsRect(CGRectInset(sv.bounds, -4, 6), in))
-        return [self scroll:sv to:CGRectGetMidY(in) - sv.bounds.size.height * 0.55 then:^{ [self touch:v at:across then:then]; }];
-    [self touch:v at:across then:then];
+        return [self scroll:sv to:CGRectGetMidY(in) - sv.bounds.size.height * 0.55 then:^{ [self touch:v then:then]; }];
+    [self touch:v then:then];
 }
 
-- (void)touch:(UIView*)v at:(CGFloat)across then:(dispatch_block_t)then {
-    UIView* dot = _finger.dot;
+- (void)touch:(UIView*)v then:(dispatch_block_t)then {
     UIControl* c = [v isKindOfClass:UIControl.class] ? (UIControl*)v : nil;
-    [self move:[v convertPoint:CGPointMake(v.bounds.size.width * across, CGRectGetMidY(v.bounds)) toView:nil] then:^{
+    [self take:0.3 moving:nil then:^{
         c.highlighted = YES;
-        [self take:0.13 moving:^(double part) { dot.transform = CGAffineTransformMakeScale(1 - 0.22 * part, 1 - 0.22 * part); } then:^{
+        [self take:0.12 moving:nil then:^{
             c.highlighted = NO;
             then();
-            if (self->_then) return void(dot.transform = CGAffineTransformIdentity);  // `then` goes on by itself
-            [self take:0.35 moving:^(double part) {
-                dot.transform = CGAffineTransformMakeScale(0.78 + 0.22 * part, 0.78 + 0.22 * part);
-                dot.alpha = 1 - 0.65 * part;
-            } then:^{ [self next]; }];
+            if (!self->_then) [self take:0.3 moving:nil then:^{ [self next]; }];  // else `then` goes on by itself
         }];
     }];
 }
@@ -227,11 +178,11 @@ static UIScrollView* ScrollOf(UIView* v) {
     if ([verb isEqualToString:@"wait"]) return [self take:rest.doubleValue moving:nil then:^{ [self next]; }];
     if ([verb isEqualToString:@"tap"] || [verb isEqualToString:@"tab"]) {
         UIControl* c = [self control:rest last:[verb isEqualToString:@"tab"]];
-        return [self press:c at:0.5 then:^{ [c sendActionsForControlEvents:UIControlEventTouchUpInside]; }];
+        return [self press:c then:^{ [c sendActionsForControlEvents:UIControlEventTouchUpInside]; }];
     }
     if ([verb isEqualToString:@"flip"]) {
         UISwitch* s = (UISwitch*)[self control:rest last:NO];
-        return [self press:s at:0.5 then:^{
+        return [self press:s then:^{
             if (![s isKindOfClass:UISwitch.class]) return;
             [s setOn:!s.on animated:YES];
             [self take:0.3 moving:nil then:^{  // a page that is made anew has another switch in its place
@@ -240,18 +191,15 @@ static UIScrollView* ScrollOf(UIView* v) {
             }];
         }];
     }
-    if ([verb isEqualToString:@"touch"]) return [self press:[self named:rest last:NO] at:0.5 then:^{}];
+    if ([verb isEqualToString:@"touch"]) return [self press:[self named:rest last:NO] then:^{}];
     if ([verb isEqualToString:@"pick"]) return [self pick:two.firstObject label:two.lastObject];
     if ([verb isEqualToString:@"slide"]) {
         UISlider* s = (UISlider*)[self control:two.firstObject last:NO];
         if (![s isKindOfClass:UISlider.class]) return [self next];
         const float from = s.value, to = s.minimumValue + (s.maximumValue - s.minimumValue) * two.lastObject.floatValue;
-        const auto across = [s](float v) { return 0.04 + 0.92 * (v - s.minimumValue) / (s.maximumValue - s.minimumValue); };
-        UIView* dot = _finger.dot;
-        return [self press:s at:across(from) then:^{
+        return [self press:s then:^{
             [self take:1.1 moving:^(double part) {
-                s.value = from + (to - from) * static_cast<float>(part);
-                dot.center = CGPointMake([s convertPoint:CGPointMake(s.bounds.size.width * across(s.value), 0) toView:nil].x, dot.center.y);
+                s.value = from + (to - from) * static_cast<float>(part * part * part * (part * (part * 6 - 15) + 10));
                 [s sendActionsForControlEvents:UIControlEventValueChanged];
             } then:^{ [self next]; }];
         }];
@@ -298,22 +246,14 @@ static UIScrollView* ScrollOf(UIView* v) {
     for (const auto& o : via::app::options())
         for (const auto& v : o.values)
             if (o.title == std_of(title) && v.label == std_of(label)) key = o.key, value = v.value;
-    [self press:b at:0.6 then:^{
+    [self press:b then:^{
         [b performPrimaryAction];
-        [self take:0.75 moving:nil then:^{
-            NSMutableArray<UIView*>* all = [NSMutableArray new];
-            for (UIWindow* w in self->_root.view.window.windowScene.windows)
-                if (w != self->_over) Collect(w, label, all);
-            UIView* dot = self->_finger.dot;
-            const dispatch_block_t set = ^{
-                [b.contextMenuInteraction dismissMenu];
-                [self take:0.4 moving:^(double part) { dot.alpha = 1 - 0.65 * part; } then:^{
-                    if (!key.empty()) [VIaSettings.shared set:value of:key];
-                    [self take:0.2 moving:nil then:^{ [self next]; }];
-                }];
-            };
-            if (UIView* v = all.lastObject) [self move:[v convertPoint:CGPointMake(CGRectGetMidX(v.bounds), CGRectGetMidY(v.bounds)) toView:nil] then:set];
-            else set();
+        [self take:1.0 moving:nil then:^{
+            [b.contextMenuInteraction dismissMenu];
+            [self take:0.4 moving:nil then:^{
+                if (!key.empty()) [VIaSettings.shared set:value of:key];
+                [self take:0.2 moving:nil then:^{ [self next]; }];
+            }];
         }];
     }];
 }
