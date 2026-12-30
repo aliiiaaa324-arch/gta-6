@@ -60,7 +60,9 @@ static const VIaPage kOrder[] = {VIaPagePlay, VIaPageSettings, VIaPageControls, 
 
     _name = [UILabel new];
     _name.accessibilityLabel = @"Pocket VI";
-    _by = [VIaRows label:[VIaDeveloperMode isDeveloperBuild] ? @"by osama  ·  Developer" : @"by osama" size:U(11.6) weight:UIFontWeightMedium color:VIaTheme.textSecondary];
+    NSString* version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
+    _by = [VIaRows label:[NSString stringWithFormat:@"by osama  ·  %@%@", version, [VIaDeveloperMode isDeveloperBuild] ? @"  ·  Developer" : @""] size:U(11.6) weight:UIFontWeightMedium color:VIaTheme.textSecondary];
+    _by.adjustsFontSizeToFitWidth = YES;
     for (UILabel* l in @[ _name, _by ]) [self.view addSubview:l];
     [VIaDeveloperMode attachUnlockTo:_name];
 
@@ -80,7 +82,8 @@ static const VIaPage kOrder[] = {VIaPagePlay, VIaPageSettings, VIaPageControls, 
     _nav.frame = CGRectMake(w - margin - nav.width, U(17), nav.width, nav.height);
     const CGFloat middle = U(17) + nav.height / 2;
     _name.frame = CGRectMake(margin, middle - name.height / 2, ceil(name.width), name.height);
-    _by.frame = CGRectMake(CGRectGetMaxX(_name.frame) + U(9), middle - U(8.4), U(140), U(18));
+    const CGFloat by = CGRectGetMaxX(_name.frame) + U(9);
+    _by.frame = CGRectMake(by, middle - U(8.4), MIN(ceil(_by.intrinsicContentSize.width), CGRectGetMinX(_nav.frame) - by - U(8)), U(18));
     [self placePage];
 }
 

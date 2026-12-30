@@ -137,8 +137,9 @@ static std::vector<std::pair<std::string, std::string>> Folders() {
 
 - (void)send:(const std::string&)text title:(const std::string&)title then:(void (^)(void))done {
     NSString* name = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleDisplayName"];
+    NSString* version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
     NSString* commit = [NSBundle.mainBundle objectForInfoDictionaryKey:@"VIACommit"];
-    NSString* message = [NSString stringWithFormat:@"**%@**\n%@ · iOS %@ · %@ %@", ns_of(title.substr(0, 600)), [VIaDeviceInfo modelIdentifier], [VIaDeviceInfo systemVersion], name, commit ?: @""];
+    NSString* message = [NSString stringWithFormat:@"**%@**\n%@ · iOS %@ · %@ %@ %@", ns_of(title.substr(0, 600)), [VIaDeviceInfo modelIdentifier], [VIaDeviceInfo systemVersion], name, version, commit ?: @""];
     NSString* boundary = NSUUID.UUID.UUIDString;
     const std::string body = via::app::webhook_body(std_of(boundary), std_of(message), "pocket-vi-log.txt", text);
     NSMutableURLRequest* request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:Webhook()]];
