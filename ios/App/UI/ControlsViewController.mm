@@ -106,7 +106,7 @@ static VIaButton* SmallButton(NSString* title, NSString* symbol) {
     [self addRows:@[
         [VIaRows row:@"Size and place of each button" detail:@"For walking and for driving: larger, smaller, somewhere else, hidden, or another input." end:
             [VIaButton buttonWithTitle:@"Edit" symbol:nil style:VIaButtonStylePrimary tapped:^(UIView*) { [[VIaRootViewController over:weak] editButtons]; }]],
-        [VIaRows row:@"A layout from a file" detail:@"The controls.json of BareMetal VI: its places and sizes for walking and for driving." end:
+        [VIaRows row:@"A layout from a file" detail:@"A controls.json of yours: its places and sizes for walking and for driving." end:
             [VIaRows button:@"Choose" tapped:^(UIView*) { [weak chooseLayout]; }]],
         [VIaRows toggle:@"On-screen buttons" detail:@"They make way when a controller connects." on:s.touchControlsEnabled changed:^(BOOL on) { VIaSettings.shared.touchControlsEnabled = on; }],
         [VIaRows slider:@"All sizes" detail:nil from:0.7 to:1.4 value:s.controlScale text:percent changed:^(double v) { VIaSettings.shared.controlScale = v; }],
