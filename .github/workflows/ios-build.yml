@@ -107,6 +107,8 @@ jobs:
         run: |
           clang++ -std=c++20 -Wall -Wextra -Werror -Id3d12_metal/src d3d12_metal/tests/draw_wait_test.cpp -o /tmp/draw_wait_test
           /tmp/draw_wait_test
+          clang++ -std=c++20 -Wall -Wextra -Werror -Id3d12_metal/src d3d12_metal/tests/footprint_cap_test.cpp -o /tmp/footprint_cap_test
+          /tmp/footprint_cap_test
       - name: COM proxy test
         run: |
           clang++ -std=c++17 -Wall -Wextra -Wno-unused-parameter -Iinclude shims_core/tests/com_proxy_test.cpp -o /tmp/com_proxy_test
@@ -150,6 +152,8 @@ jobs:
         run: |
           clang++ -std=c++20 ios/App/tests/game_folder_test.cpp ios/App/GameFolder.cpp -o /tmp/game_folder_test
           /tmp/game_folder_test
+          clang++ -std=c++20 -Wall -Wextra -Werror ios/App/tests/add_files_test.cpp ios/App/AddFiles.cpp ios/App/GameFolder.cpp -o /tmp/add_files_test
+          /tmp/add_files_test
       - name: Mach-O verifier tests (the checker the iOS jobs run on the linked app)
         run: python3 -I -B tools/ios/test_verify_binary.py
       - name: Simulator test runner tests (discovery, classification, summary)

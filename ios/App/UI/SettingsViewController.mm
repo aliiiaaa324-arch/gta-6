@@ -233,10 +233,14 @@ UIView* VIaProgrammingMenuChoice(BOOL hint) {
             if (weak) [VIaSetup.shared fix:Check::Fix::AddGame from:weak];
         }];
     };
+    UIView* files = [VIaRows button:@"Add files" tapped:^(UIView*) {
+        if (weak) [VIaGame.shared addFilesFrom:weak done:^(BOOL) { [weak rebuild]; }];
+    }];
     if (game.name) {
         NSString* place = !game.unpacked ? @"Read where it is, in the Files app."
                           : game.storedBytes ? [NSString stringWithFormat:@"Unpacked into this app, %@.", [VIaTheme formatBytes:game.storedBytes]] : @"Unpacked into this app.";
         [rows addObject:[VIaRows row:game.name detail:found ? [ns_of(found->detail) stringByAppendingFormat:@"\n%@", place] : place end:add(@"Change")]];
+        [rows addObject:[VIaRows row:@"One more file" detail:@"The .exe, an .rpf, a folder or another archive: now one, later the next." end:files]];
         if (const Check* unpack = via::app::find_check(checks, "unpack"))
             [rows addObject:[VIaRows row:ns_of(unpack->title) detail:ns_of(unpack->detail) end:[VIaRows button:@"Continue" tapped:^(UIView*) {
                 if (weak) [VIaSetup.shared fix:Check::Fix::FinishUnpacking from:weak];
@@ -261,7 +265,8 @@ UIView* VIaProgrammingMenuChoice(BOOL hint) {
                 if (weak) [VIaGame.shared removeFrom:weak];
             }]]];
     } else {
-        [rows addObject:[VIaRows row:@"No game yet" detail:@"Choose the folder of your own copy, the one with shaders.rpf in it, or a ZIP or RAR of it." end:add(@"Select")]];
+        [rows addObject:[VIaRows row:@"No game yet" detail:@"Choose the folder of your own copy, or a ZIP or RAR of it." end:add(@"Select")]];
+        [rows addObject:[VIaRows row:@"One file after the other" detail:@"Begin with the ones you have. The rest can follow at any time." end:files]];
     }
     NSArray<NSDictionary<NSString*, NSString*>*>* unfinished = [game unfinishedUnpacks];
     for (NSDictionary<NSString*, NSString*>* u in unfinished)
@@ -273,7 +278,7 @@ UIView* VIaProgrammingMenuChoice(BOOL hint) {
             if (weak) [VIaGame.shared deleteUnfinishedFrom:weak];
         }]]];
     [self addRows:rows];
-    [self.content addArrangedSubview:[VIaRows caption:@"A folder stays where it is and is only read; a ZIP or RAR is unpacked into this app's storage. The app does not download games and does not open protected archives."]];
+    [self.content addArrangedSubview:[VIaRows caption:@"A folder stays where it is and is only read; a ZIP, a RAR or single files go into this app's storage. The app does not download games and does not open protected archives."]];
 }
 
 #pragma mark - Storage

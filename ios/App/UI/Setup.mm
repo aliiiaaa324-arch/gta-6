@@ -166,7 +166,8 @@ VIaStatus VIaStatusOf(Check::State state) {
     const via::app::PlayStep step = via::app::play_step(checks);
     if (step.starts_game) {
         [self stop];
-        if (last == Check::Fix::None || step.detail.empty()) [VIaGame.shared playFrom:page];
+        if (!step.warning.empty()) [self warn:ns_of(step.warning) from:page];
+        else if (last == Check::Fix::None || step.detail.empty()) [VIaGame.shared playFrom:page];
         return;
     }
     const Check::Fix what = step.waits_for == "jit" ? Check::Fix::EnableJit : !step.waits_for.empty() ? Check::Fix::PrepareShaders : step.fix;
@@ -184,6 +185,17 @@ VIaStatus VIaStatusOf(Check::State state) {
     if (step.waits_for == "jit") _jitDone = next;
     else [self fix:what from:page done:next];
     [self changed];
+}
+
+// The person's game and their choice: the start is not refused.
+- (void)warn:(NSString*)text from:(UIViewController*)page {
+    UIAlertController* a = [UIAlertController alertControllerWithTitle:@"Something is missing" message:text preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Play anyway" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) { [VIaGame.shared playFrom:page]; }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Add files" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+        [VIaGame.shared addFilesFrom:page done:^(BOOL) { [self changed]; }];
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [page presentViewController:a animated:YES completion:nil];
 }
 
 // The code memory gets ready while StikDebug is still on the screen, and iOS lets no app draw in the background.

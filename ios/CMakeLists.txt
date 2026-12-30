@@ -61,7 +61,7 @@ target_link_libraries(via_ios_shader_maker PUBLIC via_ios_spirv_cross)
 option(VIA_IOS_BUILD_APP "Build the PortBeta app bundle" ON)
 if(VIA_IOS_BUILD_APP)
   file(GLOB VIA_UI_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/App/UI/*.mm)
-  set(VIA_APP_SOURCES App/main.mm App/AppDelegate.mm App/EngineBridge.mm App/JitBridge.mm App/JitSetup.cpp App/GameFolder.cpp App/ArchiveExtract.cpp App/LibArchiveApi.cpp App/MemoryProbe.cpp App/GpuProbe.cpp App/TargetPhones.cpp App/RunLog.cpp App/Recovery.cpp App/ErrorReport.cpp App/LogLines.cpp App/SigningInfo.cpp App/PadProfile.cpp App/DevTests.cpp App/DevCode.cpp App/CodeDiff.cpp App/CodeEdits.cpp App/CodeText.cpp App/SetupChecks.cpp App/Options.cpp App/PadLayout.cpp App/PerfMeter.cpp ${VIA_UI_SOURCES})
+  set(VIA_APP_SOURCES App/main.mm App/AppDelegate.mm App/EngineBridge.mm App/JitBridge.mm App/JitSetup.cpp App/GameFolder.cpp App/AddFiles.cpp App/ArchiveExtract.cpp App/LibArchiveApi.cpp App/MemoryProbe.cpp App/GpuProbe.cpp App/TargetPhones.cpp App/RunLog.cpp App/Recovery.cpp App/ErrorReport.cpp App/LogLines.cpp App/SigningInfo.cpp App/PadProfile.cpp App/DevTests.cpp App/DevCode.cpp App/CodeDiff.cpp App/CodeEdits.cpp App/CodeText.cpp App/SetupChecks.cpp App/Options.cpp App/PadLayout.cpp App/PerfMeter.cpp ${VIA_UI_SOURCES})
   add_executable(PortBeta MACOSX_BUNDLE ${VIA_APP_SOURCES})
   set_source_files_properties(App/main.mm App/AppDelegate.mm App/EngineBridge.mm App/JitBridge.mm ${VIA_UI_SOURCES}
                               PROPERTIES COMPILE_OPTIONS "-fobjc-arc")

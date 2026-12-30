@@ -24,6 +24,8 @@ extern NSNotificationName const VIaGameDidChange;  // another game or none, anot
 // Asks for a folder, or for a ZIP or the parts of a RAR, over `page`. `done` gets YES when a game was added.
 - (void)addFrom:(UIViewController*)page done:(void (^)(BOOL added))done;
 - (void)addArchiveFrom:(UIViewController*)page done:(void (^)(BOOL added))done;
+// Any files and folders, into the game that lies in the app's storage, or as the beginning of one there.
+- (void)addFilesFrom:(UIViewController*)page done:(void (^)(BOOL added))done;
 - (void)removeFrom:(UIViewController*)page;
 // Unpacks the app did not live to finish, other than one into this game: {folder, archive}. They take up room.
 - (NSArray<NSDictionary<NSString*, NSString*>*>*)unfinishedUnpacks;

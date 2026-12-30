@@ -77,15 +77,35 @@ int main() {
             return !now.ready() && now.problems.size() == 1 && now.problems[0].find(text) != std::string::npos;
         };
         CHECK(says("is missing"));
-        touch(d / "Extra" / "bin" / "Game.exe");
-        CHECK(says("Extra/bin/Game.exe") && says("Move it into"));
         touch(d / ".Game.exe.icloud");
         CHECK(says("still in iCloud"));
         fs::remove(d / ".Game.exe.icloud");
         touch(d / "Game.exe.txt");
         CHECK(says("Rename it"));
-        touch(d / "Game.exe");
-        CHECK(scan_game_folder(d.string()).ready());
+        touch(d / "Extra" / "bin" / "Game.exe", 50);  // wherever it lies
+        touch(d / "Extra" / "bin" / "helper.exe", 5);
+        CHECK(scan_game_folder(d.string()).ready() && scan_game_folder(d.string()).executables.front() == (d / "Extra" / "bin" / "Game.exe").string());
+        touch(d / "crash.exe", 5);
+        touch(d / "Setup.exe", 9);
+        CHECK(scan_game_folder(d.string()).executables == (std::vector<std::string>{(d / "Setup.exe").string(), (d / "crash.exe").string()}));  // the largest first
+        touch(d / "Game_Scarlett_Master.exe", 1);
+        CHECK(scan_game_folder(d.string()).executables.front() == (d / "Game_Scarlett_Master.exe").string());
+    }
+    {  // no shaders.rpf: it can be started, and what is missing is said
+        const fs::path d = root / "without";
+        touch(d / "Game" / "data" / "a.rpf", 8);
+        CHECK(scan_game_folder(d.string()).layout == Layout::NotFound && scan_game_folder(d.string(), 4).layout == Layout::XboxPackage);
+        CHECK(!scan_game_folder(d.string(), 4).ready());
+        touch(d / "Game" / "Title.exe");
+        const Scan s = scan_game_folder(d.string(), 4);
+        CHECK(s.ready() && s.package_dir == (d / "Game").string() && s.missing == std::vector<std::string>{"shaders.rpf"} && s.starts == std::vector<std::string>{"Title.exe"});
+        touch(d / "Game" / "shaders.rpf", 8);
+        CHECK(scan_game_folder(d.string(), 4).ready() && scan_game_folder(d.string(), 4).missing.empty());
+        touch(root / "other" / "bin" / "Title.exe");
+        touch(root / "other" / "files" / "b.rpf", 8);
+        CHECK(scan_game_folder((root / "other").string()).ready() && scan_game_folder((root / "other").string()).package_dir == (root / "other" / "files").string());
+        touch(root / "program" / "Title.exe");
+        CHECK(!scan_game_folder((root / "program").string()).ready());
     }
     {  // a partial package before the whole one: the one with the .exe counts
         const fs::path d = root / "two";
@@ -100,7 +120,7 @@ int main() {
         touch(d / "shaders.rpf", 0);
         touch(d / "g.exe");
         CHECK(!scan_game_folder(d.string()).ready());
-        CHECK(scan_game_folder(d.string()).layout == Layout::NotFound);
+        CHECK(scan_game_folder(d.string()).layout == Layout::NotFound);  // nor as any other .rpf
     }
     {  // unrelated folder, and a path that is not a folder
         const fs::path d = root / "f";

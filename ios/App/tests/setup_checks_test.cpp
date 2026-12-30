@@ -21,6 +21,7 @@ static Scan game(bool shaders) {
     s.package_dir = "/games/Example";
     s.executables = {"/games/Example/Example.exe"};
     s.starts = {"Example.exe", "shaders.rpf"};
+    s.shaders_rpf_bytes = 1;
     if (shaders) {
         s.shader_dir = "/games/Example/apple/spirv";
         s.shader_native_hashes = s.metal_texts = s.texture_profile = true;
@@ -78,7 +79,13 @@ static void test_an_incomplete_copy() {
     CHECK(state(f, "missing") == State::Problem && find_check(all, "missing")->fix == Fix::AddGame);
     CHECK(has(find_check(all, "missing")->detail, "appdata0.rpf is not in the game's folder"));
     const PlayStep s = play_step(all);
-    CHECK(s.starts_game && has(s.detail, "Incomplete copy: appdata0.rpf"));  // said before Play, not forbidden
+    CHECK(s.starts_game && has(s.detail, "Incomplete copy: appdata0.rpf") && has(s.warning, "appdata0.rpf"));  // said before Play, not forbidden
+    CHECK(play_step(setup_checks(ready())).warning.empty());
+    f.game.missing = {"shaders.rpf"};  // not even this one
+    f.game.shaders_rpf_bytes = 0;
+    f.game.shader_native_hashes = f.game.metal_texts = false;
+    f.shaders.state = OwnShaders::State::Listing;
+    CHECK(play_step(setup_checks(f)).starts_game && has(play_step(setup_checks(f)).warning, "stays black") && state(f, "shaders") == State::Problem);
     CHECK(find_check(setup_checks(ready()), "missing") == nullptr);
 }
 
@@ -139,7 +146,7 @@ static void test_the_game() {
     SetupFacts f = ready();
     f.unpack_unfinished = true;
     PlayStep s = play_step(setup_checks(f));
-    CHECK(s.starts_game && has(s.detail, "Not all unpacked: ") && next_fix(setup_checks(f))->fix == Fix::FinishUnpacking);
+    CHECK(s.starts_game && has(s.detail, "Not all unpacked: ") && !s.warning.empty() && next_fix(setup_checks(f))->fix == Fix::FinishUnpacking);
     f.game.executables.clear();  // the archive has not come to what starts it
     s = play_step(setup_checks(f));
     CHECK(s.headline == "Not ready" && s.fix == Fix::FinishUnpacking && !s.starts_game && s.button == "Continue unpacking" && has(s.detail, "goes on where it stopped"));

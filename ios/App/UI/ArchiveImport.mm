@@ -124,6 +124,7 @@ uint64_t FreeBytes(NSString* path) {
     NSString* _resumeRel;  // the folder an earlier unpack of this same archive did not finish, or nil
     BOOL _autoConfirm;
     BOOL _merge;
+    BOOL _inPart;  // the person knows that it is not a whole game
     BOOL _replace;
     via::app::ArchiveOptions _options;
     std::shared_ptr<via::app::ArchiveScan> _scan;
@@ -315,7 +316,7 @@ uint64_t FreeBytes(NSString* path) {
 - (void)startScan {
     _options = via::app::ArchiveOptions();
     _options.free_bytes = FreeBytes([VIaArchiveImporter documentsPath]);
-    _options.require_shaders_rpf = !_merge;
+    _options.require_shaders_rpf = !_merge && !_inPart;
     const std::string resume = via::app::unfinished_unpack_of([VIaArchiveImporter gamesRootPath].fileSystemRepresentation, _volumes);
     if (!resume.empty()) {
         NSString* rel = [@"Games" stringByAppendingPathComponent:Str(resume).lastPathComponent];
@@ -364,7 +365,7 @@ uint64_t FreeBytes(NSString* path) {
         return;
     }
     if (scan->not_a_game) {
-        [self notAGame:Str(scan->error)];
+        [self notAGame:Str(scan->error) files:scan->has_game_files];
         return;
     }
     if (!scan->ok) {
@@ -396,19 +397,24 @@ uint64_t FreeBytes(NSString* path) {
 }
 
 // Files that belong to a game: into the one unpacked here, which the person may have meant to begin with.
-- (void)notAGame:(NSString*)what {
+- (void)notAGame:(NSString*)what files:(BOOL)files {
     NSString* const title = @"This archive is not a whole game";
     const BOOL game = _existingRel.length && [NSFileManager.defaultManager fileExistsAtPath:[VIaArchiveImporter absolutePathForRelative:_existingRel]];
-    if (!game) {
+    if (!game && !files) {
         [self failTitle:title message:[what stringByAppendingString:@"\n\nIf it belongs to a game you keep in a folder, unpack it in the Files app and put what comes out into that folder. "
-                                                                    @"The game's .exe and shaders.rpf have to lie side by side."]];
+                                                                    @"Then press Check in Settings, Game files."]];
         return;
     }
     [VIaLog warn:@"%@: %@", title, what];
     UIAlertController* a = [UIAlertController alertControllerWithTitle:title
-                                                               message:[what stringByAppendingFormat:@"\n\nAdd its files to “%@”?", _existingRel.lastPathComponent]
+                                                               message:game ? [what stringByAppendingFormat:@"\n\nAdd its files to “%@”?", _existingRel.lastPathComponent]
+                                                                            : [what stringByAppendingString:@"\n\nYou can unpack it all the same and add the other files later."]
                                                         preferredStyle:UIAlertControllerStyleAlert];
-    [a addAction:[UIAlertAction actionWithTitle:@"Add to this game" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+    if (!game) [a addAction:[UIAlertAction actionWithTitle:@"Unpack anyway" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+        self->_inPart = YES;
+        [self startScan];
+    }]];
+    else [a addAction:[UIAlertAction actionWithTitle:@"Add to this game" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
         self->_merge = YES;
         self->_replace = NO;
         self->_resumeRel = nil;

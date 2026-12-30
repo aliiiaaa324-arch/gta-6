@@ -1,16 +1,22 @@
 #import "Game.h"
 
+#import <QuartzCore/QuartzCore.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #import "ArchiveImport.h"
 #import "DeviceFacts.h"
+#import "DeviceInfo.h"
 #import "EngineBridge.h"
 #import "GameViewController.h"
 #import "LogBuffer.h"
 #import "Shaders.h"
 #import "Theme.h"
 
+#include "AddFiles.h"
 #include "ArchiveExtract.h"
+
+#include <atomic>
+#include <memory>
 
 NSNotificationName const VIaGameDidChange = @"VIaGameDidChange";
 
@@ -32,7 +38,7 @@ static const int kUnpackedScanDepth = 4;
     via::app::Scan _scan;
     __weak UIViewController* _page;  // where a picker is open
     void (^_done)(BOOL);
-    __weak UIDocumentPickerViewController* _archivePicker;
+    __weak UIDocumentPickerViewController *_archivePicker, *_filesPicker;
 }
 
 + (instancetype)shared {
@@ -117,13 +123,16 @@ static const int kUnpackedScanDepth = 4;
 
 - (void)addFrom:(UIViewController*)page done:(void (^)(BOOL))done {
     UIAlertController* a = [UIAlertController alertControllerWithTitle:@"Where is your game?"
-                                                               message:@"A folder stays where it is and is only read. A ZIP or RAR is unpacked into this app's storage, so it needs the room."
+                                                               message:@"A folder stays where it is and is only read. A ZIP, a RAR or single files are put into this app's storage, so they need the room."
                                                         preferredStyle:UIAlertControllerStyleActionSheet];
     [a addAction:[UIAlertAction actionWithTitle:@"In a folder" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
         [self pick:@[ UTTypeFolder ] from:page done:done];
     }]];
     [a addAction:[UIAlertAction actionWithTitle:@"In a ZIP or RAR" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
         [self addArchiveFrom:page done:done];
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"In single files, one after the other" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+        [self addFilesFrom:page done:done];
     }]];
     [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction*) { done(NO); }]];
     [page presentViewController:a animated:YES completion:nil];
@@ -133,6 +142,25 @@ static const int kUnpackedScanDepth = 4;
 - (void)addArchiveFrom:(UIViewController*)page done:(void (^)(BOOL))done {
     _archivePicker = [self pick:@[ UTTypeData ] from:page done:done];
     _archivePicker.allowsMultipleSelection = YES;
+}
+
+- (void)addFilesFrom:(UIViewController*)page done:(void (^)(BOOL))done {
+    if (_folder && !_rel) {
+        UIAlertController* a = [UIAlertController
+            alertControllerWithTitle:@"This game is in a folder of yours"
+                             message:[NSString stringWithFormat:@"The app only reads “%@”. Put the file into it in the Files app and press Check. Or begin a game in the app's storage with single files; your folder stays as it is.", self.name]
+                      preferredStyle:UIAlertControllerStyleAlert];
+        [a addAction:[UIAlertAction actionWithTitle:@"Begin a game in the app" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) { [self pickFilesFrom:page done:done]; }]];
+        [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:^(UIAlertAction*) { done(NO); }]];
+        [page presentViewController:a animated:YES completion:nil];
+        return;
+    }
+    [self pickFilesFrom:page done:done];
+}
+
+- (void)pickFilesFrom:(UIViewController*)page done:(void (^)(BOOL))done {
+    _filesPicker = [self pick:@[ UTTypeData, UTTypeFolder ] from:page done:done];
+    _filesPicker.allowsMultipleSelection = YES;
 }
 
 - (UIDocumentPickerViewController*)pick:(NSArray<UTType*>*)types from:(UIViewController*)page done:(void (^)(BOOL))done {
@@ -153,6 +181,10 @@ static const int kUnpackedScanDepth = 4;
     // UIKit drops what is presented while the picker still slides away.
     if (picker == _archivePicker) {
         [self whenFree:page tries:30 then:^{ [self importArchives:urls from:page sure:NO]; }];
+        return;
+    }
+    if (picker == _filesPicker) {
+        [self whenFree:page tries:30 then:^{ [self addPicked:urls from:page]; }];
         return;
     }
     NSURL* url = urls.firstObject;
@@ -181,16 +213,98 @@ static const int kUnpackedScanDepth = 4;
 }
 
 - (void)importArchives:(NSArray<NSURL*>*)urls from:(UIViewController*)page sure:(BOOL)sure {
-    [VIaArchiveImporter importURLs:urls from:page existingRel:_rel autoConfirm:sure completion:^(NSString* rel) {
-        NSString* path = [VIaArchiveImporter absolutePathForRelative:rel ?: @""];
-        if (path.length) {
-            [self use:[NSURL fileURLWithPath:path isDirectory:YES] unpacked:rel];
-            NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
-            [d setObject:rel forKey:kUnpackedKey];
-            [d removeObjectForKey:kBookmarkKey];
-        }
-        [self end:path.length > 0];
+    [VIaArchiveImporter importURLs:urls from:page existingRel:_rel autoConfirm:sure completion:^(NSString* rel) { [self end:[self useStored:rel]]; }];
+}
+
+- (BOOL)useStored:(nullable NSString*)rel {
+    NSString* path = [VIaArchiveImporter absolutePathForRelative:rel ?: @""];
+    if (!path.length) return NO;
+    [self use:[NSURL fileURLWithPath:path isDirectory:YES] unpacked:rel];
+    NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
+    [d setObject:rel forKey:kUnpackedKey];
+    [d removeObjectForKey:kBookmarkKey];
+    return YES;
+}
+
+- (void)addPicked:(NSArray<NSURL*>*)urls from:(UIViewController*)page {
+    NSUInteger archives = 0;
+    for (NSURL* u in urls) archives += via::app::is_archive_name(via::app::std_of(u.lastPathComponent));
+    if (archives == urls.count) return [self importArchives:urls from:page sure:NO];
+    if (archives) {
+        [self tell:@"Archives go in on their own" text:@"Add the ZIP or RAR by itself first, then the other files." from:page then:^{ [self end:NO]; }];
+        return;
+    }
+    // Into the game's folder: there the files it has already are, and each one replaces the one of its name.
+    NSString* const rel = _rel ?: [@"Games" stringByAppendingPathComponent:[VIaArchiveImporter uniqueFolderNamed:@"Game"]];
+    NSString* const root = [VIaArchiveImporter absolutePathForRelative:rel];
+    NSString* const into = _rel && !_scan.package_dir.empty() ? ns_of(_scan.package_dir) : root;
+    [VIaArchiveImporter gamesRootPath];
+    NSError* error = nil;
+    if (![NSFileManager.defaultManager createDirectoryAtPath:into withIntermediateDirectories:YES attributes:nil error:&error]) {
+        [self tell:@"Not added" text:error.localizedDescription from:page then:^{ [self end:NO]; }];
+        return;
+    }
+    const auto stop = std::make_shared<std::atomic<bool>>(false);
+    UIAlertController* shown = [UIAlertController alertControllerWithTitle:@"Adding files" message:@"Keep Pocket VI open until this is done." preferredStyle:UIAlertControllerStyleAlert];
+    [shown addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction*) { *stop = true; }]];
+    [VIaDeviceInfo keepAwake:YES for:@"adding"];
+    [page presentViewController:shown animated:YES completion:^{
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            via::app::Added added;
+            for (NSURL* u in urls) {
+                const BOOL scoped = [u startAccessingSecurityScopedResource];
+                // Fetches a file that is still in iCloud first.
+                __block via::app::Added one;
+                NSError* refused = nil;
+                [[NSFileCoordinator new] coordinateReadingItemAtURL:u options:0 error:&refused byAccessor:^(NSURL* here) {
+                    one = via::app::add_files({here.fileSystemRepresentation}, into.fileSystemRepresentation, [stop, shown, last = 0.0](uint64_t done, uint64_t all, const std::string& name) mutable {
+                        if (const double now = CACurrentMediaTime(); now - last > 0.2) {
+                            last = now;
+                            NSString* line = [NSString stringWithFormat:@"%@\n%@ of %@\nKeep Pocket VI open until this is done.", ns_of(name), [VIaTheme formatBytes:done], [VIaTheme formatBytes:all]];
+                            dispatch_async(dispatch_get_main_queue(), ^{ shown.message = line; });
+                        }
+                        return !stop->load();
+                    });
+                }];
+                if (scoped) [u stopAccessingSecurityScopedResource];
+                if (refused) one.error = via::app::std_of(refused.localizedDescription);
+                added.files += one.files;
+                added.bytes += one.bytes;
+                added.places.insert(added.places.end(), one.places.begin(), one.places.end());
+                added.error = one.error;
+                added.cancelled = one.cancelled || stop->load();
+                if (!added.ok()) break;
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{ [self added:added to:rel sheet:shown from:page]; });
+        });
     }];
+}
+
+- (void)added:(via::app::Added)added to:(NSString*)rel sheet:(UIAlertController*)sheet from:(UIViewController*)page {
+    [VIaDeviceInfo keepAwake:NO for:@"adding"];
+    [VIaLog add:@"Added %d file%@ (%@) to %@", added.files, added.files == 1 ? @"" : @"s", [VIaTheme formatBytes:added.bytes], rel];
+    if (!added.error.empty()) [VIaLog error:@"Adding files: %@", ns_of(added.error)];
+    // Nothing came of a new game: no empty folder stays behind.
+    if (!added.files && ![rel isEqualToString:_rel]) [VIaArchiveImporter deleteGameAtRelative:rel];
+    else if (added.files) [self useStored:rel];
+    NSString* title = added.cancelled ? @"Stopped" : added.error.empty() ? [NSString stringWithFormat:@"%d file%@ added", added.files, added.files == 1 ? @"" : @"s"] : @"Not everything was added";
+    NSMutableString* text = [NSMutableString stringWithString:ns_of(added.error)];
+    if (added.files) {
+        const std::vector<std::string>& open = _scan.problems.empty() ? _scan.missing : _scan.problems;
+        if (text.length) [text appendString:@"\n\n"];
+        if (_scan.ready() && _scan.missing.empty()) [text appendString:@"The files that start the game are there."];
+        else if (_scan.ready()) [text appendFormat:@"Still missing: %@. You can add more at any time.", ns_of(open.front())];
+        else [text appendFormat:@"%@ You can add more at any time.", ns_of(open.empty() ? "" : open.front())];
+    }
+    dispatch_block_t say = ^{ [self tell:title text:text from:page then:^{ [self end:added.files > 0]; }]; };
+    if (sheet.presentingViewController && !sheet.isBeingDismissed) [sheet dismissViewControllerAnimated:YES completion:say];
+    else [self whenFree:page tries:30 then:say];
+}
+
+- (void)tell:(NSString*)title text:(NSString*)text from:(UIViewController*)page then:(dispatch_block_t)then {
+    UIAlertController* a = [UIAlertController alertControllerWithTitle:title message:text preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) { then(); }]];
+    [page presentViewController:a animated:YES completion:nil];
 }
 
 #if TARGET_OS_SIMULATOR

@@ -51,23 +51,42 @@ bool has_file(fs::path dir, const std::string& path) {
     return fs::is_regular_file(dir, ec);
 }
 
+bool holds_rpf(const fs::path& dir) {
+    std::error_code ec;
+    for (fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code e2;
+        if (iequals(it->path().extension().string(), ".rpf") && it->is_regular_file(e2) && it->file_size(e2) > 0 && !e2) return true;
+    }
+    return false;
+}
+
+constexpr const char* kProgram = "game_scarlett_master.exe";
+
 void collect_exes(const fs::path& dir, std::vector<std::string>* out) {
     std::error_code ec;
     for (fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
         std::error_code e2;
         if (it->is_regular_file(e2) && !e2 && is_exe(it->path())) out->push_back(it->path().string());
     }
+    // The game's own first, then the largest: a package can hold small helpers.
     std::sort(out->begin(), out->end());
+    const auto rank = [](const std::string& p) {
+        std::error_code e;
+        const auto size = fs::file_size(p, e);
+        return std::pair(iequals(fs::path(p).filename().string(), kProgram), e ? 0 : size);
+    };
+    std::stable_sort(out->begin(), out->end(), [&](const std::string& a, const std::string& b) { return rank(a) > rank(b); });
 }
 
-// A file that is, or was meant to be, an .exe anywhere up to four levels under `root`, the nearest first ("" for none): one in another
-// folder, one with an ending behind it (Game.exe.txt), or iCloud's stand-in for one that is not on the phone (.Game.exe.icloud). At most
+// The nearest .exe up to four levels under `root`. When there is none, a file that was meant to be one: with an ending behind it
+// (Game.exe.txt), or iCloud's stand-in for one that is not on the phone (.Game.exe.icloud). "" for neither. At most
 // 3000 folders are looked at.
 fs::path stray_exe(const fs::path& root) {
     std::vector<fs::path> level{root};
     size_t looked = 0;
+    fs::path meant;
     for (int depth = 0; depth <= 4 && !level.empty(); ++depth) {
-        std::vector<fs::path> next, found;
+        std::vector<fs::path> next, found, almost;
         for (const auto& dir : level) {
             if (++looked > 3000) break;
             std::error_code ec;
@@ -76,14 +95,20 @@ fs::path stray_exe(const fs::path& root) {
                 std::string name = it->path().filename().string();
                 std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
                 if (it->is_directory(e2) && !it->is_symlink(e2)) next.push_back(it->path());
-                else if (name.ends_with(".exe") || name.find(".exe.") != std::string::npos) found.push_back(it->path());
+                else if (name.ends_with(".exe")) found.push_back(it->path());
+                else if (name.find(".exe.") != std::string::npos) almost.push_back(it->path());
             }
         }
-        if (!found.empty()) return *std::min_element(found.begin(), found.end());
+        if (!found.empty())
+            return *std::max_element(found.begin(), found.end(), [](const fs::path& a, const fs::path& b) {
+                std::error_code e;
+                return fs::file_size(a, e) < fs::file_size(b, e);
+            });
+        if (meant.empty() && !almost.empty()) meant = *std::min_element(almost.begin(), almost.end());
         std::sort(next.begin(), next.end());
         level = std::move(next);
     }
-    return {};
+    return meant;
 }
 
 // The folder that holds the translator's index.json, searched breadth first so that the shallowest wins; of two at the same depth the
@@ -180,10 +205,24 @@ Scan scan_game_folder(const std::string& dir, int package_depth) {
         s.shaders_rpf_bytes = size;
         if (!with.empty()) break;
     }
-    if (s.layout != Layout::XboxPackage) {
-        s.problems.push_back("shaders.rpf was not found in the folder or its sub-folders. Pick the Xbox package folder "
-                             "(the one that directly contains shaders.rpf).");
-        return s;
+    if (s.layout != Layout::XboxPackage) {  // the .exe's folder when .rpf files lie in it or under it, or else theirs
+        const auto with_rpf = std::find_if(candidates.begin(), candidates.end(), holds_rpf);
+        if (with_rpf == candidates.end()) {
+            s.problems.push_back("There are no .rpf files in the folder or its sub-folders. Pick the folder of the game, the one with its .exe and shaders.rpf.");
+            return s;
+        }
+        s.layout = Layout::XboxPackage;
+        s.package_dir = with_rpf->string();
+        for (fs::path up = *with_rpf;; up = up.parent_path()) {
+            std::vector<std::string> with;
+            collect_exes(up, &with);
+            if (!with.empty()) {
+                s.package_dir = up.string();
+                break;
+            }
+            if (up == root || !up.has_relative_path()) break;
+        }
+        s.missing.push_back("shaders.rpf");
     }
 
     Corpus corpus;
@@ -196,25 +235,23 @@ Scan scan_game_folder(const std::string& dir, int package_depth) {
         s.texture_profile = fs::is_regular_file(beside / "bcpack" / "history.bcph", ec);
     }
 
-    // The executable can sit in the package folder or beside it (README: --exe is "the game's executable file").
     collect_exes(fs::path(s.package_dir), &s.executables);
     if (s.executables.empty() && fs::path(s.package_dir) != root) collect_exes(root, &s.executables);
+    const fs::path stray = s.executables.empty() ? stray_exe(root) : fs::path();
+    if (!stray.empty() && is_exe(stray)) s.executables.push_back(stray.string());
     if (s.executables.empty()) {
-        const std::string home = "\u201c" + fs::path(s.package_dir).filename().string() + "\u201d";
-        const fs::path stray = stray_exe(root);
         const std::string name = stray.filename().string(), where = "\u201c" + stray.lexically_relative(root).string() + "\u201d";
         if (stray.empty())
-            s.problems.push_back("The game's .exe file is missing. It belongs into the folder that holds shaders.rpf, " + home + ".");
+            s.problems.push_back("The game's .exe file is missing, and it is the game itself. Add it with \u201cAdd files\u201d.");
         else if (name.ends_with(".icloud"))
             s.problems.push_back("The game's .exe file is still in iCloud: " + where + ". Download it in the Files app first.");
-        else if (!is_exe(stray))
-            s.problems.push_back("The file " + where + " has something behind .exe in its name. Rename it so that it ends with .exe" +
-                                 (stray.parent_path() == fs::path(s.package_dir) ? "." : ", and move it into " + home + ", next to shaders.rpf."));
         else
-            s.problems.push_back("The game's .exe file is in another folder: " + where + ". Move it into " + home + ", next to shaders.rpf.");
-    } else
-        s.starts = {fs::path(s.executables.front()).filename().string(), "shaders.rpf"};
-    if (std::any_of(s.executables.begin(), s.executables.end(), [](const std::string& e) { return iequals(fs::path(e).filename().string(), "game_scarlett_master.exe"); }))
+            s.problems.push_back("The file " + where + " has something behind .exe in its name. Rename it so that it ends with .exe.");
+    } else {
+        s.starts = {fs::path(s.executables.front()).filename().string()};
+        if (s.shaders_rpf_bytes) s.starts.push_back("shaders.rpf");
+    }
+    if (std::any_of(s.executables.begin(), s.executables.end(), [](const std::string& e) { return iequals(fs::path(e).filename().string(), kProgram); }))
         for (const char* file : {"appdata0.rpf", "data/ttdb/graphics/ttdb_graphics.ttpf"}) {
             if (has_file(s.package_dir, file)) s.starts.push_back(fs::path(file).filename().string());
             else s.missing.push_back(file);

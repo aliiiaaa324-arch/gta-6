@@ -81,6 +81,7 @@ struct PlayStep {
     bool starts_game = false;
     Check::Fix fix = Check::Fix::None;  // what the button does when it does not start the game
     std::string waits_for;              // the key of the check that only takes time
+    std::string warning;                // files are missing: the game may start all the same, and the person decides
 };
 PlayStep play_step(const std::vector<Check>& checks);
 

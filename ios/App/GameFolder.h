@@ -1,7 +1,9 @@
 #pragma once
 
 // Checks a folder the user picked in the Files app against the layout the engine reads (README.md, "Setup"): the
-// package folder directly contains shaders.rpf, and the game's executable is a .exe file (any name). Pure C++20 so it
+// package folder directly contains shaders.rpf, and the game's executable is a .exe file (any name), which can lie anywhere in what was
+// picked: the engine tells the title that it lies beside the .rpf files (host/src/main.cpp). A copy without shaders.rpf can be started too;
+// the person is warned. Pure C++20 so it
 // is tested on any host; the UIKit app only calls it. It never reads, copies or modifies game files beyond stat.
 
 #include <cstdint>
@@ -11,18 +13,18 @@
 namespace via::app {
 
 enum class Layout {
-    XboxPackage,  // shaders.rpf found: what the engine supports today
+    XboxPackage,  // shaders.rpf found, or at least other .rpf files
     NotFound      // nothing recognisable under the folder
 };
 
 struct Scan {
     Layout layout = Layout::NotFound;
-    std::string package_dir;                // the folder that directly contains shaders.rpf
-    std::vector<std::string> executables;   // *.exe files found in package_dir or beside it
+    std::string package_dir;                // the folder that directly contains shaders.rpf; without that file, the .exe or other .rpf files
+    std::vector<std::string> executables;   // *.exe files in package_dir, or else beside it, or else elsewhere; the game's own first
     uint64_t shaders_rpf_bytes = 0;
     std::vector<std::string> problems;      // human-readable reasons the folder is not ready
     std::vector<std::string> starts;        // names of the files found that start the game: the .exe, shaders.rpf, and of the next line what is there
-    std::vector<std::string> missing;       // files of a complete copy that the game stops itself without, and that are not there
+    std::vector<std::string> missing;       // files of a complete copy that the game cannot do without, and that are not there
     // Translated shaders that a computer made (tools/ios/build_shader_corpus.py writes them to OUT/apple/spirv: the folder with the
     // translator's index.json), found anywhere up to four levels under the picked folder. Empty when there are none, as in every game as
     // it is: the app makes its own then (UI/Shaders.h).

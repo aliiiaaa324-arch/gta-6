@@ -36,7 +36,7 @@ Check game_check(const SetupFacts& f) {
     Check c{"game", "Game files", "", State::Fine, true, Fix::None, ""};
     if (!f.have_game) {
         c.state = State::ToDo;
-        c.detail = "Add the folder of your own copy, the one with shaders.rpf in it, or a ZIP or RAR of it.";
+        c.detail = "Add the folder of your own copy, a ZIP or RAR of it, or its files one after the other.";
         c.fix = Fix::AddGame;
         c.button = "Add your game";
     } else if (f.game.ready()) {
@@ -47,15 +47,17 @@ Check game_check(const SetupFacts& f) {
         c.state = State::Problem;
         c.detail = f.game.problems.empty() ? "The engine finds no game in this folder." : f.game.problems.front();
         c.fix = Fix::AddGame;
-        c.button = "Choose the game again";
+        c.button = "Add the game's files";
     }
     return c;
 }
 
 // The game starts without these and stops itself soon after (RunLog.cpp has the places).
 Check missing_check(const Scan& game) {
-    return {"missing", "Incomplete copy", list_of(game.missing) + (game.missing.size() > 1 ? " are" : " is") + " not in the game's folder, and the game stops itself without " +
-            (game.missing.size() > 1 ? "them" : "it") + ". Add the whole game from your own copy.", State::Problem, false, Fix::AddGame, "Choose the game again"};
+    const bool dark = !game.shaders_rpf_bytes && game.missing.front() == "shaders.rpf";
+    return {"missing", "Incomplete copy", list_of(game.missing) + (game.missing.size() > 1 ? " are" : " is") + " not in the game's folder. " +
+            (dark ? "Without shaders.rpf nothing can be drawn, so the screen stays black. " : std::string("The game stops itself without ") + (game.missing.size() > 1 ? "them. " : "it. ")) +
+            "Add what is missing from your own copy.", State::Problem, false, Fix::AddGame, "Add it"};
 }
 
 // The game's shaders are machine code for the console's GPU. The engine gives this phone's GPU the Metal texts made of them: those the
@@ -179,7 +181,8 @@ std::vector<Check> setup_checks(const SetupFacts& f) {
     if (out.back().state == State::Fine) {
         if (f.unpack_unfinished) out.push_back(unpack_check(false));
         else if (!f.game.missing.empty()) out.push_back(missing_check(f.game));
-        out.push_back(shader_check(f.game, f.shaders));
+        if (f.game.shaders_rpf_bytes || f.game.brings_shaders()) out.push_back(shader_check(f.game, f.shaders));
+        else out.push_back({"shaders", "Shaders", "They are in shaders.rpf, which is missing.", State::Problem, false, Fix::AddGame, "Add it"});
         if (!f.game.texture_profile && f.textures.state != OwnTextures::State::None) out.push_back(texture_check(f.textures));
     }
     if (f.jit.engine_linked) {
@@ -253,14 +256,19 @@ PlayStep play_step(const std::vector<Check>& checks) {
         if (!open || (open->state == State::Working && c.state != State::Working)) open = &c;
     }
     if (open) {
-        PlayStep s{"Not ready", open->detail, open->button, false, open->fix, ""};
+        PlayStep s{"Not ready", open->detail, open->button, false, open->fix, "", ""};
         if (open->key == "game" && open->state == State::ToDo) s.headline = "Welcome";
         else if (open->key != "game" && open->state != State::Problem) s.headline = "Almost ready";
         if (open->state == State::Working) s.waits_for = open->key;
         else if (open->fix == Fix::None) s.button = "Play";
         return s;
     }
-    PlayStep s{"Ready", "", "Play", true, Fix::None, ""};
+    PlayStep s{"Ready", "", "Play", true, Fix::None, "", ""};
+    for (const char* key : {"unpack", "missing"})
+        if (const Check* c = find_check(checks, key)) {
+            s.warning = c->detail;
+            break;
+        }
     for (const char* key : {"unpack", "missing", "shaders", "textures"})
         if (const Check* c = find_check(checks, key); c && c->state == State::Problem) {
             s.detail = c->title + ": " + c->detail;
