@@ -5,6 +5,7 @@
 #import "EngineBridge.h"
 #import "UI/DeviceInfo.h"
 #import "UI/LogBuffer.h"
+#import "UI/Tour.h"
 
 #include <sys/types.h>
 #include <unistd.h>
@@ -93,6 +94,9 @@ via::app::ArenaState ArenaStateOf(int32_t s) {
         f.prepare_millis = st.prepare_millis;
         f.previous_probe_killed = st.previous_probe_killed != 0;
     }
+#if TARGET_OS_SIMULATOR
+    [VIaTour showJitIn:f];
+#endif
     return f;
 }
 
