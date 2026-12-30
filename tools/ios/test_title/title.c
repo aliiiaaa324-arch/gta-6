@@ -8,9 +8,12 @@
 // wait for each other's values in memory (list slots 71 to 74), a compressed picture with its smaller sizes in its own memory (slots 133
 // and 70), a frame in many small submissions with its views in the title's own memory (device slot 14), and PresentX with a frame token.
 //
-// Command line, all optional: "scene=clear|draw|native|texture|memory|compute|threads|burst|levels|all" (all, which is each but burst and
-// levels: that one needs a graphics chip that reads BC1), "frames=N" (0: until the window closes). The exit code is 0, or the number of
-// the step that failed (enum Step); the last step is also in the log.
+// The scene "load" is the app's frame test: about as many commands as one picture of the retail title takes, 4,608 draws in 24 lists of
+// several threads, 1,024 dispatches and 27 submissions, but hardly any work for the graphics chip.
+//
+// Command line, all optional: "scene=clear|draw|native|texture|memory|compute|threads|burst|levels|load|all" (all, which is each but burst,
+// load and levels: that one needs a graphics chip that reads BC1), "frames=N" and "seconds=N" (0: until the window closes). The exit code is
+// 0, or the number of the step that failed (enum Step); the last step is also in the log.
 typedef unsigned char u8;
 typedef unsigned short u16;
 typedef unsigned int u32;
@@ -116,11 +119,12 @@ enum Step {
     kStepTexture, kStepCompute, kStepInterval, kStepFrame, kStepPresent, kStepWait, kStepThreads, kStepOrder, kStepLevels,
 };
 enum { kWidth = 1280, kHeight = 720, kTextW = 256, kTextH = 64, kPitch = 1024, kFrames = 2, kRgba8 = 28 };
-enum { kClear = 0, kDraw = 1, kNative = 2, kTexture = 4, kCompute = 8, kMemory = 16, kThreads = 32, kAll = 63, kLevels = 64, kBurst = 128 };
+enum { kClear = 0, kDraw = 1, kNative = 2, kTexture = 4, kCompute = 8, kMemory = 16, kThreads = 32, kAll = 63, kLevels = 64, kBurst = 128, kLoad = 256 };
 enum { kWorkers = 4, kJobs = 8, kTile = 32, kTurns = 2 * kFrames };
 enum { kSide = 1024, kPiece = 256, kBc1 = 71, kNextAt = 10, kLargestAt = 20, kCopyAt = 30 };  // pictures with levels, and what comes when
 enum { kSrvText = 0, kSrvWaves = 1, kUavWaves = 2, kSrvTiles = 3, kSrvLevels = kSrvTiles + kFrames * kJobs, kSrvTurns = kSrvLevels + 7 };
-enum { kViews = kSrvTurns + kTurns * kJobs, kViewBytes = 32 };
+enum { kFields = 24, kRowsOfField = 2, kColumns = 96, kDots = 8, kSrvDots = kSrvTurns + kTurns * kJobs };  // of the scene load
+enum { kViews = kSrvDots + kDots, kViewBytes = 32 };
 
 int _fltused = 0;
 void* memset(void* to, int value, u64 n) { u8* p = to; while (n--) *p++ = (u8)value; return to; }
@@ -160,6 +164,11 @@ static const char* option(const char* line, const char* key) {
         if (!key[n]) return line + n;
     }
     return 0;
+}
+static u64 number_of(const char* line, const char* key) {
+    u64 n = 0;
+    for (const char* p = option(line, key); p && *p >= '0' && *p <= '9'; ++p) n = n * 10 + (u64)(*p - '0');
+    return n;
 }
 static int is(const char* value, const char* word) {
     if (!value) return 0;
@@ -259,7 +268,7 @@ static void make_device(void) {
     cls.proc = (void*)DefWindowProcA;
     cls.name = "VIaTestTitle";
     need(RegisterClassExA(&cls) != 0, kStepWindow, "RegisterClassExA", 0);
-    void* window = CreateWindowExA(0, cls.name, "GTA VI Port test", 0x00CF0000, 0, 0, 3840, 2160, 0, 0, 0, 0);
+    void* window = CreateWindowExA(0, cls.name, "Pocket VI frame test", 0x00CF0000, 0, 0, 3840, 2160, 0, 0, 0, 0);
     need(window != 0, kStepWindow, "CreateWindowExA", 0);
     ShowWindow(window, 1);
     say("window made", 0, 0);
@@ -325,7 +334,7 @@ static void* make_pipeline(const Bytecode* vs, const Bytecode* ps, int blended) 
 
 // The retail title's route for nearly every pipeline: the console driver's own state words, and shaders named by the digest of their
 // container in the records of each stage.
-static void* make_native_pipeline(void) {
+static void* make_native_pipeline(const u8* vs, const u8* ps) {
     static u32 a[95], b[20], records[2][8];
     a[0] = 0x4005d800;
     a[0x78 / 4] = 0xF;                                // CB_TARGET_MASK
@@ -344,7 +353,7 @@ static void* make_native_pipeline(void) {
     d.state_a.size = sizeof a;
     d.state_b.code = b;
     d.state_b.size = sizeof b;
-    const u8* const digest[2] = {kTriangleVsDigest, kTrianglePsDigest};
+    const u8* const digest[2] = {vs, ps};
     for (u32 i = 0; i < 2; ++i) {
         records[i][0] = 0x43;
         memcpy(&records[i][1], digest[i], 16);
@@ -431,7 +440,7 @@ static void make_content(u32 scene) {
     g_background = make_pipeline(&kFullscreenVs, &kBackgroundPs, 0);
     say("pipelines made", 0, 0);
     if (scene & kNative) {
-        g_triangle = make_native_pipeline();
+        g_triangle = make_native_pipeline(kTriangleVsDigest, kTrianglePsDigest);
         say("native pipeline made", 0, 0);
     }
     if (!(scene & (kTexture | kCompute | kThreads | kLevels | kBurst))) return;
@@ -504,23 +513,31 @@ static void end(void* list) {
     need(hr >= 0, kStepFrame, "the list's Close", hr);
 }
 
+static void look_at(void* list, f32 left, f32 top, f32 width, f32 height) {
+    const f32 viewport[6] = {left, top, width, height, 0, 1};
+    CALL(void, list, kListViewports, u32, const f32*)(list, 1, viewport);
+}
 static void draw_on(void* list, u64 target) {
-    const f32 viewport[6] = {0, 0, kWidth, kHeight, 0, 1};
     const i32 scissor[4] = {0, 0, kWidth, kHeight};
     CALL(void, list, kListTargets, u32, const u64*, u32, const u64*)(list, 1, &target, 0, 0);
-    CALL(void, list, kListViewports, u32, const f32*)(list, 1, viewport);
+    look_at(list, 0, 0, kWidth, kHeight);
     CALL(void, list, kListScissors, u32, const i32*)(list, 1, scissor);
     CALL(void, list, kListTopology, u32)(list, 4);
     if (g_root) CALL(void, list, kListRoot, void*)(list, g_root);
 }
 
-static void dispatch_waves(void* list, const Constants* c) {
+static void dispatch_waves(void* list, Constants* c, int each_group) {
     barrier(list, g_waves, kSyncNone, kNoAccess, (u32)kAnyLayout, kSyncCompute, kUnorderedAccess, kUnordered);
     CALL(void, list, kListComputeRoot, void*)(list, g_root);
     CALL(void, list, kListPipeline, void*)(list, g_waves_pipeline);
-    CALL(void, list, kListComputeConstants, u32, u32, const void*, u32)(list, 0, 8, c, 0);
     CALL(void, list, kListComputeTable, u32, u64)(list, 2, g_view_gpu + kUavWaves * g_view_step);
-    CALL(void, list, kListDispatch, u32, u32, u32)(list, 32, 32, 1);
+    for (u32 i = 0; i < (each_group ? 1024 : 1); ++i) {
+        const u32 first[2] = {i % 32, i / 32};  // of the groups; the shader reads the rectangle's first two numbers as this
+        memcpy(c->rect, first, sizeof first);
+        CALL(void, list, kListComputeConstants, u32, u32, const void*, u32)(list, 0, 8, c, 0);
+        if (each_group) CALL(void, list, kListDispatch, u32, u32, u32)(list, 1, 1, 1);
+        else CALL(void, list, kListDispatch, u32, u32, u32)(list, 32, 32, 1);
+    }
 }
 
 // ---- threads: in small, how the retail title makes a frame. Threads take jobs from a counter; each job makes a texture, a descriptor and
@@ -580,9 +597,83 @@ static void record_tile(void* list, void* allocator, void* pipeline, void* textu
     end(list);
 }
 
+static void job_done(Job* j, u32 id, u32 thread) {
+    AcquireSRWLockExclusive(&g_lock);
+    ++g_jobs_of[thread];
+    ReleaseSRWLockExclusive(&g_lock);
+    for (u32 i = 0; i < 4; ++i) j->note[i] = (g_now.frame + 1) * 4 + i + id;
+    j->ready = g_now.frame + 1;
+    if (__sync_sub_and_fetch(&g_left, 1) == 0) SetEvent(g_jobs_done);
+}
+
+// ---- load: a sea of dots, a draw each, in lists that the jobs record, three each. A draw has constants and a table of its own as the
+// retail title's have, and one in sixteen another pipeline: made by its route (device slot 57) or by the PC's.
+static struct { void *list, *allocator[kFrames]; } g_field[kFields];
+static void *g_dot[kDots], *g_dot_texels[2], *g_dot_pipeline;
+
+static f32 wave(f32 turns) {  // near sin(2 pi turns)
+    turns -= (f32)(i32)turns;
+    if (turns < 0) turns += 1;
+    const f32 x = turns < 0.5f ? turns : turns - 0.5f, y = 16 * x * (0.5f - x);
+    return turns < 0.5f ? y : -y;
+}
+
+// Soft round dots from the colours of a sunset, the deep ones first.
+static void make_dots(void) {
+    static const u8 colour[kDots][3] = {{58, 28, 130}, {104, 36, 160}, {160, 44, 160}, {214, 58, 140}, {246, 88, 110}, {255, 128, 84}, {255, 176, 92}, {255, 226, 160}};
+    const SrvDesc srv = {kRgba8, 4, 0x1688, 0, {{0, 1, 0, 0}}};
+    u8* pixels[2];
+    for (u32 i = 0; i < 2; ++i) g_dot_texels[i] = make_upload(i, 1, &pixels[i]);
+    for (u32 i = 0; i < kDots; ++i) {
+        u32* const texels = (u32*)(pixels[i / 4] + i % 4 / 2 * kTile * kPitch + i % 2 * 512);
+        for (u32 y = 0; y < kTile; ++y)
+            for (u32 x = 0; x < kTile; ++x) {
+                const f32 dx = ((f32)x - 15.5f) / 15.5f, dy = ((f32)y - 15.5f) / 15.5f, far = dx * dx + dy * dy;
+                const f32 edge = far < 1 ? 1 - far : 0;
+                texels[y * kPitch / 4 + x] = (u32)(255 * edge) << 24 | (u32)colour[i][2] << 16 | (u32)colour[i][1] << 8 | colour[i][0];
+            }
+        g_dot[i] = make_texture(kRgba8, kTile, kTile, 0, 0, kStepTexture);
+        CALL(void, g_device, kDevSrv, void*, const SrvDesc*, u64)(g_device, g_dot[i], &srv, g_view_cpu + (kSrvDots + i) * g_view_step);
+    }
+    for (u32 i = 0; i < kFields; ++i) g_field[i].list = make_list(0, g_field[i].allocator);
+    g_dot_pipeline = make_native_pipeline(kQuadVsDigest, kQuadPsDigest);
+    say("lists of the load made: ", kFields, 10);
+}
+static void copy_dots(void* list) {
+    for (u32 i = 0; i < kDots; ++i) {
+        barrier(list, g_dot[i], kSyncNone, kNoAccess, (u32)kAnyLayout, kSyncCopy, kCopyAccess, kCopyDest);
+        const CopyLocation to = {g_dot[i], 0, {{0}}}, from = {g_dot_texels[i / 4], 1, {{i % 4 / 2 * kTile * kPitch + i % 2 * 512, kRgba8, kTile, kTile, 1, kPitch}}};
+        CALL(void, list, kListCopyTexture, const CopyLocation*, u32, u32, u32, const CopyLocation*, const void*)(list, &to, 0, 0, 0, &from, 0);
+        barrier(list, g_dot[i], kSyncCopy, kCopyAccess, kCopyDest, kSyncPixel, kReadAccess, kShaderRead);
+    }
+}
+
+// Two rows of the sea, the farthest first. Row and column stand on a plane under the eye; the height of the waves gives the colour.
+static void record_field(u32 id) {
+    void* const list = g_field[id].list;
+    begin(list, g_field[id].allocator[g_now.slot]);
+    draw_on(list, g_rtv_start + g_now.slot * g_rtv_step);
+    Constants c = {g_now.seconds, (f32)kWidth / kHeight, {0, 0, 0, 0}, 0, (u32)g_now.frame};
+    const f32 t = g_now.seconds;
+    for (u32 n = 0; n < kRowsOfField * kColumns; ++n) {
+        const f32 row = (f32)((kFields - 1 - id) * kRowsOfField + (kRowsOfField - 1 - n / kColumns)), away = 1.7f + 0.16f * row;
+        const f32 side = ((f32)(n % kColumns) - 0.5f * (kColumns - 1)) * 0.085f;
+        const f32 height = 0.5f * wave(0.21f * side + 0.16f * t + 0.05f * away) + 0.5f * wave(0.33f * away - 0.23f * t + 0.09f * side);
+        const f32 x = side / away * 1.45f, y = 0.16f - (1.75f - 0.42f * height) / away, size = 0.036f / away * (1.35f + 0.5f * height);
+        const u32 look = (u32)((height + 1) * 0.5f * kDots), dot = look < kDots ? look : kDots - 1;
+        if (n % 16 == 0) CALL(void, list, kListPipeline, void*)(list, n / 16 % 2 ? g_quad : g_dot_pipeline);
+        CALL(void, list, kListTable, u32, u64)(list, 1, g_view_gpu + (kSrvDots + dot) * g_view_step);
+        draw_quad(list, &c, x - size, y - size * c.aspect, x + size, y + size * c.aspect, 0);
+    }
+    end(list);
+}
+
 static void do_job(u32 id, u32 thread) {
     Job* const j = &g_job[id];
-    const u64 frame = g_now.frame;
+    if (g_dot_pipeline) {
+        for (u32 i = 0; i < kFields / kJobs; ++i) record_field(id * (kFields / kJobs) + i);
+        return job_done(j, id, thread);
+    }
     const u32 slot = g_now.slot, view = kSrvTiles + slot * kJobs + id;
     if (!j->list) {
         j->pipeline = make_pipeline(&kQuadVs, &kQuadPs, 1);
@@ -595,13 +686,7 @@ static void do_job(u32 id, u32 thread) {
     CALL(void, g_device, kDevSrv, void*, const SrvDesc*, u64)(g_device, j->texture[slot], &srv, g_view_cpu + view * g_view_step);
     paint_tile(j->pixels[slot], id, thread);
     record_tile(j->list, j->allocator[slot], j->pipeline, j->texture[slot], j->upload[slot], 0, view, id);
-
-    AcquireSRWLockExclusive(&g_lock);
-    ++g_jobs_of[thread];
-    ReleaseSRWLockExclusive(&g_lock);
-    for (u32 i = 0; i < 4; ++i) j->note[i] = (frame + 1) * 4 + i + id;
-    j->ready = frame + 1;
-    if (__sync_sub_and_fetch(&g_left, 1) == 0) SetEvent(g_jobs_done);
+    job_done(j, id, thread);
 }
 
 static void take_jobs(u32 thread) {
@@ -656,10 +741,10 @@ static void do_jobs(u64 frame, u32 slot, f32 seconds) {
 }
 
 static void submit_threads(u64 frame, u32 slot, f32 seconds) {
-    const Constants c = {seconds, (f32)kWidth / kHeight, {0, 0, 0, 0}, 0, (u32)frame};
+    Constants c = {seconds, (f32)kWidth / kHeight, {0, 0, 0, 0}, 0, (u32)frame};
     begin(g_waves_list, g_waves_allocator[slot]);
     CALL(void, g_waves_list, kListWait64, volatile u64*, u32, u64, u32)(g_waves_list, &g_values[kBegun], kAtLeast, frame + 1, 0);
-    dispatch_waves(g_waves_list, &c);
+    dispatch_waves(g_waves_list, &c, g_dot_pipeline != 0);
     CALL(void, g_waves_list, kListWrite64, volatile u64*, u64, u32, u32)(g_waves_list, &g_values[kComputed], frame + 1, 0, 0);
     end(g_waves_list);
     CALL(void, g_waves_queue, kQueueExecute, u32, void* const*)(g_waves_queue, 1, &g_waves_list);  // waits for the lists below
@@ -668,6 +753,12 @@ static void submit_threads(u64 frame, u32 slot, f32 seconds) {
     barrier(g_end_list, g_target[slot], kSyncTarget, kTargetAccess, kRenderTarget, kSyncNone, kNoAccess, kCommon);
     CALL(void, g_end_list, kListWrite32, volatile u64*, u32, u32, u32)(g_end_list, &g_values[kDrawn], (u32)frame + 1, 0, 0);
     end(g_end_list);
+    if (g_dot_pipeline) {  // each list in a submission of its own
+        CALL(void, g_queue, kQueueExecute, u32, void* const*)(g_queue, 1, &g_list);
+        for (u32 id = 0; id < kFields; ++id) CALL(void, g_queue, kQueueExecute, u32, void* const*)(g_queue, 1, &g_field[id].list);
+        CALL(void, g_queue, kQueueExecute, u32, void* const*)(g_queue, 1, &g_end_list);
+        return;
+    }
     void* lists[kJobs + 2] = {g_list};
     for (u32 id = 0; id < kJobs; ++id) lists[1 + id] = g_job[id].list;
     lists[kJobs + 1] = g_end_list;
@@ -747,7 +838,7 @@ static void record(u32 scene, u64 frame, u32 slot, f32 seconds) {
         u8* const pixels = g_upload_pixels[slot];
         for (u32 i = 0; i < kPitch * kTextH / 4; ++i) ((u32*)pixels)[i] = 0xB0000000;
         char line[48];
-        draw_text(pixels, 8, 6, "GTA VI PORT - TEST PROGRAM", 0xFFFFFFFF);
+        draw_text(pixels, 8, 6, "POCKET VI - FRAME TEST", 0xFFFFFFFF);
         draw_text(pixels, 8, 18, "OUR OWN CODE. NOT THE GAME.", 0xFF50C8FF);
         draw_text(pixels, 8, 34, "X86-64 WINDOWS CODE ON ARM64", 0xFFC0C0C0);
         put_number(put(line, "FRAME "), frame, 10, 6);
@@ -758,9 +849,10 @@ static void record(u32 scene, u64 frame, u32 slot, f32 seconds) {
         barrier(g_list, g_text, kSyncCopy, kCopyAccess, kCopyDest, kSyncPixel, kReadAccess, kShaderRead);
     }
     if (scene & kCompute) {
-        if (!(scene & kThreads)) dispatch_waves(g_list, &c);  // else on the second queue
+        if (!(scene & kThreads)) dispatch_waves(g_list, &c, 0);  // else on the second queue
         barrier(g_list, g_waves, kSyncCompute, kUnorderedAccess, kUnordered, kSyncPixel, kReadAccess, kShaderRead);
     }
+    if (scene & kLoad && !frame) copy_dots(g_list);
     if (scene & kLevels) {
         if (frame == kNextAt) arrive(kSmall, kHalf, kGreen), view_levels(g_window, 1, kSrvLevels + 5);
         if (frame == kLargestAt) arrive(kSmall + kHalf, kWhole, kOrange), view_levels(g_window, 0, kSrvLevels + 6);
@@ -777,14 +869,17 @@ static void record(u32 scene, u64 frame, u32 slot, f32 seconds) {
         CALL(void, g_list, kListConstants, u32, u32, const void*, u32)(g_list, 0, 8, &c, 0);
         CALL(void, g_list, kListDraw, u32, u32, u32, u32)(g_list, 3, 1, 0, 0);
         if (scene & kNative) {
+            if (scene & kLoad) look_at(g_list, 780, 24, 341.33f, 192);
             CALL(void, g_list, kListPipeline, void*)(g_list, g_triangle);
             CALL(void, g_list, kListDraw, u32, u32, u32, u32)(g_list, 3, 1, 0, 0);
+            if (scene & kLoad) look_at(g_list, 0, 0, kWidth, kHeight);
         }
         if (g_quad) {
             CALL(void, g_list, kListPipeline, void*)(g_list, g_quad);
             CALL(void, g_list, kListTable, u32, u64)(g_list, 1, g_view_gpu);
             if (scene & kTexture) draw_quad(g_list, &c, -0.9625f, 0.4f, 0.2375f, 0.933333f, kSrvText);
-            if (scene & kCompute) draw_quad(g_list, &c, 0.5f, -0.92f, 0.95f, -0.12f, kSrvWaves);
+            if (scene & kLoad) draw_quad(g_list, &c, 0.6625f, 0.4f, 0.9625f, 0.933333f, kSrvWaves);
+            else if (scene & kCompute) draw_quad(g_list, &c, 0.5f, -0.92f, 0.95f, -0.12f, kSrvWaves);
             if (scene & kLevels) {
                 for (u32 i = 0; i < (frame < kCopyAt ? 3 : 4); ++i)
                     draw_quad(g_list, &c, -0.9f + 0.475f * (f32)i, -0.35f, -0.525f + 0.475f * (f32)i, 0.35f, kSrvLevels + i);
@@ -813,13 +908,13 @@ void start(void) {
     const u32 scene = is(name, "clear") ? kClear : is(name, "draw") ? kDraw : is(name, "native") ? kDraw | kNative
                       : is(name, "texture") ? kDraw | kTexture : is(name, "memory") ? kDraw | kTexture | kMemory
                       : is(name, "compute") ? kDraw | kCompute : is(name, "threads") ? kDraw | kCompute | kThreads
-                      : is(name, "levels") ? kDraw | kLevels : is(name, "burst") ? kDraw | kBurst : kAll;
-    u64 frames = 0;
-    for (const char* p = option(line, "frames="); p && *p >= '0' && *p <= '9'; ++p) frames = frames * 10 + (u64)(*p - '0');
+                      : is(name, "levels") ? kDraw | kLevels : is(name, "burst") ? kDraw | kBurst : is(name, "load") ? kAll | kLoad : kAll;
+    const u64 frames = number_of(line, "frames="), milliseconds = number_of(line, "seconds=") * 1000;
     say("scene ", scene, 10);
     make_device();
     make_content(scene);
     if (scene & kThreads) make_threads();
+    if (scene & kLoad) make_dots();
     if (scene & kBurst) make_burst();
 
     i32 hr = CALL(i32, g_device, kDevInterval, void*, u32, u32, u32)(g_device, 0, 16667, 1, 0);
@@ -829,7 +924,7 @@ void start(void) {
 
     const u64 began = GetTickCount64();
     u64 frame = 0;
-    for (; (!frames || frame < frames) && !closed(); ++frame) {
+    for (; (!frames || frame < frames) && (!milliseconds || GetTickCount64() - began < milliseconds) && !closed(); ++frame) {
         u64 token = 0;
         hr = CALL(i32, g_device, kDevWaitFrame, u32, u32, const void*, u32, u64*)(g_device, 0, 0xFFFFFFFF, 0, 0, &token);
         need(hr >= 0, kStepFrame, "WaitFrameEventX", hr);

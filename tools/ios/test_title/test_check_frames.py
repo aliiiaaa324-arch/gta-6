@@ -33,13 +33,23 @@ def frame(parts, upside_down=False, mirrored_text=False, number=0):
         for y in range(y0, y1):
             rows[y][4 * x0:4 * x1] = bytes(tuple(colour) + (255,)) * (x1 - x0)
 
+    if "s" in parts:
+        for y in range(385, 715, 5):
+            for x in range(0, 1270, 10):
+                box(x, y, x + 8, y + 4, c.DOTS[(x // 10 + y // 5) % 8])
+        for i in range(3):
+            box(890 + 40 * i, 80 + 30 * (i % 2), 900 + 40 * i, 90 + 30 * (i % 2), [240 if k == i else 30 for k in range(3)])
+        box(1064, 24, 1256, 216, (255, 255, 255))
+        for x in range(1068, 1252, 4):
+            for y in range(28, 212, 4):
+                box(x, y, x + 4, y + 4, (x % 256, y % 256, (x + y) % 256))
     if "n" in parts:
         box(600, 190, 680, 260, (240, 30, 30))
         box(450, 480, 520, 560, (30, 240, 30))
         box(760, 480, 830, 560, (30, 30, 240))
     if "t" in parts:
         box(24, 24, 792, 216, (20, 10, 25))
-        text, glyphs = "GTA VI PORT - TEST PROGRAM", c.font()
+        text, glyphs = "POCKET VI - FRAME TEST", c.font()
         for i, letter in enumerate(text):
             for column in range(5):
                 for row in range(7):
@@ -80,6 +90,7 @@ class CheckFrames(unittest.TestCase):
         everything = c.SCENES["all"]
         for part in "ntcj":
             self.assertEqual(len(self.failed("all", frame(everything.replace(part, "")))), 1, part)
+        self.assertEqual(len(self.failed("load", frame("t"))), 3)  # the sea, the triangle, the picture of the compute pass
 
     def test_a_black_frame_fails_everywhere(self):
         black = png([bytearray(bytes((0, 0, 0, 255)) * W)] * H)

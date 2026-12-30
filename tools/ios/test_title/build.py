@@ -39,7 +39,8 @@ IMPORTS = {
     "d3d12_xs.dll": ["D3D12ConfigureVirtualMemoryX", "D3D12SerializeRootSignature", "D3D12XboxCreateDevice"],
     "xmem.dll": ["XMemAllocatePhysicalPages", "XMemMapPhysicalPages", "XMemVirtualAlloc"],
 }
-NATIVE = {"TriangleVs", "TrianglePs"}  # the program names these by the digest of their container, the others by their program
+NATIVE = {"TriangleVs", "TrianglePs", "QuadVs", "QuadPs"}  # the program names these by the digest of their container
+PROGRAMS = set(title_shaders.SHADERS) - {"TriangleVs", "TrianglePs"}  # and these by their program
 
 
 def tool(names, variable=None):
@@ -65,7 +66,7 @@ def build_program(work, out):
     for name in title_shaders.SHADERS:
         if name in NATIVE:
             text += c_bytes("k%sDigest" % name, console_files.digest(title_shaders.program(name)))
-        else:
+        if name in PROGRAMS:
             text += c_bytes("k%sProgram" % name, title_shaders.program(name))
             text += "static const Bytecode k%s = {k%sProgram, sizeof k%sProgram};\n" % (name, name, name)
     with open(os.path.join(work, "programs.inc"), "w") as f:
@@ -172,7 +173,7 @@ def main():
                 for n in sorted(names):
                     path = os.path.relpath(os.path.join(folder, n), PACKAGE)
                     if a.prepared or path in (EXE, "shaders.rpf"):
-                        z.write(os.path.join(PACKAGE, path), os.path.join("GTA VI Port test title", path))
+                        z.write(os.path.join(PACKAGE, path), os.path.join("Pocket VI test title", path))
     print("package: %d files, %d bytes" % (len(contents(PACKAGE)), sum(os.path.getsize(os.path.join(d, n)) for d, _, ns in os.walk(PACKAGE) for n in ns)))
 
 

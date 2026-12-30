@@ -3,6 +3,6 @@
 387249ed7b04e91ee2f8a54f0e253a13	ps	../dxbc/QuadPs.dxbc
 61ccd22b7abb58fcef305c86318ce607	ps	../dxbc/BackgroundPs.dxbc
 6dfe224bed8a5c8e33f2c34dfbd583bc	vs	../dxbc/QuadVs.dxbc
-7622d6be0271a56e9612f20bd3d09a68	cs	../dxbc/WavesCs.dxbc
 cb9e27cc8636e1eee0ecb3c14592d4dd	ps	../dxbc/TrianglePs.dxbc
+e5e391fc100e1921cda2778e600221fa	cs	../dxbc/WavesCs.dxbc
 e5e5db402698dee8016bdb59b03d3bed	vs	../dxbc/TriangleVs.dxbc

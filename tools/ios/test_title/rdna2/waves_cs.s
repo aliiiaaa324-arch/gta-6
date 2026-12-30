@@ -1,9 +1,12 @@
-; Coloured rings on the first image of the table at s13; time in s4, the group's place in s16 and s17, the thread's in v0 and v1.
+; Coloured rings on the first image of the table at s13; time in s4, the group's place in s16 and s17, counted from the one in s6 and s7,
+; the thread's in v0 and v1.
 s_mov_b32 s0, s13
 s_mov_b32 s1, 0
 s_load_dwordx8 s[20:27], s[0:1], 0x0
-v_lshl_add_u32 v2, s16, 3, v0
-v_lshl_add_u32 v3, s17, 3, v1
+s_add_u32 s2, s16, s6
+s_add_u32 s3, s17, s7
+v_lshl_add_u32 v2, s2, 3, v0
+v_lshl_add_u32 v3, s3, 3, v1
 v_cvt_f32_u32_e32 v4, v2
 v_cvt_f32_u32_e32 v5, v3
 v_mul_f32_e32 v4, 0x3c000000, v4        ; 1 / 128

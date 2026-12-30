@@ -15,7 +15,8 @@ import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCENES = {"clear": "", "draw": "b", "native": "bn", "texture": "bt", "memory": "bt", "compute": "bc", "threads": "bcj", "burst": "bu",
-          "levels": "bl", "all": "bntcj"}
+          "levels": "bl", "all": "bntcj", "load": "ts"}
+DOTS = ((58, 28, 130), (104, 36, 160), (160, 44, 160), (214, 58, 140), (246, 88, 110), (255, 128, 84), (255, 176, 92), (255, 226, 160))  # kDots
 LEVELS = ((255, 130, 0), (0, 255, 0), (0, 0, 255), (255, 130, 0))  # of the four squares: the largest size, the next, a small one, a copy
 
 
@@ -100,20 +101,26 @@ def checks(p, parts, frame):
         out.append(("the same colour everywhere", all(near(p.at(x, y), colour, 2) for x in range(0, 1280, 64) for y in range(0, 720, 48))))
         return out
     top, bottom = p.at(1260, 6), p.at(1260, 714)
-    out.append(("the background: violet above, dark blue below", near(top, (76, 26, 86), 8) and near(bottom, (5, 13, 41), 8)))
-    if "n" in parts:
-        # Three corners a third of a turn apart, 223 pixels from (640, 403), each nearly its own colour.
-        inside = [p.at(x, y) for x in range(420, 861, 4) for y in range(184, 625, 4)]
+    out.append(("the background: violet above, dark blue below", near(top, (76, 26, 86), 8) and ("s" in parts or near(bottom, (5, 13, 41), 8))))
+    if "n" in parts or "s" in parts:
+        # Three corners a third of a turn apart, 223 pixels from (640, 403), each nearly its own colour; small in the scene load.
+        inside = [p.at(x, y) for x in range(884, 1018) for y in range(60, 194)] if "s" in parts else [p.at(x, y) for x in range(420, 861, 4) for y in range(184, 625, 4)]
         out.append(("the triangle of the native pipeline: a red, a green and a blue corner",
                     all(sum(c[i] > 170 and c[(i + 1) % 3] < 110 and c[(i + 2) % 3] < 110 for c in inside) > 25 for i in range(3))))
     if "t" in parts:
-        share = text_matches(p, "GTA VI PORT - TEST PROGRAM", 8, 6, (255, 255, 255))
+        share = text_matches(p, "POCKET VI - FRAME TEST", 8, 6, (255, 255, 255))
         out.append(("the text of the uploaded texture, upright and in place (%d %% of the letter pixels)" % round(100 * share), share > 0.97))
-    if "c" in parts:
-        # The compute pass's square at (960, 403), 288 pixels wide, with a white edge.
-        edge = [p.at(962, 540), p.at(1245, 540), p.at(1100, 405), p.at(1100, 689)]
-        inner = {p.at(x, y) for x in range(980, 1230, 6) for y in range(420, 675, 6)}
+    if "c" in parts or "s" in parts:
+        # The compute pass's square, 288 pixels wide at (960, 403) or 192 at (1064, 24), with a white edge.
+        x0, y0, wide = (1064, 24, 192) if "s" in parts else (960, 403, 288)
+        edge, half = wide // 144, wide // 2  # as many pixels in, where it is white
+        edge = [p.at(x0 + edge, y0 + half), p.at(x0 + wide - 1 - edge, y0 + half), p.at(x0 + half, y0 + edge), p.at(x0 + half, y0 + wide - 1 - edge)]
+        inner = {p.at(x0 + wide * x // 48, y0 + wide * y // 48) for x in range(3, 45) for y in range(3, 45)}
         out.append(("the picture the compute pass wrote, with its white edge", all(near(c, (255, 255, 255), 12) for c in edge) and len(inner) > 60))
+    if "s" in parts:
+        # Bands of the sea from its horizon to the front: each has dots of more than one colour.
+        bands = [{i for x in range(0, 1280, 2) for y in range(top, top + 55, 3) for i, c in enumerate(DOTS) if near(p.at(x, y), c, 14)} for top in range(385, 700, 55)]
+        out.append(("the sea of dots, from far to near (colours in each part: %s)" % " ".join(str(len(b)) for b in bands), all(len(b) > 1 for b in bands) and len(set().union(*bands)) > 5))
     if "l" in parts:
         got = [p.at(184 + 304 * i, 360) for i in range(4)]
         out.append(("a picture read at its sizes, and the piece copied from the largest (%s)" % " ".join("%d,%d,%d" % c for c in got),

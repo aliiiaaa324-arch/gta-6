@@ -412,10 +412,18 @@
    1
   ],
   "user_sgprs": 16,
-  "fssm_sha256": "97ea9c4a27b4e18fe7a2051e224073ae0789c16eabd000792e3df36c8b9763d7",
+  "fssm_sha256": "76fb3d497b71c07ba9e7e52d85520aa42b0f9e01ddc27b2010724e985aa2fb41",
   "user_sgpr_reads": [
    {
     "sgpr": 4,
+    "kind": "const32"
+   },
+   {
+    "sgpr": 6,
+    "kind": "const32"
+   },
+   {
+    "sgpr": 7,
     "kind": "const32"
    },
    {
