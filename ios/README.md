@@ -45,6 +45,8 @@ The app has the page layout of [Vodka](https://github.com/skuza-oss/vodka)'s lau
   shown equally long, `../d3d12_vulkan/src/steady_rate.h`; at most 30; or every frame as soon as it is ready), the game's own graphics
   settings (`../host/src/title_graphics.cpp`; the lightest is the default) and the statistics also change while a game runs, from the menu
   over it. The pacer is tested on a manual clock only, the graphics settings never with the title.
+  The frame test (`App/UI/FrameTestScreen.h`) needs no game: a program of ours (`../tools/ios/test_title`, scene `load`) runs through the
+  whole engine and is measured. It tells what the engine leaves room for, not the rate of the title.
 * **Controls**: touch layout and game controllers (GameController framework); DualSense mapping, battery, light bar and haptics.
 * **Code** (developer build): the errors with the file and line they name; an editor for the engine's GPU code, the game's shader texts and
   the scripts that translate the shaders, which checks while one types; what was changed, in green and red, each file back to its original

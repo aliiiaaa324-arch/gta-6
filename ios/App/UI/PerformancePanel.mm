@@ -3,8 +3,6 @@
 #import <QuartzCore/QuartzCore.h>
 
 #include <gta6rt_hud/stats.h>
-#include <mach/mach.h>
-#include <mach/mach_time.h>
 
 #include <algorithm>
 #include <cmath>
@@ -12,7 +10,7 @@
 #import "DeviceFacts.h"
 #import "DeviceInfo.h"
 #import "EngineBridge.h"
-#include "PerfMeter.h"
+#include "PerfReader.h"
 #import "Settings.h"
 #import "Theme.h"
 
@@ -25,50 +23,6 @@ struct Part {
     uint64_t bytes;
 };
 
-double cpu_seconds() {
-    task_absolutetime_info_data_t info;
-    mach_msg_type_number_t count = TASK_ABSOLUTETIME_INFO_COUNT;
-    if (task_info(mach_task_self(), TASK_ABSOLUTETIME_INFO, reinterpret_cast<task_info_t>(&info), &count) != KERN_SUCCESS) return 0;
-    static const mach_timebase_info_data_t base = [] {
-        mach_timebase_info_data_t b;
-        mach_timebase_info(&b);
-        return b;
-    }();
-    return static_cast<double>(info.total_user + info.total_system) * base.numer / base.denom / 1e9;
-}
-
-void phone_ticks(via::app::PerfReading& r) {
-    host_cpu_load_info_data_t load;
-    mach_msg_type_number_t count = HOST_CPU_LOAD_INFO_COUNT;
-    const mach_port_t host = mach_host_self();
-    if (host_statistics(host, HOST_CPU_LOAD_INFO, reinterpret_cast<host_info_t>(&load), &count) == KERN_SUCCESS) {
-        for (const natural_t ticks : load.cpu_ticks) r.phone_all += ticks;
-        r.phone_busy = r.phone_all - load.cpu_ticks[CPU_STATE_IDLE];
-    }
-    mach_port_deallocate(mach_task_self(), host);
-}
-
-double busiest_thread() {
-    thread_act_array_t threads = nullptr;
-    mach_msg_type_number_t n = 0;
-    if (task_threads(mach_task_self(), &threads, &n) != KERN_SUCCESS) return -1;
-    integer_t most = 0;
-    for (mach_msg_type_number_t i = 0; i < n; ++i) {
-        thread_basic_info_data_t info;
-        mach_msg_type_number_t count = THREAD_BASIC_INFO_COUNT;
-        if (thread_info(threads[i], THREAD_BASIC_INFO, reinterpret_cast<thread_info_t>(&info), &count) == KERN_SUCCESS) most = std::max(most, info.cpu_usage);
-        mach_port_deallocate(mach_task_self(), threads[i]);
-    }
-    vm_deallocate(mach_task_self(), reinterpret_cast<vm_address_t>(threads), n * sizeof *threads);
-    return static_cast<double>(most) / TH_USAGE_SCALE;
-}
-
-uint64_t footprint() {
-    task_vm_info_data_t info;
-    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
-    return task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) == KERN_SUCCESS ? info.phys_footprint : 0;
-}
-
 NSString* gigabytes(uint64_t bytes) { return [NSString stringWithFormat:@"%.1f", static_cast<double>(bytes) / 1e9]; }
 NSString* percent(double part) { return part < 0 ? @"–" : [NSString stringWithFormat:@"%.0f%%", part * 100]; }
 
@@ -77,7 +31,7 @@ NSString* percent(double part) { return part < 0 ? @"–" : [NSString stringWith
 @implementation VIaPerformancePanel {
     via::app::PerfMeter _meter;
     via::app::PerfNumbers _now;
-    uint64_t _seen;  // frames taken from the engine's list
+    via::app::PerfReader _reader;
     BOOL _full;
     NSTimer* _timer;
     std::vector<Part> _parts;
@@ -120,7 +74,7 @@ NSString* percent(double part) { return part < 0 ? @"–" : [NSString stringWith
     }
     self.hidden = !on;
     if (!on) return gta6rt_hud_set_active(0);
-    _seen = __atomic_load_n(&gta6rt_hud_stats_block()->frame_intervals, __ATOMIC_RELAXED);
+    _reader = {};
     [self measure];
 }
 
@@ -130,23 +84,10 @@ NSString* percent(double part) { return part < 0 ? @"–" : [NSString stringWith
 }
 
 - (void)measure {
-    gta6rt_hud_stats* b = gta6rt_hud_stats_block();
-    gta6rt_hud_set_active(1);  // the engine's own overlay is off and switches this off with it when it starts
-    via::app::PerfReading r;
-    r.at = CACurrentMediaTime();
-    const uint64_t frames = __atomic_load_n(&b->frame_intervals, __ATOMIC_ACQUIRE);
-    for (uint64_t i = std::max(_seen, frames > GTA6RT_HUD_FRAMES ? frames - GTA6RT_HUD_FRAMES : 0); i < frames; ++i)
-        r.frames.push_back(static_cast<float>(__atomic_load_n(&b->frame_us[i % GTA6RT_HUD_FRAMES], __ATOMIC_RELAXED)) / 1000);
-    _seen = frames;
     if (_full) {
-        r.gpu_ns = __atomic_load_n(&b->gpu_ns, __ATOMIC_RELAXED);
-        r.cpu_s = cpu_seconds();
-        r.cores = static_cast<int>(VIaDeviceInfo.cpuCores);
-        phone_ticks(r);
-        r.thread = busiest_thread();
-        _memory = footprint();
+        _memory = via::app::app_footprint();
         _memoryLeft = VIaDeviceInfo.availableMemory;
-        _pipelines = __atomic_load_n(&b->pipelines_built, __ATOMIC_RELAXED);
+        _pipelines = __atomic_load_n(&gta6rt_hud_stats_block()->pipelines_built, __ATOMIC_RELAXED);
         _waiting = gta6rt_d3d12_metal_shaders_waiting ? gta6rt_d3d12_metal_shaders_waiting() : 0;
         uint64_t split[GTA6RT_METAL_MEMORY_PARTS] = {};
         _gpuBytes = gta6rt_d3d12_metal_memory_split ? gta6rt_d3d12_metal_memory_split(split) : 0;
@@ -155,7 +96,7 @@ NSString* percent(double part) { return part < 0 ? @"–" : [NSString stringWith
         for (int i = 0; i < GTA6RT_METAL_MEMORY_PARTS; ++i) _parts.push_back({names[i], split[i]});
         std::stable_sort(_parts.begin(), _parts.end(), [](const Part& x, const Part& y) { return x.bytes > y.bytes; });
     }
-    _meter.add(r);
+    _meter.add(_reader.read(_full));
     _now = _meter.numbers();
     [self place];
     [self setNeedsDisplay];
@@ -248,7 +189,7 @@ NSString* percent(double part) { return part < 0 ? @"–" : [NSString stringWith
     [shape addClip];
     UIFont* const small = [VIaTheme font:8.6 * u weight:UIFontWeightRegular];
     UIFont* const strong = [VIaTheme font:9.4 * u weight:UIFontWeightSemibold];
-    NSString* const fps = _now.fps > 0 ? [NSString stringWithFormat:_now.fps < 9.95 ? @"%.1f" : @"%.0f", _now.fps] : @"–";
+    NSString* const fps = _now.fps > 0 ? ns_of(via::app::rate_text(_now.fps)) : @"–";
     NSString* const ms = _now.fps > 0 ? [NSString stringWithFormat:@"%.1f ms", _now.ms] : @"–";
     if (!_full) {
         [self text:fps at:CGPointMake(8, 1.5) font:[VIaTheme display:14 * u] color:VIaTheme.textPrimary right:NO];

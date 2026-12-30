@@ -395,10 +395,10 @@ static void MakeForGame(void* maker, const char* name, gta6rt_shader_made answer
     return _textures == OwnTextures::State::Ready ? [_store stringByAppendingPathComponent:@"apple/bcpack/history.bcph"] : nil;
 }
 
-- (void)gameStarts {
+- (void)startsWithItsShaders:(BOOL)game {
     _playing = YES;
     [self goOn];
-    const bool own = _state == OwnShaders::State::Listed;
+    const bool own = game && _state == OwnShaders::State::Listed;
     if (gta6rt_d3d12_metal_set_shader_maker) gta6rt_d3d12_metal_set_shader_maker(own ? MakeForGame : nullptr, own ? _maker.get() : nullptr, kWorkersInGame);
 }
 

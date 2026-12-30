@@ -30,11 +30,15 @@ struct RunLogState {
     int exit_code = 0;
     uint32_t pid = 0;       // of the run
     std::string started;    // the "started:" line of the header, UTC
+    bool frame_test = false;  // the frame test's program ran, not the game
     std::string tail;       // the last lines of the log
     uint64_t log_bytes = 0;
 };
 
 std::string run_log_path(const std::string& dir);  // dir/engine.log
+
+// The first line of the header of a run of the frame test (UI/FrameTestScreen.mm).
+inline constexpr const char* kFrameTestLine = "run: frame test\n";
 
 // Starts logging: keeps the log of the run before as engine.log.1, makes a new engine.log that begins with `header`, writes the
 // marker and sends stdout and stderr to the log (unbuffered). Returns false, with the reason in *error, when that cannot be done

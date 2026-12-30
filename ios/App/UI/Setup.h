@@ -21,6 +21,8 @@ extern NSNotificationName const VIaSetupDidChange;  // something the checks look
 - (void)readAgain;  // the free storage; the game's folder is looked at again as well
 - (void)fix:(via::app::Check::Fix)fix from:(UIViewController*)page;
 - (void)openStikDebug;
+// Turns JIT on where it is off. `done` comes when the app is in front again, with the reason when it did not work.
+- (void)jitThen:(void (^)(NSString* _Nullable error))done;
 
 // Takes the steps that are left one after the other and starts the game when there is none; a second call stops that. It also stops at a
 // step that comes to nothing, and before a game that would start without something the check found missing: that takes a press of its own.

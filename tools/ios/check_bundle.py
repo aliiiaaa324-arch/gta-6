@@ -154,6 +154,13 @@ def check_plist(plist_path, icon_dir, bundle_dir=None):
     return res
 
 
+def check_frame_test(bundle_dir):
+    """What the frame test of the app runs (ios/App/UI/FrameTestScreen.h)."""
+    there = [(os.path.isfile(os.path.join(bundle_dir, "FrameTest", *name.split("/"))), "FrameTest/" + name)
+             for name in ("test_title.exe", "shaders/apple/spirv/index.json", "shaders/apple/metal/runs/main/manifest.tsv")]
+    return [(ok, name + (" is there" if ok else " is missing")) for ok, name in there]
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("path", help="the .app bundle (or, with --source, the ios/App folder)")
@@ -164,7 +171,7 @@ def main():
         res = check_plist(os.path.join(args.path, "Info.plist"), os.path.join(args.path, "Resources"))
         title = "App sources"
     else:
-        res = check_plist(os.path.join(args.path, "Info.plist"), args.path, bundle_dir=args.path)
+        res = check_plist(os.path.join(args.path, "Info.plist"), args.path, bundle_dir=args.path) + check_frame_test(args.path)
         title = os.path.basename(os.path.normpath(args.path))
     for good, text in res:
         print(("ok:   " if good else "FAIL: ") + text)

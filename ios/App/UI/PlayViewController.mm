@@ -242,7 +242,7 @@ static RunLogState BadEnd() {
     const RunLogState run = BadEnd();
     if (!run.started.empty()) {
         NSString* title = [self endOf:run].firstObject;
-        return [self note:title detail:[VIaSettings.shared changesAfterBadEnd].empty() ? @"Tap to see why and to send the log." : @"Settings that go against it are in place. Play again, or tap to see more." tapped:^{ [weak tellEnd]; }];
+        return [self note:title detail:run.frame_test || [VIaSettings.shared changesAfterBadEnd].empty() ? @"Tap to see why and to send the log." : @"Settings that go against it are in place. Play again, or tap to see more." tapped:^{ [weak tellEnd]; }];
     }
     if (VIaDeviceInfo.thermalLevel >= 2) return [self note:@"This iPhone is hot" detail:@"It slows down by itself. Let it cool, or play without its case." tapped:nil];
     if (VIaDeviceInfo.lowPowerMode) return [self note:@"Low Power Mode is on" detail:@"It halves the speed of the display. Turn it off for more frames." tapped:nil];
@@ -283,7 +283,8 @@ static RunLogState BadEnd() {
     using K = RunLogState::Kind;
     const via::app::RunEnd end = via::app::run_end(via::app::run_log_read_tail([VIaEngineBridge runLogDirectory].fileSystemRepresentation, 1 << 20));
     NSString* title = !end.headline.empty()         ? ns_of(end.headline)
-                      : run.kind == K::EndedTheApp  ? @"The app closed during the game"
+                      : run.kind == K::EndedTheApp  ? (run.frame_test ? @"The app closed during the frame test" : @"The app closed during the game")
+                      : run.frame_test              ? @"The frame test ended with an error"
                       : run.kind == K::EndedByTitle ? [NSString stringWithFormat:@"The game ended itself with code %d", run.exit_code]
                                                     : [NSString stringWithFormat:@"The engine stopped with status %d", run.exit_code];
     NSString* why = !end.headline.empty() || (run.kind == K::EndedTheApp && !end.detail.empty()) ? ns_of(end.detail)
@@ -297,7 +298,7 @@ static RunLogState BadEnd() {
     if (run.started.empty()) return;
     NSArray<NSString*>* end = [self endOf:run];
     NSString* started = ns_of(run.started);
-    const via::app::Changes changes = [VIaSettings.shared changesAfterBadEnd];
+    const via::app::Changes changes = run.frame_test ? via::app::Changes{} : [VIaSettings.shared changesAfterBadEnd];
     NSString* message = changes.empty() ? end[1] : [NSString stringWithFormat:@"%@\n\nThe next game starts with: %@.", end[1], ns_of(via::app::words_of(changes))];
     __weak VIaPlayViewController* weak = self;
     UIAlertController* a = [UIAlertController alertControllerWithTitle:end[0] message:message preferredStyle:UIAlertControllerStyleAlert];

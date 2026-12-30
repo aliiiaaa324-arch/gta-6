@@ -117,6 +117,14 @@ VIaStatus VIaStatusOf(Check::State state) {
     [self changed];
 }
 
+- (void)jitThen:(void (^)(NSString*))done {
+    if ([VIaEngineBridge jitAvailable]) return done(nil);
+    [self enableJitThen:^(BOOL ok) {
+        NSString* error = ok ? nil : self->_jitNote ?: @"JIT did not come on.";
+        [self whenActive:^{ done(error); }];
+    }];
+}
+
 - (void)jitEnded:(NSString*)error {
     _jitNote = error;
     void (^done)(BOOL) = _jitDone;

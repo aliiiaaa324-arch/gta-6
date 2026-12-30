@@ -74,6 +74,9 @@ jobs:
           shot 08-graphics -via-tab 2 -via-section Graphics
           shot 19-buttons -via-page game
           SHOT_WAIT=20 shot 19-performance-panel -via-page game -via-demo-frames 1 -via.hud full
+          # The display's own rate: the Simulator's GPU cannot run the engine.
+          SHOT_WAIT=16 shot 25-frame-test-measuring -via-frame-test 1 -via-demo-frames 1
+          SHOT_WAIT=48 shot 26-frame-test-result -via-frame-test 1 -via-demo-frames 1
           shot 21-buttons-editor-one -via-edit fire -via-edit-size 1.5
           shot 13-support -via-tab 1 $FOLDER
           publish

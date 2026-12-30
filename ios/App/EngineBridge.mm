@@ -16,6 +16,21 @@ static NSString* NS(const std::string& s) { return [NSString stringWithUTF8Strin
 
 static BOOL gRunning = NO;
 
+using Environment = std::vector<std::pair<std::string, std::string>>;
+
+static NSString* FrameTestFolder() { return [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"FrameTest"]; }
+static NSString* FrameTestProgram() { return [FrameTestFolder() stringByAppendingPathComponent:@"test_title.exe"]; }
+
+static Environment FrameTestEnvironment() {
+    Environment env = via::app::engine_environment([](const std::string& key) { return key == "fps" ? std::string("max") : via::app::option(key).usual; });
+    for (auto& [name, value] : env)
+        if (name == "PORTBETA_TITLE_ARGS") value = "scene=load";
+#if TARGET_OS_SIMULATOR
+    env.emplace_back("GTA6RT_GPU", "vulkan");  // its GPU lacks what the Metal renderer needs
+#endif
+    return env;
+}
+
 @implementation VIaEngineBridge
 
 + (BOOL)running { return gRunning; }
@@ -86,7 +101,7 @@ static BOOL gRunning = NO;
 }
 
 // What a reader of the saved log needs to know about the run: the phone, what iOS lets the app hold, what it was started with.
-+ (NSString*)runLogHeaderForPackage:(NSString*)pkg executable:(NSString*)exe shaderDir:(NSString*)shaderDir {
++ (NSString*)runLogHeaderForPackage:(NSString*)pkg executable:(NSString*)exe shaderDir:(NSString*)shaderDir environment:(const Environment&)environment {
     const double GiB = double(1ull << 30);
     NSMutableString* h = [NSMutableString new];
     [h appendFormat:@"device: %@, iOS %@\n", [VIaDeviceInfo modelIdentifier], [VIaDeviceInfo systemVersion]];
@@ -95,7 +110,7 @@ static BOOL gRunning = NO;
     [h appendString:[VIaJit reportText]];
     [h appendFormat:@"package: %@\nexe: %@\nshaders: %@\ntexture profile: %@\n", pkg, exe, shaderDir.length ? shaderDir : @"none found (no pipeline that needs a shader can be built)",
                     [VIaShaders.shared textureProfile] ?: @"none"];
-    for (const auto& [name, value] : [VIaSettings.shared engineEnvironment])
+    for (const auto& [name, value] : environment)
         if (!value.empty()) [h appendFormat:@"env: %@=%@\n", NS(name), NS(value)];
     return h;
 }
@@ -109,6 +124,20 @@ static BOOL gRunning = NO;
                    shaderDir:(NSString*)shaderDir
                   metalLayer:(void*)layer
                   completion:(void (^)(NSString* error))completion {
+    [self launch:packageDir executable:exe shaderDir:shaderDir frameTest:NO metalLayer:layer completion:completion];
+}
+
++ (BOOL)frameTestAvailable {
+    return [self state] == VIaEngineStateLinked && [NSFileManager.defaultManager fileExistsAtPath:FrameTestProgram()];
+}
+
++ (void)launchFrameTestOnLayer:(void*)layer completion:(void (^)(NSString* error))completion {
+    NSString* folder = FrameTestFolder();
+    [self launch:folder executable:FrameTestProgram() shaderDir:[folder stringByAppendingPathComponent:@"shaders/apple/spirv"] frameTest:YES metalLayer:layer completion:completion];
+}
+
++ (void)launch:(NSString*)packageDir executable:(NSString*)exe shaderDir:(NSString*)shaderDir frameTest:(BOOL)test metalLayer:(void*)layer
+    completion:(void (^)(NSString* error))completion {
     if ([self state] == VIaEngineStateNotLinked) {
         completion(@"This build of the app has no engine in it (it is the launcher alone), so nothing was started.");
         return;
@@ -118,37 +147,39 @@ static BOOL gRunning = NO;
         completion([NSString stringWithFormat:@"JIT is not ready: %@. %@", NS(why.headline), NS(why.detail)]);
         return;
     }
-    [VIaSettings.shared learnFromLastRun];  // of a run that came back to the app
+    if (!test) [VIaSettings.shared learnFromLastRun];  // of a run that came back to the app
     // The engine reads its settings from the environment.
-    for (const auto& [name, value] : [VIaSettings.shared engineEnvironment]) {
+    const Environment environment = test ? FrameTestEnvironment() : [VIaSettings.shared engineEnvironment];
+    for (const auto& [name, value] : environment) {
         if (value.empty()) unsetenv(name.c_str());
         else setenv(name.c_str(), value.c_str(), 1);
     }
-    setenv("LEONIDA_SAVE_DIR", [VIaSaves inUse].folder.fileSystemRepresentation, 1);
+    setenv("LEONIDA_SAVE_DIR", (test ? NSTemporaryDirectory() : [VIaSaves inUse].folder).fileSystemRepresentation, 1);
     NSString* pkg = [packageDir copy];
     NSString* path = [exe copy];
     // The translated shaders: the engine reads the folder from LEONIDA_SHADERS (it finds none by itself on a phone).
     if (shaderDir.length) setenv("LEONIDA_SHADERS", shaderDir.fileSystemRepresentation, 1);
     else unsetenv("LEONIDA_SHADERS");
     // It looks for the texture profile beside them, but a game folder that brings its shaders can lack one.
-    if (NSString* profile = [VIaShaders.shared textureProfile]) setenv("LEONIDA_DSTORAGE_HISTORY", profile.fileSystemRepresentation, 1);
+    if (NSString* profile = test ? nil : [VIaShaders.shared textureProfile]) setenv("LEONIDA_DSTORAGE_HISTORY", profile.fileSystemRepresentation, 1);
     else unsetenv("LEONIDA_DSTORAGE_HISTORY");
-    NSString* header = [self runLogHeaderForPackage:pkg executable:path shaderDir:shaderDir];
+    NSString* header = [self runLogHeaderForPackage:pkg executable:path shaderDir:shaderDir environment:environment];
+    if (test) header = [NS(via::app::kFrameTestLine) stringByAppendingString:header];
     // Last, so that what the developer set wins.
-    if ([VIaDeveloperMode isDeveloperBuild]) header = [header stringByAppendingString:[VIaCodeDesk.shared prepareRunWithShaderFolder:shaderDir]];
+    else if ([VIaDeveloperMode isDeveloperBuild]) header = [header stringByAppendingString:[VIaCodeDesk.shared prepareRunWithShaderFolder:shaderDir]];
     // The engine's output goes to a file from here on, so that a run that ends the app can still be read at the next launch.
     std::string logError;
     const BOOL logging = via::app::run_log_begin([self runLogDirectory].fileSystemRepresentation, header.UTF8String, &logError);
     if (!logging) [VIaLog warn:@"The engine's output is not being kept: %@", [NSString stringWithUTF8String:logError.c_str()] ?: @"unknown reason"];
     gRunning = YES;
-    [VIaShaders.shared gameStarts];
+    [VIaShaders.shared startsWithItsShaders:!test];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         const int rc = gta6rt_host_ios_main(pkg.fileSystemRepresentation, path.fileSystemRepresentation, layer);
         if (logging) via::app::run_log_end(rc);
         dispatch_async(dispatch_get_main_queue(), ^{
             gRunning = NO;
             [VIaShaders.shared gameEnded];
-            if ([VIaDeveloperMode isDeveloperBuild]) VIaCodeDesk.shared.running = NO;
+            if ([VIaDeveloperMode isDeveloperBuild] && !test) VIaCodeDesk.shared.running = NO;
             completion(rc == 0 ? nil
                                : [NSString stringWithFormat:@"The engine stopped with status %d.%@", rc,
                                                             logging ? @" What it wrote is kept: Play page, Share log." : @""]);

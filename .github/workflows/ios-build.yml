@@ -187,6 +187,8 @@ jobs:
           /tmp/pad_layout_test
           clang++ -std=c++20 -Wall -Wextra -fsanitize=address,undefined ios/App/tests/perf_meter_test.cpp ios/App/PerfMeter.cpp -o /tmp/perf_meter_test
           /tmp/perf_meter_test
+          clang++ -std=c++20 -Wall -Wextra -fsanitize=address,undefined ios/App/tests/frame_test_test.cpp ios/App/FrameTest.cpp ios/App/PerfMeter.cpp -o /tmp/frame_test_test
+          /tmp/frame_test_test
       - name: JIT setup test (which phones have TXM, what the app says for each state of the engine's code memory, the StikDebug link)
         run: |
           clang++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined ios/App/tests/jit_setup_test.cpp ios/App/JitSetup.cpp -o /tmp/jit_setup_test

@@ -61,7 +61,7 @@ target_link_libraries(via_ios_shader_maker PUBLIC via_ios_spirv_cross)
 option(VIA_IOS_BUILD_APP "Build the PortBeta app bundle" ON)
 if(VIA_IOS_BUILD_APP)
   file(GLOB VIA_UI_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/App/UI/*.mm)
-  set(VIA_APP_SOURCES App/main.mm App/AppDelegate.mm App/EngineBridge.mm App/JitBridge.mm App/JitSetup.cpp App/GameFolder.cpp App/AddFiles.cpp App/ArchiveExtract.cpp App/LibArchiveApi.cpp App/MemoryProbe.cpp App/GpuProbe.cpp App/TargetPhones.cpp App/RunLog.cpp App/Recovery.cpp App/ErrorReport.cpp App/LogLines.cpp App/SigningInfo.cpp App/PadProfile.cpp App/DevTests.cpp App/DevCode.cpp App/CodeDiff.cpp App/CodeEdits.cpp App/CodeText.cpp App/SetupChecks.cpp App/Options.cpp App/PadLayout.cpp App/PerfMeter.cpp ${VIA_UI_SOURCES})
+  set(VIA_APP_SOURCES App/main.mm App/AppDelegate.mm App/EngineBridge.mm App/JitBridge.mm App/JitSetup.cpp App/GameFolder.cpp App/AddFiles.cpp App/FrameTest.cpp App/ArchiveExtract.cpp App/LibArchiveApi.cpp App/MemoryProbe.cpp App/GpuProbe.cpp App/TargetPhones.cpp App/RunLog.cpp App/Recovery.cpp App/ErrorReport.cpp App/LogLines.cpp App/SigningInfo.cpp App/PadProfile.cpp App/DevTests.cpp App/DevCode.cpp App/CodeDiff.cpp App/CodeEdits.cpp App/CodeText.cpp App/SetupChecks.cpp App/Options.cpp App/PadLayout.cpp App/PerfMeter.cpp ${VIA_UI_SOURCES})
   add_executable(PortBeta MACOSX_BUNDLE ${VIA_APP_SOURCES})
   set_source_files_properties(App/main.mm App/AppDelegate.mm App/EngineBridge.mm App/JitBridge.mm ${VIA_UI_SOURCES}
                               PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
@@ -120,12 +120,17 @@ if(VIA_IOS_BUILD_APP)
             "-DICON_DIR=${CMAKE_CURRENT_SOURCE_DIR}/App/Resources"
             -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/copy_app_icons.cmake"
     COMMENT "Copying the app icon into the bundle" VERBATIM)
+  # What the frame test (App/UI/FrameTestScreen.h) runs: a small program of ours with its shaders.
+  add_custom_command(TARGET PortBeta POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/../tools/ios/test_title/package" "$<TARGET_BUNDLE_DIR:PortBeta>/FrameTest"
+    COMMENT "Copying the frame test's program into the bundle" VERBATIM)
   # Unit tests of the app's plain C++ core. They are small iOS programs; CI's sim-tests job runs every *_test it finds
   # in the iOS Simulator (tools/ios/run_sim_tests.py), and the host-tests job compiles them with clang++ on macOS.
   add_executable(portbeta_pad_profile_test App/tests/pad_profile_test.cpp App/PadProfile.cpp)
   # The places, sizes and inputs of the on-screen buttons.
   add_executable(portbeta_pad_layout_test App/tests/pad_layout_test.cpp App/PadLayout.cpp)
   add_executable(portbeta_perf_meter_test App/tests/perf_meter_test.cpp App/PerfMeter.cpp)
+  add_executable(portbeta_frame_test_test App/tests/frame_test_test.cpp App/FrameTest.cpp App/PerfMeter.cpp)
   add_executable(portbeta_memory_probe_test App/tests/memory_probe_test.cpp App/MemoryProbe.cpp)
   target_include_directories(portbeta_memory_probe_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include)
   add_executable(portbeta_gpu_probe_test App/tests/gpu_probe_test.cpp App/GpuProbe.cpp)
@@ -154,7 +159,7 @@ if(VIA_IOS_BUILD_APP)
   add_executable(portbeta_archive_extract_test App/tests/archive_extract_test.cpp App/ArchiveExtract.cpp App/LibArchiveApi.cpp)
   target_include_directories(portbeta_archive_extract_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/App)
   target_include_directories(portbeta_gpu_probe_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/Vulkan-Headers/include)
-  foreach(t portbeta_pad_profile_test portbeta_pad_layout_test portbeta_perf_meter_test portbeta_memory_probe_test portbeta_gpu_probe_test portbeta_target_phones_test portbeta_error_report_test portbeta_run_log_test portbeta_recovery_test portbeta_log_lines_test portbeta_signing_info_test portbeta_jit_setup_test portbeta_setup_checks_test portbeta_options_test portbeta_archive_extract_test portbeta_dev_tests_test portbeta_dev_code_test portbeta_code_edits_test portbeta_code_text_test portbeta_code_diff_test)
+  foreach(t portbeta_pad_profile_test portbeta_pad_layout_test portbeta_perf_meter_test portbeta_frame_test_test portbeta_memory_probe_test portbeta_gpu_probe_test portbeta_target_phones_test portbeta_error_report_test portbeta_run_log_test portbeta_recovery_test portbeta_log_lines_test portbeta_signing_info_test portbeta_jit_setup_test portbeta_setup_checks_test portbeta_options_test portbeta_archive_extract_test portbeta_dev_tests_test portbeta_dev_code_test portbeta_code_edits_test portbeta_code_text_test portbeta_code_diff_test)
     target_compile_features(${t} PRIVATE cxx_std_20)
   endforeach()
   # The engine's window shim (d3d12_vulkan/platform/ios_window.mm) on its own: windows made on the title's thread, the layer the app
