@@ -81,7 +81,7 @@ about 15 minutes cancels its job; re-run the failed jobs.
 
 Layout: `App/` (UIKit, Objective-C++: engine bridge, JIT setup, game-folder scan, archive import, run log), `App/UI/` (screens,
 developer options in `DeveloperMode.mm` and their tests in `DevTestCases.mm`), `ShaderMaker/` (makes the game's shaders on the phone:
-`maker.py` and the translator's scripts in an embedded Python that the build downloads), `third_party/` (bcdec, SPIRV-Cross),
+`maker.py` and the translator's scripts in an embedded Python that the build downloads), `third_party/` (bcdec, SPIRV-Cross, SPIRV-Tools),
 `compat_gta5/` (memory-budget code from the GTA V port, MIT), `../tools/ios/` (CI scripts).
 
 Tests use synthetic data only; game files and certificates are never committed.

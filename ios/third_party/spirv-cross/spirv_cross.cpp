@@ -612,6 +612,20 @@ void Compiler::flush_all_active_variables()
 		flush_dependees(get<SPIRExpression>(global));
 
 	flush_all_aliased_variables();
+	flush_entry_point_variables();
+}
+
+// Not in the original: Metal has the Private and Workgroup variables inside the entry point (localize_global_variables()), and since a mesh
+// shader's own main is a function that the entry point calls, neither a barrier nor a call forgot what was read from them: a value that was
+// read before a barrier was read again after it.
+void Compiler::flush_entry_point_variables()
+{
+	for (auto &v : get<SPIRFunction>(ir.default_entry_point).local_variables)
+	{
+		auto &var = get<SPIRVariable>(v);
+		if (var.storage != StorageClassFunction)
+			flush_dependees(var);
+	}
 }
 
 uint32_t Compiler::expression_type_id(uint32_t id) const

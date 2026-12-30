@@ -17,8 +17,8 @@ import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPTS = [os.path.join(REPO, *p) for p in (("ios", "ShaderMaker"), ("shaderc_msl", "tools"), ("d3d12_metal", "tools"),
-                                            ("shaders_vk", "translator", "tools"))]
-DATA = ["gfx10_formats.json"]  # what a script opens beside itself
+                                            ("shaders_vk", "translator", "tools"), ("shaders_vk", "translator-fork", "tools"))]
+DATA = [os.path.join(SCRIPTS[3], "gfx10_formats.json")]  # what a script opens beside itself
 # Of the standard library: tests, desktop programs, and what needs another process or a module left out below.
 NOT_COPIED = {"test", "idlelib", "tkinter", "turtledemo", "turtle.py", "ensurepip", "venv", "pydoc_data", "sqlite3", "curses", "dbm",
               "multiprocessing", "site-packages", "__pycache__", "__phello__", "__hello__.py"}
@@ -89,12 +89,14 @@ def bundle(app, package, simulator, processor="arm64"):
     tools = os.path.join(app, "python", "tools")
     os.makedirs(tools)
     ours = scripts()
-    for path in ours + [os.path.join(SCRIPTS[-1], n) for n in DATA]:
+    for path in ours + DATA:
         shutil.copyfile(path, os.path.join(tools, os.path.basename(path)))
     licences = os.path.join(app, "Licenses")
     os.makedirs(licences, exist_ok=True)
     shutil.copyfile(os.path.join(package, "lib", version, "LICENSE.txt"), os.path.join(licences, "Python-LICENSE.txt"))
-    shutil.copyfile(os.path.join(REPO, "ios", "third_party", "spirv-cross", "LICENSE"), os.path.join(licences, "SPIRV-Cross-LICENSE.txt"))
+    for part, file, name in (("spirv-cross", "LICENSE", "SPIRV-Cross"), ("spirv-tools", "LICENSE", "SPIRV-Tools"),
+                             ("spirv-tools", "LICENSE-Headers", "SPIRV-Headers")):
+        shutil.copyfile(os.path.join(REPO, "ios", "third_party", part, file), os.path.join(licences, name + "-LICENSE.txt"))
     return len(modules), len(ours)
 
 

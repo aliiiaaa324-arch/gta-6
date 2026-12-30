@@ -1,19 +1,17 @@
 """translator-fork --lanes-in-thread-cs: a wave64 compute kernel with two console lanes in each invocation.
 
 The compute counterpart of lanes_in_thread.py (whose helpers it imports; that module is not changed). The kernel is
-translated in the native wave64 form, then rewritten on the SSA form: invocation t (t = the linear thread index of the
-console's workgroup size, which the runtime keeps launching) holds console lanes L0 = t % 32 and L1 = L0 + 32 of wave
-t / 32 when t < size / 2; invocations at or past the half return at once (whole SIMD groups). Each slot sees its own
+translated in the native wave64 form, then rewritten on the SSA form: invocation i of SIMD group g (the runtime keeps
+launching the console's workgroup size) holds console lanes L0 = i and L1 = i + 32 of wave g when g is in the first
+half of the groups; the others return at once. Each slot sees its own
 console LocalInvocationId / LocalInvocationIndex / SubgroupLocalInvocationId. Lane-uniform values once, varying values
 and varying-condition selections once per slot, Any/All/Ballot/FindLSB/BitExtract/BroadcastFirst/Shuffle and
 BitwiseOr reductions as SIMD-group operations over both slots (lanes_in_thread's rules), atomics per slot.
-Refused: workgroup (LDS) memory, a barrier on a path that is not lane-uniform, a varying loop or switch, a subgroup
+Refused: workgroup (LDS) memory, a barrier between waves or on a path that is not lane-uniform, a varying loop or switch, a subgroup
 operation, return or store to non-function memory under lane-varying control, scans, a workgroup that is not whole
 waves, GlobalInvocationId and other builtins (Refused fails the shader loudly).
 """
-import os
 import re
-import tempfile
 
 import lanes_in_thread as LIT
 from lanes_in_thread import Refused, _succ, _RES, _ID, SUFFIX
@@ -44,21 +42,7 @@ def note_meta(m):
 
 
 def rewrite_file(spv):
-    d = os.path.dirname(os.path.abspath(spv))
-    with tempfile.TemporaryDirectory(prefix=".litcs-", dir=d) as tmp:
-        ssa = os.path.join(tmp, "ssa.spv")
-        LIT._run(["spirv-opt", "--target-env=vulkan1.2", "--skip-validation", "--preserve-interface",
-                  "--preserve-bindings", "--scalar-replacement=0", "--ssa-rewrite", "--eliminate-dead-code-aggressive",
-                  spv, "-o", ssa])
-        text = LIT._run(["spirv-dis", "--raw-id", ssa]).stdout
-        out = transform(text)
-        sa = os.path.join(tmp, "lit.spvasm")
-        open(sa, "w").write(out)
-        lit = os.path.join(tmp, "lit.spv")
-        LIT._run(["spirv-as", "--target-env", "vulkan1.2", sa, "-o", lit])
-        LIT._run(["spirv-val", "--target-env", "vulkan1.2", "--allow-offset-texture-operand", lit])
-        os.replace(lit, spv)
-    return True
+    return LIT.rewrite_file(spv, transform)
 
 
 class Module(LIT.Module):
@@ -103,13 +87,11 @@ LANE_KINDS = ("LocalInvocationIndex", "SubgroupLocalInvocationId", "LocalInvocat
 
 
 def transform(text):
+    if "OpGroupNonUniform" not in text:
+        raise Refused("no lane reads another: the other form is as fast")
     M = Module(text)
-    uint = M.types.get("OpTypeInt 32 0")
-    boolt = M.types.get("OpTypeBool")
-    v4u = M.types.get("OpTypeVector %s 4" % uint)
+    uint, boolt, v4u = M.uint_bool_uvec(4)
     v3u = M.types.get("OpTypeVector %s 3" % uint)
-    if not (uint and boolt and v4u and M.glsl):
-        raise Refused("missing uint/bool/uvec4 type or GLSL.std.450")
     if M.workgroup_vars:
         raise Refused("workgroup memory %s" % M.workgroup_vars)
     lane_vars = {v: k for v, k in M.builtin.items() if k in LANE_KINDS}
@@ -240,6 +222,8 @@ def transform(text):
     threads = size[0] * size[1] * size[2] if size else None
     if not threads or threads % 64:
         raise Refused("workgroup of %s invocations (whole waves only)" % threads)
+    if threads > 64 and any(l.startswith("OpControlBarrier") for b in order for l in blocks[b]):
+        raise Refused("a barrier between waves")
     return _emit(M, V, region, outer, vmerge, fvars, base, lane_vars, size,
                  {"uint": uint, "bool": boolt, "v4u": v4u, "v3u": v3u})
 
@@ -387,8 +371,8 @@ def _emit(M, V, region, outer, vmerge, fvars, base, lane_vars, size, T):
         return o
 
     def uniform_line(l, b, i):
-        if l.startswith("OpControlBarrier"):
-            return []
+        if l.startswith("OpControlBarrier"):     # of the group's only wave
+            return ["OpControlBarrier %s %s %s" % (cu(3), cu(3), l.split()[3])]
         m = _RES.match(l)
         if m:
             r, op = m.group(1), m.group(2)
@@ -447,6 +431,7 @@ def _emit(M, V, region, outer, vmerge, fvars, base, lane_vars, size, T):
 
     entry = order[0]
     merge_of = {mrg: h for h, (c, mrg, t, f, rg) in outer.items()}
+    group_id, lane_id = "%litc_group", next((v for v, k in lane_vars.items() if k == "SubgroupLocalInvocationId"), "%litc_lane")
     out = []
     for b in order:
         if b in region:
@@ -464,7 +449,7 @@ def _emit(M, V, region, outer, vmerge, fvars, base, lane_vars, size, T):
                 nvar += 1
             for l in lines[:nvar]:
                 out += uniform_line(l, b, -1)
-            out += lane_setup(size, uint, boolt, v3u, cu, lane_vars)
+            out += lane_setup(size, uint, boolt, v3u, cu, lane_vars, group_id, lane_id)
             out += ["OpSelectionMerge %litc_go None", "OpBranchConditional %litc_on %litc_go %litc_idle",
                     "%litc_idle = OpLabel", "OpReturn", "%litc_go = OpLabel"]
             body = body[nvar:]
@@ -494,39 +479,29 @@ def _emit(M, V, region, outer, vmerge, fvars, base, lane_vars, size, T):
             out[i] = re.sub(r"(?<=\s)%s(?=\s|$)" % re.escape(entry), "%litc_go", out[i])
     L = M.lines
     head = L[:M.first_fn]
+    new = {v: k for v, k in ((group_id, "SubgroupId"), (lane_id, "SubgroupLocalInvocationId")) if v not in lane_vars}
+    at = next(i for i, l in enumerate(head) if l.startswith("OpEntryPoint"))
+    head[at] += "".join(" " + v for v in new)
+    at = next(i for i, l in enumerate(head) if l.startswith("OpDecorate "))
+    head[at:at] = ["OpDecorate %s BuiltIn %s" % (v, k) for v, k in new.items()]
+    head += ["%%litc_input = OpTypePointer Input %s" % uint] + ["%s = OpVariable %%litc_input Input" % v for v in new]
     head += ["%s = OpConstant %s %d" % (cid, uint, n) for n, cid in sorted(consts.items())]
     fn_head = L[M.a:M.a + 1] + M.params
     return "\n".join(head + L[M.first_fn:M.a] + fn_head + out + ["OpFunctionEnd"] + L[M.z + 1:]) + "\n"
 
 
-def lane_setup(size, uint, boolt, v3u, cu, lane_vars):
-    """Slot k of invocation t (t = x + X * (y + Y * z) of the launched id) is console index (t / 32) * 64 + t % 32 + 32 k
-    of the same workgroup size; invocations t >= half return."""
+def lane_setup(size, uint, boolt, v3u, cu, lane_vars, group_id, lane_id):
+    """Slot k of lane i of SIMD group g is console index 64 g + i + 32 k of the same workgroup size; the second half of the groups returns.
+    How a GPU spreads the threads of a group with two or three dimensions over its SIMD groups does not matter."""
     X, Y, Z = size
-    threads = X * Y * Z
     src = next((v for v, k in lane_vars.items() if k == "LocalInvocationId"), None)
-    lidx = next((v for v, k in lane_vars.items() if k == "LocalInvocationIndex"), None)
-    o = []
-    if lidx is not None:
-        o.append("%%litc_t = OpLoad %s %s" % (uint, lidx))
-    elif src is not None:
-        o += ["%%litc_id = OpLoad %s %s" % (v3u, src),
-              "%%litc_ix = OpCompositeExtract %s %%litc_id 0" % uint,
-              "%%litc_iy = OpCompositeExtract %s %%litc_id 1" % uint,
-              "%%litc_iz = OpCompositeExtract %s %%litc_id 2" % uint,
-              "%%litc_zy = OpIMul %s %%litc_iz %s" % (uint, cu(Y)),
-              "%%litc_yy = OpIAdd %s %%litc_zy %%litc_iy" % uint,
-              "%%litc_yx = OpIMul %s %%litc_yy %s" % (uint, cu(X)),
-              "%%litc_t = OpIAdd %s %%litc_yx %%litc_ix" % uint]
-    else:
-        raise Refused("no invocation index input to derive the lanes from")
-    o += ["%%litc_on = OpULessThan %s %%litc_t %s" % (boolt, cu(threads // 2)),
-          "%%litc_w = OpShiftRightLogical %s %%litc_t %s" % (uint, cu(5)),
-          "%%litc_ln0 = OpBitwiseAnd %s %%litc_t %s" % (uint, cu(31)),
-          "%%litc_wb = OpShiftLeftLogical %s %%litc_w %s" % (uint, cu(6)),
-          "%%litc_li0 = OpIAdd %s %%litc_wb %%litc_ln0" % uint,
-          "%%litc_li1 = OpIAdd %s %%litc_li0 %s" % (uint, cu(32)),
-          "%%litc_ln1 = OpIAdd %s %%litc_ln0 %s" % (uint, cu(32))]
+    o = ["%%litc_w = OpLoad %s %s" % (uint, group_id),
+         "%%litc_ln0 = OpLoad %s %s" % (uint, lane_id),
+         "%%litc_on = OpULessThan %s %%litc_w %s" % (boolt, cu(X * Y * Z // 64)),
+         "%%litc_wb = OpShiftLeftLogical %s %%litc_w %s" % (uint, cu(6)),
+         "%%litc_li0 = OpIAdd %s %%litc_wb %%litc_ln0" % uint,
+         "%%litc_li1 = OpIAdd %s %%litc_li0 %s" % (uint, cu(32)),
+         "%%litc_ln1 = OpIAdd %s %%litc_ln0 %s" % (uint, cu(32))]
     if src is not None:
         for k in (0, 1):
             li = "%%litc_li%d" % k

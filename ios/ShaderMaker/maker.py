@@ -32,12 +32,14 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 # In the app every tool lies beside this file; in the repository they are where a computer uses them.
-FOLDERS = [d for d in (os.path.join(REPO, *p) for p in (("shaderc_msl", "tools"), ("d3d12_metal", "tools"),
-                                                      ("shaders_vk", "translator", "tools"))) if os.path.isdir(d)] or [HERE]
+FOLDERS = [d for d in (os.path.join(REPO, *p) for p in (("shaderc_msl", "tools"), ("d3d12_metal", "tools"), ("shaders_vk", "translator", "tools"),
+                                                      ("shaders_vk", "translator-fork", "tools"))) if os.path.isdir(d)] or [HERE]
 sys.path[:0] = [d for d in FOLDERS + [HERE] if d not in sys.path]
 import batch  # noqa: E402
 import fspx_unpack  # noqa: E402
 import fssm_unpack  # noqa: E402
+import lanes_cs  # noqa: E402
+import lanes_in_thread  # noqa: E402
 import mesh_fit  # noqa: E402
 import mesh_split  # noqa: E402
 import native_pso_hashes  # noqa: E402
@@ -51,9 +53,11 @@ import shader_library  # noqa: E402
 import shader_meta  # noqa: E402
 import shaderc_msl  # noqa: E402
 import spirv_asm  # noqa: E402
+import spirv_dis  # noqa: E402
 
 try:
-    import _via_spirv_cross  # the app's own SPIRV-Cross
+    import _via_spirv_cross  # the app's own SPIRV-Cross and SPIRV-Tools
+    import _via_spirv_tools
 except ImportError:
     _via_spirv_cross = None
 
@@ -63,11 +67,13 @@ CPU = {"fspx": "gfx1030"}                    # of a part's listings, else gfx101
 SHARED_BYTES = {"bvh": 32768}                # cap on a compute shader's group memory, else the translator's own
 UNTRANSLATED = (rdna2spirv.Unsupported, IndexError, KeyError, ValueError, AssertionError, TypeError, AttributeError,
                 ZeroDivisionError, RecursionError)
+# The faster form of a shader for waves of 64 lanes: each thread has two of them, and a SIMD group is a wave (translator-fork/tools).
+TWO_LANES = {"ms": lanes_in_thread, "cs": lanes_cs}
 MANIFEST_HEAD = "# shaderc_msl manifest v3 hash=fnv1a_fmix32 root=../..\n" + batch.MANIFEST_COLUMNS
 UNSUPPORTED_HEAD = "# shaders with no manifest row: name, stage, status, reason, where the scripts gave up\n"
 # Raised when what an older app made is wrong or slow. An app with other scripts and the same number keeps it and only tries the refused
 # shaders again, because making all of them takes a phone very long. tests/results.txt tells when the results change.
-EDITION = 1
+EDITION = 2
 
 
 # What textures.py makes the texture profile with. No shader depends on them.
@@ -80,20 +86,30 @@ class Stopped(Exception):
 
 
 def in_process():
-    """Uses the SPIRV-Cross in the app, and this repository's own SPIR-V assembler and disassembler, in place of the programs."""
+    """Uses the SPIRV-Cross and SPIRV-Tools in the app, and this repository's own SPIR-V assembler and disassembler, in place of the programs."""
     def run(command, _timeout):
         start = time.monotonic()
         code, out, err = _via_spirv_cross.run([str(a) for a in command[1:]])
         return code, out, err, time.monotonic() - start
 
+    def rewrite_file(spv, rewrite=lanes_in_thread.transform):
+        with open(spv, "rb") as f:
+            words = memoryview(_via_spirv_tools.ssa(f.read())).cast("I")
+        text = rewrite(spirv_dis.disassemble(words))
+        data = spirv_asm.assemble(text, target_env="vulkan1.2")
+        _via_spirv_tools.validate(data)
+        with open(spv, "wb") as f:
+            f.write(data)
+
     shaderc_msl.run = run
     shaderc_msl._TOOLS["text_versions"] = {"spirv_cross": _via_spirv_cross.revision}
+    lanes_in_thread.rewrite_file = rewrite_file
 
 
 mesh_split.SPIRV_AS = mesh_split.SPIRV_DIS = "python"
 if _via_spirv_cross:
     in_process()
-rdna2spirv.WAVE64_EMULATE = rdna2spirv.F16_HALVES = True    # shaders_vk/tools/build_corpus.py BASE_FLAGS
+rdna2spirv.WAVE64_EMULATE = rdna2spirv.F16_HALVES = lanes_in_thread.KEEP_THREADS = True    # shaders_vk/tools/build_corpus.py
 
 
 def sha256(data):
@@ -477,9 +493,10 @@ class Maker:
             data = f.read()
         return shader_carve.shader_model(data, shader_carve.parts(data))[0]
 
-    def translate(self, name):
-        """Translates the program: (path of the SPIR-V module, index entry, program). The files lie as the tools expect them beside each other
-        (shaders_vk/translator/make_game.py): the container, fssm/ or fspx/ and disasm/ in the part's folder, the module in spirv/."""
+    def translate(self, name, two_lanes=True):
+        """Translates the program: (path of the SPIR-V module, index entry, program, whether it has two console lanes in each thread, which
+        `two_lanes` allows). The files lie as the tools expect them beside each other (shaders_vk/translator/make_game.py): the container,
+        fssm/ or fspx/ and disasm/ in the part's folder, the module in spirv/."""
         part, _, stem = name.rpartition("/")
         stage, cpu = self.stage(name), CPU.get(part, "gfx1013")
         folder, spirv = os.path.join(self.tmp, "shaders", part or "dxbc"), os.path.join(self.tmp, "shaders", "spirv", part)
@@ -517,15 +534,37 @@ class Maker:
         rdna2spirv._STAGES = {stem: stage}
         cap = rdna2spirv.MAX_SHARED_BYTES
         rdna2spirv.MAX_SHARED_BYTES = SHARED_BYTES.get(part, cap)
+        listing, module = os.path.join(listings, stem + ".s"), os.path.join(spirv, stem + ".spv")
         try:
-            text = rdna2spirv.translate(os.path.join(listings, stem + ".s"))
+            entry = self.with_two_lanes(listing, module, TWO_LANES[stage]) if two_lanes and stage in TWO_LANES else None
+            two_lanes = entry is not None
+            if not two_lanes:
+                text = rdna2spirv.translate(listing)
+                entry = rdna2spirv.shader_meta(rdna2spirv.translate.last_gen, text)
+                with open(module, "wb") as f:
+                    f.write(spirv_asm.assemble(text, target_env="vulkan1.2"))
         finally:
             rdna2spirv.MAX_SHARED_BYTES = cap
-        entry = json.loads(json.dumps(rdna2spirv.shader_meta(rdna2spirv.translate.last_gen, text)))
-        module = os.path.join(spirv, stem + ".spv")
-        with open(module, "wb") as f:
-            f.write(spirv_asm.assemble(text, target_env="vulkan1.2"))
-        return module, entry, program
+        return module, json.loads(json.dumps(entry)), program, two_lanes
+
+    def with_two_lanes(self, listing, module, form):
+        """Writes the module in that form and returns its index entry, or None: it is not for waves of 64, or does what the form cannot do."""
+        rdna2spirv.WAVE64_EMULATE = False
+        try:
+            text = rdna2spirv.translate(listing)
+            shader = rdna2spirv.translate.last_gen
+            if not shader.wave64 or form is lanes_cs and "OpGroupNonUniform" not in text:
+                return None
+            entry = rdna2spirv.shader_meta(shader, text)
+            with open(module, "wb") as f:
+                f.write(spirv_asm.assemble(text, target_env="vulkan1.2"))
+            form.rewrite_file(module)
+            form.note_meta(entry)
+            return entry
+        except UNTRANSLATED + (lanes_in_thread.Refused, StopIteration):
+            return None
+        finally:
+            rdna2spirv.WAVE64_EMULATE = True
 
     def fit(self, name, module, entry):
         """How a mesh shader gets under Metal's limits (shaderc_msl/tools/mesh_fit.py)."""
@@ -543,15 +582,13 @@ class Maker:
             stage = self.stage(name)
             if stage == "gs":
                 return self.refuse(name, stage, "cross_fail", batch.NO_GEOMETRY_STAGE)
-            module, entry, program = self.translate(name)
+            module, entry, program, two_lanes = self.translate(name)
             if stage == "ps":
                 self.reads.learn(name, module)
-            fit = self.fit(name, module, entry) if stage == "ms" else None
-            trims = batch.fit_opts(fit) if fit else None
-            options = batch.shader_opts({name: entry}, name, {name: trims} if trims else {},
-                                        os.path.join(self.tmp, "shaders", "dxbc"))
-            cas = os.path.join(self.store.metal, "cas")
-            r = shaderc_msl.compile_one(module, stage, cas, self.translator, batch.text_opts(options, stage, fit), tmp=self.tmp)
+            r, fit, cas = self.compile(name, stage, module, entry, two_lanes)
+            if two_lanes and r["status"] != "ok":
+                module, entry, program, _ = self.translate(name, two_lanes=False)
+                r, fit, cas = self.compile(name, stage, module, entry)
             if r["status"] != "ok":
                 return self.refuse(name, stage, r["status"], r.get("error") or r["status"])
             with contextlib.suppress(FileNotFoundError):      # another worker with the same program was faster
@@ -572,6 +609,21 @@ class Maker:
             return self.refuse(name, stage, "untranslated" if entry is None else "driver_error", why, scripts.place(e))
         finally:
             shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def compile(self, name, stage, module, entry, two_lanes=False):
+        """The Metal text of a module: (what shaderc_msl.compile_one says, how a mesh shader is made to fit, the folder of the texts)."""
+        fit = self.fit(name, module, entry) if stage == "ms" else None
+        trims = batch.fit_opts(fit) if fit else None
+        options = batch.text_opts(batch.shader_opts({name: entry}, name, {name: trims} if trims else {},
+                                                    os.path.join(self.tmp, "shaders", "dxbc")), stage, fit)
+        cas = os.path.join(self.store.metal, "cas")
+        try:
+            r = shaderc_msl.compile_one(module, stage, cas, self.translator, {**options, "lanes": True} if two_lanes else options, tmp=self.tmp)
+        except UNTRANSLATED + (RuntimeError,):
+            if not two_lanes:
+                raise
+            r = {"status": "driver_error"}
+        return r, fit, cas
 
     def keep_code(self, program):
         """For a shader that reads constants beside its code (portable/src/shader_library.h, ShaderLibrary::code)."""

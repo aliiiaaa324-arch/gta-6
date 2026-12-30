@@ -12,9 +12,9 @@ ShaderLibrary reads it (<out>/index.json, <out>/<part>/index.json).
 the existing index of <out>. --seed hard-links an older corpus into an empty <out> first, so a partial
 re-translation is still a complete folder; <out>/shaders_vk.json records which entries this translator made.
 
---lanes (with --names, wave64 mesh shaders) translates with translator-fork/ in the form that keeps two console lanes in
-each thread, for the Metal text store (shaderc_msl/tools/batch.py --lanes-dir). A program the form refuses gets no module
-and is listed under "refused" in shaders_vk.json.
+--lanes (with --names, wave64 mesh and compute shaders) translates with translator-fork/ in the form that keeps two console
+lanes in each thread, for the Metal text store (shaderc_msl/tools/batch.py --lanes-dir). A program the form refuses gets no
+module and is listed under "refused" in shaders_vk.json.
 """
 import argparse
 import hashlib
@@ -30,7 +30,7 @@ TRANSLATOR = os.path.join(os.path.dirname(HERE), "translator", "tools", "rdna2sp
 BASE_FLAGS = ["--wave64-emulate", "--f16-interp-fallback"]
 APPLE_FLAGS = ["--apple-float-controls", "--vs-lane-from-ballot"]
 LANES_TRANSLATOR = os.path.join(os.path.dirname(HERE), "translator-fork", "tools", "rdna2spirv.py")
-LANES_FLAGS = ["--lanes-in-thread", "--lanes-keep-threads"]
+LANES_FLAGS = ["--lanes-in-thread", "--lanes-keep-threads", "--lanes-in-thread-cs"]
 PARTS = {
     "main": ("shaders/dxbc/disasm", "", []),
     "exe": ("shaders/exe/disasm", "exe", []),
@@ -138,7 +138,7 @@ def main():
     ap.add_argument("--no-apple", action="store_true", help="translate with make_game's flags only")
     ap.add_argument("--descriptor-hash", choices=("fnv1a", "fnv1a_fmix32"), default="fnv1a",
                     help="bindless descriptor table hash the modules probe with (the runtime reads it from the index)")
-    ap.add_argument("--lanes", action="store_true", help="two console lanes a thread, for the wave64 mesh shaders in --names")
+    ap.add_argument("--lanes", action="store_true", help="two console lanes a thread, for the wave64 mesh and compute shaders in --names")
     a = ap.parse_args()
     if a.jobs > 3:
         ap.error("at most 3 jobs on this machine")

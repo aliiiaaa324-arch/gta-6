@@ -39,22 +39,22 @@ def check(ok, what, *details):
 
 
 def by_computer(game, out):
-    """The base translation and its Metal texts. Left out: the mesh shaders' second form (two console lanes a thread), which needs
-    spirv-opt. Returns the folders of the modules and of the store."""
+    """The base translation, the faster form of those for waves of 64 lanes, and the Metal texts. Returns the folders of the modules and of the
+    store, and the names in that form."""
     paths = build_shader_corpus.Paths(out)
     build_shader_corpus.link_tree(game, os.path.join(game, synth_game.EXE), paths.game)
     shaders = "import sys; sys.path[:0] = [%r]; import make_game; make_game.shaders(%r, %r, 4, emulate=True, fallbacks=('--f16-interp-fallback',))"
     command = [sys.executable, "-B", "-c", shaders % (os.path.join(ROOT, "shaders_vk", "translator"), paths.game, paths.work)]
-    steps, environment = ["pairs", "mesh sizes", "metal"], build_shader_corpus.tool_env(None)
+    steps, environment = ["pairs", "mesh sizes", "lanes", "metal"], build_shader_corpus.tool_env(None)
     for step in ["translate"] + steps:
         if step in steps:
             command = build_shader_corpus.commands(paths, sys.executable, 4, game)[step]
-            if step == "metal":
-                command = command[:command.index("--lanes-dir")]
+        if step == "lanes":
+            build_shader_corpus.write_lines(paths.lanes_names, build_shader_corpus.wave64_names(paths.base))
         r = subprocess.run(command, capture_output=True, text=True, env=environment)
         if r.returncode:
             raise SystemExit("the computer's step %s failed:\n%s%s" % (step, r.stdout[-3000:], r.stderr[-3000:]))
-    return paths.base, paths.metal_work
+    return paths.base, paths.metal_work, entries_of(paths.lanes)
 
 
 def profile_by_computer(game, out):
@@ -121,14 +121,15 @@ def compare(work):
     game = os.path.join(work, "game")
     expected = synth_game.write(game)
     synth_textures.write(game)
-    spirv, metal = by_computer(game, os.path.join(work, "computer"))
+    spirv, metal, faster = by_computer(game, os.path.join(work, "computer"))
     store = maker.Store(os.path.join(work, "phone"))
     result = maker.prepare(game, os.path.join(game, synth_game.EXE), store.folder)
     results = make_all(store)
-    computer, listed = entries_of(spirv), store.entries()
+    computer, listed = {**entries_of(spirv), **faster}, store.entries()
     made = entries_made(store)
     check(result["new"] and result["shaders"] == len(listed), "the list is new", result)
     check(all(listed.get(n, {}).get("stage") == s and not listed[n]["made"] for n, s in expected.items()), "every shader of the archive is in it")
+    check({"LeafMs", "CountMs", "ManyMs", "LanesCs"} == set(faster), "the computer makes the faster form of those for waves of 64", set(faster))
     check(set(made) == set(computer) and set(expected) <= set(made), "both ways translate the same shaders", set(made) ^ set(computer),
           set(expected) - set(made))
     for name in sorted(made):

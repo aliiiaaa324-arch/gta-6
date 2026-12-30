@@ -12238,6 +12238,7 @@ void CompilerGLSL::register_impure_function_call()
 		flush_dependees(get<SPIRVariable>(aliased));
 	for (auto ptr : buffer_pointer_variables)
 		flush_dependees(get<SPIRExpression>(ptr));
+	flush_entry_point_variables(); // Not in the original.
 }
 
 void CompilerGLSL::register_call_out_argument(uint32_t id)

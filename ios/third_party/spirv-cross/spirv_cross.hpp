@@ -765,6 +765,7 @@ protected:
 	void flush_dependees(SPIRVariable &var);
 	void flush_dependees(SPIRExpression &expr);
 	void flush_all_active_variables();
+	void flush_entry_point_variables(); // Not in the original.
 	void flush_control_dependent_expressions(uint32_t block);
 	void flush_all_atomic_capable_variables();
 	void flush_all_aliased_variables();

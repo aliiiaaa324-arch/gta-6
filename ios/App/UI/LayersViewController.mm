@@ -65,6 +65,7 @@ static UIView* Layer(NSInteger n, VIaStatus st, NSString* name, NSString* detail
         @[ @"Vulkan-Headers 1.4.363", @"Apache-2.0 / MIT" ],
         @[ @"DirectX-Headers 1.618.2", @"MIT" ],
         @[ @"SPIRV-Cross", @"Apache-2.0" ],
+        @[ @"SPIRV-Tools and SPIRV-Headers", @"Apache-2.0 / MIT" ],
         @[ @"Python 3.13", @"PSF-2.0" ],
         @[ @"bcdec", @"MIT / Unlicense" ],
         @[ @"D3D12 to Vulkan layer (from leonida)", @"GPL-3.0-or-later" ],

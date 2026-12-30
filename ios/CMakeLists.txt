@@ -19,13 +19,18 @@ target_include_directories(via_ios_surface PRIVATE ../metal/include ../include)
 target_compile_features(via_ios_surface PRIVATE cxx_std_20)
 set_target_properties(via_ios_surface PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED YES)
 
-# ---- The shader maker: ShaderMaker/{maker,textures}.py in an embedded Python, with SPIRV-Cross as a function of the app. ------------------
+# ---- The shader maker: ShaderMaker/{maker,textures}.py in an embedded Python, with SPIRV-Cross and SPIRV-Tools as functions of the app. --
 set(SPVC ${CMAKE_CURRENT_SOURCE_DIR}/third_party/spirv-cross)
 add_library(via_ios_spirv_cross STATIC ShaderMaker/SpirvCross.cpp ${SPVC}/spirv_cross.cpp ${SPVC}/spirv_parser.cpp ${SPVC}/spirv_cross_parsed_ir.cpp
             ${SPVC}/spirv_cfg.cpp ${SPVC}/spirv_glsl.cpp ${SPVC}/spirv_msl.cpp ${SPVC}/spirv_cpp.cpp ${SPVC}/spirv_hlsl.cpp ${SPVC}/spirv_reflect.cpp
             ${SPVC}/spirv_cross_util.cpp)
 target_include_directories(via_ios_spirv_cross PRIVATE ${SPVC})
 set_target_properties(via_ios_spirv_cross PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES)
+set(SPVT ${CMAKE_CURRENT_SOURCE_DIR}/third_party/spirv-tools)
+file(GLOB_RECURSE VIA_SPVT_SOURCES CONFIGURE_DEPENDS ${SPVT}/source/*.cpp)
+add_library(via_ios_spirv_tools STATIC ShaderMaker/SpirvTools.cpp ${VIA_SPVT_SOURCES})
+target_include_directories(via_ios_spirv_tools PRIVATE ${SPVT} ${SPVT}/include ${SPVT}/gen)
+set_target_properties(via_ios_spirv_tools PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED YES)
 include(FetchContent)
 FetchContent_Declare(via_python
   URL https://github.com/beeware/Python-Apple-support/releases/download/3.13-b20/Python-3.13-iOS-support.b20.tar.gz
@@ -55,7 +60,7 @@ add_library(via_ios_shader_maker STATIC ShaderMaker/PythonHost.cpp ShaderMaker/S
 target_include_directories(via_ios_shader_maker PUBLIC ShaderMaker PRIVATE ${VIA_PYTHON_PART}/Python.framework/Headers
                            ${CMAKE_CURRENT_SOURCE_DIR}/../portable/src ${VIA_TOOLS} ${VIA_TABLES})
 target_compile_features(via_ios_shader_maker PRIVATE cxx_std_20)
-target_link_libraries(via_ios_shader_maker PUBLIC via_ios_spirv_cross)
+target_link_libraries(via_ios_shader_maker PUBLIC via_ios_spirv_cross via_ios_spirv_tools)
 
 # ---- The app: Pocket VI (launcher + game surface). The engine is linked here once the host builds for iOS. -----------
 option(VIA_IOS_BUILD_APP "Build the PortBeta app bundle" ON)

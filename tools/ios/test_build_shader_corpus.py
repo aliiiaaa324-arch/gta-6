@@ -429,7 +429,7 @@ class Metal(unittest.TestCase):
             rc, so, err = run_main(args)
             self.assertEqual(rc, 0, so + err)
             self.assertIn("== metal: %d shaders in " % total, so)
-            self.assertIn("== mesh lanes done", so)
+            self.assertIn("== lanes done", so)
             problems, counts = bsc.verify_metal(paths)
             self.assertEqual(problems, [])
             self.assertEqual((counts["metal rows"], counts["metal: no row"]), (total, 0))

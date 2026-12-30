@@ -247,9 +247,9 @@ def write(shaders_dir, names=None):
 
 
 # The end a wave64 mesh shader takes: hand-written console programs (wave64/*.s, disassembled as the game's are) through the real
-# translators. "count" reads a lane mask as data, which the form with two console lanes a thread refuses; "many" is over Metal's
+# translators. "count" has fewer threads than a wave, which the form with two console lanes a thread refuses; "many" is over Metal's
 # mesh size. name: (vertices and primitives, threads)
-WAVE64 = {"wave64_ms_leaf": (64, 64), "wave64_ms_count": (64, 64), "wave64_ms_many": (126, 128)}
+WAVE64 = {"wave64_ms_leaf": (64, 64), "wave64_ms_count": (48, 48), "wave64_ms_many": (126, 128)}
 
 
 def mesh_container(size, threads):

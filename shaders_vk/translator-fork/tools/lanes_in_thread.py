@@ -79,20 +79,28 @@ def _run(cmd, **kw):
     return r
 
 
-def rewrite_file(spv):
+def to_ssa(spv, out):
+    """The module as transform() reads it."""
+    _run(["spirv-opt", "--target-env=vulkan1.2", "--skip-validation", "--preserve-interface", "--preserve-bindings",
+          "--scalar-replacement=0", "--ssa-rewrite", "--eliminate-dead-code-aggressive", spv, "-o", out])
+
+
+def validate(spv):
+    _run(["spirv-val", "--target-env", "vulkan1.2", "--allow-offset-texture-operand", spv])
+
+
+def rewrite_file(spv, rewrite=None):
     """Rewrite the native module at spv in place (validated); Refused when the shape is not supported."""
     d = os.path.dirname(os.path.abspath(spv))
     with tempfile.TemporaryDirectory(prefix=".lit-", dir=d) as tmp:
         ssa = os.path.join(tmp, "ssa.spv")
-        _run(["spirv-opt", "--target-env=vulkan1.2", "--skip-validation", "--preserve-interface", "--preserve-bindings",
-              "--scalar-replacement=0", "--ssa-rewrite", "--eliminate-dead-code-aggressive", spv, "-o", ssa])
-        text = _run(["spirv-dis", "--raw-id", ssa]).stdout
-        out = transform(text)
+        to_ssa(spv, ssa)
+        out = (rewrite or transform)(_run(["spirv-dis", "--raw-id", ssa]).stdout)
         sa = os.path.join(tmp, "lit.spvasm")
         open(sa, "w").write(out)
         lit = os.path.join(tmp, "lit.spv")
         _run(["spirv-as", "--target-env", "vulkan1.2", sa, "-o", lit])
-        _run(["spirv-val", "--target-env", "vulkan1.2", "--allow-offset-texture-operand", lit])
+        validate(lit)
         os.replace(lit, spv)
     return True
 
@@ -145,14 +153,28 @@ class Module:
             elif cur is not None:
                 self.blocks[cur].append(l)
 
+    def _add(self, line, before):
+        self.lines.insert(before, line)
+        self.a, self.z, self.first_fn = self.a + 1, self.z + 1, self.first_fn + 1
+        return line.split()[0]
+
+    def uint_bool_uvec(self, size):
+        """(uint, bool, a vector of that many uints): a program that does not use one of them itself gets it, and the GLSL functions too."""
+        def need(spelling, name):
+            if spelling not in self.types:
+                self.types[spelling] = self._add("%s = %s" % (name, spelling), self.first_fn)
+            return self.types[spelling]
+
+        if not self.glsl:
+            self.glsl = self._add('%lit_glsl = OpExtInstImport "GLSL.std.450"',
+                                  next(i for i, l in enumerate(self.lines) if l.startswith("OpMemoryModel")))
+        uint = need("OpTypeInt 32 0", "%lit_uint")
+        return uint, need("OpTypeBool", "%lit_bool"), need("OpTypeVector %s %d" % (uint, size), "%%lit_uvec%d" % size)
+
 
 def transform(text):
     M = Module(text)
-    uint = M.types.get("OpTypeInt 32 0")
-    boolt = M.types.get("OpTypeBool")
-    v4u = M.types.get("OpTypeVector %s 4" % uint)
-    if not (uint and boolt and v4u and M.glsl):
-        raise Refused("missing uint/bool/uvec4 type or GLSL.std.450")
+    uint, boolt, v4u = M.uint_bool_uvec(4)
     lane_vars = {v: k for v, k in M.builtin.items() if k in ("LocalInvocationIndex", "SubgroupLocalInvocationId")}
     if any(k in ("LocalInvocationId", "GlobalInvocationId", "SubgroupId", "NumSubgroups", "SubgroupSize")
            for k in M.builtin.values()):
@@ -199,7 +221,8 @@ def transform(text):
                     elif op == "OpLoad":
                         v = toks[1] in lane_vars or toks[1] in V
                     elif op in ("OpGroupNonUniformAny", "OpGroupNonUniformAll", "OpGroupNonUniformBallot",
-                                "OpGroupNonUniformBallotFindLSB", "OpGroupNonUniformBroadcastFirst"):
+                                "OpGroupNonUniformBallotFindLSB", "OpGroupNonUniformBroadcastFirst",
+                                "OpGroupNonUniformBitwiseOr"):
                         v = False
                     elif op in ("OpGroupNonUniformShuffle", "OpGroupNonUniformBallotBitExtract"):
                         v = toks[-1] in V
@@ -385,6 +408,16 @@ def _emit(M, V, region, outer, vmerge, fvars, base, lane_vars, last_barrier, thr
                 t = tmp()
                 o.append("%s = %s %s %s %s" % (t, "OpLogicalOr" if op.endswith("Any") else "OpLogicalAnd", boolt, b, m1(b)))
                 o.append("%s = %s %s %s %s" % (r, op, ty, scope, t))
+            else:
+                o.append("%s = OpCopyObject %s %s" % (r, ty, b))
+        elif op == "OpGroupNonUniformBitwiseOr":
+            if "Reduce" not in rest.split():
+                raise Refused("BitwiseOr group operation " + rest[:40])
+            b = toks[-1]
+            if b in V:
+                t = tmp()
+                o.append("%s = OpBitwiseOr %s %s %s" % (t, ty, b, m1(b)))
+                o.append("%s = OpGroupNonUniformBitwiseOr %s %s Reduce %s" % (r, ty, scope, t))
             else:
                 o.append("%s = OpCopyObject %s %s" % (r, ty, b))
         elif op == "OpGroupNonUniformBallot":
@@ -580,8 +613,6 @@ def _keep_threads(out, threads, cu, boolt, M, nulls):
     bi = bar[0]
     bstart = max(i for i in labels if i < bi)
     entry_end = labels[1] if len(labels) > 1 else len(out)
-    if bstart == 0:
-        raise Refused("keep threads: the barrier is in the entry block")
     setup_end = next(i for i in range(entry_end) if out[i].startswith("%lit_ln1 = "))
     blocks, cur = {}, None
     order = []
@@ -618,7 +649,7 @@ def _keep_threads(out, threads, cu, boolt, M, nulls):
             m = _RES.match(out[i])
             if m and m.group(2) not in ("OpLabel", "OpVariable"):
                 defs[m.group(1)] = re.findall(r"%[\w.]+", m.group(3))[0] if m.group(3).strip() else None
-    pre = [i for i in blocks[bl] if i < bi]
+    pre = [i for i in blocks[bl] if setup_end < i < bi]
     for i in pre:
         m = _RES.match(out[i])
         if m and m.group(2) != "OpLabel":
@@ -646,9 +677,13 @@ def _keep_threads(out, threads, cu, boolt, M, nulls):
     o = out[:setup_end + 1]
     o += ["%%lit_on = OpULessThan %s %%lit_t %s" % (boolt, cu(threads // 2)),
           "OpSelectionMerge %lit_join None", "OpBranchConditional %lit_on %lit_body %lit_join", "%lit_body = OpLabel"]
-    o += out[setup_end + 1:bi]
+    def came_from(lines, old, new):
+        """Phis name the blocks before them: the entry block now ends in %lit_body, the barrier's in %lit_join."""
+        return [_ID.sub(lambda m: new if m.group(0) == old else m.group(0), l) if " = OpPhi " in l else l for l in lines]
+
+    o += came_from(out[setup_end + 1:bi], entry, "%lit_body")
     o += ["OpBranch %lit_pre", "%lit_pre = OpLabel", "OpBranch %lit_join", "%lit_join = OpLabel"] + phis
-    tail = out[bi:]
+    tail = came_from(out[bi:], bl, "%lit_join")
     o += [_ID.sub(lambda m: ren.get(m.group(0), m.group(0)), l) for l in tail]
     return o
 

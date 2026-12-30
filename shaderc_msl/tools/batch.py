@@ -18,7 +18,7 @@ Mesh shaders get their dead-output and component-trim lists from <build>/mesh/me
 --text makes the store of a device that compiles MSL text itself (the iPhone): every library is a packed text (.mslz), no
 Apple tool and no GPU is used, so it runs on any computer. Its libraries look descriptors up with the fnv1a_fmix32 hash (the
 manifest's first line says so: the smaller descriptor table), and the shaders over Metal's mesh size get their split variant
-from the size model instead of a trial pipeline. --lanes-dir names modules of the same mesh shaders with two console lanes a thread
+from the size model instead of a trial pipeline. --lanes-dir names modules of the same shaders with two console lanes a thread
 (shaders_vk/tools/build_corpus.py --lanes), the faster form: a shader with one there is built from it when that works.
 """
 import argparse, collections, concurrent.futures as cf, json, os, re, sys, time
@@ -236,7 +236,7 @@ def main():
                     "(above); give it a build folder of its own")
     ap.add_argument("--fast-resume", action="store_true", help="skip shaders already in this run's results by name "
                     "(default: recompute each key and let the content-addressed cache skip unchanged ones)")
-    ap.add_argument("--lanes-dir", default="", help="with --text: a folder of mesh modules with two console lanes a thread")
+    ap.add_argument("--lanes-dir", default="", help="with --text: a folder of modules with two console lanes a thread")
     a = ap.parse_args()
     jobs = max(1, a.jobs if a.text else min(a.jobs, 3))  # `metal` can take gigabytes, SPIRV-Cross does not
     index = load_index(a.spirv_dir, a.extra_dirs)
@@ -287,7 +287,7 @@ def main():
         st = index[k]["stage"]
         o = shader_opts(index, k, mo, dxbc_dir, a.vs_route)
         o = text_opts(o, st, fit.get(k)) if a.text else o
-        todo.append((k, st, dict(o, lanes=True) if st == "ms" and lanes.get(k, {}).get("lanes_in_thread") else o))
+        todo.append((k, st, dict(o, lanes=True) if lanes.get(k, {}).get("lanes_in_thread") else o))
     tr = S.translator_id(a.spirv_dir)
     S.tool_versions(a.text)
     cas = os.path.join(a.build, "cas")

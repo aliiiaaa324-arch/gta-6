@@ -414,8 +414,8 @@ def vs_names(spirv):
     return stage_names(spirv, lambda m: m.get("stage") == "vs")
 
 
-def wave64_mesh_names(spirv):
-    return stage_names(spirv, lambda m: m.get("stage") == "ms" and m.get("wave64_emulated"))
+def wave64_names(spirv):
+    return stage_names(spirv, lambda m: m.get("stage") in ("ms", "cs") and m.get("wave64_emulated"))
 
 
 def write_lines(path, lines):
@@ -435,7 +435,7 @@ class Paths:
         self.retrans = os.path.join(self.out, "retrans")
         self.names = os.path.join(self.out, "vs_names.txt")
         self.lanes = os.path.join(self.out, "lanes")
-        self.lanes_names = os.path.join(self.out, "ms_names.txt")
+        self.lanes_names = os.path.join(self.out, "lanes_names.txt")
         self.apple = os.path.join(self.out, "apple")
         self.spirv = os.path.join(self.apple, "spirv")
         self.dxbc = os.path.join(self.apple, "dxbc")
@@ -465,8 +465,8 @@ def commands(paths, py, jobs, package=None):
                   "--dxbc-dir", os.path.join(paths.work, "shaders", "dxbc"), "--out", os.path.dirname(paths.pairs)],
         "mesh sizes": [py, "-I", os.path.join(MSL_TOOLS, "mesh_fit.py"), "--spirv-dir", paths.base, "--pairs", paths.pairs,
                        "--out", os.path.join(paths.metal_work, "mesh"), "--jobs", str(jobs)],
-        "mesh lanes": [py, "-I", BUILD_CORPUS, "--work", paths.work, "--out", paths.lanes, "--parts", "main," + ",".join(SUBPARTS),
-                       "--names", paths.lanes_names, "--jobs", str(min(jobs, 3)), "--lanes"],
+        "lanes": [py, "-I", BUILD_CORPUS, "--work", paths.work, "--out", paths.lanes, "--parts", "main," + ",".join(SUBPARTS),
+                  "--names", paths.lanes_names, "--jobs", str(min(jobs, 3)), "--lanes"],
         "metal": [py, "-I", os.path.join(MSL_TOOLS, "batch.py"), "--spirv-dir", paths.base, "--build", paths.metal_work,
                   "--jobs", str(jobs), "--extra-dirs", ",".join(parts), "--runtime-logs", "", "--text", "--fast-resume",
                   "--lanes-dir", paths.lanes],
@@ -649,7 +649,7 @@ Plan:
   3. retranslate  build_corpus.py --names vs_names.txt     only those, with --apple-float-controls --vs-lane-from-ballot
   4. assemble     assemble_corpus.py                       OUT/apple/spirv and OUT/apple/dxbc
   5. textures     build_dstorage_history.py                OUT/apple/bcpack/history.bcph (about 2 min on that M4 Pro)
-  6. metal        pipelines.py, mesh_fit.py, build_corpus.py --lanes (the mesh shaders in their faster form), batch.py --text
+  6. metal        pipelines.py, mesh_fit.py, build_corpus.py --lanes (shaders for waves of 64 in their faster form), batch.py --text
                   OUT/apple/metal (about 29,000 shaders, not timed yet)
   7. verify       every index, the SPIR-V magic of every module, spirv-val on a sample, every Metal text
 The game folder is only read. Needs about %d GiB free (make_game's minimum; %d is comfortable)."""
@@ -790,10 +790,10 @@ def main(argv=None):
             if not os.path.isfile(paths.pairs):
                 step_run("pairs")
             step_run("mesh sizes")
-            names = wave64_mesh_names(paths.base)
+            names = wave64_names(paths.base)
             if names:
                 write_lines(paths.lanes_names, names)
-                step_run("mesh lanes")
+                step_run("lanes")
             cmds["metal"] = commands(paths, py, jobs, package)["metal"]    # the sub-parts exist only after translate
             step_run("metal")
             print("\n== metal: %d shaders in %d texts -> %s ==" % (*install_store(paths), paths.metal))
