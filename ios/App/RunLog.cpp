@@ -278,6 +278,7 @@ RunLogState run_log_state(const std::string& dir, uint32_t own_pid, size_t max_l
                     const size_t e = h.find('\n', p + 1);
                     s.started = h.substr(p + 10, e == std::string::npos ? std::string::npos : e - (p + 10));
                 }
+                s.frame_test = h.find(std::string("\n") + kFrameTestLine) != std::string::npos;
             }
         }
     }

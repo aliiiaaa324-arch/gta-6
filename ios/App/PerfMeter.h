@@ -42,5 +42,7 @@ private:
 // "Steady", "Capped at 30 FPS" or "No limit", and a line about it. `limit` is the value of the option "fps".
 std::pair<std::string, std::string> limit_words(const std::string& limit, bool boost);
 std::string with_commas(std::uint64_t n);  // 23,260
+std::string rate_text(double fps);         // "87", "4.6"
+double low_rate(const std::vector<float>& longest_first, std::size_t one_in);  // of the longest of these frames, one in so many
 
 }  // namespace via::app

@@ -91,7 +91,7 @@ static NSString* Build() { return [NSBundle.mainBundle objectForInfoDictionaryKe
 - (void)learnFromLastRun {
     const char* folder = [VIaEngineBridge runLogDirectory].fileSystemRepresentation;
     const via::app::RunLogState run = via::app::run_log_state(folder, static_cast<uint32_t>(getpid()), 0);
-    if (!via::app::ended_badly(run) || run.started.empty() || [via::app::ns_of(run.started) isEqual:[_d stringForKey:kLearned]]) return;
+    if (!via::app::ended_badly(run) || run.frame_test || run.started.empty() || [via::app::ns_of(run.started) isEqual:[_d stringForKey:kLearned]]) return;
     [_d setObject:via::app::ns_of(run.started) forKey:kLearned];
     const std::string before = text_of([self steps]), now = text_of(via::app::after([self steps], via::app::run_end(via::app::run_log_read_tail(folder, 1 << 20)).cause));
     if (now == before) return;

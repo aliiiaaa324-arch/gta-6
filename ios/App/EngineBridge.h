@@ -105,6 +105,10 @@ typedef NS_ENUM(NSInteger, VIaEngineState) {
                    shaderDir:(nullable NSString*)shaderDir
                   metalLayer:(void*)layer
                   completion:(void (^)(NSString* _Nullable error))completion;
+// The frame test's program in the place of a game (UI/FrameTestScreen.h). It runs until the app closes, with the usual settings and no
+// limit of the frame rate, whatever the person chose: so two phones can be compared.
++ (BOOL)frameTestAvailable;
++ (void)launchFrameTestOnLayer:(void*)layer completion:(void (^)(NSString* _Nullable error))completion;
 @end
 
 NS_ASSUME_NONNULL_END

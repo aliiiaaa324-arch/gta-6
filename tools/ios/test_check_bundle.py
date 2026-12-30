@@ -2,6 +2,7 @@
 """Tests of check_bundle.py: fake app bundles built in a temp dir, and the real sources of the app."""
 import os
 import plistlib
+import shutil
 import struct
 import subprocess
 import sys
@@ -60,6 +61,9 @@ class Bundle:
             with open(os.path.join(self.path, executable_file), "wb") as f:
                 f.write(b"\xcf\xfa\xed\xfe")
 
+    def add_frame_test(self):
+        shutil.copytree(os.path.join(REPO, "tools", "ios", "test_title", "package"), os.path.join(self.path, "FrameTest"))
+
     def run(self):
         return cb.check_plist(os.path.join(self.path, "Info.plist"), self.path, bundle_dir=self.path)
 
@@ -76,6 +80,12 @@ class BundleTests(unittest.TestCase):
 
     def test_binary_plist_is_read(self):
         self.assertEqual(failures(Bundle(self, fmt=plistlib.FMT_BINARY).run()), [])
+
+    def test_program_of_the_frame_test(self):
+        b = Bundle(self)
+        self.assertEqual(len(failures(cb.check_frame_test(b.path))), 3)
+        b.add_frame_test()
+        self.assertEqual(failures(cb.check_frame_test(b.path)), [])
 
     def test_minimum_os_version(self):
         # a Ninja build had none (the engine IPA of 5b5dc0a): the checker must say so
@@ -201,6 +211,8 @@ class CommandLineTests(unittest.TestCase):
 
     def test_exit_codes_and_summary(self):
         good, bad = Bundle(self), Bundle(self, info=plist(display="x"))
+        good.add_frame_test()
+        bad.add_frame_test()
         with tempfile.TemporaryDirectory() as d:
             summary = os.path.join(d, "summary.md")
             r = self.cmd(good.path, "--summary", summary)

@@ -1,6 +1,7 @@
 #include "PerfMeter.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <functional>
 
 namespace via::app {
@@ -39,13 +40,7 @@ PerfNumbers PerfMeter::numbers() const {
     std::vector<float> slowest;
     for (const auto& [at, ms] : minute_) slowest.push_back(ms);
     std::sort(slowest.begin(), slowest.end(), std::greater<>());
-    const auto low = [&](std::size_t one_in) {
-        const std::size_t count = std::max<std::size_t>(slowest.size() / one_in, 1);
-        double sum = 0;
-        for (std::size_t i = 0; i < count; ++i) sum += slowest[i];
-        return 1000 * static_cast<double>(count) / sum;
-    };
-    n.low1 = low(100), n.low01 = low(1000), n.longest_ms = slowest.front();
+    n.low1 = low_rate(slowest, 100), n.low01 = low_rate(slowest, 1000), n.longest_ms = slowest.front();
     return n;
 }
 
@@ -54,6 +49,19 @@ std::pair<std::string, std::string> limit_words(const std::string& limit, bool b
     if (limit == "max") return {"No limit", boost ? more : "As many frames as the phone makes"};
     if (limit == "steady") return {"Steady", boost ? more : "The highest rate the phone holds"};
     return {"Capped at " + limit + " FPS", boost ? more : "Raise the frame rate in the Settings"};
+}
+
+double low_rate(const std::vector<float>& longest_first, std::size_t one_in) {
+    const std::size_t count = std::max<std::size_t>(longest_first.size() / one_in, 1);
+    double sum = 0;
+    for (std::size_t i = 0; i < count; ++i) sum += longest_first[i];
+    return 1000 * static_cast<double>(count) / sum;
+}
+
+std::string rate_text(double fps) {
+    char b[32];
+    std::snprintf(b, sizeof b, fps < 9.95 ? "%.1f" : "%.0f", fps);
+    return b;
 }
 
 std::string with_commas(std::uint64_t n) {

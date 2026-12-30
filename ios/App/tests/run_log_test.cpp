@@ -204,6 +204,12 @@ int main() {
     run_log_end(0);
     CHECK(run_log_state(dir, me + 1).kind == Kind::Returned);
 
+    // ---- a run of the frame test is told from one of the game
+    CHECK(!run_log_state(dir, me + 1).frame_test);
+    CHECK(run_log_begin(dir, std::string(kFrameTestLine) + "device: test phone\n", &error));
+    CHECK(run_log_state(dir, me + 1).frame_test && !run_log_state(dir, me + 1).started.empty());
+    run_log_end(0);
+
     // ---- a directory that cannot be made
     {
         std::string why;

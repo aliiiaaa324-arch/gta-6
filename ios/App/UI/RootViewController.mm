@@ -8,6 +8,7 @@
 #import "ControlsViewController.h"
 #import "DeveloperMode.h"
 #import "DeviceFacts.h"
+#import "FrameTestScreen.h"
 #import "Game.h"
 #import "GameViewController.h"
 #import "LogBuffer.h"
@@ -172,6 +173,7 @@ static const VIaPage kOrder[] = {VIaPagePlay, VIaPageSettings, VIaPageControls, 
 //   -via-jit-standin 1         the code memory prepared as a phone with TXM has it, minus the debugger
 //   -via-selftest 1            the engine test
 //   -via-play 1                the Play button pressed once it starts the game
+//   -via-frame-test 1          the frame test; with -via-demo-frames 1 without the engine
 //   -via-tour FILE             a film: Tour.h; -via-tour-slow N
 //   -via-scroll POINTS, -via-scroll-card TITLE   the page on top scrolled down, 99999 to its end, or to the card with that title
 // In the developer build only:
@@ -192,6 +194,7 @@ static const VIaPage kOrder[] = {VIaPagePlay, VIaPageSettings, VIaPageControls, 
     if ([d boolForKey:@"via-selftest"]) [VIaSetup.shared fix:Check::Fix::TestEngine from:_setup];
     if ([d boolForKey:@"via-ask-developer-code"]) [VIaDeveloperMode requestUnlockInWindow:self.view.window];
     [self openPage:[d stringForKey:@"via-page"]];
+    if ([d boolForKey:@"via-frame-test"]) [VIaFrameTest startOver:self];
     if ([d boolForKey:@"via-play"]) {
         self.page = VIaPagePlay;
         [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer* timer) {

@@ -6,6 +6,7 @@
 #import "DeviceFacts.h"
 #import "DeviceInfo.h"
 #import "EngineBridge.h"
+#import "FrameTestScreen.h"
 #import "Game.h"
 #import "OptionRows.h"
 #import "PadHub.h"
@@ -52,7 +53,7 @@ UIView* VIaProgrammingMenuChoice(BOOL hint) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    for (NSNotificationName name in @[ VIaSettingsDidChange, VIaConsoleDidChange, VIaSavesDidChange, VIaSetupDidChange ])
+    for (NSNotificationName name in @[ VIaSettingsDidChange, VIaConsoleDidChange, VIaSavesDidChange, VIaSetupDidChange, VIaFrameTestDidChange ])
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(lookNow) name:name object:nil];
 }
 
@@ -65,6 +66,7 @@ UIView* VIaProgrammingMenuChoice(BOOL hint) {
     NSMutableString* s = [NSMutableString stringWithFormat:@"%@|%ld|%@|%d|%@", self.sectionName, (long)VIaConsole.state, [VIaSaves inUse].folder, VIaGame.shared.playing, _sizes];
     for (const Option& o : via::app::options()) [s appendFormat:@"|%@", ns_of(kChosen(o.key))];
     [s appendFormat:@"|%@", ns_of(via::app::words_of([VIaSettings.shared changesAfterBadEnd]))];
+    if ([self.sectionName isEqualToString:@"Performance"]) [s appendFormat:@"|%@", [VIaFrameTest state]];
     if ([self.sectionName isEqualToString:@"Saves"]) [s appendFormat:@"|%lu", (unsigned long)[VIaSaves profiles].count];
     if ([self.sectionName isEqualToString:@"Game files"]) {
         [s appendFormat:@"|%@|%llu|%lu", VIaGame.shared.name, VIaGame.shared.storedBytes, (unsigned long)[VIaGame.shared unfinishedUnpacks].count];
@@ -108,6 +110,7 @@ UIView* VIaProgrammingMenuChoice(BOOL hint) {
     const via::app::Changes changes = [VIaSettings.shared changesAfterBadEnd];
     if (!changes.empty())
         [self addRows:@[ [VIaRows row:@"Changed after a game that ended badly" detail:ns_of(via::app::words_of(changes)) end:[VIaRows button:@"Use mine" tapped:^(UIView*) { [VIaSettings.shared forgetBadEnds]; }]] ]];
+    if ([now isEqualToString:@"Performance"]) [self addRows:@[ [VIaFrameTest rowOn:self] ]];
     NSMutableArray<UIView*>* rows = [NSMutableArray new];
     NSMutableArray<NSString*>* words = [NSMutableArray new];
     for (const Option& o : via::app::options()) {

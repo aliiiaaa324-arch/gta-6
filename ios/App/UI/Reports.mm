@@ -80,7 +80,7 @@ static std::vector<std::pair<std::string, std::string>> Folders() {
 }
 
 - (void)look {
-    if (_sending || _asking || VIaGame.shared.playing || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+    if (_sending || _asking || VIaGame.shared.playing || VIaEngineBridge.running || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
     via::app::RunLogState run;
     const std::string started = [self badRun:&run];
     const std::vector<via::app::LogEntry> errors = _ofTheApp < kMostOfTheApp ? [self newErrors] : std::vector<via::app::LogEntry>{};
@@ -109,7 +109,7 @@ static std::vector<std::pair<std::string, std::string>> Folders() {
 - (void)sendRun:(const via::app::RunLogState&)run {
     NSString* started = ns_of(run.started);
     const std::string dir = [VIaEngineBridge runLogDirectory].fileSystemRepresentation;
-    const std::string what = via::app::run_log_summary(run);
+    const std::string what = via::app::run_log_summary(run), of = run.frame_test ? "Frame test: " : "";
     const uint64_t bytes = run.log_bytes;
     const auto folders = Folders();
     _sending = YES;
@@ -120,7 +120,7 @@ static std::vector<std::pair<std::string, std::string>> Folders() {
             NSData* head = [[NSFileHandle fileHandleForReadingAtPath:ns_of(via::app::run_log_path(dir))] readDataUpToLength:8192 error:nil];
             text = std::string(static_cast<const char*>(head.bytes), head.length) + "\n[...]\n" + text;
         }
-        [self send:via::app::without_folders(text, folders) title:end.headline.empty() ? what : end.headline then:^{ [NSUserDefaults.standardUserDefaults setObject:started forKey:kSentRun]; }];
+        [self send:via::app::without_folders(text, folders) title:of + (end.headline.empty() ? what : end.headline) then:^{ [NSUserDefaults.standardUserDefaults setObject:started forKey:kSentRun]; }];
     });
 }
 

@@ -29,7 +29,7 @@ std::string VIaStartPython();  // the first call takes about a second; from any 
 // The folder of translated shaders the engine starts with; nil: there are none.
 - (nullable NSString*)folderFor:(const via::app::Scan&)game;
 - (nullable NSString*)textureProfile;  // of the present game
-- (void)gameStarts;  // before the engine does
+- (void)startsWithItsShaders:(BOOL)game;  // before the engine does; NO: the frame test, which has its own
 - (void)gameEnded;
 - (void)deleteAll;   // to get the space back
 
