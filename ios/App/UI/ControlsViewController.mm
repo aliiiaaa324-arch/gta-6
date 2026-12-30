@@ -1,12 +1,16 @@
 #import "ControlsViewController.h"
 
 #import <GameController/GameController.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #include <algorithm>
 #include <string>
 
 #import "Components.h"
+#import "DeviceFacts.h"
 #import "PadHub.h"
+#import "LogBuffer.h"
+#include "PadLayout.h"
 #include "PadProfile.h"
 #import "PadTestView.h"
 #import "RootViewController.h"
@@ -37,6 +41,9 @@ static VIaButton* SmallButton(NSString* title, NSString* symbol) {
     b.configuration = c;
     return b;
 }
+
+@interface VIaControlsViewController () <UIDocumentPickerDelegate>
+@end
 
 @implementation VIaControlsViewController {
     // Hardware gamepad section: rebuilt when a controller connects or goes away.
@@ -99,6 +106,8 @@ static VIaButton* SmallButton(NSString* title, NSString* symbol) {
     [self addRows:@[
         [VIaRows row:@"Size and place of each button" detail:@"For walking and for driving: larger, smaller, somewhere else, hidden, or another input." end:
             [VIaButton buttonWithTitle:@"Edit" symbol:nil style:VIaButtonStylePrimary tapped:^(UIView*) { [[VIaRootViewController over:weak] editButtons]; }]],
+        [VIaRows row:@"A layout from a file" detail:@"The controls.json of BareMetal VI: its places and sizes for walking and for driving." end:
+            [VIaRows button:@"Choose" tapped:^(UIView*) { [weak chooseLayout]; }]],
         [VIaRows toggle:@"On-screen buttons" detail:@"They make way when a controller connects." on:s.touchControlsEnabled changed:^(BOOL on) { VIaSettings.shared.touchControlsEnabled = on; }],
         [VIaRows slider:@"All sizes" detail:nil from:0.7 to:1.4 value:s.controlScale text:percent changed:^(double v) { VIaSettings.shared.controlScale = v; }],
         [VIaRows slider:@"Opacity" detail:nil from:0.2 to:1 value:s.controlOpacity text:percent changed:^(double v) { VIaSettings.shared.controlOpacity = v; }],
@@ -107,6 +116,73 @@ static VIaButton* SmallButton(NSString* title, NSString* symbol) {
         [VIaRows toggle:@"Vibration under the finger" detail:nil on:s.haptics changed:^(BOOL on) { VIaSettings.shared.haptics = on; }],
     ]];
     [self.content addArrangedSubview:[VIaRows caption:@"The inputs are the usual ones of the series. If one does something else in the game, change it under Edit."]];
+}
+
+- (void)chooseLayout {
+    UIDocumentPickerViewController* picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[ UTTypeJSON ] asCopy:YES];
+    picker.delegate = self;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController*)picker didPickDocumentsAtURLs:(NSArray<NSURL*>*)urls {
+    NSURL* const file = urls.firstObject;
+    if (!file) return;
+    NSString* const said = [self takeLayout:file];
+    [VIaLog add:@"Layout from %@: %@", file.lastPathComponent, said];
+    [self rebuild];
+    UIAlertController* a = [UIAlertController alertControllerWithTitle:file.lastPathComponent message:said preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    [self dismissViewControllerAnimated:YES completion:^{ [self presentViewController:a animated:YES completion:nil]; }];
+}
+
+static id Of(Class kind, id value) { return [value isKindOfClass:kind] ? value : nil; }
+static NSDictionary* DictionaryIn(NSDictionary* d, NSString* key) { return Of(NSDictionary.class, d[key]); }
+static NSNumber* NumberIn(NSDictionary* d, NSString* key) { return Of(NSNumber.class, d[key]); }
+
+// What became of it, for the person.
+- (NSString*)takeLayout:(NSURL*)file {
+    NSNumber* bytes = nil;
+    [file getResourceValue:&bytes forKey:NSURLFileSizeKey error:nil];
+    NSData* const data = bytes.unsignedLongLongValue > (4u << 20) ? nil : [NSData dataWithContentsOfURL:file];
+    NSDictionary* const all = data ? Of(NSDictionary.class, [NSJSONSerialization JSONObjectWithData:data options:0 error:nil]) : nil;
+    NSDictionary* const scenes = DictionaryIn(all, @"contexts");
+    std::vector<via::app::ForeignButton> buttons;
+    for (NSString* scene in @[ @"onFoot", @"car" ])
+        for (id each in Of(NSArray.class, scenes[scene]) ?: @[]) {
+            NSDictionary* const b = Of(NSDictionary.class, each);
+            NSString* const name = Of(NSString.class, b[@"id"]);
+            NSString* const from = Of(NSString.class, b[@"from"]);
+            if (!name || !from) continue;
+            buttons.push_back({via::app::std_of(scene), via::app::std_of(name), via::app::std_of(from), NumberIn(b, @"x").doubleValue, NumberIn(b, @"y").doubleValue,
+                               NumberIn(b, @"size").doubleValue, !NumberIn(b, @"shown") || NumberIn(b, @"shown").boolValue, [b[@"kind"] isEqual:@"pedal"]});
+        }
+    const via::app::TakenLayout taken = via::app::taken_layout(buttons);
+    if (taken.places.empty()) return @"There is no layout in this file. Nothing was changed.";
+
+    VIaSettings* const s = VIaSettings.shared;
+    for (const bool driving : {false, true})
+        for (const via::app::PadButton& b : via::app::pad_buttons(driving))
+            for (const auto& [name, place] : taken.places)
+                if (name == b.id) {
+                    via::app::PadPlace p = place;
+                    p.input = [s placeOf:b].input;
+                    [s setPlace:p of:b];
+                }
+    NSDictionary* const options = DictionaryIn(all, @"options");
+    const auto within = [](NSNumber* n, double least, double most) { return MIN(MAX(n.doubleValue, least), most); };
+    if (NSNumber* n = NumberIn(options, @"scale")) s.controlScale = within(n, 0.7, 1.4);
+    if (NSNumber* n = NumberIn(options, @"opacity")) s.controlOpacity = within(n, 0.2, 1);
+    if (NSNumber* n = NumberIn(DictionaryIn(options, @"look"), @"x")) s.cameraSpeed = within(n, 0.4, 2.5);
+    if (NSNumber* n = NumberIn(options, @"haptics")) s.haptics = n.boolValue;
+    for (id each in Of(NSArray.class, scenes[@"onFoot"]) ?: @[])
+        if (NSDictionary* b = Of(NSDictionary.class, each); [b[@"id"] isEqual:@"aim"] && Of(NSString.class, b[@"mode"])) s.aimStays = [b[@"mode"] isEqual:@"toggle"];
+    NSMutableString* said = [NSMutableString stringWithFormat:@"%zu buttons have their places and sizes from this file. Reset under Edit brings the usual ones back.", taken.places.size()];
+    if (!taken.without.empty()) {
+        NSMutableArray<NSString*>* names = [NSMutableArray new];
+        for (const std::string& n : taken.without) [names addObject:via::app::ns_of(n)];
+        [said appendFormat:@"\n\nLeft out, as this app has no such button there: %@.", [names componentsJoinedByString:@", "]];
+    }
+    return said;
 }
 
 // ---- hardware gamepad ---------------------------------------------------------------------------------------------------

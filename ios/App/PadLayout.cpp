@@ -86,6 +86,44 @@ std::optional<PadPlace> place_of(const std::string& text) {
     return in_range({x / 10000.0, y / 10000.0, scale / 100.0, hidden != 0, static_cast<PadInput>(input)});
 }
 
+TakenLayout taken_layout(const std::vector<ForeignButton>& buttons) {
+    static const std::vector<std::pair<const char*, const char*>> walk = {
+        {"camera", "camera"}, {"phone", "phone"}, {"map", "map"}, {"pause", "pause"}, {"settings", "menu"}, {"controller", "layout"},
+        {"special", "ability"}, {"lookBehind", "behind"}, {"radio", "music"}, {"move", "stick"}, {"weaponWheel", "weapons"}, {"more", "more"},
+        {"enter", "enter"}, {"sprint", "run"}, {"jump", "jump"}, {"melee", "hit"}, {"crouch", "crouch"}, {"aim", "aim"}, {"fire", "fire"},
+        {"characterWheel", "people"}, {"cover", "cover"}};
+    // The film camera is among "more" there.
+    static const std::vector<std::pair<const char*, const char*>> drive = {
+        {"lookBehind", "d.behind"}, {"horn", "d.horn"}, {"radio", "d.radio"}, {"steer", "d.stick"}, {"lights", "d.lights"}, {"more", "d.film"},
+        {"exit", "d.exit"}, {"weaponWheel", "d.weapons"}, {"vehicleFire", "d.fire"}, {"handbrake", "d.handbrake"}, {"brake", "d.brake"}, {"gas", "d.gas"}};
+    // Both phones: 956x440 points, of which the sides lose 62 to the camera and the lower edge 21 to the home bar.
+    constexpr double kWide = 956, kHigh = 440, kSide = 62, kLow = 21;
+    TakenLayout out;
+    for (const ForeignButton& f : buttons) {
+        const bool driving = f.scene == "car";
+        if (!driving && f.scene != "onFoot") continue;
+        const auto& names = driving ? drive : walk;
+        const auto name = std::find_if(names.begin(), names.end(), [&](const auto& n) { return f.id == n.first; });
+        if (name == names.end()) {
+            // The upper row is the same for both scenes, and walking has it.
+            if (std::none_of(walk.begin(), walk.begin() + 6, [&](const auto& n) { return f.id == n.first; })) out.without.push_back(f.id);
+            continue;
+        }
+        const auto& all = pad_buttons(driving);
+        const auto b = std::find_if(all.begin(), all.end(), [&](const PadButton& p) { return p.id == name->second; });
+        const bool left = f.from == "bottomLeft" || f.from == "topLeft", right = f.from == "bottomRight" || f.from == "topRight";
+        const bool low = f.from == "bottomLeft" || f.from == "bottomRight";
+        if (b == all.end() || !(left || right || f.from == "top") || !(f.size > 0)) continue;
+        PadPlace p = usual_place(*b);
+        p.x = (left ? kSide + f.x : right ? kWide - kSide - f.x : kWide / 2 + f.x) / kWide;
+        p.y = (low ? kHigh - kLow - f.y : f.y) / kHigh;
+        p.scale = (f.pedal ? f.size * 76 / 136 : f.size) / b->size;
+        p.hidden = !f.shown && b->input != I::AppMenu;  // the way back to the settings stays
+        out.places.emplace_back(b->id, in_range(p));
+    }
+    return out;
+}
+
 uint32_t input_bits(PadInput input) {
     using namespace touch_bit;
     switch (input) {
