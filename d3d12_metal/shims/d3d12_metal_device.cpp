@@ -17581,6 +17581,8 @@ private:
         // LEONIDA_TITLE_FILL_ASYNC=1: a view neither hashes nor fills. A texture never filled or known stale goes to
         // the fill worker; later changes are found by the periodic pass and the write journal, as before.
         if (t.over_budget) return;
+        // Held in part: the title writes a view once more of its levels have come, and nothing else reports that they did.
+        if (t.resident_mip) t.memory.retry();
         if (title_fill_async()) {
             if (!t.hashed || t.stale) queue_title_fill(t.address);
             return;
