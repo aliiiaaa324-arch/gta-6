@@ -95,7 +95,9 @@ void choose_renderer() {
         if (ec) std::fprintf(stderr, "[rt] ios: error: cannot create %s (%s)\n", dir.c_str(), ec.message().c_str());
     }
     std::fprintf(stderr, "[rt] ios: renderer: Metal\n");
+    const bool own_cap = std::getenv("GTA6RT_METAL_FOOTPRINT_CAP_MB");
     for (const auto& [name, value] : gta6rt_ios::metal_env(manifest, home, own_footprint(), os_proc_available_memory())) {
+        if (own_cap && name == "GTA6RT_METAL_FOOTPRINT_MARGIN_MB") continue;  // the person's cap stays where they put it
         setenv(name.c_str(), value.c_str(), 0);
         std::fprintf(stderr, "[rt] ios:   %s=%s\n", name.c_str(), std::getenv(name.c_str()));
     }

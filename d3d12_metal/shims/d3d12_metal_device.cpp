@@ -23,6 +23,7 @@
 #include "../src/arena_size.h"
 #include "../src/value_write_sink.h"
 #include "../src/arena_blocks.h"
+#include "../src/footprint_cap.h"
 #include "../src/gfx10_descriptors.h"
 #include "../src/uav_clear.h"
 #include "../src/resource_tiling.h"
@@ -112,6 +113,9 @@
 #include <vector>
 #include <gta6rt/mach_vm_compat.h>
 #include <TargetConditionals.h>
+#if TARGET_OS_IPHONE
+#include <os/proc.h>
+#endif
 #include <malloc/malloc.h>
 #include <gta6rt/os.h>
 #include <gta6rt/shader_maker.h>
@@ -14056,7 +14060,10 @@ public:
             const char* v = std::getenv(name);
             return v && *v ? std::strtoull(v, nullptr, 10) : fallback;
         };
-        const std::uint64_t cap = setting("GTA6RT_METAL_FOOTPRINT_CAP_MB", 16384) << 20;
+        std::uint64_t cap = setting("GTA6RT_METAL_FOOTPRINT_CAP_MB", 16384) << 20;
+#if TARGET_OS_IPHONE
+        const std::uint64_t margin = setting("GTA6RT_METAL_FOOTPRINT_MARGIN_MB", 0) << 20;  // the cap keeps this far from the limit of iOS
+#endif
         const unsigned report_s = unsigned(setting("GTA6RT_METAL_MEMORY_REPORT_S", 30));
         const unsigned census_s = std::max(1u, unsigned(setting("GTA6RT_METAL_CENSUS_S", 2)));
         const unsigned work_s = unsigned(setting("GTA6RT_METAL_WORK_REPORT_S", 10));
@@ -14080,6 +14087,15 @@ public:
             lock.unlock();
             const std::uint64_t footprint = state_.gpu->memory_budget().process_footprint;
             if (footprint > peak) peak = footprint;
+#if TARGET_OS_IPHONE
+            if (const std::uint64_t now = leonida::footprint_cap(cap, margin, footprint, os_proc_available_memory()); now != cap) {
+                if ((now > cap ? now - cap : cap - now) > (64ull << 20))
+                    std::fprintf(stderr, "[rt] d3d12-metal: iOS now lets the app hold %.0f MiB; the run ends at %.0f MiB\n",
+                                 double(now + margin) / 1048576.0, double(now) / 1048576.0);
+                near_cap = near_cap && now <= cap;
+                cap = now;
+            }
+#endif
             if (!snapshots.empty() && footprint > snapshots.back()) {
                 while (!snapshots.empty() && footprint > snapshots.back()) snapshots.pop_back();
                 footprint_snapshot(footprint);

@@ -3160,7 +3160,8 @@ submission). Footprint peak 12,608 MiB at +269 s.
   (`GTA6RT_METAL_SLOW_CB_MS`) is logged before the watchdog would kill it (`port/metal/STATUS.md`, api v4).
 - **Guard**: after a timeout / "submissions ignored" the backend answers `device_lost` to every execute, the layer
   marks the device lost, prints its report and exits (code 3; `GTA6RT_METAL_ON_LOSS=continue` keeps it); a guard thread
-  ends the run (code 4) when the footprint passes `GTA6RT_METAL_FOOTPRINT_CAP_MB` (default 16,384). `run.sh`'s timer
+  ends the run (code 4) when the footprint passes `GTA6RT_METAL_FOOTPRINT_CAP_MB` (default 16,384). On iOS
+  `GTA6RT_METAL_FOOTPRINT_MARGIN_MB` makes that cap follow the limit iOS reports. `run.sh`'s timer
   still caps every run. No hung process was left by any run of this round.
 - Not done: shader validation on a short reproduction (no timeout has reproduced since the memory fixes, so there was
   nothing to reproduce); the unified log keeps only the process's own line for the round-4 timeouts

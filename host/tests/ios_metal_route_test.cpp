@@ -41,6 +41,8 @@ int main(int argc, char** argv) {
     CHECK(value(env, "GTA6RT_METAL_TEXTURE_TRIM") == "2");
     CHECK(value(env, "GTA6RT_METAL_SUBMIT_AHEAD") == "1");
     CHECK(value(env, "GTA6RT_METAL_FOOTPRINT_CAP_MB") == std::to_string(12 * 1024 - 300));
+    CHECK(value(env, "GTA6RT_METAL_FOOTPRINT_MARGIN_MB") == "300");
+    CHECK(value(metal_env(want, home, gib, 0), "GTA6RT_METAL_FOOTPRINT_MARGIN_MB") == "<none>");
     CHECK(value(metal_env(want, home, gib, 0), "GTA6RT_METAL_FOOTPRINT_CAP_MB") == "<none>");       // iOS said nothing
     CHECK(value(metal_env(want, home, 1 << 20, 1 << 20), "GTA6RT_METAL_FOOTPRINT_CAP_MB") == "<none>");  // no sense in a cap of zero
 

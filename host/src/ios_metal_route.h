@@ -66,8 +66,14 @@ inline std::vector<std::pair<std::string, std::string>> metal_env(const std::str
         // and the end of the run, not a black screen until the app is closed by hand.
         {"GTA6RT_METAL_CB_ABORT_MS", "45000"},
     };
+    // iOS does not keep to one limit: an iPhone 17 Pro Max gave an app 6,655 MiB when it was opened and 8,191 MiB half a minute later, in the
+    // background. So the
+    // renderer asks again every second and keeps this far from the end; the cap is the limit of the start, for as long as iOS says nothing.
     const uint64_t margin = 300ull << 20, limit = footprint + available;
-    if (available && limit > 2 * margin) env.emplace_back("GTA6RT_METAL_FOOTPRINT_CAP_MB", std::to_string((limit - margin) >> 20));
+    if (available && limit > 2 * margin) {
+        env.emplace_back("GTA6RT_METAL_FOOTPRINT_CAP_MB", std::to_string((limit - margin) >> 20));
+        env.emplace_back("GTA6RT_METAL_FOOTPRINT_MARGIN_MB", std::to_string(margin >> 20));
+    }
     return env;
 }
 
