@@ -71,6 +71,29 @@ int main() {
         CHECK(s.layout == Layout::XboxPackage);
         CHECK(!s.ready());
         CHECK(s.problems.size() == 1);
+        // the .exe is there, but not where it can be used: the message says where it is
+        const auto says = [&](const std::string& text) {
+            const Scan now = scan_game_folder(d.string());
+            return !now.ready() && now.problems.size() == 1 && now.problems[0].find(text) != std::string::npos;
+        };
+        CHECK(says("is missing"));
+        touch(d / "Extra" / "bin" / "Game.exe");
+        CHECK(says("Extra/bin/Game.exe") && says("Move it into"));
+        touch(d / ".Game.exe.icloud");
+        CHECK(says("still in iCloud"));
+        fs::remove(d / ".Game.exe.icloud");
+        touch(d / "Game.exe.txt");
+        CHECK(says("Rename it"));
+        touch(d / "Game.exe");
+        CHECK(scan_game_folder(d.string()).ready());
+    }
+    {  // a partial package before the whole one: the one with the .exe counts
+        const fs::path d = root / "two";
+        touch(d / "A" / "shaders.rpf", 8);
+        touch(d / "B" / "shaders.rpf", 9);
+        CHECK(scan_game_folder(d.string()).package_dir == (d / "A").string());
+        touch(d / "B" / "Game.exe");
+        CHECK(scan_game_folder(d.string()).ready() && scan_game_folder(d.string()).package_dir == (d / "B").string());
     }
     {  // an empty shaders.rpf does not count
         const fs::path d = root / "e";

@@ -1,7 +1,7 @@
 #pragma once
 
 // Checks a folder the user picked in the Files app against the layout the engine reads (README.md, "Setup"): the
-// package folder directly contains shaders.rpf, and the game's executable is a .exe file (any name). Pure C++17 so it
+// package folder directly contains shaders.rpf, and the game's executable is a .exe file (any name). Pure C++20 so it
 // is tested on any host; the UIKit app only calls it. It never reads, copies or modifies game files beyond stat.
 
 #include <cstdint>
