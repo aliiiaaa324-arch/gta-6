@@ -116,10 +116,11 @@ def checks(p, parts, frame):
         edge, half = wide // 144, wide // 2  # as many pixels in, where it is white
         edge = [p.at(x0 + edge, y0 + half), p.at(x0 + wide - 1 - edge, y0 + half), p.at(x0 + half, y0 + edge), p.at(x0 + half, y0 + wide - 1 - edge)]
         inner = {p.at(x0 + wide * x // 48, y0 + wide * y // 48) for x in range(3, 45) for y in range(3, 45)}
-        out.append(("the picture the compute pass wrote, with its white edge", all(near(c, (255, 255, 255), 12) for c in edge) and len(inner) > 60))
+        # A screen of another size mixes a little of the next line into the edge; no colour of the rings comes near white.
+        out.append(("the picture the compute pass wrote, with its white edge", all(near(c, (255, 255, 255), 48) for c in edge) and len(inner) > 60))
     if "s" in parts:
-        # Bands of the sea from its horizon to the front: each has dots of more than one colour.
-        bands = [{i for x in range(0, 1280, 2) for y in range(top, top + 55, 3) for i, c in enumerate(DOTS) if near(p.at(x, y), c, 14)} for top in range(385, 700, 55)]
+        # Bands of the sea from its horizon to the front: each has dots of more than one colour. Below them a wave can leave nothing.
+        bands = [{i for x in range(0, 1280, 2) for y in range(top, top + 55, 3) for i, c in enumerate(DOTS) if near(p.at(x, y), c, 14)} for top in range(385, 660, 55)]
         out.append(("the sea of dots, from far to near (colours in each part: %s)" % " ".join(str(len(b)) for b in bands), all(len(b) > 1 for b in bands) and len(set().union(*bands)) > 5))
     if "l" in parts:
         got = [p.at(184 + 304 * i, 360) for i in range(4)]
