@@ -127,7 +127,7 @@ static RunLogState BadEnd() {
     NSMutableString* s = [NSMutableString new];
     [s appendFormat:@"%@|%@|%d|%d", ns_of(step.detail), ns_of(step.button), VIaSetup.shared.going, VIaGame.shared.playing];
     for (const Check& c : checks) [s appendFormat:@"|%@%d%@", ns_of(c.key), static_cast<int>(c.state), c.key == "shaders" ? ns_of(c.detail) : @""];
-    [s appendFormat:@"|%@|%@|%@|%lu|%d", VIaGame.shared.name, ns_of(BadEnd().started), ns_of(kChosen("boost")), (unsigned long)[VIaSaves inUse].files, VIaGame.shared.unpacked];
+    [s appendFormat:@"|%@|%@|%@|%lu|%d", VIaGame.shared.name, ns_of(BadEnd().started), ns_of(kChosen("boost") + via::app::words_of([VIaSettings.shared changesAfterBadEnd])), (unsigned long)[VIaSaves inUse].files, VIaGame.shared.unpacked];
     [s appendFormat:@"|%ld%d%d", (long)VIaDeviceInfo.thermalLevel, VIaDeviceInfo.lowPowerMode, [VIaJit busy]];
     return s;
 }
@@ -242,7 +242,7 @@ static RunLogState BadEnd() {
     const RunLogState run = BadEnd();
     if (!run.started.empty()) {
         NSString* title = [self endOf:run].firstObject;
-        return [self note:title detail:@"Tap to see why and to send the log." tapped:^{ [weak tellEnd]; }];
+        return [self note:title detail:[VIaSettings.shared changesAfterBadEnd].empty() ? @"Tap to see why and to send the log." : @"Settings that go against it are in place. Play again, or tap to see more." tapped:^{ [weak tellEnd]; }];
     }
     if (VIaDeviceInfo.thermalLevel >= 2) return [self note:@"This iPhone is hot" detail:@"It slows down by itself. Let it cool, or play without its case." tapped:nil];
     if (VIaDeviceInfo.lowPowerMode) return [self note:@"Low Power Mode is on" detail:@"It halves the speed of the display. Turn it off for more frames." tapped:nil];
@@ -297,12 +297,15 @@ static RunLogState BadEnd() {
     if (run.started.empty()) return;
     NSArray<NSString*>* end = [self endOf:run];
     NSString* started = ns_of(run.started);
+    const via::app::Changes changes = [VIaSettings.shared changesAfterBadEnd];
+    NSString* message = changes.empty() ? end[1] : [NSString stringWithFormat:@"%@\n\nThe next game starts with: %@.", end[1], ns_of(via::app::words_of(changes))];
     __weak VIaPlayViewController* weak = self;
-    UIAlertController* a = [UIAlertController alertControllerWithTitle:end[0] message:end[1] preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController* a = [UIAlertController alertControllerWithTitle:end[0] message:message preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"Share log" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
         VIaPlayViewController* page = weak;
         if (page) [page share:[NSURL fileURLWithPath:ns_of(via::app::run_log_path([VIaEngineBridge runLogDirectory].fileSystemRepresentation))] from:page.view];
     }]];
+    if (!changes.empty()) [a addAction:[UIAlertAction actionWithTitle:@"Use my settings" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) { [VIaSettings.shared forgetBadEnds]; }]];
     [a addAction:[UIAlertAction actionWithTitle:@"Hide" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
         [NSUserDefaults.standardUserDefaults setObject:started forKey:kHiddenRunKey];
         [weak lookNow];

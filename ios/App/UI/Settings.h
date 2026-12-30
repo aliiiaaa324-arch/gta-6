@@ -6,6 +6,7 @@
 
 #include "Options.h"
 #include "PadLayout.h"
+#include "Recovery.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -18,7 +19,13 @@ extern NSNotificationName const VIaSettingsDidChange;  // one of the table
 - (void)set:(const std::string&)value of:(const std::string&)key;  // a running game takes it at once when the option is a live one
 - (void)usePreset:(const via::app::Preset&)preset;                 // and the boost off
 - (void)setUsual;                                                  // every one of the table
+- (std::string)usedValueOf:(const std::string&)key;                 // with the changes below over it
 - (std::vector<std::pair<std::string, std::string>>)engineEnvironment;
+
+// What lies over the person's own settings since a run ended badly (Recovery.h); empty when nothing does.
+- (via::app::Changes)changesAfterBadEnd;
+- (void)learnFromLastRun;   // looks at each run once
+- (void)forgetBadEnds;      // the person's own again
 
 @property(nonatomic) BOOL touchControlsEnabled;
 @property(nonatomic) BOOL haptics;

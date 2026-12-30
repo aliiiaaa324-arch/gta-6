@@ -73,6 +73,15 @@ static void test_run_end() {
     CHECK(e.headline.empty() && has(e.detail, "held 11800 MiB") && has(e.detail, "close to the limit"));
     e = run_end("[rt] nothing special\n");
     CHECK(e.headline.empty() && e.detail.empty());
+    CHECK(e.cause == RunEnd::Cause::Unknown);
+    e = run_end("[rt] d3d12-metal: process footprint over GTA6RT_METAL_FOOTPRINT_CAP_MB (6401 MiB, cap 6355 MiB): ending the run (exit 4)\n[rt] report\n");
+    CHECK(e.headline == "The memory ran out" && has(e.detail, "The app held 6401 MiB, all") && e.cause == RunEnd::Cause::Memory);
+    e = run_end("env: GTA6RT_METAL_FOOTPRINT_CAP_MB=6355\n[rt] d3d12-metal: the Metal device was lost (at a commit): ending the run (exit 3)\n");
+    CHECK(e.headline == "The phone's GPU stopped answering" && e.cause == RunEnd::Cause::Gpu);
+    CHECK(run_end(seh("0xc0000005 EXCEPTION_ACCESS_VIOLATION", "game_scarlett_master.exe+0x10")).cause == RunEnd::Cause::Crash);
+    CHECK(run_end(seh("0x80000003 EXCEPTION_BREAKPOINT", "game_scarlett_master.exe+0x2237320")).cause == RunEnd::Cause::Files);
+    CHECK(run_end(seh("0x80000003 EXCEPTION_BREAKPOINT", "game_scarlett_master.exe+0x2215c35")).cause == RunEnd::Cause::StoodStill);
+    CHECK(run_end(gov).cause == RunEnd::Cause::Unknown && run_end(gov + "[gov] memory +60s (world): footprint 11800 MiB (budget 12000, 98%), resident 1\n").cause == RunEnd::Cause::Memory);
 }
 
 int main() {

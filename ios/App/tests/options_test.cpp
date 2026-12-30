@@ -37,7 +37,7 @@ int main() {
     CHECK(fresh.at("LEONIDA_PRESENT_UNCAP") == "0" && fresh.at("PORTBETA_TARGET_FPS") == "steady");
     CHECK(fresh.at("PORTBETA_HUD") == "off" && fresh.at("GTA6RT_AUDIO") == "on" && fresh.at("GTA6RT_RUMBLE") == "1");
     CHECK(fresh.at("GTA6RT_UPSCALER") == "metalfx-temporal" && fresh.at("LEONIDA_GAMERTAG") == "Player");
-    CHECK(fresh.at("GTA6RT_TITLE_GRAPHICS") == "lightest;size=360p;people=fewest;cars=fewest;sun_shadows=near;far_models=simple;object_detail_distance=0.4");
+    CHECK(fresh.at("GTA6RT_TITLE_GRAPHICS") == "lightest;size=360p;people=fewest;cars=fewest;sun_shadows=near;far_models=simple;object_detail_distance=0.4;rays=on");
     CHECK(fresh.at("GTA6RT_TITLE_LINES") == "720" && fresh.at("GTA6RT_TITLE_MENU_LINES") == "1080");
     CHECK(environment({{"enlarged", "1080"}, {"menus", "2160"}}).at("GTA6RT_TITLE_LINES") == "1080");
     CHECK(fresh.at("GTA6RT_METAL_TEXTURE_TRIM") == "2" && environment({{"textures", "0"}}).at("GTA6RT_METAL_TEXTURE_TRIM") == "0");
@@ -85,7 +85,7 @@ int main() {
     boosted["boost"] = "on";
     const auto fast = environment(boosted), slow = environment(own);
     CHECK(fast.at("LEONIDA_PRESENT_UNCAP") == "1" && fast.at("PORTBETA_TARGET_FPS").empty() && fast.at("GTA6RT_UPSCALER") == "bilinear");
-    CHECK(fast.at("GTA6RT_TITLE_GRAPHICS") == "lightest;size=360p;people=fewest;cars=fewest;sun_shadows=off;far_models=simplest;object_detail_distance=0.25");
+    CHECK(fast.at("GTA6RT_TITLE_GRAPHICS") == "lightest;size=360p;people=fewest;cars=fewest;sun_shadows=off;far_models=simplest;object_detail_distance=0.25;rays=off");
     CHECK(fast.at("GTA6RT_TITLE_LINES") == "720" && slow.at("GTA6RT_TITLE_LINES") == "1080");
     CHECK(fast.at("GTA6RT_METAL_TEXTURE_TRIM") == "2" && slow.at("GTA6RT_METAL_TEXTURE_TRIM") == "0");
     CHECK(slow.at("PORTBETA_TARGET_FPS") == "30" && slow.at("GTA6RT_TITLE_GRAPHICS").find("people=all") != std::string::npos);

@@ -28,9 +28,12 @@ struct Held {
 };
 std::string text_of(const Held& h);  // "traffic 0"
 
+// Copies `size` bytes from anywhere; false when they are not all mapped.
+using SafeRead = bool (*)(std::uint64_t from, void* to, std::size_t size);
+
 class Values {
 public:
-    explicit Values(std::uint8_t* image) : image_(image) {}
+    explicit Values(std::uint8_t* image, SafeRead peek = nullptr) : image_(image), peek_(peek) {}
 
     void hold(std::vector<Held> all);  // from the next frame's end on, instead of what was held; any thread
 
@@ -44,6 +47,9 @@ private:
         const Value* value;
         std::optional<std::uint32_t> asked, ours;
         std::uint32_t own = 0;
+        std::uint64_t phase = 0, manager = 0, list = 0;  // of a value in a drawing phase: where that was found
+        std::uint16_t index = 0;
+        int wait = 0;                          // frames until it is looked for again
     };
 
     Place& place(const Value* v);
@@ -51,6 +57,7 @@ private:
     void before_reset();
     bool shadow_maps_are_clear();
     void look(Place& p, std::optional<std::uint32_t> asked);
+    bool find_phase(Place& p);
 
     template <class T>
     T* at(std::uint32_t rva) const { return reinterpret_cast<T*>(image_ + rva); }
@@ -58,6 +65,7 @@ private:
     void write(const Value& v, std::uint32_t bits) const;
 
     std::uint8_t* image_;
+    SafeRead peek_;
     std::mutex mu_;
     std::vector<Held> next_;  // guarded by mu_
     std::atomic<bool> changed_{false};

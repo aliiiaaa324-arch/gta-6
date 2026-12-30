@@ -26,6 +26,7 @@ struct Value {
     Kind kind;
     double least, most;
     Rule rule = Rule::Free;
+    std::uint32_t phase = 0;  // the kind of the drawing phase it is in, `at` from that one's start; 0: `at` from the image's base
 };
 
 namespace {
@@ -69,6 +70,8 @@ constexpr Value kValues[] = {
     {"queue_mask", 0x76B8FE0, Kind::Word, 0, 65535, Rule::Mask},
     // Sounds mixed at a time. Under 96 parts of them are missing.
     {"voices", 0x9CE1118, Kind::Word, 96, 255, Rule::Lower},
+    // The title's own byte that leaves a phase out: the one that looks for what goes into the ray tracing structures.
+    {"rt_off", 0x751, Kind::Byte, 0, 1, Rule::Free, 0x13},
 };
 
 constexpr std::uint32_t kPhases = 0x983C0E0;      // u64: the manager of its drawing phases, 0 while it has no renderer
@@ -81,6 +84,11 @@ constexpr std::uint32_t kSunPhase = 0x8012A48, kSunMethods = 0x63DD9C0, kTakesPa
 // The sun's two blocks of numbers, which take turns, the index of the one that is written next, and the map in a block.
 constexpr std::uint32_t kSunBlocks = 0x84DF910, kSunBlock = 0x3360, kSunIndex = 0x8527A90, kSunMap = 0x3268;
 constexpr int kSunlessFrames = 4;
+
+// The manager's list of its phases, how many there are (this build makes 45), and in a phase its kind.
+constexpr std::uint32_t kPhaseCount = 8, kPhaseKind = 8;
+constexpr std::uint16_t kFewestPhases = 30, kMostPhases = 60;
+constexpr int kLookAgain = 120;
 
 const Value* const kCascades = value_named("cascades");
 const Value* const kSunMin = value_named("sun_min");
@@ -152,7 +160,8 @@ std::uint8_t Values::answer(std::uint32_t from, std::string* said) {
 
 void Values::frame(std::string* said) {
     if (!*at<const std::uint64_t>(kPhases)) {
-        clear_.clear(), waits_for_ = 0;  // the maps go with the renderer
+        clear_.clear(), waits_for_ = 0;  // the maps go with the renderer, and so do its phases
+        for (Place& p : places_) p.phase = p.manager = 0;
         return;
     }
     const bool changed = changed_.load(std::memory_order_acquire);
@@ -166,16 +175,54 @@ void Values::frame(std::string* said) {
     }
     const bool clear = shadow_maps_are_clear();
     place(kSunMin);
-    for (Place& p : places_) look(p, p.value == kSunMin && !clear ? bits_of(*kSunMin, 1e9) : p.asked);
+    for (Place& p : places_)
+        if (!p.value->phase) look(p, p.value == kSunMin && !clear ? bits_of(*kSunMin, 1e9) : p.asked);
+        else if (find_phase(p)) {
+            const auto byte = reinterpret_cast<std::uint8_t*>(p.phase + p.value->at);
+            const std::uint32_t now = *byte;
+            if (p.ours != now) p.own = now;
+            const std::uint32_t want = p.asked.value_or(p.own);
+            if (want != now) *byte = static_cast<std::uint8_t>(want);
+            p.ours = want == p.own ? std::nullopt : std::optional(want);
+        }
     if (!changed || !said) return;
     said->clear();
     for (const Place& p : places_) {
-        if (!p.asked) continue;
+        if (!p.asked || (p.value->phase && !p.phase)) continue;
         const std::uint32_t now = p.ours.value_or(p.own);
         *said += (said->empty() ? "" : ", ") + text_of({p.value, now});
         if (now != p.own) *said += " (the title's " + text_of({p.value, p.own}).substr(std::strlen(p.value->key) + 1) + ")";
     }
     if (said->empty()) *said = "the title's own";
+}
+
+// The title makes its phases over many frames of its first load and frees them only with their manager. Nothing of them is taken as mapped
+// that was not read first.
+bool Values::find_phase(Place& p) {
+    const std::uint64_t manager = *at<const std::uint64_t>(kPhases);
+    const auto word = [](std::uint64_t at) { return *reinterpret_cast<const std::uint64_t*>(at); };
+    if (p.phase && p.manager == manager && word(manager) == p.list && word(p.list + p.index * 8u) == p.phase &&
+        static_cast<std::uint32_t>(word(p.phase + kPhaseKind)) == p.value->phase)
+        return true;
+    p.phase = 0, p.ours.reset();
+    if (!p.asked || !peek_) return false;
+    if (p.manager == manager && p.wait-- > 0) return false;
+    p.manager = manager, p.wait = kLookAgain;
+    std::uint64_t list = 0, phases[kMostPhases];
+    std::uint16_t count = 0;
+    if (!peek_(manager, &list, sizeof list) || !peek_(manager + kPhaseCount, &count, sizeof count) || count < kFewestPhases || count > kMostPhases ||
+        !peek_(list, phases, count * sizeof *phases))
+        return false;
+    for (std::uint16_t i = 0; i < count; ++i) {
+        std::uint32_t kind = 0;
+        std::uint8_t now = 0;
+        if (phases[i] % 8 || !peek_(phases[i] + kPhaseKind, &kind, sizeof kind)) return false;
+        if (kind != p.value->phase) continue;
+        if (!peek_(phases[i] + p.value->at, &now, 1) || now > 1) return false;
+        p.phase = phases[i], p.list = list, p.index = i;
+        return true;
+    }
+    return false;
 }
 
 // What the title wrote there itself since is its own value from now on.

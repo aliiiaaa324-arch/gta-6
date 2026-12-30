@@ -17,6 +17,7 @@
     self.window.rootViewController = [VIaRootViewController new];
     self.window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     [self.window makeKeyAndVisible];
+    [VIaSettings.shared learnFromLastRun];
     [VIaReports startOver:self.window.rootViewController];
     return YES;
 }

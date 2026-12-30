@@ -58,7 +58,9 @@ std::string run_log_summary(const RunLogState& s);
 
 // What the log's last part says about why a run ended the app, in words for people. Both are empty when it says nothing.
 struct RunEnd {
+    enum class Cause { Unknown, Files, Memory, Gpu, StoodStill, Crash };  // what the next run can do something about (Recovery.h)
     std::string headline, detail;
+    Cause cause = Cause::Unknown;
 };
 RunEnd run_end(const std::string& log_tail);
 

@@ -64,6 +64,7 @@ UIView* VIaProgrammingMenuChoice(BOOL hint) {
 - (NSString*)watched {
     NSMutableString* s = [NSMutableString stringWithFormat:@"%@|%ld|%@|%d|%@", self.sectionName, (long)VIaConsole.state, [VIaSaves inUse].folder, VIaGame.shared.playing, _sizes];
     for (const Option& o : via::app::options()) [s appendFormat:@"|%@", ns_of(kChosen(o.key))];
+    [s appendFormat:@"|%@", ns_of(via::app::words_of([VIaSettings.shared changesAfterBadEnd]))];
     if ([self.sectionName isEqualToString:@"Saves"]) [s appendFormat:@"|%lu", (unsigned long)[VIaSaves profiles].count];
     if ([self.sectionName isEqualToString:@"Game files"]) {
         [s appendFormat:@"|%@|%llu|%lu", VIaGame.shared.name, VIaGame.shared.storedBytes, (unsigned long)[VIaGame.shared unfinishedUnpacks].count];
@@ -104,12 +105,16 @@ UIView* VIaProgrammingMenuChoice(BOOL hint) {
     if ([now isEqualToString:@"Game files"]) return [self showGameFiles];
     if ([now isEqualToString:@"Storage"]) return [self showStorage];
     const BOOL boost = kChosen("boost") == "on";
+    const via::app::Changes changes = [VIaSettings.shared changesAfterBadEnd];
+    if (!changes.empty())
+        [self addRows:@[ [VIaRows row:@"Changed after a game that ended badly" detail:ns_of(via::app::words_of(changes)) end:[VIaRows button:@"Use mine" tapped:^(UIView*) { [VIaSettings.shared forgetBadEnds]; }]] ]];
     NSMutableArray<UIView*>* rows = [NSMutableArray new];
     NSMutableArray<NSString*>* words = [NSMutableArray new];
     for (const Option& o : via::app::options()) {
         if (o.group != via::app::std_of(now) || (o.developer && ![VIaDeveloperMode isDeveloperBuild])) continue;
         UIView* row = VIaOptionRow(o, YES);
-        if (boost && o.group == "Performance" && o.key != "boost") {
+        const bool changed = std::any_of(changes.begin(), changes.end(), [&](const auto& c) { return c.first == o.key; });
+        if (changed || (boost && o.group == "Performance" && o.key != "boost")) {
             row.alpha = 0.4;
             row.userInteractionEnabled = NO;
         }

@@ -189,6 +189,77 @@ void test_shadows() {
     CHECK(without == 10 && i.base[kCascades] == 0xFF);
 }
 
+// The title's list of drawing phases, one of which has the switch.
+struct Phases {
+    std::vector<std::vector<std::uint64_t>> all;
+    std::vector<std::uint64_t> list;
+    std::uint64_t manager[2];
+    explicit Phases(int count, std::uint32_t kind) {
+        for (int n = 0; n < count; ++n) {
+            all.emplace_back(0x100);
+            all.back()[1] = n == count - 1 ? kind : 0x100u + n;
+            list.push_back(reinterpret_cast<std::uint64_t>(all.back().data()));
+        }
+        manager[0] = reinterpret_cast<std::uint64_t>(list.data()), manager[1] = static_cast<std::uint64_t>(count);
+    }
+    std::uint8_t& left_out(std::size_t n) { return reinterpret_cast<std::uint8_t*>(all[n].data())[0x751]; }
+    std::uint64_t at() const { return reinterpret_cast<std::uint64_t>(manager); }
+};
+int g_peeks = 0;
+bool peek(std::uint64_t from, void* to, std::size_t size) {
+    ++g_peeks;
+    if (from < 0x10000) return false;
+    std::memcpy(to, reinterpret_cast<const void*>(from), size);
+    return true;
+}
+
+void test_phase() {
+    Image i;
+    std::string said;
+    Phases few(20, 0x13), without(45, 0x14), right(45, 0x13), next(45, 0x13);
+    Values v(i.base, &peek);
+    v.hold(held({{"rt_off", 1}}));
+    v.answer(kEnd, &said);  // the manager is at 1, which is not mapped
+    CHECK(g_peeks == 1 && said == "the title's own");
+    for (Phases* p : {&few, &without}) {
+        i.in<std::uint64_t>(kRenderer) = p->at();
+        for (int n = 0; n < 10; ++n) v.answer(kEnd, &said);
+        for (std::size_t n = 0; n < p->all.size(); ++n) CHECK(!p->left_out(n));
+    }
+    const int before = g_peeks;
+    v.answer(kEnd, &said);
+    CHECK(g_peeks == before);  // it is not looked for in every frame
+
+    i.in<std::uint64_t>(kRenderer) = right.at();
+    v.answer(kEnd, &said);
+    CHECK(right.left_out(44) == 1 && !right.left_out(0) && !right.left_out(43));
+    const int found = g_peeks;
+    for (int n = 0; n < 300; ++n) v.answer(kEnd, &said);
+    CHECK(g_peeks == found);
+    i.in<std::uint64_t>(kRenderer) = 0;  // the renderer goes, and another comes
+    v.answer(kEnd, &said);
+    i.in<std::uint64_t>(kRenderer) = next.at();
+    v.answer(kEnd, &said);
+    CHECK(next.left_out(44) == 1);
+    v.hold({});
+    v.answer(kEnd, &said);
+    CHECK(next.left_out(44) == 0);
+    v.answer(kEnd, &said);
+    CHECK(next.left_out(44) == 0);
+    v.hold(held({{"rt_off", 1}}));  // not there yet; it comes while the title loads
+    i.in<std::uint64_t>(kRenderer) = without.at();
+    v.answer(kEnd, &said);
+    without.all[7][1] = 0x13;
+    for (int n = 0; n < 130; ++n) v.answer(kEnd, &said);
+    CHECK(without.left_out(7) == 1);
+
+    Values none(i.base);  // no way to look safely: nothing is touched
+    without.left_out(7) = 0;
+    none.hold(held({{"rt_off", 1}}));
+    none.answer(kEnd, &said);
+    CHECK(without.left_out(7) == 0);
+}
+
 }  // namespace
 
 int main() {
@@ -197,6 +268,7 @@ int main() {
     CHECK(text_of({value_named("cascades"), 0xF1}) == "cascades 241");
     test_when();
     test_shadows();
+    test_phase();
     std::printf("title_values_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

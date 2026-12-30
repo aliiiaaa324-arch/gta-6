@@ -23,7 +23,7 @@ def main():
 
     variables = sorted(set(re.findall(r'"((?:GTA6RT|LEONIDA|PORTBETA)_[A-Z0-9_]+)"', options)))
     words = sorted(set(re.findall(r'\.word = "([a-z_]+)"', options)) | set(re.findall(r'\b(?:levels|quality|on_off)\("([a-z_]+)"', options)))
-    own = ["hud", "hud_side", "awake"]  # the app itself acts on these
+    own = ["hud", "hud_side", "awake", "recover"]  # the app itself acts on these
     bad = []
     for v in variables:
         readers = [n for n, t in engine.items() if f'"{v}"' in t]

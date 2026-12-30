@@ -2,6 +2,9 @@
 
 #import "DeviceFacts.h"
 #import "EngineBridge.h"
+#import "LogBuffer.h"
+
+#include <unistd.h>
 
 NSNotificationName const VIaSettingsDidChange = @"VIaSettingsDidChange";
 
@@ -12,6 +15,8 @@ static NSString* const kPadScale = @"via.controlScale";
 static NSString* const kCamera = @"via.cameraSpeed";
 static NSString* const kAim = @"via.aimStays";
 static NSString* const kPlaces = @"via.padPlaces";
+static NSString* const kSteps = @"via.stepsAfterBadEnd";    // {of: the build, steps: Recovery.h's text}
+static NSString* const kLearned = @"via.learnedFromRun";    // when that run began
 
 @implementation VIaSettings {
     NSUserDefaults* _d;
@@ -61,7 +66,43 @@ static NSString* DefaultsKey(const std::string& key) { return [@"via." stringByA
 }
 
 - (std::vector<std::pair<std::string, std::string>>)engineEnvironment {
-    return via::app::engine_environment([self](const std::string& key) { return [self valueOf:key]; });
+    return via::app::engine_environment([self](const std::string& key) { return [self usedValueOf:key]; });
+}
+
+- (std::string)usedValueOf:(const std::string&)key {
+    for (const auto& [name, value] : [self changesAfterBadEnd])
+        if (name == key) return value;
+    return [self valueOf:key];
+}
+
+// Another build may have mended the cause: it begins with the person's own.
+static NSString* Build() { return [NSBundle.mainBundle objectForInfoDictionaryKey:@"VIACommit"] ?: @""; }
+
+- (via::app::Steps)steps {
+    NSDictionary* kept = [_d dictionaryForKey:kSteps];
+    NSString* steps = [kept[@"of"] isEqual:Build()] ? kept[@"steps"] : nil;
+    return [steps isKindOfClass:NSString.class] ? via::app::steps_of(via::app::std_of(steps)) : via::app::Steps{};
+}
+
+- (via::app::Changes)changesAfterBadEnd {
+    return [self valueOf:"recover"] == "on" ? via::app::changes_of([self steps]) : via::app::Changes{};
+}
+
+- (void)learnFromLastRun {
+    const char* folder = [VIaEngineBridge runLogDirectory].fileSystemRepresentation;
+    const via::app::RunLogState run = via::app::run_log_state(folder, static_cast<uint32_t>(getpid()), 0);
+    if (!via::app::ended_badly(run) || run.started.empty() || [via::app::ns_of(run.started) isEqual:[_d stringForKey:kLearned]]) return;
+    [_d setObject:via::app::ns_of(run.started) forKey:kLearned];
+    const std::string before = text_of([self steps]), now = text_of(via::app::after([self steps], via::app::run_end(via::app::run_log_read_tail(folder, 1 << 20)).cause));
+    if (now == before) return;
+    [_d setObject:@{@"of" : Build(), @"steps" : via::app::ns_of(now)} forKey:kSteps];
+    [VIaLog add:@"The last game ended badly. The next one starts with: %@", via::app::ns_of(via::app::words_of(via::app::changes_of([self steps])))];
+    [self changed:NO];
+}
+
+- (void)forgetBadEnds {
+    [_d removeObjectForKey:kSteps];
+    [self changed:YES];
 }
 
 - (BOOL)touchControlsEnabled { return [_d boolForKey:kTouch]; }

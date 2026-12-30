@@ -55,6 +55,9 @@ const std::vector<Option>& options() {
          .values = {{"simplest", "Simplest"}, {"simple", "Simple"}, {"all", "Full"}}, .usual = "simple", .live = true, .word = "far_models"},
         {.key = "detail", .group = "Performance", .title = "Detail distance", .hint = "How close you have to come before the small things of a place appear.",
          .values = {{"0.25", "Very near"}, {"0.4", "Near"}, {"0.7", "Medium"}, {"title", "Full"}}, .usual = "0.4", .live = true, .word = "object_detail_distance"},
+        {.key = "rays", .group = "Performance", .title = "Ray tracing data",
+         .hint = "The game collects it in every frame, though this app draws without it. Off saves that work; light in the shade may look different.",
+         .values = {{"on", "On"}, {"off", "Off"}}, .usual = "on", .live = true, .word = "rays"},
 
         {.key = "upscaler", .group = "Display", .title = "Upscaling",
          .hint = "Makes the picture as large as the screen. MetalFX is the sharpest, Light uses one frame, Simple costs the least.",
@@ -96,6 +99,8 @@ const std::vector<Option>& options() {
         {.key = "unready", .group = "Advanced", .title = "Shaders not ready yet",
          .hint = "Leave out: the picture goes on without what needs them. Wait: it stands still until they are made.",
          .values = {{"compute", "Leave out"}, {"all", "Wait"}}, .usual = "compute"},
+        {.key = "recover", .group = "Advanced", .title = "Change settings after a bad end",
+         .hint = "When a game ends by an error, the next one starts with settings that go against its cause. Yours stay as they are.", .kind = Kind::Switch, .usual = "on"},
         variable("GTA6RT_TITLE_STREAM_MIB", "Streaming memory", "For the city around you. Less leaves iOS more room; with more, less pops up late.",
                  {{"1792", "1.75 GiB"}, {"2560", "2.5 GiB"}, {"3072", "3 GiB"}}),
         variable("GTA6RT_METAL_COMPILE_THREADS", "Shader threads", "How many shaders are compiled at once. More shorten the first freezes and take time from the game.",
@@ -147,7 +152,7 @@ const std::vector<Preset>& presets() {
     static const std::vector<Preset> all = {
         {"Recommended", "Frames first, and evenly: a small picture that MetalFX enlarges, quiet streets, shadows near you.", {}},
         {"Fastest", "As many frames as the phone can make: no limit, no sun shadows, the simplest models, details only from very near.",
-         {{"fps", "max"}, {"sun_shadows", "off"}, {"far_models", "simplest"}, {"detail", "0.25"}}},
+         {{"fps", "max"}, {"sun_shadows", "off"}, {"far_models", "simplest"}, {"detail", "0.25"}, {"rays", "off"}}},
         {"Best quality", "The game as it was made: full streets, all shadows, its own graphics. Far fewer frames.",
          {{"size", "720p"}, {"enlarged", "1080"}, {"menus", "2160"}, {"textures", "0"}, {"people", "all"}, {"cars", "all"}, {"sun_shadows", "all"}, {"far_models", "all"}, {"detail", "title"}, {"graphics", "game"}}},
     };

@@ -85,6 +85,7 @@ jobs:
           source shots.sh
           shot 04-performance-boost -via-tab 2 -via-section Performance -via.boost on
           shot 04-performance-sizes -via-tab 2 -via-section Performance -via-scroll 330
+          shot 04-performance-changed -via-tab 2 -via-section Performance -via.stepsAfterBadEnd '{of="";steps=m1;}'
           shot 05-performance-lower-end -via-tab 2 -via-section Performance -via-scroll 99999
           shot 06-display -via-tab 2 -via-section Display
           shot 07-saves -via-tab 2 -via-section Saves

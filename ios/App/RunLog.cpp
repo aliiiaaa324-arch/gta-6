@@ -316,7 +316,9 @@ struct KnownStop {
     uint64_t at;
     const char* headline;
     const char* detail;
+    RunEnd::Cause cause;
 };
+using Cause = RunEnd::Cause;
 constexpr const char* kCannotOpen = "The game cannot open its files";
 constexpr const char* kPutRight = "appdata0.rpf is missing, renamed or damaged, or the .exe is not in the folder of the .rpf files. Put it right from your own copy of the game.";
 constexpr const char* kDamaged = "A file of the game is damaged";
@@ -324,18 +326,18 @@ constexpr const char* kCutShort = "One of the .rpf files is cut short or partly 
 constexpr const char* kStoodStill = "The game stood still for 30 seconds and ended itself";
 constexpr const char* kShaders = "Mostly that is a long preparation of shaders. Play again: what is prepared is kept.";
 constexpr KnownStop kStops[] = {
-    {0x2237178, kCannotOpen, kPutRight},
-    {0x2237320, kCannotOpen, kPutRight},
-    {0x3e42541, "A file of the game is missing", "data/ttdb/graphics/ttdb_graphics.ttpf is not in the game's folder. Add it from your own copy of the game."},
-    {0x1ce6e13, kDamaged, kCutShort},
-    {0x29defb1, kDamaged, kCutShort},
-    {0x19f4f58, "No room for the game's graphics memory", "iOS gave this app too few addresses. It has to be signed with a profile that has Extended Virtual Addressing."},
-    {0x2473e88, "The picture needs more memory than the game has for it", "Set Game graphics to Lightest in the Settings and play again."},
-    {0x2474606, "The graphics part stopped answering", "A frame took too long, or the memory ran out. Set Game graphics to Lightest in the Settings and play again."},
-    {0x2279daa, "The game waited for data that did not come", "The memory for loaded parts was full. Set Game graphics to Lightest in the Settings and play again."},
-    {0x2215c35, kStoodStill, kShaders},
-    {0x23cf683, kStoodStill, kShaders},
-    {0x4e9b54a, "The game stopped at a place known from the Mac", "Its cause is not found yet, and it does not come every time. Play again."},
+    {0x2237178, kCannotOpen, kPutRight, Cause::Files},
+    {0x2237320, kCannotOpen, kPutRight, Cause::Files},
+    {0x3e42541, "A file of the game is missing", "data/ttdb/graphics/ttdb_graphics.ttpf is not in the game's folder. Add it from your own copy of the game.", Cause::Files},
+    {0x1ce6e13, kDamaged, kCutShort, Cause::Files},
+    {0x29defb1, kDamaged, kCutShort, Cause::Files},
+    {0x19f4f58, "No room for the game's graphics memory", "iOS gave this app too few addresses. It has to be signed with a profile that has Extended Virtual Addressing.", Cause::Unknown},
+    {0x2473e88, "The picture needs more memory than the game has for it", "Set Game graphics to Lightest in the Settings and play again.", Cause::Memory},
+    {0x2474606, "The graphics part stopped answering", "A frame took too long, or the memory ran out. Set Game graphics to Lightest in the Settings and play again.", Cause::Gpu},
+    {0x2279daa, "The game waited for data that did not come", "The memory for loaded parts was full. Give Streaming memory more under Settings, Advanced, or choose fewer people and cars.", Cause::StoodStill},
+    {0x2215c35, kStoodStill, kShaders, Cause::StoodStill},
+    {0x23cf683, kStoodStill, kShaders, Cause::StoodStill},
+    {0x4e9b54a, "The game stopped at a place known from the Mac", "Its cause is not found yet, and it does not come every time. Play again.", Cause::Crash},
 };
 
 // The newest line of `log` that has `key` in it, from the key on; `after` is where the next line begins.
@@ -359,10 +361,10 @@ RunEnd run_end(const std::string& log) {
         const uint64_t offset = std::strtoull(line.c_str() + plus + 1, nullptr, 16);
         if (module.size() > 4 && module.compare(module.size() - 4, 4, ".exe") == 0)
             for (const KnownStop& s : kStops)
-                if (s.at == offset) return {s.headline, s.detail};
+                if (s.at == offset) return {s.headline, s.detail, s.cause};
         const uint64_t what = std::strtoull(line.c_str() + code + 10, nullptr, 16);
         return {what == 0x80000003 ? "The game stopped itself" : what == 0xc0000005 ? "The game used memory that is not there" : "The game stopped with an error",
-                "At " + place + ". The cause of this one is not known yet: share the log."};
+                "At " + place + ". The cause of this one is not known yet: share the log.", what == 0x80000003 ? Cause::Unknown : Cause::Crash};
     }
     // Metal's own check of a call: "-[Class method]:LINE: failed assertion `WHAT", further lines, and "'"
     size_t next = 0;
@@ -373,19 +375,26 @@ RunEnd run_end(const std::string& log) {
             what += ". " + log.substr(next, end - next);
             next = std::min(end + 1, log.size());
         }
-        return {"The phone's GPU refused something", what};
+        return {"The phone's GPU refused something", what, Cause::Gpu};
     }
     // metal/src/mtl_queue.mm: work that never ended, and work the GPU failed
     if (!last_line_from(log, "past GTA6RT_METAL_CB_ABORT_MS").empty())
-        return {"The phone's GPU stopped answering", "Its work did not end. Restart the iPhone, set Game graphics to Lightest and play again."};
+        return {"The phone's GPU stopped answering", "Its work did not end. Restart the iPhone, set Game graphics to Lightest and play again.", Cause::Gpu};
     if (std::string line = last_line_from(log, "Metal stopped running this process's work (code "); !line.empty()) {
         const int code = std::atoi(line.c_str() + 48);
         const std::string next = " Close the app, set Game graphics to Lightest and play again.";
         return {"The phone's GPU ended the game's work", code == 2   ? "A frame took longer than iOS allows." + next
                                                          : code == 8 ? "There was not enough memory for a frame." + next
-                                                                     : "Metal's code " + std::to_string(code) + ". Share the log." + next};
+                                                                     : "Metal's code " + std::to_string(code) + ". Share the log." + next,
+                code == 8 ? Cause::Memory : Cause::Gpu};
     }
-    if (std::string line = last_line_from(log, "[host] fatal signal "); !line.empty()) return {"The engine crashed", line.substr(7)};
+    // d3d12_metal/shims/d3d12_metal_device.cpp end_run(): "WHY (DETAIL): ending the run (exit N)"
+    if (std::string line = last_line_from(log, "process footprint over GTA6RT_METAL_FOOTPRINT_CAP_MB ("); line.find(": ending the run") != line.npos) {
+        const std::string held = line.substr(line.find('(') + 1, line.find(',') - line.find('(') - 1);
+        return {"The memory ran out", "The app held " + held + ", all that iOS gives it, and stopped before iOS would have closed it. Close other apps before you play.", Cause::Memory};
+    }
+    if (!last_line_from(log, "the Metal device was lost (").empty()) return {"The phone's GPU stopped answering", "The log tells after what. Share it.", Cause::Gpu};
+    if (std::string line = last_line_from(log, "[host] fatal signal "); !line.empty()) return {"The engine crashed", line.substr(7), Cause::Crash};
 
     // host/src/governor: "[gov] memory +30s (WHERE): footprint 11800 MiB (budget 12000, 98%), ..."
     const std::string memory = last_line_from(log, "[gov] memory +");
@@ -395,7 +404,8 @@ RunEnd run_end(const std::string& log) {
     const std::string mib = memory.substr(held + 10, budget - held - 11);
     const bool full = comma != std::string::npos && std::atoi(memory.c_str() + comma + 2) >= 85;
     return {"", full ? "iOS probably closed it for its memory: it held " + mib + " at the last report, close to the limit. Close other apps, set Game graphics to Lightest and play again."
-                     : "The log gives no reason, so iOS probably closed it, mostly for memory. It held " + mib + " at the last report."};
+                     : "The log gives no reason, so iOS probably closed it, mostly for memory. It held " + mib + " at the last report.",
+            full ? Cause::Memory : Cause::Unknown};
 }
 
 bool ended_badly(const RunLogState& s) {

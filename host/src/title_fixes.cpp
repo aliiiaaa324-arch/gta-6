@@ -6,6 +6,11 @@
 #include "title_graphics.h"
 
 #include <gta6rt/isa.h>
+#ifdef __APPLE__
+#include <mach/mach.h>
+
+#include <gta6rt/mach_vm_compat.h>
+#endif
 
 #include <unistd.h>
 
@@ -330,6 +335,15 @@ bool take_the_drawn_size() {
 Values* g_values;
 gta6rt_gva g_reset_asked;
 
+bool peek([[maybe_unused]] std::uint64_t from, [[maybe_unused]] void* to, [[maybe_unused]] std::size_t size) {
+#ifdef __APPLE__
+    mach_vm_size_t got = 0;
+    return mach_vm_read_overwrite(mach_task_self(), from, size, reinterpret_cast<mach_vm_address_t>(to), &got) == KERN_SUCCESS && got == size;
+#else
+    return false;
+#endif
+}
+
 // The method of the title's device that says whether the frame's resources are to be made anew, whole: the byte it returns.
 void on_reset_asked(gta6rt_guest_frame* f, void*) {
     const std::uint64_t from = *reinterpret_cast<const std::uint64_t*>(f->rsp) - g_base;
@@ -550,7 +564,7 @@ void install_fixes(std::uint64_t exe_base, const std::string& state_dir) {
         g_filed.assign(std::istreambuf_iterator<char>(in), {});
         g_graphics.recall(g_filed);
     }
-    g_values = new Values(reinterpret_cast<std::uint8_t*>(g_base));
+    g_values = new Values(reinterpret_cast<std::uint8_t*>(g_base), &peek);
     choose(std::getenv("GTA6RT_TITLE_GRAPHICS"));
     make({{"graphics settings", &take_the_settings},
           {"graphics settings while it runs", &take_changes},
