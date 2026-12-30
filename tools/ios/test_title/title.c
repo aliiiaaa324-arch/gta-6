@@ -6,11 +6,11 @@
 // through list slot 146, a pipeline through slot 57 (the native description) and one through slot 10, textures read through descriptor
 // tables, buffers placed on its own memory (device slot 133), a compute pass, lists recorded by several threads at once, two queues that
 // wait for each other's values in memory (list slots 71 to 74), a compressed picture with its smaller sizes in its own memory (slots 133
-// and 70), and PresentX with a frame token.
+// and 70), a frame in many small submissions with its views in the title's own memory (device slot 14), and PresentX with a frame token.
 //
-// Command line, all optional: "scene=clear|draw|native|texture|memory|compute|threads|levels|all" (all, which is each but levels: that one
-// needs a graphics chip that reads BC1), "frames=N" (0: until the window closes). The exit code is 0, or the number of the step that failed
-// (enum Step); the last step is also in the log.
+// Command line, all optional: "scene=clear|draw|native|texture|memory|compute|threads|burst|levels|all" (all, which is each but burst and
+// levels: that one needs a graphics chip that reads BC1), "frames=N" (0: until the window closes). The exit code is 0, or the number of
+// the step that failed (enum Step); the last step is also in the log.
 typedef unsigned char u8;
 typedef unsigned short u16;
 typedef unsigned int u32;
@@ -116,10 +116,11 @@ enum Step {
     kStepTexture, kStepCompute, kStepInterval, kStepFrame, kStepPresent, kStepWait, kStepThreads, kStepOrder, kStepLevels,
 };
 enum { kWidth = 1280, kHeight = 720, kTextW = 256, kTextH = 64, kPitch = 1024, kFrames = 2, kRgba8 = 28 };
-enum { kClear = 0, kDraw = 1, kNative = 2, kTexture = 4, kCompute = 8, kMemory = 16, kThreads = 32, kAll = 63, kLevels = 64 };
-enum { kWorkers = 4, kJobs = 8, kTile = 32 };
+enum { kClear = 0, kDraw = 1, kNative = 2, kTexture = 4, kCompute = 8, kMemory = 16, kThreads = 32, kAll = 63, kLevels = 64, kBurst = 128 };
+enum { kWorkers = 4, kJobs = 8, kTile = 32, kTurns = 2 * kFrames };
 enum { kSide = 1024, kPiece = 256, kBc1 = 71, kNextAt = 10, kLargestAt = 20, kCopyAt = 30 };  // pictures with levels, and what comes when
-enum { kSrvText = 0, kSrvWaves = 1, kUavWaves = 2, kSrvTiles = 3, kSrvLevels = kSrvTiles + kFrames * kJobs, kViews = kSrvLevels + 7 };
+enum { kSrvText = 0, kSrvWaves = 1, kUavWaves = 2, kSrvTiles = 3, kSrvLevels = kSrvTiles + kFrames * kJobs, kSrvTurns = kSrvLevels + 7 };
+enum { kViews = kSrvTurns + kTurns * kJobs, kViewBytes = 32 };
 
 int _fltused = 0;
 void* memset(void* to, int value, u64 n) { u8* p = to; while (n--) *p++ = (u8)value; return to; }
@@ -433,12 +434,18 @@ static void make_content(u32 scene) {
         g_triangle = make_native_pipeline();
         say("native pipeline made", 0, 0);
     }
-    if (!(scene & (kTexture | kCompute | kThreads | kLevels))) return;
+    if (!(scene & (kTexture | kCompute | kThreads | kLevels | kBurst))) return;
 
-    const u32 view_desc[4] = {0, kViews, 1, 0};
-    hr = CALL(i32, g_device, kDevHeap, const u32*, const Guid*, void**)(g_device, view_desc, &kHeap, &g_view_heap);
+    struct { u32 type, count, visible, node; void* memory; u64 bytes; } view_desc = {0, kViews, 1, 0, 0, 0};
+    if (scene & kBurst) {  // as the retail title's: in its own memory, whose place and size follow the PC's description
+        view_desc.memory = XMemVirtualAlloc(0, 0x10000, 0x3000, 1, 4);
+        view_desc.bytes = kViews * kViewBytes;
+        need(view_desc.memory != 0, kStepTexture, "memory for the views", 0);
+    }
+    hr = CALL(i32, g_device, kDevHeap, const void*, const Guid*, void**)(g_device, &view_desc, &kHeap, &g_view_heap);
     need(hr >= 0 && g_view_heap, kStepTexture, "CreateDescriptorHeap", hr);
     g_view_cpu = CALL0(u64, g_view_heap, kHeapCpuStart);
+    need(!view_desc.memory || g_view_cpu == (u64)view_desc.memory, kStepTexture, "a heap in the title's own memory (device slot 14)", 0);
     g_view_gpu = CALL0(u64, g_view_heap, kHeapGpuStart);
     g_view_step = CALL(u32, g_device, kDevIncrement, u32)(g_device, 0);
     g_quad = make_pipeline(&kQuadVs, &kQuadPs, 1);
@@ -548,6 +555,31 @@ static void* make_list(u32 type, void** allocators) {
     return list;
 }
 
+// The texels of a tile: one of eight colours with a white edge, and a digit.
+static void paint_tile(u8* pixels, u32 look, u32 digit) {
+    const u32 colour = 0xFF000000 | (look & 1 ? 0xC0 : 0x30) | (look & 2 ? 0xC000 : 0x3000) | (look & 4 ? 0xC00000 : 0x300000);
+    for (u32 y = 0; y < kTile; ++y)
+        for (u32 x = 0; x < kTile; ++x) ((u32*)(pixels + y * kPitch))[x] = x % (kTile - 1) && y % (kTile - 1) ? colour : 0xFFFFFFFF;
+    const char number[2] = {(char)('1' + digit), 0};
+    draw_text(pixels, 13, 12, number, 0xFFFFFFFF);
+}
+// The list that copies a tile's texels into its texture and draws it, at the tile's place in this frame.
+static void record_tile(void* list, void* allocator, void* pipeline, void* texture, void* texels, u64 offset, u32 view, u32 id) {
+    begin(list, allocator);
+    barrier(list, texture, kSyncNone, kNoAccess, (u32)kAnyLayout, kSyncCopy, kCopyAccess, kCopyDest);
+    const CopyLocation to = {texture, 0, {{0}}}, from = {texels, 1, {{offset, kRgba8, kTile, kTile, 1, kPitch}}};
+    CALL(void, list, kListCopyTexture, const CopyLocation*, u32, u32, u32, const CopyLocation*, const void*)(list, &to, 0, 0, 0, &from, 0);
+    barrier(list, texture, kSyncCopy, kCopyAccess, kCopyDest, kSyncPixel, kReadAccess, kShaderRead);
+    draw_on(list, g_rtv_start + g_now.slot * g_rtv_step);
+    CALL(void, list, kListPipeline, void*)(list, pipeline);
+    CALL(void, list, kListTable, u32, u64)(list, 1, g_view_gpu + view * g_view_step);
+    Constants c = {g_now.seconds, (f32)kWidth / kHeight, {0, 0, 0, 0}, 0, (u32)g_now.frame};
+    const u32 turn = (u32)(g_now.frame + id * 8) % 64;
+    const f32 left = -0.9625f + 0.17f * (f32)id, bottom = -0.93f + 0.004f * (f32)(turn < 32 ? turn : 64 - turn);
+    draw_quad(list, &c, left, bottom, left + 0.15f, bottom + 0.2666667f, 0);
+    end(list);
+}
+
 static void do_job(u32 id, u32 thread) {
     Job* const j = &g_job[id];
     const u64 frame = g_now.frame;
@@ -561,28 +593,8 @@ static void do_job(u32 id, u32 thread) {
     j->texture[slot] = make_texture(kRgba8, kTile, kTile, 0, 0, kStepThreads);
     const SrvDesc srv = {kRgba8, 4, 0x1688, 0, {{0, 1, 0, 0}}};
     CALL(void, g_device, kDevSrv, void*, const SrvDesc*, u64)(g_device, j->texture[slot], &srv, g_view_cpu + view * g_view_step);
-
-    u8* const pixels = j->pixels[slot];
-    const u32 colour = 0xFF000000 | (id & 1 ? 0xC0 : 0x30) | (id & 2 ? 0xC000 : 0x3000) | (id & 4 ? 0xC00000 : 0x300000);
-    for (u32 y = 0; y < kTile; ++y)
-        for (u32 x = 0; x < kTile; ++x) ((u32*)(pixels + y * kPitch))[x] = x % (kTile - 1) && y % (kTile - 1) ? colour : 0xFFFFFFFF;
-    char number[4] = "0";
-    number[0] = (char)('1' + thread);
-    draw_text(pixels, 13, 12, number, 0xFFFFFFFF);
-
-    begin(j->list, j->allocator[slot]);
-    barrier(j->list, j->texture[slot], kSyncNone, kNoAccess, (u32)kAnyLayout, kSyncCopy, kCopyAccess, kCopyDest);
-    const CopyLocation to = {j->texture[slot], 0, {{0}}}, from = {j->upload[slot], 1, {{0, kRgba8, kTile, kTile, 1, kPitch}}};
-    CALL(void, j->list, kListCopyTexture, const CopyLocation*, u32, u32, u32, const CopyLocation*, const void*)(j->list, &to, 0, 0, 0, &from, 0);
-    barrier(j->list, j->texture[slot], kSyncCopy, kCopyAccess, kCopyDest, kSyncPixel, kReadAccess, kShaderRead);
-    draw_on(j->list, g_rtv_start + slot * g_rtv_step);
-    CALL(void, j->list, kListPipeline, void*)(j->list, j->pipeline);
-    CALL(void, j->list, kListTable, u32, u64)(j->list, 1, g_view_gpu + view * g_view_step);
-    Constants c = {g_now.seconds, (f32)kWidth / kHeight, {0, 0, 0, 0}, 0, (u32)frame};
-    const u32 turn = (u32)(frame + id * 8) % 64;
-    const f32 left = -0.9625f + 0.17f * (f32)id, bottom = -0.93f + 0.004f * (f32)(turn < 32 ? turn : 64 - turn);
-    draw_quad(j->list, &c, left, bottom, left + 0.15f, bottom + 0.2666667f, 0);
-    end(j->list);
+    paint_tile(j->pixels[slot], id, thread);
+    record_tile(j->list, j->allocator[slot], j->pipeline, j->texture[slot], j->upload[slot], 0, view, id);
 
     AcquireSRWLockExclusive(&g_lock);
     ++g_jobs_of[thread];
@@ -662,6 +674,67 @@ static void submit_threads(u64 frame, u32 slot, f32 seconds) {
     CALL(void, g_queue, kQueueExecute, u32, void* const*)(g_queue, kJobs + 2, lists);
 }
 
+// ---- burst: a frame handed over in many small submissions, as the retail title does. What each of them reads, a tile's texels and the
+// view of the texture they go to, is written into the title's own memory right before it, over what the frame before the last had there;
+// texels or a view from then show as the wrong colour.
+static struct { void *list, *allocator[kFrames], *upload[kFrames], *texture[kTurns]; u8* pixels[kFrames]; } g_tile[kJobs];
+enum { kAcross = kTilePage - kTile / 2 * kPitch };  // where the texels start: half of them lie on the second page
+
+// A buffer on two pages of the title's memory that follow each other the wrong way round. An engine cannot show the GPU such pages in
+// place, as it does with one page or a run of them: it has to keep a copy.
+static void* make_apart(u8** pixels) {
+    u64 pages[2], turned[2], count = 2;
+    need(XMemAllocatePhysicalPages(0, &count, pages) && count == 2, kStepTexture, "XMemAllocatePhysicalPages", 0);
+    turned[0] = pages[1];
+    turned[1] = pages[0];
+    void* const window = XMemVirtualAlloc(0, 2 * kTilePage, 0x20402000, 1, 4);
+    need(window && XMemMapPhysicalPages(window, 2, turned), kStepTexture, "XMemMapPhysicalPages", 0);
+    const ResourceDesc desc = {1, 0, 2 * kTilePage, 1, 1, 1, 0, 1, 0, 1, 0};
+    void* made = 0;
+    const i32 hr = CALL(i32, g_device, kDevPlacedX, void*, const ResourceDesc*, u32, const void*, const Guid*, void**)(
+        g_device, window, &desc, (u32)kAnyLayout, 0, &kResource, &made);
+    need(hr >= 0 && made, kStepTexture, "a buffer on pages of the title's memory (device slot 133)", hr);
+    *pixels = (u8*)window + kAcross;
+    return made;
+}
+
+static void make_burst(void) {
+    g_end_list = make_list(0, g_end_allocator);
+    const SrvDesc srv = {kRgba8, 4, 0x1688, 0, {{0, 1, 0, 0}}};
+    for (u32 id = 0; id < kJobs; ++id) {
+        g_tile[id].list = make_list(0, g_tile[id].allocator);
+        for (u32 i = 0; i < kFrames; ++i) g_tile[id].upload[i] = make_apart(&g_tile[id].pixels[i]);
+        for (u32 i = 0; i < kTurns; ++i) {
+            g_tile[id].texture[i] = make_texture(kRgba8, kTile, kTile, 0, 0, kStepTexture);
+            CALL(void, g_device, kDevSrv, void*, const SrvDesc*, u64)(g_device, g_tile[id].texture[i], &srv,
+                                                                     g_view_cpu + (kSrvTurns + id * kTurns + i) * g_view_step);
+        }
+    }
+    say("lists of a burst made", 0, 0);
+}
+
+static void submit_burst(u64 frame, u32 slot, f32 seconds) {
+    const u32 turn = (u32)(frame % kTurns);
+    g_now.frame = frame;
+    g_now.slot = slot;
+    g_now.seconds = seconds;
+    for (u32 id = 0; id < kJobs; ++id)
+        record_tile(g_tile[id].list, g_tile[id].allocator[slot], g_quad, g_tile[id].texture[turn], g_tile[id].upload[slot], kAcross,
+                    kSrvTiles + slot * kJobs + id, id);
+    begin(g_end_list, g_end_allocator[slot]);
+    barrier(g_end_list, g_target[slot], kSyncTarget, kTargetAccess, kRenderTarget, kSyncNone, kNoAccess, kCommon);
+    end(g_end_list);
+
+    CALL(void, g_queue, kQueueExecute, u32, void* const*)(g_queue, 1, &g_list);
+    for (u32 id = 0; id < kJobs; ++id) {
+        paint_tile(g_tile[id].pixels[slot], (u32)(id + frame / kFrames) % kJobs, id);
+        memcpy((void*)(g_view_cpu + (kSrvTiles + slot * kJobs + id) * g_view_step), (const void*)(g_view_cpu + (kSrvTurns + id * kTurns + turn) * g_view_step),
+               kViewBytes);
+        CALL(void, g_queue, kQueueExecute, u32, void* const*)(g_queue, 1, &g_tile[id].list);
+    }
+    CALL(void, g_queue, kQueueExecute, u32, void* const*)(g_queue, 1, &g_end_list);
+}
+
 static void record(u32 scene, u64 frame, u32 slot, f32 seconds) {
     begin(g_list, g_allocator[slot]);
     Constants c = {seconds, (f32)kWidth / kHeight, {0, 0, 0, 0}, 0, (u32)frame};
@@ -719,7 +792,8 @@ static void record(u32 scene, u64 frame, u32 slot, f32 seconds) {
             }
         }
     }
-    if (!(scene & kThreads)) barrier(g_list, g_target[slot], kSyncTarget, kTargetAccess, kRenderTarget, kSyncNone, kNoAccess, kCommon);
+    if (!(scene & (kThreads | kBurst)))
+        barrier(g_list, g_target[slot], kSyncTarget, kTargetAccess, kRenderTarget, kSyncNone, kNoAccess, kCommon);
     end(g_list);
 }
 
@@ -739,13 +813,14 @@ void start(void) {
     const u32 scene = is(name, "clear") ? kClear : is(name, "draw") ? kDraw : is(name, "native") ? kDraw | kNative
                       : is(name, "texture") ? kDraw | kTexture : is(name, "memory") ? kDraw | kTexture | kMemory
                       : is(name, "compute") ? kDraw | kCompute : is(name, "threads") ? kDraw | kCompute | kThreads
-                      : is(name, "levels") ? kDraw | kLevels : kAll;
+                      : is(name, "levels") ? kDraw | kLevels : is(name, "burst") ? kDraw | kBurst : kAll;
     u64 frames = 0;
     for (const char* p = option(line, "frames="); p && *p >= '0' && *p <= '9'; ++p) frames = frames * 10 + (u64)(*p - '0');
     say("scene ", scene, 10);
     make_device();
     make_content(scene);
     if (scene & kThreads) make_threads();
+    if (scene & kBurst) make_burst();
 
     i32 hr = CALL(i32, g_device, kDevInterval, void*, u32, u32, u32)(g_device, 0, 16667, 1, 0);
     need(hr >= 0, kStepInterval, "SetFrameIntervalX", hr);
@@ -773,6 +848,8 @@ void start(void) {
         if (scene & kThreads) {
             do_jobs(frame, slot, seconds);
             submit_threads(frame, slot, seconds);
+        } else if (scene & kBurst) {
+            submit_burst(frame, slot, seconds);
         } else {
             CALL(void, g_queue, kQueueExecute, u32, void* const*)(g_queue, 1, &g_list);
         }

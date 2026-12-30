@@ -95,6 +95,10 @@ jobs:
         run: |
           clang++ -std=c++20 -O1 -Wall -Wextra -Werror -fsanitize=address,undefined -Id3d12_metal/src d3d12_metal/tests/title_texture_registry_test.cpp -o /tmp/title_texture_registry_test
           /tmp/title_texture_registry_test
+      - name: Shared passes test (batches that share a pass over the title's memory see every write made before them)
+        run: |
+          clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror -pthread -fsanitize=thread -Id3d12_metal/src d3d12_metal/tests/refresh_order_test.cpp -o /tmp/refresh_order_test
+          /tmp/refresh_order_test
       - name: Left-out draws test (what the renderer leaves out is said once, with the reason, and said again when it is back)
         run: |
           clang++ -std=c++20 -Wall -Wextra -Werror -pthread -fsanitize=address,undefined -Id3d12_metal/src d3d12_metal/tests/left_out_test.cpp -o /tmp/left_out_test
@@ -200,7 +204,7 @@ jobs:
       - name: iOS renderer choice test (Metal when its shader texts are there, and every setting one the engine reads)
         run: |
           clang++ -std=c++20 -Wall -Wextra -Werror host/tests/ios_metal_route_test.cpp -o /tmp/ios_metal_route_test
-          /tmp/ios_metal_route_test d3d12_metal/platform/backend_select.cpp d3d12_metal/shims/d3d12_metal_device.cpp shims_core/src/xmem.cpp host/src/title_fixes.cpp metal/src/mtl_queue.mm
+          /tmp/ios_metal_route_test d3d12_metal/platform/backend_select.cpp d3d12_metal/shims/d3d12_metal_device.cpp d3d12_metal/src/metal_context.cpp shims_core/src/xmem.cpp host/src/title_fixes.cpp metal/src/mtl_queue.mm
       - name: iOS launch arguments test (the overlay mapping, the title's hang watchdog kept kicked, every option one main.cpp parses)
         run: |
           clang++ -std=c++17 -Wall -Wextra -Werror host/tests/ios_launch_args_test.cpp -o /tmp/ios_launch_args_test
@@ -639,7 +643,7 @@ jobs:
           codesign --force --sign - "$PT" || true
           PKG="$PWD/tools/ios/test_title/package"; mkdir -p shots-engine
           set +e
-          for scene in clear draw native texture memory compute threads levels all; do
+          for scene in clear draw native texture memory compute threads burst levels all; do
             DUMP="$RUNNER_TEMP/title-$scene"; rm -rf "$DUMP"; mkdir -p "$DUMP"
             echo "---- scene $scene"
             xcrun simctl spawn "$UDID" "$PT" --package "$PKG" --exe "$PKG/test_title.exe" --shaders "$PKG/shaders/apple/spirv" \

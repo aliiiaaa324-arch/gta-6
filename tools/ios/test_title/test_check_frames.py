@@ -55,11 +55,12 @@ def frame(parts, upside_down=False, mirrored_text=False, number=0):
         for i, colour in enumerate(c.LEVELS):
             box(64 + 304 * i, 234, 304 + 304 * i, 486, colour)
         box(512, 522, 768, 702, c.LEVELS[1])
-    if "j" in parts:
+    if "j" in parts or "u" in parts:
         for i in range(8):
+            look = c.burst_look(i, number) if "u" in parts else i
             x, y = (math.ceil(v - 0.5) for v in c.tile_place(i, number))
             box(x, y, x + 96, y + 96, (255, 255, 255))
-            box(x + 3, y + 3, x + 93, y + 93, tuple(0xC0 if i >> bit & 1 else 0x30 for bit in range(3)))
+            box(x + 3, y + 3, x + 93, y + 93, tuple(0xC0 if look >> bit & 1 else 0x30 for bit in range(3)))
     return png(rows)
 
 
@@ -89,6 +90,15 @@ class CheckFrames(unittest.TestCase):
         for number in (1, 9, 32, 40, 63, 90):
             self.assertEqual(self.failed("threads", frame("bcj", number=number), number), [], number)
             self.assertEqual(len(self.failed("threads", frame("bcj", number=number - 1), number)), 1, number)
+
+    def test_a_tile_with_what_an_older_frame_had_is_found(self):
+        looks = c.burst_look
+        for number in (2, 9, 16, 33):
+            self.assertEqual(self.failed("burst", frame("bu", number=number), number), [], number)
+            c.burst_look = lambda i, n: looks(i, n - 2 if i == 5 else n)  # the sixth tile as the frame before the last had it
+            stale = frame("bu", number=number)
+            c.burst_look = looks
+            self.assertEqual([t.split("wrong: ")[1] for t in self.failed("burst", stale, number)], ["6)"], number)
 
     def test_orientation(self):
         self.assertTrue(self.failed("draw", frame("b", upside_down=True)))
