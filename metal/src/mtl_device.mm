@@ -552,9 +552,14 @@ void MetalDevice::probe_caps() {
 #else
     if (@available(macOS 26.0, *)) caps_.family_metal4 = [device_ supportsFamily:MTLGPUFamilyMetal4];
 #endif
-    // By selector: neither the iOS 18.5 nor the macOS 26.2 SDK (Xcode 26.3) declares the property.
+    // By selector: neither the iOS 18.5 nor the macOS 26.2 SDK (Xcode 26.3) declares the property. A virtual Mac's GPU says that it
+    // responds to it and then raises NSInvalidArgumentException.
     const SEL sparse = NSSelectorFromString(@"supportsPlacementSparse");
-    caps_.placement_sparse = [device_ respondsToSelector:sparse] && ((BOOL(*)(id, SEL))objc_msgSend)(device_, sparse);
+    @try {
+        caps_.placement_sparse = [device_ respondsToSelector:sparse] && ((BOOL(*)(id, SEL))objc_msgSend)(device_, sparse);
+    } @catch (NSException*) {
+        caps_.placement_sparse = false;
+    }
     caps_.unified_memory = device_.hasUnifiedMemory;
     caps_.barycentrics = device_.supportsShaderBarycentricCoordinates;
 #if TARGET_OS_IPHONE
