@@ -5,8 +5,10 @@ name: App pages
 
 on:
   push:
-    branches: ["claude/**"]
-    paths: ["ios/App/**", ".github/workflows/ios-screens.yml"]
+    branches: ["probe/pages"]
+
+permissions:
+  contents: write
 
 jobs:
   pages:
@@ -63,49 +65,18 @@ jobs:
           }
           EOS
 
-      - name: Take the main pictures
+      - name: Take the pictures
         env:
           MAC: ${{ matrix.mac }}
         run: |
           source shots.sh
-          SHOT_WAIT=15 shot 01-home
-          SHOT_WAIT=25 shot 02-home-with-files $FOLDER
-          shot 03-performance -via-tab 2 -via-section Performance
-          shot 08-graphics -via-tab 2 -via-section Graphics
-          shot 19-buttons -via-page game
-          SHOT_WAIT=20 shot 19-performance-panel -via-page game -via-demo-frames 1 -via.hud full
-          # The display's own rate: the Simulator's GPU cannot run the engine.
-          SHOT_WAIT=16 shot 25-frame-test-measuring -via-frame-test 1 -via-demo-frames 1
-          SHOT_WAIT=48 shot 26-frame-test-result -via-frame-test 1 -via-demo-frames 1
-          shot 21-buttons-editor-one -via-edit fire -via-edit-size 1.5
-          shot 13-support -via-tab 1 $FOLDER
+          SHOT_WAIT=20 shot 03-performance -via-tab 2 -via-section Performance
+          SHOT_WAIT=18 shot 25-frame-test-measuring -via-frame-test 1 -via-demo-frames 1
+          SHOT_WAIT=52 shot 26-frame-test-result -via-frame-test 1 -via-demo-frames 1
+          shot 27-performance-after -via-tab 2 -via-section Performance
           publish
-
-      - name: Take the others
-        env:
-          MAC: ${{ matrix.mac }}
-        run: |
-          source shots.sh
-          shot 04-performance-boost -via-tab 2 -via-section Performance -via.boost on
-          shot 04-performance-sizes -via-tab 2 -via-section Performance -via-scroll 330
-          shot 04-performance-changed -via-tab 2 -via-section Performance -via.stepsAfterBadEnd '{of="";steps=m1;}'
-          shot 05-performance-lower-end -via-tab 2 -via-section Performance -via-scroll 99999
-          shot 06-display -via-tab 2 -via-section Display
-          shot 07-saves -via-tab 2 -via-section Saves
-          shot 09-advanced -via-tab 2 -via-section Advanced
-          shot 10-settings-controls -via-tab 2 -via-section Controls
-          shot 11-game-files -via-tab 2 -via-section "Game files" $FOLDER
-          shot 12-storage -via-tab 2 -via-section Storage $FOLDER
-          shot 14-support-jit -via-tab 1 -via-section JIT
-          shot 15-support-phone -via-tab 1 -via-section "This phone"
-          shot 16-support-help -via-tab 1 -via-section Help
-          shot 17-controls -via-tab 3
-          shot 18-controller -via-tab 3 -via-section Controller -via-demo-pad 1
-          shot 20-buttons-editor -via-edit all
-          shot 22-buttons-editor-driving -via-edit d.gas -via-edit-size 1.3
-          shot 23-menu-over-the-game -via-page menu
-          shot 24-layers -via-page layers
-          publish
+          for report in $(ls -t ~/Library/Logs/DiagnosticReports/PortBeta*.ips 2>/dev/null | head -2); do echo "== $report"; head -c 9000 "$report"; done
+          cat ended_by_itself.txt || true
 
       - name: The app stayed open for every picture
         run: |
