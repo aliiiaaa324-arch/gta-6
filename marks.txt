@@ -1,0 +1,142 @@
+0.001	jit needs
+0.001	say intro
+0.001	wait 3.6
+3.603	say home
+3.603	wait 4.4
+8.007	tab Settings
+8.757	tap Game files
+9.490	say files
+9.490	wait 3.4
+12.896	tap Select
+13.649	wait 1.9
+15.553	touch In a ZIP or RAR
+16.278	wait 0.2
+16.482	back
+17.086	import /Users/runner/work/gta-6/gta-6/Pocket VI test program.zip
+18.370	say found
+18.370	wait 3.6
+21.974	say shaders
+21.974	shaders
+21.974	wait 3.4
+25.378	tab Support
+26.120	tap JIT
+26.849	say jit
+26.849	wait 5.0
+31.853	say jit1
+31.853	wait 4.2
+36.057	say jit2
+36.057	wait 5.2
+41.261	scroll 170
+42.020	say jit3
+42.020	wait 6.0
+48.024	scroll 200
+48.590	say jit4
+48.590	wait 4.6
+53.195	scroll -600
+53.965	say jit5
+53.965	wait 2.0
+55.966	touch Enable JIT
+56.699	jit working
+56.738	wait 2.6
+59.341	jit ready
+59.344	say jit6
+59.344	wait 4.8
+64.145	tab Play
+64.882	say play
+64.882	wait 4.0
+68.886	tab Settings
+69.620	tap Performance
+70.370	say perf
+70.370	wait 2.6
+72.974	tap Fastest
+73.720	wait 1.0
+74.724	tap Recommended
+75.457	wait 0.8
+76.262	say boost
+76.262	flip FPS Boost
+77.007	wait 2.4
+79.407	flip FPS Boost
+80.146	wait 0.4
+80.549	say steady
+80.549	pick Frame rate=Max
+82.757	wait 0.9
+83.657	pick Frame rate=Steady
+85.745	wait 1.6
+87.349	scroll 230
+88.178	say size
+88.178	wait 1.6
+89.782	pick Enlarged to=1080p
+91.840	wait 1.8
+93.641	scroll 330
+94.583	say city
+94.583	wait 1.2
+95.786	pick Cars=Half
+98.586	wait 1.8
+100.391	tap Display
+101.124	say display
+101.124	wait 2.2
+103.328	pick Performance panel=Full
+105.378	wait 2.2
+107.582	tap Graphics
+108.332	say graphics
+108.332	wait 1.6
+109.936	pick Reflections=High
+111.995	wait 0.6
+112.599	scroll 420
+113.653	wait 0.8
+114.457	scroll 600
+115.728	wait 1.2
+116.932	tap Advanced
+117.724	say advanced
+117.724	wait 3.6
+121.328	tap Saves
+122.061	say saves
+122.061	wait 3.4
+125.465	tap Storage
+126.199	say storage
+126.199	wait 3.2
+129.403	tab Controls
+130.153	say controls
+130.153	wait 1.6
+131.757	slide Opacity=0.9
+133.286	wait 0.8
+134.090	tap Edit
+134.828	say edit
+134.828	wait 1.4
+136.232	slide All sizes=0.75
+137.761	wait 0.3
+138.065	slide All sizes=0.45
+139.595	wait 0.3
+139.899	choose fire
+140.303	wait 0.4
+140.707	slide Size=0.8
+142.232	wait 1.0
+143.236	slide Size=0.4
+144.765	wait 0.6
+145.370	tap Done
+146.099	wait 0.5
+146.604	tap Controller
+147.386	say controller
+147.386	wait 3.6
+150.991	game
+151.970	say menu
+151.970	wait 1.4
+153.374	menu
+154.090	wait 1.4
+155.495	pick Cars=Few
+157.565	wait 0.6
+158.170	scroll 260
+159.032	wait 1.2
+160.236	scroll 900
+160.990	wait 0.6
+161.595	tap Close the game screen
+162.324	wait 0.6
+162.928	tab Support
+163.661	tap Help
+164.399	say help
+164.399	wait 4.6
+169.003	tab Play
+169.736	say end
+169.736	wait 5.5
+175.237	say over
+175.237	wait 0.6
