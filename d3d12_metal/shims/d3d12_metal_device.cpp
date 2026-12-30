@@ -1983,7 +1983,9 @@ struct DeviceState {
     mutable std::mutex shadow_mutex;  // nothing else is taken under it but the ShadowPages' own locks
     std::vector<ShadowPagesPtr> shadows;
     std::vector<leonida::CopyPool::Task> shadow_tasks;  // refresh_shadows, under shadow_mutex
-    std::uint64_t shadow_submissions = 0;
+    leonida::RefreshPasses shadow_passes;
+    std::uint64_t shadow_shared_logged = 0;
+    std::uint64_t shadow_submissions = 0;  // passes
     std::uint64_t shadow_logged = 0;    // shadow_submissions at the last log line
     std::chrono::steady_clock::time_point shadow_log_time{};
     std::uint64_t shadow_bytes = 0;     // copied since the last log line
@@ -2094,21 +2096,26 @@ struct DeviceState {
                      static_cast<unsigned long long>(pool_mirror_refused.load(std::memory_order_relaxed)));
     }
     // heaps / pages: whether this submission refreshes the console heaps and the slot-133 shadows and title windows
-    // (LEONIDA_REFRESH_PER_FRAME leaves some submissions without them).
-    void refresh_shadows(bool heaps = true, bool pages = true) {
+    // (LEONIDA_REFRESH_PER_FRAME leaves some submissions without them). `arrived`: when its batch could start, on the
+    // context's refresh clock.
+    void refresh_shadows(std::uint64_t arrived, bool heaps, bool pages) {
         using clock = std::chrono::steady_clock;
         // First, and without shadow_mutex: fixing a console heap's slots can make a title window (add_shadow).
         const auto heaps_start = clock::now();
         if (heaps) {
             const leonida::submit_phases::Scope timed(leonida::submit_phases::heaps);
-            refresh_console_heaps();
+            refresh_console_heaps(arrived);
         }
         heap_ms += std::chrono::duration<double, std::milli>(clock::now() - heaps_start).count();
         probe_census();  // LOCAL DIAGNOSTIC
         if (!pages) return;
         const leonida::submit_phases::Scope timed(leonida::submit_phases::shadows);
+        // A copy made after the batch arrived serves it (GTA6RT_METAL_HEAP_COMBINE), also one that add_shadow filled.
+        const auto covered = [&] { return console_heap_combine() && shadow_passes.cover(arrived); };
+        if (covered()) return;
         std::lock_guard lock(shadow_mutex);
-        if (shadows.empty()) return;
+        if (shadows.empty() || covered()) return;
+        const std::uint64_t began = context->refresh_clock().tick();
         const auto start = clock::now();
         // LEONIDA_SHADOW_ALIAS_MS (0 by default: every submission): pages xmem maps at two addresses, which no guard
         // can watch, are copied at most this often. After the story load they were 59 MiB a submission (speed-6); a
@@ -2134,6 +2141,7 @@ struct DeviceState {
         leonida::CopyPool::get().run(shadow_tasks, [](std::uint8_t* to, const std::uint8_t* from, std::size_t bytes) {
             copy_run(to, from, bytes, false);
         });
+        if (copy_aliased) shadow_passes.completed(began);
         const auto now = clock::now();
         const double ms = std::chrono::duration<double, std::milli>(now - start).count();
         shadow_ms += ms;
@@ -2146,9 +2154,11 @@ struct DeviceState {
             size += s->size(), faults += s->faults(), copies += s->targets(), watched += s->watched_bytes(),
                 hot += s->hot_bytes();
         const double count = double(shadow_submissions - shadow_logged);
+        const std::uint64_t shared = shadow_passes.shared();
         std::fprintf(stderr,
                      "[rt] d3d12: slot-133 shadow buffers and title windows (%llu KiB in %llu copies, %zu trackers, "
-                     "%zu title windows; %llu KiB of pages write-watched, %llu KiB hot): submissions %llu-%llu copied %.1f KiB each "
+                     "%zu title windows; %llu KiB of pages write-watched, %llu KiB hot): passes %llu-%llu (%llu more submissions "
+                     "shared one) copied %.1f KiB each "
                      "from the title's pages in %.3f ms on average (%.3f max; console heaps %.3f ms), %.1f VirtualQuery, "
                      "%.1f VirtualProtect and %.1f GetWriteWatch calls (%.1f pages found written) and %.1f trackers "
                      "walked in full per refresh, %llu write faults; copies on %u threads\n",
@@ -2156,7 +2166,8 @@ struct DeviceState {
                      shadows.size(), title_window_count.load(std::memory_order_relaxed),
                      static_cast<unsigned long long>(watched / 1024), static_cast<unsigned long long>(hot / 1024),
                      static_cast<unsigned long long>(shadow_logged + 1),
-                     static_cast<unsigned long long>(shadow_submissions), double(shadow_bytes) / 1024.0 / count,
+                     static_cast<unsigned long long>(shadow_submissions),
+                     static_cast<unsigned long long>(shared - shadow_shared_logged), double(shadow_bytes) / 1024.0 / count,
                      shadow_ms / count, shadow_max_ms, heap_ms / count, double(shadow_queries) / count,
                      double(shadow_protects) / count, double(shadow_asks) / count, double(shadow_written) / count,
                      double(shadow_walks) / count,
@@ -2172,6 +2183,7 @@ struct DeviceState {
         if (shadow_census_on()) shadow_census();
         shadow_copy_bytes = {};
         shadow_logged = shadow_submissions;
+        shadow_shared_logged = shared;
         shadow_log_time = now;
         shadow_bytes = shadow_queries = shadow_protects = shadow_walks = shadow_asks = shadow_written = 0;
         shadow_ms = shadow_max_ms = heap_ms = 0;
@@ -5859,6 +5871,7 @@ struct DeviceState {
         };
         SlotBits empty_slots;
         std::uint32_t next_empty = 0;
+        std::uint64_t empty_wait = 0;  // submissions since empty slots were last tried
         std::size_t retry_at = 0;  // where retry_console_slots goes on
         // sweep_retired_tsharps: T#s retired textures lost, being looked for (now) and logged since (next)
         std::unordered_set<std::uint64_t> retired_now, retired_next;
@@ -6225,7 +6238,8 @@ struct DeviceState {
     }
 
     // The slots of a heap copy not settled yet: fixed again, and kept while they are still not. Round robin, for at
-    // most LEONIDA_CONSOLE_RETRY_US a submission (500 by default, 0: all of them every time): during the story load
+    // most LEONIDA_CONSOLE_RETRY_US a submission (500 by default, 0: all of them every time; a refresh that serves
+    // several has the time of each, up to four): during the story load
     // thousands of T#s name textures that come much later, and trying them all at every submission cost hundreds of
     // milliseconds each. One not reached waits a few submissions more for its texture.
     void retry_console_slots(ConsoleHeap& heap) {
@@ -6234,6 +6248,7 @@ struct DeviceState {
             const DWORD n = GetEnvironmentVariableA("LEONIDA_CONSOLE_RETRY_US", text, sizeof(text));
             return n > 0 && n < sizeof(text) ? std::strtoull(text, nullptr, 10) : 500ull;
         }();
+        const auto limit = std::chrono::microseconds(budget_us * std::min<std::uint64_t>(heap_served, 4));
         const auto start = std::chrono::steady_clock::now();
         std::size_t i = heap.retry_at, visited = 0;
         const std::size_t total = heap.retries.size();
@@ -6250,9 +6265,7 @@ struct DeviceState {
             } else {
                 ++i;
             }
-            if (budget_us && !(visited & 31) &&
-                std::chrono::steady_clock::now() - start >= std::chrono::microseconds(budget_us))
-                break;
+            if (budget_us && !(visited & 31) && std::chrono::steady_clock::now() - start >= limit) break;
         }
         heap.retry_at = i;
         heap.retried += visited;
@@ -6661,7 +6674,9 @@ struct DeviceState {
         const auto t2 = clock::now();
         // A settled zero can acquire GPU backing without a CPU map event. Probe at most eight in
         // round-robin order every 32 submissions. Keep texture and copy-budget retries independent.
-        if ((heap.refreshes & 31) == 31 && !heap.empty_slots.empty()) {
+        heap.empty_wait += heap_served;
+        if (heap.empty_wait >= 32 && !heap.empty_slots.empty()) {
+            heap.empty_wait = 0;
             std::size_t it = heap.empty_slots.next_from(heap.next_empty);
             const auto count = (std::min)(std::size_t{8}, heap.empty_slots.size());
             for (std::size_t n = 0; n < count && !heap.empty_slots.empty(); ++n) {
@@ -6691,11 +6706,8 @@ struct DeviceState {
     }
 
     // GTA6RT_METAL_HEAP_COMBINE (1 by default, 0: every submission refreshes): a submission only needs the heap copies
-    // to hold every title write made before it arrived. Arrivals and refresh starts are ordered under
-    // console_refresh_order_mutex, so a refresh numbered past the arrival's count started after it and saw all such
-    // writes; a submission that finds one of those completed when it gets console_heap_mutex returns without its own.
-    // With several submitting threads (fr10-h: phases at 140-225% of the wall time) the waiters behind one refresh
-    // then share the next one instead of running one each.
+    // and title windows to hold every title write made before it arrived, so one that finds a refresh completed that
+    // began after that goes without its own (refresh_order.h).
     static bool console_heap_combine() {
         static const bool on = [] {
             const char* v = std::getenv("GTA6RT_METAL_HEAP_COMBINE");
@@ -6714,11 +6726,11 @@ struct DeviceState {
         }();
         return every;
     }
-    std::mutex console_refresh_order_mutex;
-    std::uint64_t console_refresh_started = 0;    // console_refresh_order_mutex
-    std::uint64_t console_refresh_completed = 0;  // console_heap_mutex
+    leonida::RefreshPasses heap_passes;
+    std::uint64_t heap_shared_logged = 0, heap_shared_seen = 0;  // heap_passes.shared() at the last log line and refresh
+    std::uint64_t heap_served = 1;  // submissions the refresh now running stands for, itself among them
     struct CombineStats {
-        std::uint64_t arrivals = 0, refreshes = 0, covered = 0;
+        std::uint64_t refreshes = 0;
         double wait_ms = 0, wait_max_ms = 0, refresh_ms = 0;
         std::uint64_t verify_covered = 0, verify_covered_stale = 0, verify_control = 0, verify_control_stale = 0;
         std::uint64_t verify_slots = 0, verify_unreadable = 0;
@@ -6784,30 +6796,30 @@ struct DeviceState {
     }
 
     // Before every submission, ahead of the slot-133 shadows.
-    void refresh_console_heaps() {
+    void refresh_console_heaps(std::uint64_t arrived_at) {
         using clock = std::chrono::steady_clock;
         const bool combine = console_heap_combine();
         const std::uint64_t verify = console_heap_combine_verify();
         std::vector<CombineSnapshot> snaps;
-        if (verify && combine_arrivals.fetch_add(1, std::memory_order_relaxed) % verify == verify - 1)
+        if (verify && combine_arrivals.fetch_add(1, std::memory_order_relaxed) % verify == verify - 1) {
             combine_snapshot(snaps);
-        std::uint64_t need = 0;
-        {
-            std::lock_guard order(console_refresh_order_mutex);
-            need = console_refresh_started + 1;
+            arrived_at = context->refresh_clock().tick();  // the snapshot is what this one has to find
         }
+        if (combine && snaps.empty() && heap_passes.cover(arrived_at)) return;
         const auto arrived = clock::now();
         std::lock_guard lock(console_heap_mutex);
         const auto entered = clock::now();
         auto& cs = combine_stats;
-        ++cs.arrivals;
         const double waited = std::chrono::duration<double, std::milli>(entered - arrived).count();
         cs.wait_ms += waited;
         cs.wait_max_ms = std::max(cs.wait_max_ms, waited);
         const auto log_combine = [&](clock::time_point now) {
             if (cs.log_time == clock::time_point{}) cs.log_time = now;
             if (now - cs.log_time < std::chrono::seconds(10)) return;
-            const double n = double(std::max<std::uint64_t>(1, cs.arrivals));
+            const std::uint64_t shared = heap_passes.shared(), covered = shared - heap_shared_logged;
+            heap_shared_logged = shared;
+            const std::uint64_t arrivals = cs.refreshes + covered;
+            const double n = double(std::max<std::uint64_t>(1, arrivals));
             std::uint64_t live_runs = 0, live_slots = 0;
             double live_ms = 0;
             for (const auto& heap : console_heaps) {
@@ -6824,8 +6836,8 @@ struct DeviceState {
                          "refresh that started after them; lock wait %.3f ms a submission (%.1f max), refresh %.3f ms; "
                          "verify: %llu covered %llu stale slots, %llu control %llu stale, %llu slots compared, %llu pages "
                          "unreadable\n",
-                         combine ? "combined" : "one a submission", static_cast<unsigned long long>(cs.arrivals),
-                         static_cast<unsigned long long>(cs.refreshes), static_cast<unsigned long long>(cs.covered),
+                         combine ? "combined" : "one a submission", static_cast<unsigned long long>(arrivals),
+                         static_cast<unsigned long long>(cs.refreshes), static_cast<unsigned long long>(covered),
                          cs.wait_ms / n, cs.wait_max_ms, cs.refresh_ms / double(std::max<std::uint64_t>(1, cs.refreshes)),
                          static_cast<unsigned long long>(cs.verify_covered),
                          static_cast<unsigned long long>(cs.verify_covered_stale),
@@ -6836,8 +6848,7 @@ struct DeviceState {
             cs = CombineStats{};
             cs.log_time = now;
         };
-        if (combine && console_refresh_completed >= need) {
-            ++cs.covered;
+        if (combine && heap_passes.cover(arrived_at)) {
             if (!snaps.empty()) {
                 ++cs.verify_covered;
                 cs.verify_covered_stale += combine_stale(snaps);
@@ -6845,12 +6856,11 @@ struct DeviceState {
             log_combine(clock::now());
             return;
         }
-        std::uint64_t number = 0;
-        {
-            std::lock_guard order(console_refresh_order_mutex);
-            number = ++console_refresh_started;
-        }
+        const std::uint64_t began = context->refresh_clock().tick();
         ++cs.refreshes;
+        const std::uint64_t shared = heap_passes.shared();
+        heap_served = 1 + shared - heap_shared_seen;
+        heap_shared_seen = shared;
         for (const auto& heap : console_heaps) {
             const auto start = std::chrono::steady_clock::now();
             refresh_console_heap(*heap);
@@ -6904,7 +6914,7 @@ struct DeviceState {
             for (auto& n : heap->images) n = 0;
             heap->ms = heap->pages_ms = heap->fix_ms = heap->retry_ms = 0;
         }
-        console_refresh_completed = number;
+        heap_passes.completed(began);
         const auto done = clock::now();
         cs.refresh_ms += std::chrono::duration<double, std::milli>(done - entered).count();
         if (!snaps.empty()) {
@@ -13640,7 +13650,7 @@ public:
         }
         state_.max_sampler_lod_bias = 15.99f;
         state_.title_texture_copied = [this](Resource& r) { give_every_level(r); };
-        state_.context->set_before_execute([this] {
+        state_.context->set_before_execute([this](std::uint64_t arrived) {
             namespace phases = leonida::submit_phases;
             // LEONIDA_REFRESH_PER_FRAME (for runs that only need the title to go on): 1 = the slot-133 shadows, title
             // windows and geometry copies are brought up to date only by the first submission after each present,
@@ -13657,7 +13667,7 @@ public:
                 const std::uint64_t serial = phases::totals().present_serial.load(std::memory_order_relaxed);
                 full = refreshed_present_.exchange(serial, std::memory_order_relaxed) != serial;
             }
-            state_.refresh_shadows((full || per_frame < 2) && !leonida::MetalContext::heaps_refreshed_ahead(), full);
+            state_.refresh_shadows(arrived, full || per_frame < 2, full);
             // LEONIDA_GEOMETRY_ASYNC=1 (for runs that only need the title to go on): the geometry copies are brought
             // up to date on a worker of ours, started here and not waited for, instead of on the title's GPU submit
             // thread (speed-27: 230-330 ms a refresh after the load, a VirtualQuery and VirtualProtect per written
@@ -13679,11 +13689,6 @@ public:
             if (miss_feed_on()) miss_ring_present();
             PipelineState::demand_release_pass(state_);
         });
-        if (const char* v = std::getenv("LEONIDA_REFRESH_PER_FRAME"); !v || !*v || std::atoi(v) == 0)
-            state_.context->set_heaps_ahead([this] {
-                const leonida::submit_phases::Scope timed(leonida::submit_phases::heaps);
-                state_.refresh_console_heaps();
-            });
         {
             char text[16] = {};
             size_t length = 0;
@@ -23003,6 +23008,12 @@ void report_metal(DeviceState& d, const char* when) {
                  v(st.composed_presents), static_cast<unsigned long long>(PipelineState::rect_variants().load()),
                  double(st.replay_us.load()) / 1000.0, double(st.execute_us.load()) / 1000.0,
                  double(st.before_us.load()) / 1000.0);
+    std::fprintf(stderr,
+                 "[rt] d3d12-metal %s: before submissions: the title's descriptor heaps refreshed %llu times (%llu submissions "
+                 "shared a refresh), its memory copied %llu times (%llu shared a copy)\n",
+                 when, static_cast<unsigned long long>(d.heap_passes.made()),
+                 static_cast<unsigned long long>(d.heap_passes.shared()), static_cast<unsigned long long>(d.shadow_passes.made()),
+                 static_cast<unsigned long long>(d.shadow_passes.shared()));
     if (d.shaders) {
         const auto s = d.shaders->stats();
         std::fprintf(stderr,

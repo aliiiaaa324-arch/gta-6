@@ -11,6 +11,7 @@
 #include "metal_left_out.h"
 #include "pipeline_workers.h"
 #include "queue_holds.h"
+#include "refresh_order.h"
 #include "resource_tiling.h"
 #include "submission_marks.h"
 #include "submit_phases.h"
@@ -203,18 +204,12 @@ public:
     gpu::DescriptorHeap* table(std::uint32_t binding) const { return tables_[binding].load(std::memory_order_acquire); }
 
     // Hooks the device installs, as on the Vulkan path (VulkanContext::set_before_execute and the others).
-    void set_before_execute(std::function<void()> fn) { before_execute_ = std::move(fn); }
-    void run_before_execute() const {
-        if (before_execute_) before_execute_();
+    // before_execute gets the moment on refresh_clock() at which the batch had arrived.
+    void set_before_execute(std::function<void(std::uint64_t)> fn) { before_execute_ = std::move(fn); }
+    void run_before_execute(std::uint64_t arrived) const {
+        if (before_execute_) before_execute_(arrived);
     }
-    // GTA6RT_METAL_SUBMIT_AHEAD: the part of before_execute a submission's calling thread runs before handing the
-    // rest to its queue's worker; while the worker runs that rest, heaps_refreshed_ahead() is true.
-    void set_heaps_ahead(std::function<void()> fn) { heaps_ahead_ = std::move(fn); }
-    bool has_heaps_ahead() const { return static_cast<bool>(heaps_ahead_); }
-    void run_heaps_ahead() const {
-        if (heaps_ahead_) heaps_ahead_();
-    }
-    static bool heaps_refreshed_ahead();
+    RefreshClock& refresh_clock() { return refresh_clock_; }
     using TableScanner = std::function<bool(std::uint64_t, std::uint32_t)>;
     void set_table_scanner(TableScanner scan) { table_scanner_ = std::move(scan); }
     bool scan_table(std::uint64_t va, std::uint32_t descriptors) const {
@@ -381,8 +376,8 @@ private:
     std::uint64_t heap_base_ = 0, arena_va_ = 0, arena_size_ = 0;
     gpu::Buffer* arena_buffer_ = nullptr;
     std::array<std::atomic<gpu::DescriptorHeap*>, bindless::binding_count> tables_{};
-    std::function<void()> before_execute_;
-    std::function<void()> heaps_ahead_;
+    std::function<void(std::uint64_t)> before_execute_;
+    RefreshClock refresh_clock_;
     TableScanner table_scanner_;
     std::function<bool(std::uint64_t, std::uint32_t)> sample_table_;
     std::function<bool()> cpu_texture_publisher_;
@@ -730,8 +725,8 @@ public:
 private:
     struct Deferred {
         enum class Kind : std::uint8_t { batch, signal, marker, call } kind = Kind::batch;
-        bool heaps_ahead = false;
         std::uint64_t seq = 0;
+        std::uint64_t arrived = 0;  // when its waits were over (MetalContext::refresh_clock)
         std::vector<CommandList> lists;
         gpu::Fence* fence = nullptr;
         std::uint64_t value = 0;
@@ -753,7 +748,7 @@ private:
         std::vector<std::shared_ptr<void>> pins;
     };
 
-    ReplayResult execute_now(std::span<const CommandList* const> lists, Waits& waits, std::uint64_t* ticket);
+    ReplayResult execute_now(std::span<const CommandList* const> lists, Waits& waits, std::uint64_t* ticket, std::uint64_t arrived);
     bool submit_signal(gpu::Fence* fence, std::uint64_t value, Waits& waits, std::uint64_t* ticket);
     void consume_waits(Waits& waits);
     std::uint64_t arrive(Waits& waits);

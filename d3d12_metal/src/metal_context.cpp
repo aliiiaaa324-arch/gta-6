@@ -549,8 +549,8 @@ bool release_worker_on() {
     return on;
 }
 
-// GTA6RT_METAL_SUBMIT_AHEAD=1 (off by default): a batch that would run inline refreshes the console heaps on the
-// calling thread and goes to the queue's worker for the rest (shadows, title textures, replay, commit).
+// GTA6RT_METAL_SUBMIT_AHEAD=1 (off by default): every batch goes to its queue's worker, as held ones do, so the title's
+// thread returns at once and the batches it hands over meanwhile share the next refresh (refresh_order.h).
 bool submit_ahead_on() {
     static const bool on = [] {
         const char* v = std::getenv("GTA6RT_METAL_SUBMIT_AHEAD");
@@ -558,8 +558,6 @@ bool submit_ahead_on() {
     }();
     return on;
 }
-
-thread_local bool t_heaps_ahead = false;
 
 // GTA6RT_METAL_SUBMIT_THREADS=1 (diagnostic, off): every 5 s, the wall time each thread spent in MetalQueue::execute
 // (callers) and in released work (workers).
@@ -835,7 +833,8 @@ gpu::CommandList* MetalQueue::list_slot(std::size_t index) {
     return list;
 }
 
-ReplayResult MetalQueue::execute_now(std::span<const CommandList* const> lists, Waits& waits, std::uint64_t* ticket) {
+ReplayResult MetalQueue::execute_now(std::span<const CommandList* const> lists, Waits& waits, std::uint64_t* ticket,
+                                     std::uint64_t arrived) {
     using clock = std::chrono::steady_clock;
     if (context_.shaders_missing()) make_missing_shaders(lists, context_);
     // From before anything the submission reads is picked until its progress value exists; a submission that failed
@@ -853,7 +852,7 @@ ReplayResult MetalQueue::execute_now(std::span<const CommandList* const> lists, 
     } in_flight(*this);
     auto& st = context_.stats();
     const auto t0 = clock::now();
-    context_.run_before_execute();
+    context_.run_before_execute(arrived);
     const auto t1 = clock::now();
     struct Replayed {
         std::int64_t start = submit_phases::now_ns();
@@ -926,8 +925,6 @@ ReplayResult MetalQueue::execute_now(std::span<const CommandList* const> lists, 
     return ReplayResult::success;
 }
 
-bool MetalContext::heaps_refreshed_ahead() { return t_heaps_ahead; }
-
 ReplayResult MetalQueue::execute(std::span<const CommandList* const> lists, const PinFn& pin) {
     const bool timed = SubmitThreads::on();
     const std::int64_t start = timed ? submit_phases::now_ns() : 0;
@@ -940,34 +937,19 @@ ReplayResult MetalQueue::execute(std::span<const CommandList* const> lists, cons
     } timed_call{timed, start};
     ReplayResult result = ReplayResult::success;
     bool held = false;
-    bool ahead = false;
     std::vector<std::shared_ptr<void>> retired;
     std::unique_lock state(state_mutex_);
-    if (submit_ahead_on() && use_worker_ && context_.has_heaps_ahead() && !context_.is_device_lost() && !must_hold()) {
-        state.unlock();
-        context_.run_heaps_ahead();
-        state.lock();
-        ahead = true;
-    }
     if (context_.is_device_lost()) {
         result = ReplayResult::unsupported;
-    } else if (ahead) {
-        Deferred op;
-        op.kind = Deferred::Kind::batch;
-        op.heaps_ahead = true;
-        op.lists.reserve(lists.size());
-        for (const CommandList* list : lists) op.lists.push_back(*list);
-        if (pin) op.pins.push_back(pin());
-        hold(std::move(op));
-        held = true;
-    } else if (!must_hold()) {
+    } else if (!(submit_ahead_on() && use_worker_) && !must_hold()) {
+        const std::uint64_t arrived = context_.refresh_clock().tick();
         Waits waits = take_waits();
         ++running_;
         state.unlock();
         std::uint64_t ticket = 0, after = 0;
         {
             std::lock_guard exec(exec_mutex_);
-            result = execute_now(lists, waits, &ticket);
+            result = execute_now(lists, waits, &ticket, arrived);
             after = submitted_;
         }
         state.lock();
@@ -1125,9 +1107,7 @@ std::uint64_t MetalQueue::run(Deferred& op, Waits& waits) {
     case Deferred::Kind::batch: {
         std::vector<const CommandList*> lists;
         for (const CommandList& list : op.lists) lists.push_back(&list);
-        t_heaps_ahead = op.heaps_ahead;
-        const ReplayResult result = execute_now(lists, waits, &ticket);
-        t_heaps_ahead = false;
+        const ReplayResult result = execute_now(lists, waits, &ticket, op.arrived);
         if (result != ReplayResult::success) {
             int none = static_cast<int>(ReplayResult::success);
             held_failure_.compare_exchange_strong(none, static_cast<int>(result));
@@ -1204,6 +1184,7 @@ bool MetalQueue::release_ready() {
                (context_.is_device_lost() || !waits_pending(held_.front().waits, held_.front().wait_values))) {
             Deferred op = std::move(held_.front());
             held_.pop_front();
+            op.arrived = context_.refresh_clock().tick();
             released = true;
             if (use_worker_) {
                 ready_.push_back(std::move(op));
