@@ -1,7 +1,7 @@
 #pragma once
 
-// For a film of the app in the iOS Simulator (-via-tour FILE, ios-video.yml): walks through the real pages by a script, with a dot where a
-// finger would be. Everything runs `slow` times slower (-via-tour-slow N), so that the film, played that much faster, is smooth on any Mac.
+// For a film of the app in the iOS Simulator (-via-tour FILE, ios-video.yml): walks through the real pages by a script.
+// Everything runs `slow` times slower (-via-tour-slow N), so that the film, played that much faster, is smooth on any Mac.
 //
 // The script has one step a line, seconds as in the finished film:
 //   wait SECONDS              tab NAME                  the last thing of that name: the bar at the top
