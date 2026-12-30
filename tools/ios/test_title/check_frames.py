@@ -13,8 +13,9 @@ import sys
 import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SCENES = {"clear": "", "draw": "b", "native": "bn", "texture": "bt", "memory": "bt", "compute": "bc", "threads": "bcj",
+SCENES = {"clear": "", "draw": "b", "native": "bn", "texture": "bt", "memory": "bt", "compute": "bc", "threads": "bcj", "levels": "bl",
           "all": "bntcj"}
+LEVELS = ((255, 130, 0), (0, 255, 0), (0, 0, 255), (255, 130, 0))  # of the four squares: the largest size, the next, a small one, a copy
 
 
 class Picture:
@@ -107,6 +108,12 @@ def checks(p, parts, frame):
         edge = [p.at(962, 540), p.at(1245, 540), p.at(1100, 405), p.at(1100, 689)]
         inner = {p.at(x, y) for x in range(980, 1230, 6) for y in range(420, 675, 6)}
         out.append(("the picture the compute pass wrote, with its white edge", all(near(c, (255, 255, 255), 12) for c in edge) and len(inner) > 60))
+    if "l" in parts:
+        got = [p.at(184 + 304 * i, 360) for i in range(4)]
+        out.append(("a picture read at its sizes, and the piece copied from the largest (%s)" % " ".join("%d,%d,%d" % c for c in got),
+                    all(near(a, b, 8) for a, b in zip(got, LEVELS))))
+        got = p.at(640, 612)  # the engine may go without the largest size of a texture that no copy names (GTA6RT_METAL_TEXTURE_TRIM)
+        out.append(("a picture that came size by size (%d,%d,%d)" % got, any(near(got, c, 8) for c in LEVELS[:2])))
     if "j" in parts:
         wrong = [str(i + 1) for i in range(8) if not tile_shows(p, i, frame)]
         out.append(("the tiles of the eight jobs, where frame %d puts them%s" % (frame, wrong and " (wrong: %s)" % " ".join(wrong) or ""), not wrong))

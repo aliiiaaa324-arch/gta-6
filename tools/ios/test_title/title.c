@@ -5,10 +5,12 @@
 // through user32, D3D12XboxCreateDevice, resources through device slot 127, the console's frame loop (device slots 78 to 80), barriers
 // through list slot 146, a pipeline through slot 57 (the native description) and one through slot 10, textures read through descriptor
 // tables, buffers placed on its own memory (device slot 133), a compute pass, lists recorded by several threads at once, two queues that
-// wait for each other's values in memory (list slots 71 to 74), and PresentX with a frame token.
+// wait for each other's values in memory (list slots 71 to 74), a compressed picture with its smaller sizes in its own memory (slots 133
+// and 70), and PresentX with a frame token.
 //
-// Command line, all optional: "scene=clear|draw|native|texture|memory|compute|threads|all" (all), "frames=N" (0: until the window closes). The
-// exit code is 0, or the number of the step that failed (enum Step); the last step is also in the log.
+// Command line, all optional: "scene=clear|draw|native|texture|memory|compute|threads|levels|all" (all, which is each but levels: that one
+// needs a graphics chip that reads BC1), "frames=N" (0: until the window closes). The exit code is 0, or the number of the step that failed
+// (enum Step); the last step is also in the log.
 typedef unsigned char u8;
 typedef unsigned short u16;
 typedef unsigned int u32;
@@ -68,7 +70,7 @@ enum {
     kRelease = 2, kFenceValue = 8, kFenceEvent = 9, kQueueExecute = 10, kQueueSignal = 16, kQueuePresent = 32,
     kDevQueue = 8, kDevAllocator = 9, kDevPipeline = 10, kDevList = 12, kDevHeap = 14, kDevIncrement = 15, kDevRoot = 16, kDevSrv = 18,
     kDevUav = 19, kDevRtv = 20, kDevCommitted = 27, kDevFence = 36, kDevQueueX = 48, kDevNative = 57, kDevCompute = 62, kDevListX = 73,
-    kDevInterval = 78,
+    kDevPlacedView = 70, kDevInterval = 78,
     kDevSchedule = 79, kDevWaitFrame = 80, kDevCommittedX = 127, kDevPlacedX = 133,
     kListClose = 9, kListDraw = 12, kListDispatch = 14, kListCopyTexture = 16, kListTopology = 20, kListViewports = 21, kListScissors = 22,
     kListPipeline = 25, kListHeaps = 32, kListComputeRoot = 33, kListRoot = 34, kListComputeTable = 35, kListTable = 36,
@@ -111,12 +113,13 @@ typedef struct { u64 token; u32 count; void* const* resources; const i32* source
 
 enum Step {
     kStepWindow = 1, kStepMemory, kStepDevice, kStepQueue, kStepFence, kStepList, kStepTargets, kStepRoot, kStepPipeline, kStepNative,
-    kStepTexture, kStepCompute, kStepInterval, kStepFrame, kStepPresent, kStepWait, kStepThreads, kStepOrder,
+    kStepTexture, kStepCompute, kStepInterval, kStepFrame, kStepPresent, kStepWait, kStepThreads, kStepOrder, kStepLevels,
 };
 enum { kWidth = 1280, kHeight = 720, kTextW = 256, kTextH = 64, kPitch = 1024, kFrames = 2, kRgba8 = 28 };
-enum { kClear = 0, kDraw = 1, kNative = 2, kTexture = 4, kCompute = 8, kMemory = 16, kThreads = 32, kAll = 63 };
+enum { kClear = 0, kDraw = 1, kNative = 2, kTexture = 4, kCompute = 8, kMemory = 16, kThreads = 32, kAll = 63, kLevels = 64 };
 enum { kWorkers = 4, kJobs = 8, kTile = 32 };
-enum { kSrvText = 0, kSrvWaves = 1, kUavWaves = 2, kSrvTiles = 3, kViews = kSrvTiles + kFrames * kJobs };
+enum { kSide = 1024, kPiece = 256, kBc1 = 71, kNextAt = 10, kLargestAt = 20, kCopyAt = 30 };  // pictures with levels, and what comes when
+enum { kSrvText = 0, kSrvWaves = 1, kUavWaves = 2, kSrvTiles = 3, kSrvLevels = kSrvTiles + kFrames * kJobs, kViews = kSrvLevels + 7 };
 
 int _fltused = 0;
 void* memset(void* to, int value, u64 n) { u8* p = to; while (n--) *p++ = (u8)value; return to; }
@@ -191,7 +194,8 @@ static void draw_text(u8* pixels, u32 x, u32 y, const char* text, u32 colour) {
 
 // ---- objects
 static void *g_device, *g_queue, *g_list, *g_allocator[kFrames], *g_fence, *g_event, *g_target[kFrames], *g_rtv_heap, *g_view_heap;
-static void *g_root, *g_background, *g_quad, *g_triangle, *g_waves_pipeline, *g_text, *g_upload[kFrames], *g_waves;
+static void *g_root, *g_background, *g_quad, *g_triangle, *g_waves_pipeline, *g_text, *g_upload[kFrames], *g_waves, *g_levels, *g_piece;
+static u8* g_window;
 static u8* g_upload_pixels[kFrames];
 static u64 g_rtv_start, g_view_cpu, g_view_gpu;
 static u32 g_rtv_step, g_view_step;
@@ -201,14 +205,14 @@ static void barrier(void* list, void* resource, u32 sync_before, u32 access_befo
     BarrierGroup group = {1, 1, &b};
     CALL(void, list, kListBarrier, u32, const BarrierGroup*)(list, 1, &group);
 }
-enum { kAnyLayout = -1, kCommon = 0, kRenderTarget = 2, kUnordered = 3, kShaderRead = 6, kCopyDest = 8 };
+enum { kAnyLayout = -1, kCommon = 0, kRenderTarget = 2, kUnordered = 3, kShaderRead = 6, kCopySource = 7, kCopyDest = 8 };
 enum { kSyncNone = 0, kSyncPixel = 0x10, kSyncTarget = 0x40, kSyncCompute = 0x80, kSyncCopy = 0x200 };
-enum { kNoAccess = (int)0x80000000, kTargetAccess = 8, kUnorderedAccess = 0x10, kReadAccess = 0x80, kCopyAccess = 0x400 };
+enum { kNoAccess = (int)0x80000000, kTargetAccess = 8, kUnorderedAccess = 0x10, kReadAccess = 0x80, kCopyAccess = 0x400, kCopyRead = 0x800 };
 
-static void* make_texture(u32 width, u32 height, u32 flags, u32 heap_flags, enum Step step) {
+static void* make_texture(u32 format, u32 width, u32 height, u32 flags, u32 heap_flags, enum Step step) {
     // As the retail title makes its render targets: slot 127, the console's layout word and a console bit above the PC flags.
     const HeapProperties heap = {1, 0, 0, 0, 0};
-    const ResourceDesc1 desc = {3, 0, width, height, 1, 1, kRgba8, 1, 0, 0x101, flags | 0x200000, {0, 0, 0}};
+    const ResourceDesc1 desc = {3, 0, width, height, 1, 1, format, 1, 0, 0x101, flags | 0x200000, {0, 0, 0}};
     const ClearValue clear = {kRgba8, {0, 0, 0, 1}};
     void* made = 0;
     const i32 hr = CALL(i32, g_device, kDevCommittedX, const HeapProperties*, u32, const ResourceDesc1*, u32, const ClearValue*, void*, u32, const u32*,
@@ -288,7 +292,7 @@ static void make_device(void) {
     g_rtv_start = CALL0(u64, g_rtv_heap, kHeapCpuStart);
     g_rtv_step = CALL(u32, g_device, kDevIncrement, u32)(g_device, 2);
     for (u32 i = 0; i < kFrames; ++i) {
-        g_target[i] = make_texture(kWidth, kHeight, 1, 8, kStepTargets);
+        g_target[i] = make_texture(kRgba8, kWidth, kHeight, 1, 8, kStepTargets);
         CALL(void, g_device, kDevRtv, void*, const void*, u64)(g_device, g_target[i], 0, g_rtv_start + i * g_rtv_step);
     }
     say("render targets made", 0, 0);
@@ -352,6 +356,59 @@ static void* make_native_pipeline(void) {
     return made;
 }
 
+// How the retail title holds its pictures: BC1 texels with every smaller size, in the console's tiled order (64 KiB tiles: the sizes from
+// 256 texels down in the first, then the 512 texels, then the largest), in memory of its own that no GPU copy fills. Each size has a
+// colour of its own here, so a view shows which one it reads.
+enum { kTilePage = 0x10000, kSmall = 1, kHalf = 2, kWhole = 8 };  // pages of 64 KiB
+static const u64 kBlue = 0x001F001F, kGreen = 0x07E007E0, kOrange = 0xFC00FC00;  // blocks of sixteen texels of one colour
+
+static void paint(void* page, u32 count, u64 block) {
+    for (u32 i = 0; i < count * (kTilePage / 8); ++i) ((u64*)page)[i] = block;
+}
+static void* place_levels(void* texels) {
+    const ResourceDesc desc = {3, 0, kSide, kSide, 1, 11, kBc1, 1, 0, 0x109, 0};
+    void* made = 0;
+    const i32 hr = CALL(i32, g_device, kDevPlacedX, void*, const ResourceDesc*, u32, const void*, const Guid*, void**)(
+        g_device, texels, &desc, (u32)kAnyLayout, 0, &kResource, &made);
+    need(hr >= 0 && made, kStepLevels, "a texture on the title's memory (device slot 133)", hr);
+    return made;
+}
+static void view_levels(const void* texels, u32 first, u32 slot) {
+    const ResourceDesc desc = {3, 0, kSide, kSide, 1, 11, kBc1, 1, 0, 0x109, 0};
+    const struct { SrvDesc view; const void* texels; u64 more[2]; } view = {{kBc1, 4, 0x1688, 0, {{first, 11 - first, 0, 0}}}, texels, {0, 0}};
+    CALL(void, g_device, kDevPlacedView, const ResourceDesc*, const void*, u64)(g_device, &desc, &view, g_view_cpu + slot * g_view_step);
+}
+// Pages behind a part of the window, painted.
+static void arrive(u32 first, u32 count, u64 block) {
+    u64 pages[kWhole], got = count;
+    need(XMemAllocatePhysicalPages(0, &got, pages) && got == count, kStepLevels, "XMemAllocatePhysicalPages", 0);
+    void* const at = XMemMapPhysicalPages(g_window + first * kTilePage, count, pages);
+    need(at != 0, kStepLevels, "XMemMapPhysicalPages", 0);
+    paint(at, count, block);
+}
+
+static void make_levels(void) {
+    u8* const texels = XMemVirtualAlloc(0, (kSmall + kHalf + kWhole) * kTilePage, 0x3000, 1, 4);
+    need(texels != 0, kStepLevels, "XMemVirtualAlloc", 0);
+    paint(texels, kSmall, kBlue);
+    paint(texels + kSmall * kTilePage, kHalf, kGreen);
+    paint(texels + (kSmall + kHalf) * kTilePage, kWhole, kOrange);
+    g_levels = place_levels(texels);
+    view_levels(texels, 0, kSrvLevels);
+    view_levels(texels, 1, kSrvLevels + 1);
+    view_levels(texels, 3, kSrvLevels + 2);
+    // Another as the title streams them in: a window of addresses, pages behind it for one size after the other, and a view from each.
+    g_window = XMemVirtualAlloc(0, (kSmall + kHalf + kWhole) * kTilePage, 0x20402000, 1, 4);
+    need(g_window != 0, kStepLevels, "XMemVirtualAlloc of a window", 0);
+    arrive(0, kSmall, kBlue);
+    place_levels(g_window);
+    view_levels(g_window, 2, kSrvLevels + 4);
+    g_piece = make_texture(kBc1, kPiece, kPiece, 0, 0, kStepLevels);
+    const SrvDesc srv = {kBc1, 4, 0x1688, 0, {{0, 1, 0, 0}}};
+    CALL(void, g_device, kDevSrv, void*, const SrvDesc*, u64)(g_device, g_piece, &srv, g_view_cpu + (kSrvLevels + 3) * g_view_step);
+    say("picture with levels made", 0, 0);
+}
+
 static void make_content(u32 scene) {
     if (!scene) return;
     // Parameter 0: eight constants; 1: the table of textures to read; 2: the table of textures to write.
@@ -376,7 +433,7 @@ static void make_content(u32 scene) {
         g_triangle = make_native_pipeline();
         say("native pipeline made", 0, 0);
     }
-    if (!(scene & (kTexture | kCompute | kThreads))) return;
+    if (!(scene & (kTexture | kCompute | kThreads | kLevels))) return;
 
     const u32 view_desc[4] = {0, kViews, 1, 0};
     hr = CALL(i32, g_device, kDevHeap, const u32*, const Guid*, void**)(g_device, view_desc, &kHeap, &g_view_heap);
@@ -387,13 +444,14 @@ static void make_content(u32 scene) {
     g_quad = make_pipeline(&kQuadVs, &kQuadPs, 1);
     SrvDesc srv = {kRgba8, 4, 0x1688, 0, {{0, 1, 0, 0}}};
     if (scene & kTexture) {
-        g_text = make_texture(kTextW, kTextH, 0, 0, kStepTexture);
+        g_text = make_texture(kRgba8, kTextW, kTextH, 0, 0, kStepTexture);
         CALL(void, g_device, kDevSrv, void*, const SrvDesc*, u64)(g_device, g_text, &srv, g_view_cpu + kSrvText * g_view_step);
         for (u32 i = 0; i < kFrames; ++i) g_upload[i] = make_upload(i, scene & kMemory, &g_upload_pixels[i]);
         say("text texture made", 0, 0);
     }
+    if (scene & kLevels) make_levels();
     if (scene & kCompute) {
-        g_waves = make_texture(256, 256, 4, 0, kStepCompute);
+        g_waves = make_texture(kRgba8, 256, 256, 4, 0, kStepCompute);
         CALL(void, g_device, kDevSrv, void*, const SrvDesc*, u64)(g_device, g_waves, &srv, g_view_cpu + kSrvWaves * g_view_step);
         const UavDesc uav = {kRgba8, 4, {{0, 0}}};
         CALL(void, g_device, kDevUav, void*, void*, const UavDesc*, u64)(g_device, g_waves, 0, &uav, g_view_cpu + kUavWaves * g_view_step);
@@ -414,6 +472,17 @@ static void draw_quad(void* list, Constants* c, f32 left, f32 bottom, f32 right,
     c->texture = texture;
     CALL(void, list, kListConstants, u32, u32, const void*, u32)(list, 0, 8, c, 0);
     CALL(void, list, kListDraw, u32, u32, u32, u32)(list, 6, 1, 0, 0);
+}
+
+// A corner of the largest size into a texture of its own, once.
+static void copy_piece(void* list) {
+    static const u32 corner[6] = {0, 0, 0, kPiece, kPiece, 1};
+    const CopyLocation to = {g_piece, 0, {{0}}}, from = {g_levels, 0, {{0}}};
+    barrier(list, g_levels, kSyncPixel, kReadAccess, kShaderRead, kSyncCopy, kCopyRead, kCopySource);
+    barrier(list, g_piece, kSyncNone, kNoAccess, (u32)kAnyLayout, kSyncCopy, kCopyAccess, kCopyDest);
+    CALL(void, list, kListCopyTexture, const CopyLocation*, u32, u32, u32, const CopyLocation*, const void*)(list, &to, 0, 0, 0, &from, corner);
+    barrier(list, g_piece, kSyncCopy, kCopyAccess, kCopyDest, kSyncPixel, kReadAccess, kShaderRead);
+    barrier(list, g_levels, kSyncCopy, kCopyRead, kCopySource, kSyncPixel, kReadAccess, kShaderRead);
 }
 
 static void begin(void* list, void* allocator) {
@@ -489,7 +558,7 @@ static void do_job(u32 id, u32 thread) {
     }
     if (!j->upload[slot]) j->upload[slot] = make_upload(id + slot, 1, &j->pixels[slot]);
     if (j->texture[slot]) CALL0(u32, j->texture[slot], kRelease);  // the frame that drew it is done
-    j->texture[slot] = make_texture(kTile, kTile, 0, 0, kStepThreads);
+    j->texture[slot] = make_texture(kRgba8, kTile, kTile, 0, 0, kStepThreads);
     const SrvDesc srv = {kRgba8, 4, 0x1688, 0, {{0, 1, 0, 0}}};
     CALL(void, g_device, kDevSrv, void*, const SrvDesc*, u64)(g_device, j->texture[slot], &srv, g_view_cpu + view * g_view_step);
 
@@ -619,6 +688,11 @@ static void record(u32 scene, u64 frame, u32 slot, f32 seconds) {
         if (!(scene & kThreads)) dispatch_waves(g_list, &c);  // else on the second queue
         barrier(g_list, g_waves, kSyncCompute, kUnorderedAccess, kUnordered, kSyncPixel, kReadAccess, kShaderRead);
     }
+    if (scene & kLevels) {
+        if (frame == kNextAt) arrive(kSmall, kHalf, kGreen), view_levels(g_window, 1, kSrvLevels + 5);
+        if (frame == kLargestAt) arrive(kSmall + kHalf, kWhole, kOrange), view_levels(g_window, 0, kSrvLevels + 6);
+        if (frame == kCopyAt) copy_piece(g_list);
+    }
     const u64 target = g_rtv_start + slot * g_rtv_step;
     barrier(g_list, g_target[slot], kSyncNone, kNoAccess, (u32)kAnyLayout, kSyncTarget, kTargetAccess, kRenderTarget);
     draw_on(g_list, target);
@@ -638,6 +712,11 @@ static void record(u32 scene, u64 frame, u32 slot, f32 seconds) {
             CALL(void, g_list, kListTable, u32, u64)(g_list, 1, g_view_gpu);
             if (scene & kTexture) draw_quad(g_list, &c, -0.9625f, 0.4f, 0.2375f, 0.933333f, kSrvText);
             if (scene & kCompute) draw_quad(g_list, &c, 0.5f, -0.92f, 0.95f, -0.12f, kSrvWaves);
+            if (scene & kLevels) {
+                for (u32 i = 0; i < (frame < kCopyAt ? 3 : 4); ++i)
+                    draw_quad(g_list, &c, -0.9f + 0.475f * (f32)i, -0.35f, -0.525f + 0.475f * (f32)i, 0.35f, kSrvLevels + i);
+                draw_quad(g_list, &c, -0.2f, -0.95f, 0.2f, -0.45f, kSrvLevels + 4 + (frame >= kNextAt) + (frame >= kLargestAt));
+            }
         }
     }
     if (!(scene & kThreads)) barrier(g_list, g_target[slot], kSyncTarget, kTargetAccess, kRenderTarget, kSyncNone, kNoAccess, kCommon);
@@ -659,7 +738,8 @@ void start(void) {
     const char* const name = option(line, "scene=");
     const u32 scene = is(name, "clear") ? kClear : is(name, "draw") ? kDraw : is(name, "native") ? kDraw | kNative
                       : is(name, "texture") ? kDraw | kTexture : is(name, "memory") ? kDraw | kTexture | kMemory
-                      : is(name, "compute") ? kDraw | kCompute : is(name, "threads") ? kDraw | kCompute | kThreads : kAll;
+                      : is(name, "compute") ? kDraw | kCompute : is(name, "threads") ? kDraw | kCompute | kThreads
+                      : is(name, "levels") ? kDraw | kLevels : kAll;
     u64 frames = 0;
     for (const char* p = option(line, "frames="); p && *p >= '0' && *p <= '9'; ++p) frames = frames * 10 + (u64)(*p - '0');
     say("scene ", scene, 10);

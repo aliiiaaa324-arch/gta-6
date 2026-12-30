@@ -51,6 +51,10 @@ def frame(parts, upside_down=False, mirrored_text=False, number=0):
         for x in range(970, 1238, 4):
             for y in range(413, 681, 4):
                 box(x, y, x + 4, y + 4, (x % 256, y % 256, (x + y) % 256))
+    if "l" in parts:
+        for i, colour in enumerate(c.LEVELS):
+            box(64 + 304 * i, 234, 304 + 304 * i, 486, colour)
+        box(512, 522, 768, 702, c.LEVELS[1])
     if "j" in parts:
         for i in range(8):
             x, y = (math.ceil(v - 0.5) for v in c.tile_place(i, number))

@@ -635,7 +635,7 @@ jobs:
           codesign --force --sign - "$PT" || true
           PKG="$PWD/tools/ios/test_title/package"; mkdir -p shots-engine
           set +e
-          for scene in clear draw native texture memory compute threads all; do
+          for scene in clear draw native texture memory compute threads levels all; do
             DUMP="$RUNNER_TEMP/title-$scene"; rm -rf "$DUMP"; mkdir -p "$DUMP"
             echo "---- scene $scene"
             xcrun simctl spawn "$UDID" "$PT" --package "$PKG" --exe "$PKG/test_title.exe" --shaders "$PKG/shaders/apple/spirv" \
