@@ -103,6 +103,10 @@ jobs:
         run: |
           clang++ -std=c++20 -Wall -Wextra -Werror -pthread -fsanitize=address,undefined -Id3d12_metal/src d3d12_metal/tests/left_out_test.cpp -o /tmp/left_out_test
           /tmp/left_out_test
+      - name: Draw wait test (only what is drawn again in the next frame goes on without its pipeline)
+        run: |
+          clang++ -std=c++20 -Wall -Wextra -Werror -Id3d12_metal/src d3d12_metal/tests/draw_wait_test.cpp -o /tmp/draw_wait_test
+          /tmp/draw_wait_test
       - name: COM proxy test
         run: |
           clang++ -std=c++17 -Wall -Wextra -Wno-unused-parameter -Iinclude shims_core/tests/com_proxy_test.cpp -o /tmp/com_proxy_test

@@ -2,6 +2,7 @@
 // in place of vulkan_replay.h. Commands Metal has no path for yet are counted by name (MetalContext::note_unsupported)
 // and dropped, never half-recorded: a gpu::CommandList that recorded an invalid command fails its close().
 
+#include "draw_wait.h"
 #include "metal_formats.h"
 #include "metal_context.h"
 #include "metal_capture.h"
@@ -1876,7 +1877,7 @@ private:
             return Fate::pso_refused;
         }
         gpu::Pipeline* pl = p.mesh ? static_cast<gpu::Pipeline*>(p.mesh) : static_cast<gpu::Pipeline*>(p.render);
-        const Fate f = draw_fate(pl, p.name, why, may_wait);
+        const Fate f = draw_fate(pl, p.name, why, may_wait, &draw);
         if (f == Fate::metal_refused && why) gta6rt::pcache::note_refused(p.name, why);
         return f;
     }
@@ -1948,15 +1949,13 @@ private:
                      why ? std::string(why).substr(0, 160).c_str() : "", draw.viewport.width, draw.viewport.height,
                      draw.views ? draw.views->render_target_count : 0u, draw.depth.resource ? "yes" : "no");
     }
-    // GTA6RT_METAL_DRAW_WAIT (default on, 0: off): a draw whose pipeline is still compiling waits for it instead of
-    // being skipped (as GTA6RT_METAL_COMPUTE_WAIT for compute passes).
-    static Fate draw_fate(gpu::Pipeline* pl, const char* name, const char*& why, bool may_wait = true) {
-        static const bool on = [] {
-            const char* v = std::getenv("GTA6RT_METAL_DRAW_WAIT");
-            return !v || std::strcmp(v, "0") != 0;
-        }();
+    // GTA6RT_METAL_DRAW_WAIT (draw_wait.h): a draw whose pipeline is still compiling waits for it instead of being
+    // skipped (as GTA6RT_METAL_COMPUTE_WAIT for compute passes). `draw`: null for one that waits under "once" too.
+    static Fate draw_fate(gpu::Pipeline* pl, const char* name, const char*& why, bool may_wait = true, const Draw* draw = nullptr) {
+        static const DrawWait mode = draw_wait_of(std::getenv("GTA6RT_METAL_DRAW_WAIT"));
         Fate f = pipeline_fate(pl, why);
-        if (f == Fate::compiling && on && may_wait) {
+        if (f != Fate::compiling) return f;
+        if (may_wait && draw_waits(mode, draw ? color_targets(*draw) : 0, draw && draw->depth.resource)) {
             if (const char* known = name ? gta6rt::pcache::refused_reason(name) : nullptr) {
                 why = known;
                 return Fate::metal_refused;
@@ -1970,6 +1969,12 @@ private:
             f = pipeline_fate(pl, why);
         }
         return f;
+    }
+    static std::uint32_t color_targets(const Draw& draw) {
+        std::uint32_t n = 0;
+        for (std::uint32_t i = 0; draw.views && i < std::min<std::uint32_t>(draw.views->render_target_count, 8); ++i)
+            n += draw.views->render_targets[i].resource ? 1 : 0;
+        return n;
     }
     static Work work_of(const Draw& draw, const MetalGraphicsPipeline& p, bool indirect) {
         if (draw.mesh || p.mesh)

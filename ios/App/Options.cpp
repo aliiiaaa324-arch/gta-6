@@ -97,7 +97,7 @@ const std::vector<Option>& options() {
         {.key = "vibration", .group = "Controls", .title = "Controller vibration", .hint = "Of a connected controller.", .kind = Kind::Switch, .usual = "on"},
         {.key = "name", .group = "Advanced", .title = "Player name", .hint = "Up to 15 plain letters, digits and signs.", .kind = Kind::Text, .usual = "Player"},
         {.key = "unready", .group = "Advanced", .title = "Shaders not ready yet",
-         .hint = "Leave out: the picture goes on without what needs them. Wait: it stands still until they are made.",
+         .hint = "Leave out: the picture goes on, and what needs them appears a little later. Wait: it stands still until they are made.",
          .values = {{"compute", "Leave out"}, {"all", "Wait"}}, .usual = "compute"},
         {.key = "recover", .group = "Advanced", .title = "Change settings after a bad end",
          .hint = "When a game ends by an error, the next one starts with settings that go against its cause. Yours stay as they are.", .kind = Kind::Switch, .usual = "on"},
@@ -204,6 +204,7 @@ std::vector<std::pair<std::string, std::string>> engine_environment(const ValueO
         {"GTA6RT_UPSCALER", value("upscaler")},
         {"PORTBETA_HUD", "off"},  // the engine's own; the app shows the numbers (UI/PerformancePanel.mm)
         {"GTA6RT_METAL_SHADER_WAIT", value("unready")},
+        {"GTA6RT_METAL_DRAW_WAIT", value("unready") == "all" ? "1" : "once"},
         {"GTA6RT_AUDIO", value("sound")},
         {"GTA6RT_RUMBLE", value("vibration") == "on" ? "1" : "0"},
         {"LEONIDA_GAMERTAG", value("name")},

@@ -150,6 +150,8 @@ M = measured, I = inferred. Load 3-6 at run starts, every run alone. Details and
   form; costs ~2.6 s of waits at world entry (M, same binary, 2+ runs a leg). Since then a pipeline starts to compile
   when the title records a list that uses it (`GTA6RT_METAL_START_AT_RECORD`, default on, `=0` off) and goes into the
   archive after it is in use; no title run has measured what that takes off the waits.
+  `GTA6RT_METAL_DRAW_WAIT=once` (the phone's setting): draws into the main picture (three or more colour targets and a
+  depth) are left out until theirs is there, everything else still waits; not tried with the title.
 - **Still open (cause not found):** a band / stripe at one screen row, dark blocks and fewer buildings culled in, in 6
   of 8 default runs and with the windowed or full prebuild, wide indices on or off (M). Clean runs cull in ~2.5x the
   groups of one building family that band runs do (M): the fault is upstream of the G-buffer (culling inputs, I).
