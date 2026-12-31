@@ -24,6 +24,10 @@ namespace gta6rt::upscale {
 // host. Call before the title can create an upscaler context (the D3D12 device's creation).
 void install(gpu::Device& device);
 
+// For a title whose folder lacks the loader DLL: the host's five functions stand in for it. Call before its imports are
+// bound: otherwise its calls end in stubs that report success, and the picture it shows stays empty.
+void stand_in();
+
 bool is_marker(std::string_view label);
 
 // Frames the host upscaler has run (0 until the title's world phase starts dispatching it).

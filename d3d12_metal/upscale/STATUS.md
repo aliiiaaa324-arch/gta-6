@@ -14,6 +14,7 @@ slot. Measured = printed by a log, a tool or the harness; inferred = reasoning o
   is created or dispatched. Each frame's `ffxDispatch` becomes a host stage in the title's command stream:
   MetalFX temporal (default), MetalFX spatial or bilinear (`GTA6RT_UPSCALER=fsr4|metalfx-temporal|metalfx-spatial|
   bilinear`; `fsr4` is the old path, unchanged).
+- A title folder without that DLL gets the same five host functions through the shim table (`stand_in`).
 - **In the title** (6 world-phase runs, up7-a..f): 0 GPU timeouts; three runs stayed 120 s in the world and ended on
   the footprint cap or the watchdog (round 6: GPU timeout 13-25 s into the world with the FSR4 PSOs live), two ended
   on a title fault that also ends runs with FSR4 (exe+0x4e9b54a, section 3), one went on to the autosave page; every frame the title dispatched was upscaled (up7-c: 251 of 253,

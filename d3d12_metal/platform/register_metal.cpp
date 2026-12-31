@@ -4,6 +4,7 @@
 #include <gta6rt/shims.h>
 
 #include "../../d3d12_vulkan/src/title_va_alias.h"
+#include "upscale.h"
 
 #include <cxxabi.h>
 #include <dlfcn.h>
@@ -415,4 +416,5 @@ extern "C" gta6rt_status gta6rt_d3d12_metal_register(void) {
     if (!v || std::strcmp(v, "shared") != 0) leonida::title_va_aliases().set_memory_probe(&metal_title_memory_probe);
     return status;
 }
+extern "C" void gta6rt_d3d12_metal_stand_in_upscaler(void) { gta6rt::upscale::stand_in(); }
 extern "C" gta6rt_status gta6rt_d3d12_metal_at_exit(uint32_t wait_ms) { return gta6rt_d3d12_vulkan_at_exit(wait_ms); }

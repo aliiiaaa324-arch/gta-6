@@ -1082,6 +1082,9 @@ int main(int argc, char** argv) {
         logf("package_init: %s", gta6rt_status_name(st));
         return 1;
     }
+#if defined(GTA6RT_HOST_D3D12_SELECT)
+    if (!gta6rt_loader_package_exists("amd_fidelityfx_loader_xbox.dll")) gta6rt_d3d12_backend_stand_in_upscaler();
+#endif
 
     release_guest_range();
     gta6rt_map_options mo{};

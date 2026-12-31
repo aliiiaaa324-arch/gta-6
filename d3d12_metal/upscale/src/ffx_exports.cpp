@@ -9,6 +9,7 @@
 
 #include <gta6rt/isa.h>
 #include <gta6rt/loader.h>
+#include <gta6rt/shims.h>
 #if !defined(__x86_64__)
 #include <gta6rt/com_proxy.hpp>
 #endif
@@ -26,6 +27,7 @@ namespace gta6rt::upscale {
 namespace {
 
 constexpr const char* kMarker = "gta6rt-upscale#";
+constexpr const char* kLoaderDll = "amd_fidelityfx_loader_xbox.dll";
 
 Mode parse_mode() {
     const char* v = std::getenv("GTA6RT_UPSCALER");
@@ -48,6 +50,7 @@ struct Context {
     std::uint64_t dispatches = 0;
 };
 
+std::atomic<bool> g_standing_in{false};
 std::atomic<std::uint64_t> g_next_context{1};
 std::atomic<std::uint64_t> g_next_frame{1};
 std::mutex g_frames_mutex;
@@ -289,8 +292,14 @@ struct Export {
 #define UPSCALE_EXPORT(name, fn) {name, GTA6RT_THUNK_FRAME, reinterpret_cast<const void*>(::gta6rt::frame::frame_of<&fn>())}
 #endif
 
+const Export exports[] = {
+    UPSCALE_EXPORT("ffxCreateContext", up_create), UPSCALE_EXPORT("ffxDestroyContext", up_destroy),
+    UPSCALE_EXPORT("ffxConfigure", up_configure),  UPSCALE_EXPORT("ffxQuery", up_query),
+    UPSCALE_EXPORT("ffxDispatch", up_dispatch),
+};
+
 void patch_loader() {
-    gta6rt_image* img = gta6rt_loader_package_find("amd_fidelityfx_loader_xbox.dll");
+    gta6rt_image* img = gta6rt_loader_package_find(kLoaderDll);
     if (!img) {
         std::fprintf(stderr, "[upscale] amd_fidelityfx_loader_xbox.dll is not loaded at device creation; the "
                              "title's upscaler is NOT replaced (the FSR4 DLL will run)\n");
@@ -301,13 +310,6 @@ void patch_loader() {
         std::fprintf(stderr, "[upscale] loader image info failed; the title's upscaler is NOT replaced\n");
         return;
     }
-    static const Export exports[] = {
-        UPSCALE_EXPORT("ffxCreateContext", up_create),
-        UPSCALE_EXPORT("ffxDestroyContext", up_destroy),
-        UPSCALE_EXPORT("ffxConfigure", up_configure),
-        UPSCALE_EXPORT("ffxQuery", up_query),
-        UPSCALE_EXPORT("ffxDispatch", up_dispatch),
-    };
     struct Found {
         std::uint32_t rva[5] = {};
     } found;
@@ -385,11 +387,26 @@ bool marker_frame(std::string_view label, std::uint64_t& id) {
     return v != 0;
 }
 
+void stand_in() {
+    static std::array<gta6rt_shim_export, std::size(exports) + 1> rows{};
+    if (g_standing_in.exchange(true)) return;
+    for (std::size_t i = 0; i < std::size(exports); ++i)
+        rows[i] = {exports[i].name, 0, exports[i].kind == GTA6RT_THUNK_NATIVE ? GTA6RT_SHIM_CODE_NATIVE : GTA6RT_SHIM_CODE_FRAME,
+                   exports[i].fn};
+    const gta6rt_status st = gta6rt_shims_register_dll(kLoaderDll, rows.data());
+    std::fprintf(stderr, "[upscale] the title's folder has no %s; the host's functions stand in for it: %s\n", kLoaderDll,
+                 gta6rt_status_name(st));
+}
+
 void install(gpu::Device& device) {
     static std::once_flag flag;
     std::call_once(flag, [&] {
         g_device = &device;
         g_mode = parse_mode();
+        if (g_standing_in) {
+            if (g_mode == Mode::fsr4) g_mode = Mode::metalfx_temporal;  // there is no FSR4 DLL to run
+            return;
+        }
         if (g_mode == Mode::fsr4) {
             std::fprintf(stderr, "[upscale] GTA6RT_UPSCALER=fsr4: the title's FSR4 DLL runs (29 compute passes)\n");
             return;

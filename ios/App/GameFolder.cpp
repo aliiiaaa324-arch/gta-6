@@ -77,7 +77,7 @@ bool holds_rpf(const fs::path& dir) {
 
 constexpr const char* kProgram = "game_scarlett_master.exe";
 
-// The libraries that come with the game and that nothing of the app stands in for (loader/src/package.cpp, is_exclusive).
+// The libraries that come with the game (loader/src/package.cpp, is_exclusive).
 bool is_own_library(const std::string& name) {
     static constexpr std::string_view kOwn[] = {"vcruntime140", "msvcp140", "concrt140", "vccorlib140", "vcomp140", "bink2scarlett", "libhttpclient.gdk", "xcurl", "amd_fidelityfx_"};
     const std::string n = lower(name);
@@ -93,6 +93,9 @@ bool is_elsewhere([[maybe_unused]] const std::string& path) {
     return false;
 #endif
 }
+
+// The app's own upscaler answers for this one (gta6rt_d3d12_backend_stand_in_upscaler).
+bool is_stood_in_for(const std::string& key) { return key == "amd_fidelityfx_loader_xbox.dll"; }
 
 // What the program needs of them, and what those need themselves, that is neither beside it nor in the package.
 std::vector<std::string> missing_libraries(const std::string& program, const std::string& package_dir) {
@@ -111,7 +114,7 @@ std::vector<std::string> missing_libraries(const std::string& program, const std
         open.pop_back();
         for (const std::string& name : imported_libraries(file)) {
             const std::string key = lower(name);
-            if (!is_own_library(key) || std::find(seen.begin(), seen.end(), key) != seen.end()) continue;
+            if (!is_own_library(key) || is_stood_in_for(key) || std::find(seen.begin(), seen.end(), key) != seen.end()) continue;
             seen.push_back(key);
             const auto it = std::find_if(there.begin(), there.end(), [&](const auto& t) { return t.first == key; });
             if (it == there.end()) missing.push_back(key);

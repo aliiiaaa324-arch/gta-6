@@ -25,6 +25,11 @@ extern "C" gta6rt_status gta6rt_d3d12_backend_register(void) {
     return GTA6RT_E_INVALID_ARG;
 }
 
+extern "C" void gta6rt_d3d12_backend_stand_in_upscaler(void) {
+    const char* b = g_backend.load();
+    if (b && !std::strcmp(b, "metal")) gta6rt_d3d12_metal_stand_in_upscaler();
+}
+
 extern "C" const char* gta6rt_d3d12_backend_name(void) { return g_backend.load(); }
 
 extern "C" gta6rt_status gta6rt_d3d12_backend_at_exit(uint32_t wait_ms) {

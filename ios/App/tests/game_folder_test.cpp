@@ -110,6 +110,8 @@ int main() {
         CHECK(start_files_line(d.string(), exe).ends_with("ttdb_graphics.ttpf missing, msvcp140.dll missing, vcruntime140_1.dll missing, xcurl.dll missing\n"));
         for (const char* name : {"msvcp140.dll", "vcruntime140_1.dll", "XCurl.dll"}) program(d / name, {"KERNEL32.dll"});
         CHECK(scan_game_folder(d.string()).missing.empty());
+        program(exe, {"KERNEL32.dll", "MSVCP140.dll", "amd_fidelityfx_loader_xbox.dll"});
+        CHECK(scan_game_folder(d.string()).missing.empty());  // the app's own upscaler answers for that one
         fs::create_directories(d / "bin");
         fs::rename(exe, d / "bin" / "Title.exe");  // beside the program is as good as beside the package
         fs::rename(d / "XCurl.dll", d / "bin" / "XCurl.dll");

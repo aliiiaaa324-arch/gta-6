@@ -13,7 +13,11 @@ GTA6RT_API_BEGIN
 gta6rt_status gta6rt_d3d12_metal_register(void);
 /* Writes the pipeline archive and stops the shader builders, waiting up to wait_ms for running builds. */
 gta6rt_status gta6rt_d3d12_metal_at_exit(uint32_t wait_ms);
+void gta6rt_d3d12_metal_stand_in_upscaler(void);
 gta6rt_status gta6rt_d3d12_backend_register(void);
+/* The title's folder lacks amd_fidelityfx_loader_xbox.dll: the selected backend's own upscaler answers its calls, where it has one.
+ * Call before the title's imports are bound. */
+void gta6rt_d3d12_backend_stand_in_upscaler(void);
 /* The selected backend's exit hook (gta6rt_d3d12_vulkan_at_exit or gta6rt_d3d12_metal_at_exit). */
 gta6rt_status gta6rt_d3d12_backend_at_exit(uint32_t wait_ms);
 /* "vulkan" or "metal" after gta6rt_d3d12_backend_register, NULL before. */
