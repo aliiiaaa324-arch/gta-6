@@ -1122,9 +1122,15 @@ jobs:
           xcrun simctl install "$UDID" "$APP"
           # A ZIP taken through the real import (-via-import-archive skips only the confirmation question), then the app started again
           # without arguments: the unpacked game is remembered by its path inside Documents.
-          # These must stay the last shots: the unpacked game is kept by the app from here on.
+          # These must stay the last shots: the unpacked game is kept by the app from here on. A data file that comes in by the way of the
+          # archives is put into it as it is, not refused as "not a ZIP".
           shot 34-play-zip-imported -via-import-archive "$PWD/ExamplePackage.zip"
           shot 35-play-zip-remembered
+          head -c 65536 /dev/zero > example_data.rpf
+          shot 36-play-data-file-added -via-import-archive "$PWD/example_data.rpf"
+          GAMES="$(xcrun simctl get_app_container "$UDID" "$BID" data)/Documents/Games"
+          find "$GAMES" -name "*.rpf" -print
+          [ "$(ls -A "$GAMES" | wc -l | tr -d ' ')" = 1 ] && cmp example_data.rpf "$(find "$GAMES" -name example_data.rpf)"
           ls -l shots
           xcrun simctl spawn "$UDID" log show --last 3m --predicate 'process == "PortBeta"' --style compact 2>/dev/null | tail -40 || true
 

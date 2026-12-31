@@ -247,7 +247,7 @@ Scan scan_game_folder(const std::string& dir, int package_depth) {
     if (s.executables.empty()) {
         const std::string name = stray.filename().string(), where = "\u201c" + stray.lexically_relative(root).string() + "\u201d";
         if (stray.empty())
-            s.problems.push_back("The game's .exe file is missing, and it is the game itself. Add it with \u201cAdd files\u201d.");
+            s.problems.push_back("The game's .exe file is missing, and it is the game itself. Add it with \u201cAdd data\u201d.");
         else if (name.ends_with(".icloud"))
             s.problems.push_back("The game's .exe file is still in iCloud: " + where + ". Download it in the Files app first.");
         else

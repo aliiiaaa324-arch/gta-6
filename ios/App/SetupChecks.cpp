@@ -36,7 +36,7 @@ Check game_check(const SetupFacts& f) {
     Check c{"game", "Game files", "", State::Fine, true, Fix::None, ""};
     if (!f.have_game) {
         c.state = State::ToDo;
-        c.detail = "Add the folder of your own copy, a ZIP or RAR of it, or its files one after the other.";
+        c.detail = "Add the folder of your own copy, a ZIP or RAR of it, or its data files (.rpf, .exe).";
         c.fix = Fix::AddGame;
         c.button = "Add your game";
     } else if (f.game.ready()) {

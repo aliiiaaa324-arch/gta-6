@@ -236,19 +236,25 @@ UIView* VIaProgrammingMenuChoice(BOOL hint) {
             if (weak) [VIaSetup.shared fix:Check::Fix::AddGame from:weak];
         }];
     };
-    UIView* files = [VIaRows button:@"Add files" tapped:^(UIView*) {
-        if (weak) [VIaGame.shared addFilesFrom:weak done:^(BOOL) { [weak rebuild]; }];
+    UIView* (^data)(void) = ^UIView* {
+        return [VIaRows button:@"Add data" tapped:^(UIView*) {
+            if (weak) [VIaGame.shared addFilesFrom:weak done:^(BOOL) { [weak rebuild]; }];
+        }];
+    };
+    UIView* archive = [VIaRows button:@"Add ZIP" tapped:^(UIView*) {
+        if (weak) [VIaGame.shared addArchiveFrom:weak done:^(BOOL) { [weak rebuild]; }];
     }];
     if (game.name) {
         NSString* place = !game.unpacked ? @"Read where it is, in the Files app."
                           : game.storedBytes ? [NSString stringWithFormat:@"Unpacked into this app, %@.", [VIaTheme formatBytes:game.storedBytes]] : @"Unpacked into this app.";
         [rows addObject:[VIaRows row:game.name detail:found ? [ns_of(found->detail) stringByAppendingFormat:@"\n%@", place] : place end:add(@"Change")]];
-        [rows addObject:[VIaRows row:@"One more file" detail:@"The .exe, an .rpf, a folder or another archive: now one, later the next." end:files]];
+        if (const Check* missing = via::app::find_check(checks, "missing")) [rows addObject:[VIaRows row:ns_of(missing->title) detail:ns_of(missing->detail) end:data()]];
+        [rows addObject:[VIaRows row:@"Data files" detail:@"An .rpf, the .exe or a folder of them. Now one, later the next." end:data()]];
+        [rows addObject:[VIaRows row:@"ZIP or RAR" detail:@"Unpacked into this game, or as another one." end:archive]];
         if (const Check* unpack = via::app::find_check(checks, "unpack"))
             [rows addObject:[VIaRows row:ns_of(unpack->title) detail:ns_of(unpack->detail) end:[VIaRows button:@"Continue" tapped:^(UIView*) {
                 if (weak) [VIaSetup.shared fix:Check::Fix::FinishUnpacking from:weak];
             }]]];
-        if (const Check* missing = via::app::find_check(checks, "missing")) [rows addObject:[VIaRows row:ns_of(missing->title) detail:ns_of(missing->detail) end:add(@"Choose")]];
         const BOOL making = [VIaShaderCard needed];
         if (making) [self.content addArrangedSubview:[VIaShaderCard new]];
         for (const char* key : {"shaders", "textures"})
@@ -268,8 +274,9 @@ UIView* VIaProgrammingMenuChoice(BOOL hint) {
                 if (weak) [VIaGame.shared removeFrom:weak];
             }]]];
     } else {
-        [rows addObject:[VIaRows row:@"No game yet" detail:@"Choose the folder of your own copy, or a ZIP or RAR of it." end:add(@"Select")]];
-        [rows addObject:[VIaRows row:@"One file after the other" detail:@"Begin with the ones you have. The rest can follow at any time." end:files]];
+        [rows addObject:[VIaRows row:@"No game yet" detail:@"Choose the folder of your own copy, or add it below." end:add(@"Select")]];
+        [rows addObject:[VIaRows row:@"Data files" detail:@"An .rpf, the .exe or a folder of them. Begin with the ones you have, the rest can follow." end:data()]];
+        [rows addObject:[VIaRows row:@"ZIP or RAR" detail:@"Unpacked into this app." end:archive]];
     }
     NSArray<NSDictionary<NSString*, NSString*>*>* unfinished = [game unfinishedUnpacks];
     for (NSDictionary<NSString*, NSString*>* u in unfinished)

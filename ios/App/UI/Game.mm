@@ -131,7 +131,7 @@ static const int kUnpackedScanDepth = 4;
     [a addAction:[UIAlertAction actionWithTitle:@"In a ZIP or RAR" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
         [self addArchiveFrom:page done:done];
     }]];
-    [a addAction:[UIAlertAction actionWithTitle:@"In single files, one after the other" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+    [a addAction:[UIAlertAction actionWithTitle:@"In data files (.rpf, .exe)" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
         [self addFilesFrom:page done:done];
     }]];
     [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction*) { done(NO); }]];
@@ -145,17 +145,25 @@ static const int kUnpackedScanDepth = 4;
 }
 
 - (void)addFilesFrom:(UIViewController*)page done:(void (^)(BOOL))done {
+    [self askToBeginFrom:page then:^(BOOL yes) {
+        if (yes) [self pickFilesFrom:page done:done];
+        else done(NO);
+    }];
+}
+
+// Files cannot go into a folder of the person's own: a game in the app's storage begins with them, if that is what they want.
+- (void)askToBeginFrom:(UIViewController*)page then:(void (^)(BOOL yes))then {
     if (_folder && !_rel) {
         UIAlertController* a = [UIAlertController
             alertControllerWithTitle:@"This game is in a folder of yours"
                              message:[NSString stringWithFormat:@"The app only reads “%@”. Put the file into it in the Files app and press Check. Or begin a game in the app's storage with single files; your folder stays as it is.", self.name]
                       preferredStyle:UIAlertControllerStyleAlert];
-        [a addAction:[UIAlertAction actionWithTitle:@"Begin a game in the app" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) { [self pickFilesFrom:page done:done]; }]];
-        [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:^(UIAlertAction*) { done(NO); }]];
+        [a addAction:[UIAlertAction actionWithTitle:@"Begin a game in the app" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) { then(YES); }]];
+        [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:^(UIAlertAction*) { then(NO); }]];
         [page presentViewController:a animated:YES completion:nil];
         return;
     }
-    [self pickFilesFrom:page done:done];
+    then(YES);
 }
 
 - (void)pickFilesFrom:(UIViewController*)page done:(void (^)(BOOL))done {
@@ -179,12 +187,9 @@ static const int kUnpackedScanDepth = 4;
     UIViewController* page = _page;
     if (!urls.count || !page) return [self end:NO];
     // UIKit drops what is presented while the picker still slides away.
-    if (picker == _archivePicker) {
-        [self whenFree:page tries:30 then:^{ [self importArchives:urls from:page sure:NO]; }];
-        return;
-    }
-    if (picker == _filesPicker) {
-        [self whenFree:page tries:30 then:^{ [self addPicked:urls from:page]; }];
+    if (picker == _archivePicker || picker == _filesPicker) {
+        const BOOL asked = picker == _filesPicker;
+        [self whenFree:page tries:30 then:^{ [self take:urls from:page asked:asked sure:NO]; }];
         return;
     }
     NSURL* url = urls.firstObject;
@@ -226,14 +231,27 @@ static const int kUnpackedScanDepth = 4;
     return YES;
 }
 
-- (void)addPicked:(NSArray<NSURL*>*)urls from:(UIViewController*)page {
+// What was picked, whichever button it was picked with: archives are unpacked, everything else is put in as it is.
+- (void)take:(NSArray<NSURL*>*)urls from:(UIViewController*)page asked:(BOOL)asked sure:(BOOL)sure {
     NSUInteger archives = 0;
-    for (NSURL* u in urls) archives += via::app::is_archive_name(via::app::std_of(u.lastPathComponent));
-    if (archives == urls.count) return [self importArchives:urls from:page sure:NO];
+    for (NSURL* u in urls) {
+        const BOOL scoped = [u startAccessingSecurityScopedResource];
+        archives += via::app::is_archive_name(via::app::std_of(u.lastPathComponent)) || via::app::sniff_archive_file(u.fileSystemRepresentation) != via::app::ArchiveKind::Unknown;
+        if (scoped) [u stopAccessingSecurityScopedResource];
+    }
+    if (archives == urls.count) return [self importArchives:urls from:page sure:sure];
     if (archives) {
         [self tell:@"Archives go in on their own" text:@"Add the ZIP or RAR by itself first, then the other files." from:page then:^{ [self end:NO]; }];
         return;
     }
+    if (asked) return [self addPicked:urls from:page];
+    [self askToBeginFrom:page then:^(BOOL yes) {
+        if (yes) [self addPicked:urls from:page];
+        else [self end:NO];
+    }];
+}
+
+- (void)addPicked:(NSArray<NSURL*>*)urls from:(UIViewController*)page {
     // Into the game's folder: there the files it has already are, and each one replaces the one of its name.
     NSString* const rel = _rel ?: [@"Games" stringByAppendingPathComponent:[VIaArchiveImporter uniqueFolderNamed:@"Game"]];
     NSString* const root = [VIaArchiveImporter absolutePathForRelative:rel];
@@ -309,7 +327,7 @@ static const int kUnpackedScanDepth = 4;
 
 #if TARGET_OS_SIMULATOR
 - (void)useFolderAtPath:(NSString*)path { [self use:[NSURL fileURLWithPath:path isDirectory:YES] unpacked:nil]; }
-- (void)importArchiveAtPath:(NSString*)path from:(UIViewController*)page { [self importArchives:@[ [NSURL fileURLWithPath:path] ] from:page sure:YES]; }
+- (void)importArchiveAtPath:(NSString*)path from:(UIViewController*)page { [self take:@[ [NSURL fileURLWithPath:path] ] from:page asked:YES sure:YES]; }
 #endif
 
 #pragma mark - removing

@@ -199,7 +199,7 @@ VIaStatus VIaStatusOf(Check::State state) {
 - (void)warn:(NSString*)text from:(UIViewController*)page {
     UIAlertController* a = [UIAlertController alertControllerWithTitle:@"Something is missing" message:text preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"Play anyway" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) { [VIaGame.shared playFrom:page]; }]];
-    [a addAction:[UIAlertAction actionWithTitle:@"Add files" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+    [a addAction:[UIAlertAction actionWithTitle:@"Add data" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
         [VIaGame.shared addFilesFrom:page done:^(BOOL) { [self changed]; }];
     }]];
     [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];

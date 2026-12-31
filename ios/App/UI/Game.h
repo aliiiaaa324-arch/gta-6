@@ -21,7 +21,8 @@ extern NSNotificationName const VIaGameDidChange;  // another game or none, anot
 - (const via::app::Scan&)scan;
 - (void)lookAgain;  // files may have been added in the Files app
 
-// Asks for a folder, or for a ZIP or the parts of a RAR, over `page`. `done` gets YES when a game was added.
+// Asks for a folder, a ZIP or the parts of a RAR, or data files, over `page`. `done` gets YES when a game was added. A data file picked as an
+// archive is put in as a data file, and the other way round.
 - (void)addFrom:(UIViewController*)page done:(void (^)(BOOL added))done;
 - (void)addArchiveFrom:(UIViewController*)page done:(void (^)(BOOL added))done;
 // Any files and folders, into the game that lies in the app's storage, or as the beginning of one there.
