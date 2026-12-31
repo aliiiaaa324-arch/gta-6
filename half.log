@@ -1,0 +1,42 @@
+Apple Paravirtual device
+ok    floats, nearest, of a NaN: 16760831 differ, as known
+ok    floats, nearest, NaN lost: 0 differ
+ok    floats, nearest, denormal: 0 differ
+ok    floats, nearest, tiny: 0 differ
+ok    floats, nearest: 0 differ
+ok    floats, toward zero, of a NaN: 16760831 differ, as known
+ok    floats, toward zero, NaN lost: 0 differ
+ok    floats, toward zero, denormal: 0 differ
+ok    floats, toward zero, tiny: 0 differ
+ok    floats, toward zero: 0 differ
+ok    floats, there and back: 0 differ
+ok    floats, widened, of a NaN: 2045 differ, as known
+ok    floats, widened: 0 differ
+ok    floats, two at once: 0 differ
+ok    pairs, added as floats: 0 differ
+ok    pairs, multiplied as floats: 0 differ
+ok    pairs, added: 0 differ
+ok    pairs, multiplied: 0 differ
+ok    triples, multiply-add: 0 differ
+ok    triples, multiply-add as floats: 80221 differ, as known
+ok    triples, two multiply-adds: 0 differ
+ok    denormals, product: 0 differ
+ok    denormals, sum: 0 differ
+ok    denormals, multiply-add: 0 differ
+ok    denormals, smaller one: 561024297 differ, as known
+ok    denormals, bits kept: 0 differ
+ok    denormals, product and sum: 0 differ
+ok    rounds, floor of a NaN: 0 differ
+ok    rounds, floor, denormal: 0 differ
+ok    rounds, floor: 0 differ
+ok    rounds, ceil, denormal: 0 differ
+ok    rounds, ceil: 0 differ
+ok    rounds, fract, not finite: 0 differ
+ok    rounds, fract, denormal: 0 differ
+ok    rounds, fract: 0 differ
+ok    rounds, int of a NaN: 0 differ
+ok    rounds, int: 0 differ
+ok    rounds, uint of a NaN: 0 differ
+ok    rounds, uint: 0 differ
+0 checks failed
+exit 0
