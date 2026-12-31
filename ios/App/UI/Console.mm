@@ -568,8 +568,8 @@ static NSString* Count(uint64_t n) { return n > 9999 ? @"9999+" : [NSString stri
     VIaConsoleView* _console;
 }
 
-- (instancetype)initWithFrame:(CGRect)frame {
-    if ((self = [super initWithFrame:frame])) {
+- (instancetype)initWithWindowScene:(UIWindowScene*)scene {
+    if ((self = [super initWithWindowScene:scene])) {
         [NSUserDefaults.standardUserDefaults registerDefaults:@{kStateKey : @(VIaConsoleButton)}];  // the list covers much of a landscape page
         gState = static_cast<VIaConsoleState>(std::clamp<NSInteger>([NSUserDefaults.standardUserDefaults integerForKey:kStateKey], VIaConsoleShown, VIaConsoleOff));
         VIaConsoleView* v = [[VIaConsoleView alloc] initWithFrame:self.bounds];

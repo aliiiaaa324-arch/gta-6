@@ -131,7 +131,6 @@ int main() {
     CHECK(classify_line(std::string(3000, ' ') + "[") == I);
 
     // ---- iOS's own log
-    CHECK(classify_system("com.apple.runtime-issues: `UIScene` life cycle is now required when building with the latest SDKs. Apps that don't adopt will fail to launch.") == I);
     CHECK(classify_system("com.apple.launchservices: 59638328 Plugin query method called") == I && classify_system("com.apple.ManagedConfiguration: Reading from public effective user settings.") == I);
     CHECK(classify_system("com.apple.Metal: failed to compile") == W && classify_system("") == W);
 

@@ -189,7 +189,7 @@ constexpr std::string_view kFineAfterNot[] = {"ours", "needed", "yet", "wait", "
 constexpr std::string_view kPlainText[] = {"print a backtrace", "never times out", "[gov] memory +", "sandbox_extension_issue_file"};
 
 // What iOS says to every app.
-constexpr std::string_view kUsualOfSystem[] = {"com.apple.launchservices: ", "com.apple.managedconfiguration: ", "com.apple.runtime-issues: `uiscene` life cycle"};
+constexpr std::string_view kUsualOfSystem[] = {"com.apple.launchservices: ", "com.apple.managedconfiguration: "};
 
 bool has_prefix(std::string_view s, std::string_view p) { return s.substr(0, p.size()) == p; }
 
