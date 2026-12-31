@@ -3,6 +3,11 @@
 // compile until the arena has been filled several times; every result is checked, before and after.
 //
 //   code_handover_test [buffer KiB] [buffers] [compiling threads] [sleeping threads] [buffers to use up]
+//
+// CODE_CACHE=<folder>: with FEXCore's disk cache there (../code_cache.h), as "Keep translated code" has it. Some functions are run first, one
+// after the other, and it is printed how many of them came from the cache and how many were translated; on a second run over the same folder
+// they all come from it. (The cache also shares one translation between functions that differ only in their numbers, so the first run has
+// hits too.)
 #include <FEXCore/Config/Config.h>
 #include <FEXCore/Core/Context.h>
 #include <FEXCore/Core/CoreState.h>
@@ -15,8 +20,10 @@
 #include <FEXCore/IR/IR.h>
 #include <FEXCore/Utils/AllocatorHooks.h>
 #include <FEXCore/Utils/LogManager.h>
+#include <FEXCore/Utils/SHMStats.h>
 #include <FEXCore/Utils/SplitJIT.h>
 
+#include "../code_cache.h"
 #include "../code_handover.h"
 #include "../jit_arena.h"
 #include "turnover_guest.h"
@@ -230,7 +237,11 @@ void start_engine(size_t buffer, unsigned buffers) {
     FEXCore::Config::Load();
     FEXCore::Config::ReloadMetaLayer();
     FEXCore::Config::Set(FEXCore::Config::CONFIG_IS64BIT_MODE, "1");
-    g_code = static_cast<uint8_t*>(map(kGuestCode));
+    if (const std::string folder = code_cache_folder(getenv("CODE_CACHE"), getenv("HOME")); !folder.empty()) use_code_cache(folder);
+    // With the disk cache, at the same place in every run if it is free (a hint only), so that what one run translated the next one finds.
+    g_code = static_cast<uint8_t*>(::mmap(getenv("CODE_CACHE") ? reinterpret_cast<void*>(0x5000000000ull) : nullptr, kGuestCode,
+                                          PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0));
+    if (g_code == MAP_FAILED) abort();
     g_callback_return = emit(16, [](uint8_t* at) { return turnover::Writer(at).bytes({0x0F, 0x3E, 0xCC, 0xCC}).size(); });
 
     FEXCore::HostFeatures h{};  // what every Armv8.2 machine has
@@ -302,6 +313,21 @@ int main(int argc, char** argv) {
 
     Attached main_thread;
     const uint64_t quick = emit_thunk(host_xor), sleep = emit_thunk(host_sleep), nested = emit_thunk(host_nested);
+    if (getenv("CODE_CACHE")) {
+        static FEXCore::SHMStats::ThreadStats counted{};
+        t_guest->thread->ThreadStats = &counted;
+        std::vector<uint64_t> fns;
+        for (uint32_t i = 0; i < 40; ++i) fns.push_back(emit_fn(500 + i, 60, quick));
+        unsigned wrong_cached = 0;
+        for (uint32_t i = 0; i < 40; ++i)
+            if (call(fns[i], 3, 9) != turnover::value(500 + i, 60, 3, 9) + (3 ^ 9)) ++wrong_cached;
+        t_guest->thread->ThreadStats = nullptr;
+        CHECK(wrong_cached == 0, "%u wrong results with the cache", wrong_cached);
+        printf("code cache: %llu blocks came from it, %llu were translated\n",
+               static_cast<unsigned long long>(counted.AccumulatedDiskCacheHitCount),
+               static_cast<unsigned long long>(counted.AccumulatedDiskCacheMissCount));
+        usleep(2000000);  // the writer's thread takes the new ones to the folder; the test ends without the engine being torn down
+    }
     g_sleeping_fn = emit_fn(7, 3, sleep);
     const uint64_t nested_fn = emit_fn(9, 2, nested);
     const uint64_t spin_fn = emit(64, turnover::write_spin);

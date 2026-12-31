@@ -33,3 +33,16 @@ for config in "1024 3 4 12 20" "512 2 2 20 20" "2048 3 8 30 10"; do
     # shellcheck disable=SC2086
     ${RUN:-} "$build/code_handover_test" $config
 done
+
+# The disk cache ("Keep translated code"), twice over one folder: the second run must take code from it, with the same results.
+cache="$(mktemp -d)"
+for run in first second; do
+    # shellcheck disable=SC2086
+    CODE_CACHE="$cache" ${RUN:-} "$build/code_handover_test" 1024 3 4 12 6 | tee "$build/cache-$run.log"
+done
+# "code cache: H blocks came from it, T were translated"
+new="$(awk '/^code cache:/ {print $8}' "$build/cache-first.log")"
+kept="$(awk '/^code cache:/ {print $3}' "$build/cache-second.log")"
+[ "${new:-0}" -ge 1 ] || { echo "nothing was translated on the first run"; exit 1; }
+[ "${kept:-0}" -ge 40 ] || { echo "the second run took only ${kept:-0} blocks from the cache"; exit 1; }
+rm -rf "$cache"

@@ -44,6 +44,10 @@ const std::vector<Option>& options() {
          .hint = "Holds the game from making pictures ahead of the graphics chip, so what you press shows sooner. Quickest waits for each picture "
                  "before the next is begun and can cost frames.",
          .values = {{"0", "Normal"}, {"2", "Quicker"}, {"1", "Quickest"}}, .usual = "0", .live = true, .variable = "GTA6RT_PRESENT_AHEAD"},
+        {.key = "code_cache", .group = "Performance", .title = "Keep translated code",
+         .hint = "Keeps the game's code as the phone translated it, so that later starts stutter less. Takes storage, 768 MB at most. "
+                 "Experimental: switch it off if the game starts to close.",
+         .values = {{"0", "Off"}, {"1", "On"}}, .usual = "0", .variable = "GTA6RT_FEX_CODE_CACHE"},
         {.key = "size", .group = "Performance", .title = "Picture size", .hint = "What the game draws before it is made as large as the screen.",
          .values = {{"360p", "360p"}, {"480p", "480p"}, {"540p", "540p"}, {"720p", "720p"}}, .usual = "480p", .word = "size"},
         {.key = "enlarged", .group = "Performance", .title = "Enlarged to", .hint = "What MetalFX makes of that picture. 720p costs less in every frame, 1080p is sharper.",

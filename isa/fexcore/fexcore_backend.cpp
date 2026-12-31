@@ -4,6 +4,7 @@
 // host->guest calls use FEX's re-entrant JIT callback. Guest faults (FEX synchronous exceptions and host signals
 // raised by JIT code) reach gta6rt_fex_exception_c with a Windows CONTEXT reconstructed from FEX's state.
 
+#include "code_cache.h"
 #include "fexcore_internal.h"
 #include "x86_patch.h"
 #include "zen_insn.h"
@@ -711,6 +712,11 @@ gta6rt_status backend_init(const gta6rt_isa_config*) {
     FEXCore::Config::Set(FEXCore::Config::CONFIG_VECTORTSOENABLED, full);
     FEXCore::Config::Set(FEXCore::Config::CONFIG_MEMCPYSETTSOENABLED, full);
     if (const char* mb = getenv("GTA6RT_FEX_MULTIBLOCK")) FEXCore::Config::Set(FEXCore::Config::CONFIG_MULTIBLOCK, mb);
+    // GTA6RT_FEX_CODE_CACHE ("Keep translated code" in the app, code_cache.h): translated code is kept for the next run. Off unless asked for.
+    if (const std::string folder = code_cache_folder(getenv("GTA6RT_FEX_CODE_CACHE"), getenv("HOME")); !folder.empty()) {
+        use_code_cache(folder);
+        log_line("fexcore: translated code is kept in %s", folder.c_str());
+    }
 
     static const uint8_t kCbRet[16] = {0x0F, 0x3E, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
                                        0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC};
