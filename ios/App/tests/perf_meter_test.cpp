@@ -48,6 +48,17 @@ int main() {
     for (int half = 0; half < 3; ++half) r.at += 0.5, two.add(r);
     CHECK(near(two.numbers().fps, 10) && two.numbers().shown_fps == 0);
 
+    CHECK(between_words(false, 1) == "Off" && between_words(true, 1) == "MetalFX" && between_words(true, 2) == "Light");
+    CHECK(between_words(true, 0) == "Waiting" && between_words(true, 3) == "Paused: slow" && between_words(true, 4) == "Paused: hot");
+    CHECK(two.numbers().to_screen_ms == 0);
+    PerfMeter late;  // each picture 90 ms from its beginning to the screen
+    r = {};
+    for (int half = 0; half < 5; ++half) {
+        r.at = 10 + half * 0.5, r.frames.assign(5, 100), r.screen_samples += 5, r.screen_ns += 5 * 90'000'000ull, r.between = 3;
+        late.add(r);
+    }
+    CHECK(near(late.numbers().to_screen_ms, 90) && late.numbers().between == 3);
+
     CHECK(limit_words("30", false).first == "Capped at 30 FPS" && limit_words("max", true) == std::make_pair(std::string("No limit"), std::string("FPS Boost is on")));
     CHECK(limit_words("steady", false).first == "Steady");
     CHECK(with_commas(0) == "0" && with_commas(999) == "999" && with_commas(23260) == "23,260" && with_commas(1234567) == "1,234,567");

@@ -20,6 +20,9 @@ PerfNumbers PerfMeter::numbers() const {
     if (readings_.empty()) return n;
     const PerfReading &first = readings_.front(), &last = readings_.back();
     n.thread = last.thread < 0 ? -1 : std::min(last.thread, 1.0);
+    n.between = last.between;
+    if (last.screen_samples > first.screen_samples)
+        n.to_screen_ms = static_cast<double>(last.screen_ns - first.screen_ns) / static_cast<double>(last.screen_samples - first.screen_samples) / 1e6;
     if (const double seconds = last.at - first.at; seconds > 0) {
         const auto part = [](double of) { return std::clamp(of, 0.0, 1.0); };
         if (last.gpu_ns) n.gpu = part(static_cast<double>(last.gpu_ns - first.gpu_ns) / 1e9 / seconds);
@@ -63,6 +66,18 @@ std::string rate_text(double fps) {
     char b[32];
     std::snprintf(b, sizeof b, fps < 9.95 ? "%.1f" : "%.0f", fps);
     return b;
+}
+
+std::string between_words(bool on, int state) {
+    if (!on) return "Off";
+    switch (static_cast<BetweenState>(state)) {
+        case BetweenState::metalfx: return "MetalFX";
+        case BetweenState::light: return "Light";
+        case BetweenState::slow: return "Paused: slow";
+        case BetweenState::hot: return "Paused: hot";
+        case BetweenState::none: break;
+    }
+    return "Waiting";
 }
 
 std::string with_commas(std::uint64_t n) {

@@ -10,6 +10,7 @@
 #import "DeviceFacts.h"
 #import "DeviceInfo.h"
 #import "EngineBridge.h"
+#include "../Options.h"
 #include "PerfReader.h"
 #import "Settings.h"
 #import "Theme.h"
@@ -114,7 +115,7 @@ NSString* percent(double part) { return part < 0 ? @"–" : [NSString stringWith
     if (!over) return;
     const CGFloat u = VIaTheme.unit;
     const UIEdgeInsets safe = over.safeAreaInsets;
-    const CGSize size = _full ? CGSizeMake(184 * u, 356 * u) : CGSizeMake(104 * u, 25 * u);
+    const CGSize size = _full ? CGSizeMake(184 * u, 382 * u) : CGSizeMake(104 * u, 25 * u);
     const BOOL right = [VIaSettings.shared valueOf:"hud_side"] == "right";
     const CGFloat side = std::max<CGFloat>(right ? safe.right : safe.left, 10) + 4;
     const CGFloat w = over.bounds.size.width, h = over.bounds.size.height;
@@ -269,6 +270,11 @@ NSString* percent(double part) { return part < 0 ? @"–" : [NSString stringWith
     NSString* const ready = [ns_of(via::app::with_commas(_pipelines)) stringByAppendingString:@" ready"];
     [self row:@"Shaders" value:_waiting ? [NSString stringWithFormat:@"%d being made", _waiting] : _pipelines ? ready : @"–" part:-1];
     [self row:@"Heat" value:[VIaDeviceInfo lowPowerMode] ? [VIaDeviceInfo.thermalStateName stringByAppendingString:@", low power"] : VIaDeviceInfo.thermalStateName part:-1];
+    // From the game beginning a picture to it being on the screen, and what frame generation is doing.
+    [self row:@"To screen" value:_now.to_screen_ms > 0 ? [NSString stringWithFormat:@"%.0f ms", _now.to_screen_ms] : @"–" part:-1];
+    const via::app::ValueOf value_of = [](const std::string& key) { return [VIaSettings.shared usedValueOf:key]; };
+    const bool made_on = via::app::in_force("between", value_of) != "off";
+    [self row:@"Made pictures" value:ns_of(via::app::between_words(made_on, _now.between)) part:-1];
 }
 
 @end

@@ -12,6 +12,10 @@
 
 namespace via::app {
 
+static_assert(static_cast<int>(BetweenState::none) == GTA6RT_HUD_BETWEEN_NONE && static_cast<int>(BetweenState::metalfx) == GTA6RT_HUD_BETWEEN_METALFX &&
+              static_cast<int>(BetweenState::light) == GTA6RT_HUD_BETWEEN_LIGHT && static_cast<int>(BetweenState::slow) == GTA6RT_HUD_BETWEEN_SLOW &&
+              static_cast<int>(BetweenState::hot) == GTA6RT_HUD_BETWEEN_HOT);
+
 namespace {
 
 double cpu_seconds() {
@@ -74,6 +78,9 @@ PerfReading PerfReader::read(bool everything) {
     r.cores = static_cast<int>(VIaDeviceInfo.cpuCores);
     phone_ticks(r);
     r.thread = busiest_thread();
+    r.screen_ns = __atomic_load_n(&b->screen_ns_sum, __ATOMIC_RELAXED);
+    r.screen_samples = __atomic_load_n(&b->screen_samples, __ATOMIC_RELAXED);
+    r.between = static_cast<int>(__atomic_load_n(&b->between_state, __ATOMIC_RELAXED));
     return r;
 }
 
