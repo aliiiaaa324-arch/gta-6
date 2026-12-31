@@ -52,6 +52,8 @@ static void test_run_end() {
     CHECK(e.headline == "A file of the game is missing" && has(e.detail, "appdata0.rpf was not in the game's folder") && e.cause == RunEnd::Cause::Files);
     e = with("appdata0.rpf 2500000 bytes, data/x missing");
     CHECK(e.headline == "The game cannot open its files" && has(e.detail, "is there (2.5 MB)") && has(with("appdata0.rpf 1500 bytes").detail, "(0.002 MB)"));
+    e = run_end("[fs] the title asked for a file that is not there: G:\\audio.rpf\n" + seh("0x80000003 EXCEPTION_BREAKPOINT", "game_scarlett_master.exe+0x1234"));
+    CHECK(e.detail.find("did not find: G:\\audio.rpf.") != std::string::npos);
     e = run_end(seh("0x80000003 EXCEPTION_BREAKPOINT", "game_scarlett_master.exe+0x1234"));
     CHECK(e.headline == "The game stopped itself" && has(e.detail, "At game_scarlett_master.exe+0x1234."));
     e = run_end("start files: shaders.rpf 5 bytes, appdata0.rpf missing, data/x 7 bytes, msvcp140.dll missing\n" + seh("0xc0000005 EXCEPTION_ACCESS_VIOLATION", "game_scarlett_master.exe+0x1234"));

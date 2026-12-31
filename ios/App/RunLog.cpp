@@ -365,6 +365,13 @@ RunEnd cannot_open(const std::string& log) {
     return {kCannotOpen, std::string("appdata0.rpf is there (") + size + "), but the game cannot read it: it is damaged, or its copy was cut short. Copy it again from your own copy of the game.", Cause::Files};
 }
 
+// shims_core/src/file_system.cpp: what the game asked for last and did not get. It need not be the reason: some files are only looked for.
+std::string not_found(const std::string& log) {
+    constexpr const char* kKey = "the title asked for a file that is not there: ";
+    const std::string line = last_line_from(log, kKey);
+    return line.empty() ? "" : " The last file it did not find: " + line.substr(std::strlen(kKey)) + ".";
+}
+
 // The files that the head of the log calls missing: "a.rpf, b.dll".
 std::string missing_files(const std::string& log) {
     constexpr const char* kMissing = " missing";
@@ -394,7 +401,7 @@ RunEnd run_end(const std::string& log) {
             return {"Files of the game are missing", "It stopped at " + place + ". These were not in its folder: " + missing + ". Add them from your own copy of the game.", Cause::Files};
         const uint64_t what = std::strtoull(line.c_str() + code + 10, nullptr, 16);
         return {what == 0x80000003 ? "The game stopped itself" : what == 0xc0000005 ? "The game used memory that is not there" : "The game stopped with an error",
-                "At " + place + ". The cause of this one is not known yet: share the log.", what == 0x80000003 ? Cause::Unknown : Cause::Crash};
+                "At " + place + "." + not_found(log) + " The cause of this one is not known yet: share the log.", what == 0x80000003 ? Cause::Unknown : Cause::Crash};
     }
     // Metal's own check of a call: "-[Class method]:LINE: failed assertion `WHAT", further lines, and "'"
     size_t next = 0;
