@@ -1,17 +1,10 @@
 #!/bin/bash
-# The engine that an earlier turn of this session has built: the load scene as a rate, in turns with and without the order by stages.
-rm -rf shots; mkdir -p shots
-export BIN="$PWD/$(find build/mac -name gta6rt -type f -perm -u+x | head -1)"
-PKG="$PWD/tools/ios/test_title/package"
-export GTA6RT_GPU=metal GTA6RT_METAL_DEFAULTS=off LEONIDA_SHADERS="$PKG/shaders/apple/spirv"
-export GTA6RT_METAL_SHADER_MANIFEST="$PKG/shaders/apple/metal/runs/main/manifest.tsv"
-export LEONIDA_XMEM_POOL_GIB=6 GTA6RT_XMEM_POOL_VIRTUAL_GIB=4 GTA6RT_METAL_SUBMIT_AHEAD=1 GTA6RT_METAL_TEXTURE_TRIM=2 LEONIDA_PRESENT_UNCAP=1
-export GTA6RT_METAL_CB_ABORT_MS=45000 GTA6RT_METAL_GPU_TIME_S=2
-for r in 1 2 3 4 5 6 7 8; do for o in 0 1; do
-  RUN="$RUNNER_TEMP/play/rate-$o-$r"; rm -rf "$RUN"; mkdir -p "$RUN/mem" "$RUN/saves" "$RUN/archive"
-  GTA6RT_METAL_STAGE_ORDER=$o GTA6RT_METAL_ARCHIVE_DIR="$RUN/archive" GTA6RT_XMEM_POOL_DIR="$RUN/mem" GTA6RT_METAL_ARENA_DIR="$RUN/mem" \
-    LEONIDA_SAVE_DIR="$RUN/saves" "$BIN" --no-reexec --seh dispatch --package "$PKG" --exe "$PKG/test_title.exe" --run-dir "$RUN" \
-    --hidden-window --title-watchdog off --watchdog 60 -- scene=load frames=240 > "$RUN/log" 2>&1
-  echo "order $o turn $r: exit $? $(grep -o '[0-9.]* frames/s' "$RUN/log" | tr '\n' ' ') | $(grep -o '[0-9.]* ms a frame |' "$RUN/log" | tr '\n' ' ')" | tee -a shots/rates.log
-  cut -c1-600 "$RUN/log" | head -400 > "shots/rate-$o-$r.log"
-done; done
+DEVELOPER_DIR=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)/Contents/Developer; export DEVELOPER_DIR
+rm -rf shots; mkdir -p shots "$RUNNER_TEMP/half"
+clang++ -std=c++20 -O2 -fobjc-arc -framework Foundation -framework Metal shaderc_msl/tests/half/half_test.mm -o "$RUNNER_TEMP/half/half" > shots/half.log 2>&1 && perl -e 'alarm 400; exec @ARGV' "$RUNNER_TEMP/half/half" shaderc_msl/tests/half/half.metal >> shots/half.log 2>&1; echo "exit $?" >> shots/half.log
+clang++ -std=c++20 -O2 -fobjc-arc -framework Foundation -framework Metal .github/mac-gpu/compare.mm -o "$RUNNER_TEMP/half/compare" || exit 1
+for z in .github/mac-gpu/sets/*.zip; do
+  n=$(basename "$z" .zip); rm -rf "$RUNNER_TEMP/half/$n"; unzip -q "$z" -d "$RUNNER_TEMP/half/$n"
+  "$RUNNER_TEMP/half/compare" "$RUNNER_TEMP/half/$n" "$(cat .github/mac-gpu/groups.txt)" > "shots/$n.log" 2>&1; tail -1 "shots/$n.log"
+done
+exit 0
