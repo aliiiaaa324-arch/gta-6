@@ -11,6 +11,7 @@
 #include "metal_upscaler.h"
 #include "stage.h"
 
+#include "../../../metal/src/between.h"
 #include "../../../metal/src/mtl_internal.h"
 #include "../../../metal/src/poll_pace.h"
 
@@ -240,6 +241,16 @@ private:
                 std::fprintf(stderr, "[upscale] frame %llu not upscaled: %s (output left as it was)\n",
                              static_cast<unsigned long long>(j.frame.id), why.c_str());
             counters().failed.fetch_add(1);
+        }
+        if (j.depth && j.motion) {
+            metal::WorldInputs world;
+            world.depth = j.depth, world.motion = j.motion;
+            world.width = in.render_w, world.height = in.render_h;
+            world.scale_x = in.motion_scale_x, world.scale_y = in.motion_scale_y;
+            world.near_plane = std::min(j.frame.camera_near, j.frame.camera_far), world.far_plane = std::max(j.frame.camera_near, j.frame.camera_far);
+            world.fov_y = j.frame.fov_y;
+            world.reset = in.reset, world.depth_reversed = in.depth_inverted;
+            metal::keep_world_frame(cb, world);
         }
         static const bool probe_on = [] {
             const char* v = std::getenv("GTA6RT_UPSCALE_PROBE");

@@ -13,7 +13,8 @@ namespace via::app {
 struct PerfReading {
     double at = 0;                 // seconds
     std::vector<float> frames;     // milliseconds of each frame shown since the last reading, oldest first
-    std::uint64_t gpu_ns = 0;      // the rest counts up from the start
+    std::uint64_t made = 0;        // pictures made between two frames, and the rest: counted up from the start
+    std::uint64_t gpu_ns = 0;
     double cpu_s = 0;              // of this app, all its threads
     int cores = 1;
     std::uint64_t phone_busy = 0, phone_all = 0;  // ticks of all cores, of every app
@@ -21,7 +22,8 @@ struct PerfReading {
 };
 
 struct PerfNumbers {
-    double fps = 0, ms = 0;                       // of the last second; 0: nothing was shown
+    double fps = 0, ms = 0;                       // of the last second, of the game's own frames; 0: nothing was shown
+    double shown_fps = 0;                         // with the pictures made between them; 0: none were
     double low1 = 0, low01 = 0, longest_ms = 0;   // frame rate of the slowest 1 % and 0.1 %, the longest frame: of the last minute
     std::vector<float> graph;                     // the newest frames, oldest first
     double gpu = -1, cpu = -1, phone = -1, thread = -1;  // 0 to 1; below 0: not known

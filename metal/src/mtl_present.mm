@@ -1,5 +1,8 @@
 #include "mtl_internal.h"
 
+#include "between.h"
+#include "pair_pace.h"
+
 #include <TargetConditionals.h>
 #if TARGET_OS_IPHONE
 #import <UIKit/UIKit.h>
@@ -178,6 +181,198 @@ void FramePacer::stop() {
     thread_.join();
 }
 
+namespace {
+// One plane of a picture into `enc`, whose target is W x H. The texture has the plane's size.
+bool draw_plane(MetalDevice* device, id<MTLRenderCommandEncoder> enc, MTLPixelFormat format, id<MTLTexture> t, const PresentPlane& pl, PlaneBlend blend, double W, double H) {
+    const bool tone = pl.tone_exposure > 0;
+    id<MTLRenderPipelineState> pso = tone ? tone_pipeline(device->mtl(), format) : device->compose_pipeline(format, blend);
+    if (!pso) return false;
+    const double tw = t.width, th = t.height;
+    const bool whole_src = !pl.src.left && !pl.src.top && !pl.src.right && !pl.src.bottom;
+    const bool whole_dst = !pl.dst.left && !pl.dst.top && !pl.dst.right && !pl.dst.bottom;
+    const double sl = whole_src ? 0 : pl.src.left, st = whole_src ? 0 : pl.src.top;
+    const double sr = whole_src ? tw : pl.src.right, sb = whole_src ? th : pl.src.bottom;
+    const double dl = whole_dst ? 0 : pl.dst.left, dt = whole_dst ? 0 : pl.dst.top;
+    const double dr = whole_dst ? W : pl.dst.right, db = whole_dst ? H : pl.dst.bottom;
+    const float params[8] = {float(2 * dl / W - 1), float(1 - 2 * dt / H), float(2 * dr / W - 1), float(1 - 2 * db / H),
+                             float(sl / tw), float(st / th), float(sr / tw), float(sb / th)};
+    [enc setRenderPipelineState:pso];
+    [enc setVertexBytes:params length:sizeof(params) atIndex:0];
+    [enc setFragmentTexture:t atIndex:0];
+    [enc setFragmentSamplerState:device->compose_sampler(pl.filter) atIndex:0];
+    if (tone) [enc setFragmentBytes:&pl.tone_exposure length:sizeof(float) atIndex:0];
+    [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+    return true;
+}
+
+MTLRenderPassDescriptor* black_pass(id<MTLTexture> target) {
+    MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
+    rp.colorAttachments[0].texture = target;
+    rp.colorAttachments[0].loadAction = MTLLoadActionClear;
+    rp.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1);
+    rp.colorAttachments[0].storeAction = MTLStoreActionStore;
+    return rp;
+}
+}  // namespace
+
+// Frame generation (between.h): the title's pictures are copied, and a thread and a queue of its own make the one before each and show
+// both, half the title's time apart (pair_pace.h). The title goes on meanwhile; it waits only when two of its pictures are still to be shown.
+class MetalSwapchain::Pairs : public std::enable_shared_from_this<MetalSwapchain::Pairs> {
+public:
+    static constexpr std::uint32_t kPlanes = 2;
+    struct Kept {
+        std::array<id<MTLTexture>, kPlanes> texture{};
+        std::array<PresentPlane, kPlanes> plane{};
+        std::uint32_t count = 0;
+        double end = 0;
+        bool taken = false;
+    };
+
+    Pairs(MetalDevice* device, CAMetalLayer* layer, double refresh) : device_(device), layer_(layer), refresh_(refresh), maker_(device->mtl()) {
+        queue_ = [device->mtl() newCommandQueue];
+        queue_.label = @"gta6rt pictures in between";
+    }
+    void start() {
+        thread_ = std::thread([this] { run(); });
+    }
+    void stop() {
+        {
+            std::lock_guard lock(mutex_);
+            stop_ = true;
+        }
+        cv_.notify_all();
+        if (thread_.joinable()) thread_.join();
+        [last_ waitUntilCompleted];
+    }
+
+    // Room for the title's next picture; null when none came free in a second.
+    Kept* room() {
+        std::unique_lock lock(mutex_);
+        Kept* free = nullptr;
+        cv_.wait_for(lock, std::chrono::seconds(1), [&] {
+            for (Kept& k : kept_)
+                if (!k.taken) return free = &k, true;
+            return false;
+        });
+        if (free) free->taken = true, ++open_;
+        return free;
+    }
+    void ready(Kept* k, double end) {
+        {
+            std::lock_guard lock(mutex_);
+            k->end = end;
+            ready_.push_back(k);
+        }
+        cv_.notify_all();
+    }
+    void give_back(Kept* k) {
+        {
+            std::lock_guard lock(mutex_);
+            k->taken = false, --open_;
+        }
+        cv_.notify_all();
+    }
+    // Until the pictures that are under way are shown, for one that goes to the display directly.
+    void drain() {
+        std::unique_lock lock(mutex_);
+        if (!open_) return;
+        forget_ = true;
+        cv_.notify_all();
+        cv_.wait_for(lock, std::chrono::seconds(1), [&] { return open_ == 0; });
+    }
+
+private:
+    void run() {
+        pthread_setname_np("gta6rt-between");
+        pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+        for (;;) {
+            Kept* k = nullptr;
+            {
+                std::unique_lock lock(mutex_);
+                cv_.wait(lock, [&] { return stop_ || forget_ || !ready_.empty(); });
+                if (stop_) return;
+                if (!ready_.empty()) k = ready_.front(), ready_.pop_front();
+                else forget_ = false;
+            }
+            @autoreleasepool {
+                if (k) show(k);
+                else if (Kept* before = std::exchange(before_, nullptr)) give_back(before);
+            }
+        }
+    }
+
+    bool compose(id<MTLCommandBuffer> cb, id<CAMetalDrawable> drawable, id<MTLTexture> world, const Kept& k) {
+        id<MTLTexture> target = drawable.texture;
+        id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:black_pass(target)];
+        bool ok = true;
+        for (std::uint32_t i = 0; i < k.count; ++i)
+            ok = ok && draw_plane(device_, enc, target.pixelFormat, i ? k.texture[i] : world, k.plane[i], i ? k.plane[i].blend : PlaneBlend::opaque,
+                                  double(target.width), double(target.height));
+        [enc endEncoding];
+        return ok;
+    }
+
+    void present(id<MTLCommandBuffer> cb, id<CAMetalDrawable> drawable, double at_least) {
+#if TARGET_OS_SIMULATOR
+        (void)at_least;
+        [cb presentDrawable:drawable];
+#else
+        if (at_least > 0) [cb presentDrawable:drawable afterMinimumDuration:at_least];
+        else [cb presentDrawable:drawable];
+#endif
+    }
+
+    void show(Kept* now) {
+        Kept* const before = before_;
+        const double took = before ? now->end - before->end : 0, half = pace_.next(now->end, refresh_);
+        WorldFrame world;
+        // A picture without a new frame of the world (a menu, a pause) has no motion of its own, and one after a cut has none to the last.
+        const bool moved = world_frame_at(now->end, world) && world.number != world_;
+        const bool follows = moved && world.number == world_ + 1 && !world.reset;
+        if (moved) world_ = world.number;
+        const bool wanted = half > 0 && before && follows;
+        id<MTLCommandBuffer> cb = [queue_ commandBuffer];
+        cb.label = @"gta6rt pictures in between";
+        id<MTLTexture> made = wanted ? maker_.encode(cb, between_mode(), before->texture[0], now->texture[0], world, took, !made_last_) : nil;
+        id<CAMetalDrawable> first = made ? [layer_ nextDrawable] : nil;
+        if (first && compose(cb, first, made, *now)) {
+            present(cb, first, half);
+            made_last_ = true;
+            gta6rt_hud_note_made_picture();
+        } else {
+            made_last_ = false;
+        }
+        if (id<CAMetalDrawable> second = [layer_ nextDrawable]; second && compose(cb, second, now->texture[0], *now)) present(cb, second, half);
+        before_ = now;
+        std::weak_ptr<Pairs> self = weak_from_this();
+        [cb addCompletedHandler:^(id<MTLCommandBuffer>) {
+            if (auto p = self.lock(); p && before) p->give_back(before);
+        }];
+        FrontGate::Pass in_front(FrontGate::get());
+        [cb commit];
+        last_ = cb;
+    }
+
+    MetalDevice* device_;
+    CAMetalLayer* layer_;
+    const double refresh_;
+    id<MTLCommandQueue> queue_ = nil;
+    std::mutex mutex_;
+    std::condition_variable cv_;
+    std::array<Kept, 4> kept_;  // the one before, the one that is shown, and two that the title is ahead
+    std::deque<Kept*> ready_;
+    int open_ = 0;
+    bool stop_ = false, forget_ = false;
+    std::thread thread_;
+    // Of the thread alone.
+    BetweenMaker maker_;
+    leonida::PairPace pace_;
+    Kept* before_ = nullptr;
+    std::uint64_t world_ = 0;
+    bool made_last_ = false;
+    id<MTLCommandBuffer> last_ = nil;
+};
+
 MetalSwapchain::MetalSwapchain(MetalDevice* device, const SwapchainDesc& desc, CAMetalLayer* layer,
                                std::vector<std::unique_ptr<MetalTexture>> buffers)
     : device_(device), desc_(desc), layer_(layer), buffers_(std::move(buffers)) {
@@ -193,6 +388,7 @@ MetalSwapchain::MetalSwapchain(MetalDevice* device, const SwapchainDesc& desc, C
 MetalSwapchain::~MetalSwapchain() {
     alive_->store(false);
     if (pacer_) pacer_->stop();
+    if (pairs_) pairs_->stop();
     if (last_cb_) [last_cb_ waitUntilCompleted];
 }
 
@@ -232,8 +428,66 @@ Status MetalSwapchain::wait_frame_event(std::uint64_t timeout_ns) {
     return pacer_->wait_next(timeout_ns) ? Status::ok : Status::timeout;
 }
 
+// The title's picture for frame generation: its planes are copied, and shown from there.
+Status MetalSwapchain::keep_picture(MetalQueue* queue, const PresentDesc& desc) {
+    if (!pairs_) {
+        pairs_ = std::make_shared<Pairs>(device_, layer_, 1 / display_refresh_hz());
+        pairs_->start();
+    }
+    const double asked = CACurrentMediaTime();
+    Pairs::Kept* k = pairs_->room();
+    display_wait_us_ += std::uint64_t((CACurrentMediaTime() - asked) * 1e6);
+    if (!k) return Status::timeout;
+    k->count = desc.plane_count;
+    id<MTLCommandBuffer> cb = queue->begin_command_buffer();
+    NSMutableArray* kept = [NSMutableArray new];
+    bool ok = true;
+    for (std::uint32_t i = 0; i < desc.plane_count && ok; ++i) {
+        k->plane[i] = desc.planes[i];
+        k->plane[i].source = nullptr;
+        id<MTLTexture> from = static_cast<MetalTexture*>(desc.planes[i].source)->mtl();
+        __strong id<MTLTexture>& to = k->texture[i];
+        if (!to || to.width != from.width || to.height != from.height || to.pixelFormat != from.pixelFormat) {
+            MTLTextureDescriptor* d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:from.pixelFormat width:from.width height:from.height mipmapped:NO];
+            d.storageMode = MTLStorageModePrivate;
+            d.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget;
+            to = [device_->mtl() newTextureWithDescriptor:d];
+        }
+        id<MTLRenderCommandEncoder> enc = to ? [cb renderCommandEncoderWithDescriptor:black_pass(to)] : nil;
+        if (!enc) {
+            ok = false;
+            break;
+        }
+        const MetalQueue::Work work = queue->open_render(MetalQueue::Join::observe, {});
+        const MTLRenderStages stages = MTLRenderStageVertex | MTLRenderStageFragment;
+        queue->wait(enc, work.wait, stages);
+        queue->wait(enc, work.wait_pixels, MTLRenderStageFragment);
+        const PresentPlane whole;  // texel for texel
+        ok = draw_plane(device_, enc, to.pixelFormat, from, whole, PlaneBlend::opaque, double(to.width), double(to.height));
+        [enc updateFence:queue->fence(work.vertices) afterStages:MTLRenderStageVertex];
+        [enc updateFence:queue->fence(work.slot) afterStages:stages];
+        [enc endEncoding];
+        device_->counters().render_encoders++;
+        [kept addObject:from];
+    }
+    std::weak_ptr<Pairs> pairs = pairs_;
+    [cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
+        [kept removeAllObjects];
+        if (auto p = pairs.lock()) ok ? p->ready(k, done.GPUEndTime) : p->give_back(k);
+    }];
+    queue->end_command_buffer(cb);
+    last_cb_ = cb;
+    return ok ? Status::ok : Status::pipeline_failed;
+}
+
 Status MetalSwapchain::encode_present(MetalQueue* queue, const PresentDesc& desc, bool advance) {
     @autoreleasepool {
+        if (between_mode() != Between::off && !desc_.keep_last_frame && desc.plane_count >= 1 && desc.plane_count <= Pairs::kPlanes) {
+            const Status s = keep_picture(queue, desc);
+            if (s == Status::ok) count_present(desc, advance);
+            return s;
+        }
+        if (pairs_) pairs_->drain();
 #if !TARGET_OS_IPHONE
         layer_.displaySyncEnabled = desc.sync_interval > 0;  // iOS always presents on the display link's vsync
 #endif
@@ -244,12 +498,7 @@ Status MetalSwapchain::encode_present(MetalQueue* queue, const PresentDesc& desc
         id<MTLTexture> target = drawable.texture;
         const double W = double(target.width), H = double(target.height);
         id<MTLCommandBuffer> cb = queue->begin_command_buffer();
-        MTLRenderPassDescriptor* rp = [MTLRenderPassDescriptor renderPassDescriptor];
-        rp.colorAttachments[0].texture = target;
-        rp.colorAttachments[0].loadAction = MTLLoadActionClear;
-        rp.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1);
-        rp.colorAttachments[0].storeAction = MTLStoreActionStore;
-        id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rp];
+        id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:black_pass(target)];
         const MetalQueue::Work work = queue->open_render(MetalQueue::Join::observe, {});
         const MTLRenderStages stages = MTLRenderStageVertex | MTLRenderStageFragment;
         queue->wait(enc, work.wait, stages);
@@ -258,29 +507,10 @@ Status MetalSwapchain::encode_present(MetalQueue* queue, const PresentDesc& desc
         for (std::uint32_t i = 0; i < desc.plane_count; ++i) {
             const PresentPlane& pl = desc.planes[i];
             auto* t = static_cast<MetalTexture*>(pl.source);
-            const PlaneBlend blend = i == 0 ? PlaneBlend::opaque : pl.blend;
-            const bool tone = pl.tone_exposure > 0;
-            id<MTLRenderPipelineState> pso = tone ? tone_pipeline(device_->mtl(), target.pixelFormat)
-                                                  : device_->compose_pipeline(target.pixelFormat, blend);
-            if (!pso) {
+            if (!draw_plane(device_, enc, target.pixelFormat, t->mtl(), pl, i == 0 ? PlaneBlend::opaque : pl.blend, W, H)) {
                 [enc endEncoding];
                 return Status::pipeline_failed;
             }
-            const double tw = t->desc().width, th = t->desc().height;
-            const bool whole_src = !pl.src.left && !pl.src.top && !pl.src.right && !pl.src.bottom;
-            const bool whole_dst = !pl.dst.left && !pl.dst.top && !pl.dst.right && !pl.dst.bottom;
-            const double sl = whole_src ? 0 : pl.src.left, st = whole_src ? 0 : pl.src.top;
-            const double sr = whole_src ? tw : pl.src.right, sb = whole_src ? th : pl.src.bottom;
-            const double dl = whole_dst ? 0 : pl.dst.left, dt = whole_dst ? 0 : pl.dst.top;
-            const double dr = whole_dst ? W : pl.dst.right, db = whole_dst ? H : pl.dst.bottom;
-            const float params[8] = {float(2 * dl / W - 1), float(1 - 2 * dt / H), float(2 * dr / W - 1), float(1 - 2 * db / H),
-                                     float(sl / tw), float(st / th), float(sr / tw), float(sb / th)};
-            [enc setRenderPipelineState:pso];
-            [enc setVertexBytes:params length:sizeof(params) atIndex:0];
-            [enc setFragmentTexture:t->mtl() atIndex:0];
-            [enc setFragmentSamplerState:device_->compose_sampler(pl.filter) atIndex:0];
-            if (tone) [enc setFragmentBytes:&pl.tone_exposure length:sizeof(float) atIndex:0];
-            [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
             [kept addObject:t->mtl()];
         }
         [enc updateFence:queue->fence(work.vertices) afterStages:MTLRenderStageVertex];
@@ -349,20 +579,24 @@ Status MetalSwapchain::encode_present(MetalQueue* queue, const PresentDesc& desc
         }];
         queue->end_command_buffer(cb);
         last_cb_ = cb;
-        if (advance) index_ = (index_ + 1) % std::uint32_t(buffers_.size());
-        {
-            std::lock_guard lock(stats_mutex_);
-            presented_++;
-        }
-        device_->counters().presents++;
-        gta6rt_hud_note_present();
-        if (gta6rt_hud_active()) {
-            AtomicStats& counters = device_->counters();
-            gta6rt_hud_publish_pipelines(counters.pipelines_compiled.load(), counters.archive_hits.load(), 0);
-        }
-        device_->counters().present_planes += desc.plane_count;
+        count_present(desc, advance);
     }
     return Status::ok;
+}
+
+void MetalSwapchain::count_present(const PresentDesc& desc, bool advance) {
+    if (advance) index_ = (index_ + 1) % std::uint32_t(buffers_.size());
+    {
+        std::lock_guard lock(stats_mutex_);
+        presented_++;
+    }
+    device_->counters().presents++;
+    gta6rt_hud_note_present();
+    if (gta6rt_hud_active()) {
+        AtomicStats& counters = device_->counters();
+        gta6rt_hud_publish_pipelines(counters.pipelines_compiled.load(), counters.archive_hits.load(), 0);
+    }
+    device_->counters().present_planes += desc.plane_count;
 }
 
 Status MetalSwapchain::read_last_frame(std::vector<std::uint8_t>& bgra, std::uint32_t& width, std::uint32_t& height) {

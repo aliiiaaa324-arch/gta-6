@@ -77,6 +77,12 @@ jobs:
           DEVELOPER_DIR=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)/Contents/Developer; export DEVELOPER_DIR
           clang++ -std=c++20 -O2 -fobjc-arc -framework Foundation -framework Metal shaderc_msl/tests/half/half_test.mm -o half_test
           ./half_test shaderc_msl/tests/half/half.metal
+      - name: A picture between two, by MetalFX and the light way
+        if: ${{ !cancelled() && matrix.where == 'mac' }}
+        run: |
+          DEVELOPER_DIR=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)/Contents/Developer; export DEVELOPER_DIR
+          clang++ -std=c++20 -O2 -fobjc-arc -Imetal/include -framework Foundation -framework Metal metal/tests/test_between.mm metal/src/between.mm metal/src/own_programs.cpp -o between_test
+          ./between_test
       - name: Run in the Simulator
         if: ${{ !cancelled() && matrix.where == 'simulator' }}
         run: |

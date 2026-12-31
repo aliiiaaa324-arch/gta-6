@@ -37,6 +37,7 @@ media/src/media_register.cpp
 media/src/mf.cpp
 media/src/xaudio2_com.cpp
 media/src/xaudio2_engine.cpp
+metal/src/between.mm
 metal/src/msl_rewrite.cpp
 metal/src/mtl_command.mm
 metal/src/mtl_device.mm

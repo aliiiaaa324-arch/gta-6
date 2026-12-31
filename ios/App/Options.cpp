@@ -71,6 +71,10 @@ const std::vector<Option>& options() {
         {.key = "upscaler", .group = "Display", .title = "Upscaling",
          .hint = "Makes the picture as large as the screen. MetalFX is the sharpest, Light uses one frame, Simple costs the least.",
          .values = {{"metalfx-temporal", "MetalFX"}, {"metalfx-spatial", "Light"}, {"bilinear", "Simple"}}, .usual = "metalfx-temporal"},
+        {.key = "between", .group = "Display", .title = "Frame generation",
+         .hint = "Shows a made picture between two of the game's: smoother to look at, but the game itself is not faster and buttons answer a little later. "
+                 "MetalFX makes it with Apple's AI and needs iOS 26. Needs Upscaling on MetalFX.",
+         .values = {{"off", "Off"}, {"metalfx", "MetalFX (AI)"}, {"light", "Light"}}, .usual = "off", .live = true},
         {.key = "hud", .group = "Display", .title = "Performance panel", .hint = "Over the game: the frames alone, or with times, load, memory and shaders.",
          .values = {{"off", "Hidden"}, {"fps", "FPS"}, {"full", "Full"}}, .usual = "fps", .live = true},
         {.key = "hud_side", .group = "Display", .title = "Panel on the", .hint = "Side of the screen.",
@@ -208,6 +212,8 @@ std::string title_graphics(const ValueOf& value_of) {
     return out;
 }
 
+int between_way(const std::string& value) { return value == "metalfx" ? 1 : value == "light" ? 2 : 0; }
+
 std::vector<std::pair<std::string, std::string>> engine_environment(const ValueOf& value_of) {
     const auto value = [&](const char* key) { return in_force(key, value_of); };
     const std::string fps = value("fps");
@@ -216,6 +222,7 @@ std::vector<std::pair<std::string, std::string>> engine_environment(const ValueO
         {"PORTBETA_TARGET_FPS", fps == "max" ? "" : fps},
         {"GTA6RT_TITLE_GRAPHICS", title_graphics(value_of)},
         {"GTA6RT_UPSCALER", value("upscaler")},
+        {"GTA6RT_METAL_BETWEEN", std::to_string(between_way(value("between")))},
         {"PORTBETA_HUD", "off"},  // the engine's own; the app shows the numbers (UI/PerformancePanel.mm)
         {"GTA6RT_METAL_SHADER_WAIT", value("unready")},
         {"GTA6RT_METAL_DRAW_WAIT", value("unready") == "all" ? "1" : "once"},

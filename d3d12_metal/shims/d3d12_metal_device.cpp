@@ -23155,6 +23155,11 @@ extern "C" __attribute__((visibility("default"))) void gta6rt_d3d12_metal_hold(i
     gta6rt::metal::hold_commits(on != 0);
 }
 
+// Pictures between two of the title's own: 0 off, 1 by MetalFX, 2 the light way.
+extern "C" __attribute__((visibility("default"))) void gta6rt_d3d12_metal_between(int how) {
+    gta6rt::metal::make_pictures_between(how);
+}
+
 // How many shaders the title uses and still has to wait for, for the iPhone app's game screen.
 extern "C" __attribute__((visibility("default"))) int gta6rt_d3d12_metal_shaders_waiting() {
     std::lock_guard lock(live_devices_mutex);

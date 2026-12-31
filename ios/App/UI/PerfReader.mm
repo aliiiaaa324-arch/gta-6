@@ -67,6 +67,7 @@ PerfReading PerfReader::read(bool everything) {
     for (uint64_t i = std::max(seen_, frames > GTA6RT_HUD_FRAMES ? frames - GTA6RT_HUD_FRAMES : 0); i < frames; ++i)
         r.frames.push_back(static_cast<float>(__atomic_load_n(&b->frame_us[i % GTA6RT_HUD_FRAMES], __ATOMIC_RELAXED)) / 1000);
     seen_ = frames;
+    r.made = __atomic_load_n(&b->made_pictures, __ATOMIC_RELAXED);
     if (!everything) return r;
     r.gpu_ns = __atomic_load_n(&b->gpu_ns, __ATOMIC_RELAXED);
     r.cpu_s = cpu_seconds();

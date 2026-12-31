@@ -38,6 +38,16 @@ int main() {
     r.frames = {250, 250, 0}, r.at += 0.5, r.thread = 1.4, m.add(r);
     CHECK(near(m.numbers().fps, 4) && m.numbers().thread == 1);
 
+    PerfMeter two;
+    r = {};
+    for (int half = 0; half < 10; ++half) {  // ten a second, and one made before each
+        r.at = 10 + half * 0.5, r.frames.assign(5, 100), r.made += 5;
+        two.add(r);
+    }
+    CHECK(near(two.numbers().fps, 10) && near(two.numbers().shown_fps, 20));
+    for (int half = 0; half < 3; ++half) r.at += 0.5, two.add(r);
+    CHECK(near(two.numbers().fps, 10) && two.numbers().shown_fps == 0);
+
     CHECK(limit_words("30", false).first == "Capped at 30 FPS" && limit_words("max", true) == std::make_pair(std::string("No limit"), std::string("FPS Boost is on")));
     CHECK(limit_words("steady", false).first == "Steady");
     CHECK(with_commas(0) == "0" && with_commas(999) == "999" && with_commas(23260) == "23,260" && with_commas(1234567) == "1,234,567");

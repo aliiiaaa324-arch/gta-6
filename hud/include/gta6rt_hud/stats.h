@@ -71,6 +71,7 @@ typedef struct gta6rt_hud_stats {
     uint64_t pso_failures;
     uint64_t textures_waiting;
     uint64_t guest_imports;
+    uint64_t made_pictures; /* shown between two of the title's own; not in presents or frame_us */
 
     gta6rt_hud_string state;
     gta6rt_hud_string driver;
@@ -115,6 +116,10 @@ static inline void gta6rt_hud_raise_max_(uint64_t* p, uint64_t v) {
     uint64_t seen = GTA6RT_HUD_LOAD_(p);
     while (v > seen && !__atomic_compare_exchange_n(p, &seen, v, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
     }
+}
+
+static inline void gta6rt_hud_note_made_picture(void) {
+    if (gta6rt_hud_active()) GTA6RT_HUD_ADD_(&gta6rt_hud_stats_block()->made_pictures, 1);
 }
 
 /* Once per presented frame, from the presenting thread: counts the frame and the interval since the previous one. */

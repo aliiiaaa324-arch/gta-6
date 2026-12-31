@@ -89,6 +89,7 @@ jobs:
           clang++ -std=c++20 -O1 -Wall -Wextra metal/tests/front_gate_test.cpp -o /tmp/front_gate_test && /tmp/front_gate_test
           clang++ -std=c++20 -O1 -Wall -Wextra metal/tests/poll_pace_test.cpp -o /tmp/poll_pace_test && /tmp/poll_pace_test
           clang++ -std=c++20 -O1 -Wall -Wextra metal/tests/even_pictures_test.cpp -o /tmp/even_pictures_test && /tmp/even_pictures_test
+          clang++ -std=c++20 -O1 -Wall -Wextra metal/tests/pair_pace_test.cpp -o /tmp/pair_pace_test && /tmp/pair_pace_test
           clang++ -std=c++20 -O2 -Wall -Wextra metal/tests/work_order_test.cpp -o /tmp/work_order_test && /tmp/work_order_test
           clang++ -std=c++20 -O1 -Wall -Wextra metal/tests/compile_again_test.cpp -o /tmp/compile_again_test && /tmp/compile_again_test
           clang++ -std=c++20 -O1 -Id3d12_metal/src d3d12_metal/tests/frame_pacer_console_test.cpp -o /tmp/frame_pacer_console_test

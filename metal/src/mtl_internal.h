@@ -782,7 +782,11 @@ public:
     Status encode_present(MetalQueue* queue, const PresentDesc& desc, bool advance);
 
 private:
+    class Pairs;
     void on_presented(double t);
+    void count_present(const PresentDesc& desc, bool advance);
+    Status keep_picture(MetalQueue* queue, const PresentDesc& desc);
+    std::shared_ptr<Pairs> pairs_;  // null until frame generation is switched on
     MetalDevice* device_;
     SwapchainDesc desc_;
     CAMetalLayer* layer_;

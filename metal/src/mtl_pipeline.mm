@@ -1,5 +1,7 @@
 #include "mtl_internal.h"
 
+#include "between.h"
+
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -2216,6 +2218,7 @@ void hold_commits(bool on) {
     if (on) FrontGate::get().leave(FrontGate::Why::Home);
     else FrontGate::get().come_back(FrontGate::Why::Home);
 }
+void make_pictures_between(int how) { set_between_mode(Between(how >= 0 && how <= 2 ? how : 0)); }
 std::chrono::steady_clock::duration time_held() { return FrontGate::get().time_away(); }
 
 bool set_pipeline_cache_tag(gpu::Device* device, const std::string& tag) {

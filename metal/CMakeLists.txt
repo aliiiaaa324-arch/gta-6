@@ -38,7 +38,8 @@ set(_metal_mm
   src/mtl_queue.mm
   src/mtl_formats.mm
   src/mtl_memory.mm
-  src/mtl_present.mm)
+  src/mtl_present.mm
+  src/between.mm)
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
   list(APPEND _metal_mm ../ios/MetalWindow.mm ../ios/MetalSurface.mm)
   set(_window_framework "-framework UIKit" "-framework CoreGraphics")  # UIKit does not bring CoreGraphics along, AppKit does
@@ -72,6 +73,12 @@ if(GTA6RT_METAL_TESTS)
   set_source_files_properties(tests/test_vertex_format.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
   target_link_libraries(metal_test_vertex_format PRIVATE gta6rt_metal)
   add_test(NAME metal_vertex_format COMMAND metal_test_vertex_format)
+
+  add_executable(metal_test_between tests/test_between.mm)
+  set_source_files_properties(tests/test_between.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  target_link_libraries(metal_test_between PRIVATE gta6rt_metal)
+  add_test(NAME metal_between COMMAND metal_test_between)
+  set_tests_properties(metal_between PROPERTIES SKIP_RETURN_CODE 77)
 
   if(CMAKE_OSX_ARCHITECTURES STREQUAL "x86_64")
     target_link_options(metal_test_hostmem PRIVATE "LINKER:-pagezero_size,0x10000")

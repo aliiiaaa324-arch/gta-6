@@ -193,10 +193,11 @@ NSString* percent(double part) { return part < 0 ? @"–" : [NSString stringWith
     UIFont* const strong = [VIaTheme font:9.4 * u weight:UIFontWeightSemibold];
     NSString* const fps = _now.fps > 0 ? ns_of(via::app::rate_text(_now.fps)) : @"–";
     NSString* const ms = _now.fps > 0 ? [NSString stringWithFormat:@"%.1f ms", _now.ms] : @"–";
+    NSString* const seen = _now.shown_fps > 0 ? [ns_of(via::app::rate_text(_now.shown_fps)) stringByAppendingString:@" shown"] : nil;  // with the made ones
     if (!_full) {
         [self text:fps at:CGPointMake(8, 1.5) font:[VIaTheme display:14 * u] color:VIaTheme.textPrimary right:NO];
         [self text:@"FPS" at:CGPointMake(38, 7.5) font:small color:VIaTheme.textSecondary right:NO];
-        [self text:ms at:CGPointMake(97, 7) font:strong color:VIaTheme.accentA right:YES];
+        [self text:seen ?: ms at:CGPointMake(97, 7) font:seen ? small : strong color:VIaTheme.accentA right:YES];
         return;
     }
 
@@ -206,6 +207,7 @@ NSString* percent(double part) { return part < 0 ? @"–" : [NSString stringWith
     [self text:fps at:CGPointMake(9, 19) font:large color:VIaTheme.textPrimary right:NO];
     const CGFloat after = 9 + [fps sizeWithAttributes:@{NSFontAttributeName : large}].width / u + 6;
     [self text:@"FPS" at:CGPointMake(after, 40) font:[VIaTheme display:11.5 * u] color:VIaTheme.textSecondary right:NO];
+    if (seen) [self text:seen at:CGPointMake(wide, 41) font:strong color:VIaTheme.accentA right:YES];
 
     int width = 0, height = 0;
     if (gta6rt_title_drawn_size) gta6rt_title_drawn_size(&width, &height);

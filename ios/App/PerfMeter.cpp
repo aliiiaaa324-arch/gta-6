@@ -36,6 +36,7 @@ PerfNumbers PerfMeter::numbers() const {
         for (auto it = minute_.rbegin(); it != minute_.rend() && sum < 1000; ++it) sum += it->second, ++count;
         n.ms = sum / static_cast<double>(count);
         n.fps = 1000 / n.ms;
+        if (last.at > first.at && last.made > first.made) n.shown_fps = n.fps + static_cast<double>(last.made - first.made) / (last.at - first.at);
     }
     std::vector<float> slowest;
     for (const auto& [at, ms] : minute_) slowest.push_back(ms);

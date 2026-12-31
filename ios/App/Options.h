@@ -48,6 +48,8 @@ const std::vector<Preset>& presets();
 std::vector<std::pair<std::string, std::string>> all_values(const Preset& p);  // of every option a preset decides
 const Preset* preset_in_use(const ValueOf& value_of);                          // null: the person's own mixture
 
+int between_way(const std::string& value);  // the option "between" as the renderer counts it (metal/include/gta6rt_metal/metal_backend.h)
+
 std::string in_force(const std::string& key, const ValueOf& value_of);  // what the engine is to use, "boost" included
 std::string title_graphics(const ValueOf& value_of);                    // "lightest;size=360p;people=fewest;..."
 // The variables a run starts with; an empty value means that the variable is not set.

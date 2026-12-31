@@ -55,6 +55,7 @@ int gta6rt_d3d12_metal_left_out(void) __attribute__((weak_import));
 // Before a game starts: what makes the shaders that its folder lacks, on up to `threads` threads at a time. Null: nothing does.
 void gta6rt_d3d12_metal_set_shader_maker(gta6rt_shader_make _Nullable make, void* _Nullable context, unsigned threads) __attribute__((weak_import));
 void gta6rt_d3d12_metal_hold(int on) __attribute__((weak_import));  // no picture is made while it is on
+void gta6rt_d3d12_metal_between(int how) __attribute__((weak_import));  // frame generation: 0 off, 1 MetalFX, 2 the light way
 void gta6rt_audio_out_silence(int on) __attribute__((weak_import));  // audio_out/include/gta6rt/audio_out.h
 int gta6rt_d3d12_metal_shaders_waiting(void) __attribute__((weak_import));  // how many the game waits for
 // What that could not make is asked for again when the game uses it next: the number of those shaders.
