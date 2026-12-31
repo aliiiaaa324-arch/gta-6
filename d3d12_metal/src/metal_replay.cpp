@@ -2,6 +2,7 @@
 // in place of vulkan_replay.h. Commands Metal has no path for yet are counted by name (MetalContext::note_unsupported)
 // and dropped, never half-recorded: a gpu::CommandList that recorded an invalid command fails its close().
 
+#include "barrier_stages.h"
 #include "draw_wait.h"
 #include "metal_formats.h"
 #include "metal_context.h"
@@ -353,10 +354,24 @@ private:
                                     d3d12_access::raytracing_acceleration_structure_write;
         return access == d3d12_access::common || (access & w);
     }
-    void enhanced(std::uint32_t access_before, std::uint32_t access_after, ResourceId id) {
-        if (access_before == d3d12_access::no_access && access_after == d3d12_access::no_access) return;
-        if (!writes(access_before) && !writes(access_after)) return;
-        barrier_all(d3d12_state::unordered_access, d3d12_state::unordered_access, id ? resource(id) : nullptr);
+    static bool by_stage() {
+        static const bool on = stage_order_of(std::getenv("GTA6RT_METAL_STAGE_ORDER"));
+        return on;
+    }
+    void barrier_stage(BarrierStages stages, gpu::Resource* r = nullptr, bool reads_only = false) {
+        gpu::Barrier b;
+        b.type = gpu::BarrierType::transition;
+        b.resource = r;
+        b.before = b.after = reads_only ? d3d12_state::pixel_shader_resource : d3d12_state::unordered_access;
+        if (by_stage()) b.stages_before = stages.before, b.stages_after = stages.after;
+        out_.barrier({&b, 1});
+        context_.stats().barriers.fetch_add(1, std::memory_order_relaxed);
+    }
+    template <class Barrier> void enhanced(const Barrier& c, ResourceId id) {
+        if (c.access_before == d3d12_access::no_access && c.access_after == d3d12_access::no_access) return;
+        const bool reads_only = !writes(c.access_before) && !writes(c.access_after);
+        if (reads_only && !by_stage()) return;
+        barrier_stage(barrier_stages(c.sync_before, c.sync_after), id ? resource(id) : nullptr, reads_only);
     }
 
     enum DepthUavEvent : unsigned {
@@ -487,6 +502,7 @@ private:
         b.resource = resource(c.resource);
         b.before = c.before;
         b.after = c.after;
+        if (by_stage()) b.stages_before = stages_of_state(c.before), b.stages_after = stages_of_state(c.after);
         out_.barrier({&b, 1});
         context_.stats().barriers.fetch_add(1, std::memory_order_relaxed);
         if (was && !now) depth_uav_transition(c.resource, depth_span(c.resource, c.subresource), step_leave, true);
@@ -504,8 +520,8 @@ private:
         out_.barrier({&b, 1});
         context_.stats().barriers.fetch_add(1, std::memory_order_relaxed);
     }
-    void record(const GlobalBarrier& c) { enhanced(c.access_before, c.access_after, 0); }
-    void record(const BufferBarrier& c) { enhanced(c.access_before, c.access_after, c.resource); }
+    void record(const GlobalBarrier& c) { enhanced(c, 0); }
+    void record(const BufferBarrier& c) { enhanced(c, c.resource); }
     // GTA6RT_METAL_DEPTH_UAV_TRACE=N: the first N texture barriers of depth-stencil textures with UAVs, in full.
     void trace_depth_uav(const TextureBarrier& c) {
         static const long limit = [] {
@@ -553,7 +569,7 @@ private:
         if (discard)
             if (const MetalBinding* b = binding(c.resource, false); b && b->texture)
                 discard_texture(*b, discard_covers_all(*b, c.range), true);
-        enhanced(c.access_before, c.access_after, c.resource);
+        enhanced(c, c.resource);
         if (was && !now)
             depth_uav_transition(c.resource, span,
                                  defined && c.layout_after != l::undefined ? step_leave : step_leave_discard, false);
@@ -813,6 +829,8 @@ private:
         std::array<float, 4> color;
         for (int i = 0; i < 4; ++i) color[i] = c.is_float ? std::bit_cast<float>(c.values[i]) : float(c.values[i]);
         const std::uint32_t layers = c.view.layer_count ? c.view.layer_count : 1;
+        // On the console this is compute work, and the title's barriers may call it that.
+        if (by_stage()) barrier_stage({gpu::stage::compute, gpu::stage::pixels});
         for (std::uint32_t l = 0; l < layers; ++l) {
             gpu::TargetView t;
             t.texture = b.texture;
@@ -820,6 +838,7 @@ private:
             t.layer = c.view.first_layer + l;
             out_.clear_render_target(t, color);
         }
+        if (by_stage()) barrier_stage({gpu::stage::pixels, gpu::stage::compute});
         rt_dirty_ = true;
         context_.stats().clears.fetch_add(1, std::memory_order_relaxed);
     }

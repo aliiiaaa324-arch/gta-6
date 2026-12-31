@@ -63,11 +63,12 @@ bool near(const std::uint8_t* p, float r, float g, float b, float a = 1.0f) {
     return true;
 }
 
-void barrier(CommandList& l, Resource* r, std::uint32_t before, std::uint32_t after) {
+void barrier(CommandList& l, Resource* r, std::uint32_t before, std::uint32_t after, std::uint32_t stages = stage::every) {
     Barrier b;
     b.resource = r;
     b.before = before;
     b.after = after;
+    b.stages_before = b.stages_after = stages;
     l.barrier(std::span<const Barrier>(&b, 1));
 }
 
@@ -231,7 +232,7 @@ std::string describe(bool ok, Status s, const std::vector<std::uint8_t>& px, con
 }
 
 // B1: a render target written by one pass and sampled through a descriptor table by the next.
-void render_then_sample(Env& e, const char* name, bool placed, bool two_executes, bool gap) {
+void render_then_sample(Env& e, const char* name, bool placed, bool two_executes, bool gap, std::uint32_t stages = stage::every) {
     std::unique_ptr<Heap> heap;
     if (placed) heap = make_heap(e, 64ull << 20, MemoryKind::device_local, false, "R heap");
     auto R = make_rt(e, kRtSize, heap.get(), "R");
@@ -260,7 +261,7 @@ void render_then_sample(Env& e, const char* name, bool placed, bool two_executes
             l2 = e.dev->create_command_list(QueueType::direct);
             reader = l2.get();
         } else {
-            barrier(*l1, R.get(), kRenderTarget, kShaderResource);
+            barrier(*l1, R.get(), kRenderTarget, kShaderResource, stages);
         }
         draw_sample(e, *reader, T.get());
         CHECK(run(e, *reader), "%s: execute", name);
@@ -821,6 +822,8 @@ int main(int argc, char** argv) {
     if (opt.wants("same_list")) render_then_sample(e, "same_list (committed R, barrier)", false, false, false);
     if (opt.wants("two_executes"))
         render_then_sample(e, "two_executes (committed R, no barrier, execute boundary)", false, true, false);
+    if (opt.wants("stages"))
+        render_then_sample(e, "stages (placed R, barrier between pixels and pixels)", true, false, true, stage::pixels);
     if (opt.wants("placed")) render_then_sample(e, "placed (placed R, barrier)", true, false, false);
     if (opt.wants("placed_gap"))
         render_then_sample(e, "placed_gap (placed R, other pass between write and barrier)", true, false, true);

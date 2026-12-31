@@ -250,9 +250,10 @@ Status MetalSwapchain::encode_present(MetalQueue* queue, const PresentDesc& desc
         rp.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1);
         rp.colorAttachments[0].storeAction = MTLStoreActionStore;
         id<MTLRenderCommandEncoder> enc = [cb renderCommandEncoderWithDescriptor:rp];
-        const EncoderFences f = queue->open_encoder(MetalQueue::Join::observe, {});
+        const MetalQueue::Work work = queue->open_render(MetalQueue::Join::observe, {});
         const MTLRenderStages stages = MTLRenderStageVertex | MTLRenderStageFragment;
-        for (std::uint32_t i = 0; i < f.wait_count; ++i) [enc waitForFence:f.wait[i] beforeStages:stages];
+        queue->wait(enc, work.wait, stages);
+        queue->wait(enc, work.wait_pixels, MTLRenderStageFragment);
         NSMutableArray* kept = [NSMutableArray new];
         for (std::uint32_t i = 0; i < desc.plane_count; ++i) {
             const PresentPlane& pl = desc.planes[i];
@@ -282,7 +283,8 @@ Status MetalSwapchain::encode_present(MetalQueue* queue, const PresentDesc& desc
             [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
             [kept addObject:t->mtl()];
         }
-        [enc updateFence:f.update afterStages:stages];
+        [enc updateFence:queue->fence(work.vertices) afterStages:MTLRenderStageVertex];
+        [enc updateFence:queue->fence(work.slot) afterStages:stages];
         [enc endEncoding];
         device_->counters().render_encoders++;
         if (desc_.keep_last_frame) {

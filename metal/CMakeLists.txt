@@ -59,7 +59,7 @@ if(TARGET gta6rt_build_options)
 endif()
 
 if(GTA6RT_METAL_TESTS)
-  set(_metal_tests device present triangle rect_list game_shaders hazards compute draw2 mesh hostmem pipeline_cache present2 memory texture_view copy_fill plane deferred_release titlepool prepass_hoist text_library)
+  set(_metal_tests device present triangle rect_list game_shaders hazards compute draw2 mesh hostmem pipeline_cache present2 memory texture_view copy_fill plane deferred_release titlepool prepass_hoist text_library stage_order)
   foreach(_t IN LISTS _metal_tests)
     add_executable(metal_test_${_t} tests/test_${_t}.cpp tests/test_util.cpp)
     target_link_libraries(metal_test_${_t} PRIVATE gta6rt_metal)
@@ -113,6 +113,8 @@ if(GTA6RT_METAL_TESTS)
   add_test(NAME metal_hazards_gpu_error_stop COMMAND metal_test_hazards --only gpu_error)
   add_test(NAME metal_hazards_own_error COMMAND metal_test_hazards --only same_list --iterations 12 --heavy 400 --inject 5)
   add_test(NAME metal_hazards_victim_retry COMMAND metal_test_hazards --only same_list --iterations 12 --heavy 400 --inject 5 --inject-victim)
+  add_test(NAME metal_stage_order COMMAND metal_test_stage_order)
+  add_test(NAME metal_hazards_stages COMMAND metal_test_hazards --only stages)
   add_test(NAME metal_prepass_hoist COMMAND metal_test_prepass_hoist)
   add_test(NAME metal_compute COMMAND metal_test_compute "${_route_a_out}/manifest.txt")
   add_test(NAME metal_draw2 COMMAND metal_test_draw2)
@@ -143,7 +145,7 @@ if(GTA6RT_METAL_TESTS)
                        metal_hazards_validation metal_hazards_table_sets metal_hazards_epoch metal_hazards_residency_check
                        metal_hazards_residency_negative metal_hazards_validation_fault metal_hazards_gpu_error
                        metal_hazards_gpu_error_no_repair metal_hazards_gpu_error_stop metal_hazards_own_error metal_hazards_victim_retry metal_compute metal_draw2 metal_mesh metal_hostmem metal_hostmem_validation
-                       metal_present2 metal_memory metal_plane
+                       metal_present2 metal_memory metal_plane metal_stage_order metal_hazards_stages
                        PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
   set_tests_properties(metal_hazards_validation PROPERTIES
                        ENVIRONMENT "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1")

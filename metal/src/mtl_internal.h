@@ -10,6 +10,7 @@
 #include "front_gate.h"
 #include "msl_rewrite.h"
 #include "wire_ready.h"
+#include "work_order.h"
 
 #include <atomic>
 #include <condition_variable>
@@ -687,13 +688,6 @@ private:
 
 class MetalSwapchain;
 
-// Fences one encoder waits on before it runs and the fence it updates when it is done (DESIGN.md 3.3).
-struct EncoderFences {
-    std::array<id<MTLFence>, 9> wait{};
-    std::uint32_t wait_count = 0;
-    id<MTLFence> update = nil;
-    bool joined = false;  // this encoder runs after every earlier encoder of the queue
-};
 
 class MetalQueue final : public gpu::Queue {
 public:
@@ -718,11 +712,21 @@ public:
         inject_victim_ = as_victim;
         inject_failure_ = true;
     }
-    // Called with the submit lock held, once per encoder, in encoding order (DESIGN.md 3.3). Every encoder waits
-    // for the work before the last barrier; join (a barrier) starts a new epoch, observe also waits for the current
-    // epoch without starting one. Untracked render targets already attached in this epoch force a join.
+    // Called with the submit lock held, once per encoder, in encoding order (DESIGN.md 3.3): which fences it waits for
+    // and which it updates. join: a barrier of everything before everything comes first; observe: it alone waits for all.
+    using Work = leonida::WorkOrder::Work;
     enum class Join : std::uint32_t { none, join, observe };
-    EncoderFences open_encoder(Join mode, std::span<const void* const> untracked_targets);
+    Work open_render(Join mode, std::span<const void* const> untracked_targets, leonida::WorkOrder::Slots also = 0);
+    Work open_encoder(Join mode);
+    void order(const Barrier& b, bool reads_only);
+    const leonida::WorkOrder& work_order() const { return order_; }
+    id<MTLFence> fence(unsigned slot) const { return fences_[slot]; }
+    template <class Encoder> void wait(Encoder encoder, leonida::WorkOrder::Slots slots) const {
+        for (; slots; slots &= slots - 1) [encoder waitForFence:fences_[std::countr_zero(slots)]];
+    }
+    void wait(id<MTLRenderCommandEncoder> encoder, leonida::WorkOrder::Slots slots, MTLRenderStages stages) const {
+        for (; slots; slots &= slots - 1) [encoder waitForFence:fences_[std::countr_zero(slots)] beforeStages:stages];
+    }
     MetalDevice* device() const { return device_; }
     id<MTLSharedEvent> timeline() const { return timeline_; }
     std::uint64_t last_serial() {
@@ -740,17 +744,14 @@ public:
 
 private:
     id<MTLBuffer> plane_scratch_ = nil;
-    static constexpr std::uint32_t kFencePool = 9;
-    static constexpr std::uint32_t kMaxLive = kFencePool - 1;
+    void count_join(Join mode);
     MetalDevice* device_;
     QueueType type_;
     id<MTLCommandQueue> queue_;
     id<MTLSharedEvent> timeline_;
-    std::array<id<MTLFence>, kFencePool> fences_{};
-    std::uint32_t waits_ = 0;  // fences of the encoders before the last join (every encoder of this epoch waits)
-    std::uint32_t epoch_ = 0;  // fences of the encoders since the last join
-    std::uint32_t next_fence_ = 0;
-    std::unordered_set<const void*> epoch_targets_;
+    std::array<id<MTLFence>, leonida::WorkOrder::kSlots> fences_{};
+    leonida::WorkOrder order_;
+    bool barrier_since_ = false;  // since the last encoder
     std::mutex mutex_;
     std::mutex submit_mutex_;
     std::uint64_t serial_ = 0;
