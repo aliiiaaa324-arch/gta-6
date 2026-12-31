@@ -1,0 +1,30 @@
+name: The test title on a Mac's GPU
+
+# The engine as an arm64 program with FEXCore and the Metal renderer, the parts an iPhone runs, on the GPU of the runner.
+# The job stays: it builds and plays every new commit of probe/mac-gpu-next too, and puts what came out on ci-mac-gpu-<mac>.
+on:
+  push:
+    branches: ["probe/mac-gpu"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mac-gpu
+  cancel-in-progress: true
+
+jobs:
+  play:
+    name: Play (${{ matrix.mac }})
+    strategy:
+      fail-fast: false
+      matrix:
+        mac: [macos-26]
+    runs-on: ${{ matrix.mac }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and play
+        env:
+          MAC: ${{ matrix.mac }}
+        run: bash .github/mac-gpu/session.sh
