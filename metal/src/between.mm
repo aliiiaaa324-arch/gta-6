@@ -74,6 +74,11 @@ static float2 way(texture2d<float> motion, texture2d<float> depth, float2 uv, co
         }
     return motion.read(uint2(best)).xy / float2(size);
 }
+static float4 one(texture2d<float> t, float2 uv) {
+    const int2 size(t.get_width(), t.get_height());
+    return t.read(uint2(clamp(int2(uv * float2(size)), int2(0), size - 1)));
+}
+constant float2 kAround[] = {{0.012, 0.021}, {-0.012, 0.021}, {0.012, -0.021}, {-0.012, -0.021}, {0.036, 0}, {-0.036, 0}, {0, 0.064}, {0, -0.064}};
 static float apart(float3 a, float3 b) { const float3 d = abs(a - b); return max(d.x, max(d.y, d.z)); }
 static bool inside(float2 uv) { return all(uv >= 0.0) && all(uv <= 1.0); }
 
@@ -85,7 +90,15 @@ kernel void middle(texture2d<float> before [[texture(0)]], texture2d<float> now 
     const float2 uv = (float2(at) + 0.5) / float2(size);
     // What is here in the middle is half its way on in the frame now: found by going there and looking how far it came.
     float2 m = way(motion, depth, uv, p);
+    float nearest = one(depth, uv - 0.5 * m).x;
     m = way(motion, depth, uv - 0.5 * m, p);
+    // Something nearer that comes over this place moves otherwise than what is here now: its movement is asked for around.
+    const float2 world(motion.get_width(), motion.get_height());
+    for (int i = 0; i < 8; ++i) {
+        const float2 other = one(motion, uv + kAround[i]).xy, there = uv - 0.5 * other, wrong = abs(one(motion, there).xy - other) * world;
+        const float d = one(depth, there).x;
+        if ((p.reversed ? d > nearest : d < nearest) && max(wrong.x, wrong.y) < 0.5) nearest = d, m = other;
+    }
     const float2 to = uv - 0.5 * m, from = uv + 0.5 * m;
     const float4 a = before.sample(smooth, from, level(0)), b = now.sample(smooth, to, level(0));
     const float4 a0 = before.sample(smooth, uv, level(0)), b0 = now.sample(smooth, uv, level(0));
