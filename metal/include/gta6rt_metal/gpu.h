@@ -742,13 +742,17 @@ struct IndexBufferView {
 
 enum class BarrierType : std::uint32_t { transition, uav, aliasing };
 
-// Every barrier orders all earlier work of the queue before all later work, whatever resource it names, because
-// any resource may be read through a descriptor table (DESIGN.md 3.3). A transition between two read-only states
-// is the only no-op.
+// Every barrier orders earlier work of the queue before later work, whatever resource it names, because any resource
+// may be read through a descriptor table (DESIGN.md 3.3). A transition between two read-only states is the only no-op.
+// v8: which stages of the earlier and of the later work; compute stands for copies too.
+namespace stage {
+inline constexpr std::uint32_t vertices = 1, pixels = 2, compute = 4, every = 7;
+}
 struct Barrier {
     BarrierType type = BarrierType::transition;
     Resource* resource = nullptr;  // null: all (UAV / aliasing)
     std::uint32_t before = 0, after = 0;  // D3D12_RESOURCE_STATES
+    std::uint32_t stages_before = stage::every, stages_after = stage::every;
 };
 
 enum class WaitCompare : std::uint32_t { greater_equal, equal, not_equal };

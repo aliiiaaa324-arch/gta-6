@@ -115,6 +115,7 @@ const std::vector<Option>& options() {
         variable("GTA6RT_METAL_RAYTRACING", "Ray tracing", "Heavy, and not finished.", {{"1", "On"}}),
         variable("LEONIDA_FRAME_PACING", "Frame pacing", "Off lets the game run ahead of the display.", {{"0", "Off"}}),
         variable("GTA6RT_METAL_SUBMIT_AHEAD", "Drawing in groups", "What the game draws close together is made ready in one go. Off is slower.", {{"0", "Off"}}),
+        variable("GTA6RT_METAL_STAGE_ORDER", "Work side by side", "Shapes of one step are worked out while the last one is still being coloured. Off is slower; try it when things flicker.", {{"0", "Off"}}),
         variable("GTA6RT_METAL_PRESENT_ORDER", "Frames in order", "Off may show an older frame for a newer one.", {{"0", "Off"}}),
         variable("GTA6RT_TITLE_FIXES", "Repairs of the game", "Corrects faults of the game that stop it here, and holds the settings above.", {{"off", "Off"}}),
         variable("GTA6RT_FEX_TSO", "Processor memory order", "Off is faster and can crash. Full is slower and the safest.", {{"0", "Off"}, {"full", "Full"}}),

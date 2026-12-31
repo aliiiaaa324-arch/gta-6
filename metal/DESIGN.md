@@ -4,7 +4,7 @@ Date 2026-11-26. Host: Apple M4 Pro, macOS 27.0.1, SDK 27.2, Apple clang 21.0.0.
 built and measured) is in `STATUS.md`; this file is the design. Facts marked **measured** come from the tests in
 `tests/` (numbers in STATUS.md); everything else is a design decision or a cited upstream/SDK fact. Revised after
 `REVIEW.md` (findings B1-B3): sections 3.3, 3.5, F08, F09, F19 and 5.2 changed; STATUS.md "Review response" has
-the measurements. Round 2 (gpu.h api_version 2): section 3.3 rewritten (epoch joins), items 3.6-3.10 and 3.12 and
+the measurements. Round 2 (gpu.h api_version 2): section 3.3 rewritten, items 3.6-3.10 and 3.12 and
 section 8 added (Labels moved from 3.6 to 3.11), feature rows F06, F08, F13, F14, F17, F21, F22, F26 updated, rows
 F28, F31, F32, F33 added, section 5.3 updated. (The first round-2 pass stated these additions in this header without
 writing them; they were written in the re-verification pass.) Round-2 review response: 3.5 (resource-usage
@@ -155,28 +155,28 @@ barriers (3.3), residency (3.5), command-buffer splits at value waits, rectangle
    argument-buffer `useResource`/`useHeap` forms "do not protect against data hazards"). Every resource can reach a
    shader through a descriptor table, which Metal does not track, so the backend orders work itself, the way leonida
    turns every D3D12 barrier into a `vkCmdPipelineBarrier`:
-   - **Join (round 2: epochs).** Each queue keeps a pool of 9 `MTLFence`s; every encoder updates one when it ends
-     (render: after the vertex and fragment stages, plus object and mesh when it drew meshes). A barrier starts a
-     new *epoch*: the fences of the encoders since the previous barrier become the epoch's wait set, and **every**
-     encoder of the new epoch waits for that set (render encoders before the vertex, fragment, object and mesh
-     stages). Waiting for the previous epoch's encoders covers the epochs before it, because each of those encoders
-     waited for its own predecessor set. Two barriers with no encoder between keep the older set. Encoders of one
-     epoch do not wait for each other (D3D12 needs no ordering without a barrier). Timestamp encoders and the present
-     compose pass *observe*: they wait for the wait set and the current epoch without starting a new one. At most 9
-     fences are referenced (wait set plus epoch); the encoder that would need a tenth forces an epoch. Round 1
-     joined only the encoder right after a barrier, so a second reader after one barrier could run before the
-     write: measured with the unmodified round-1 code, 8-10 of 10 stale lists in `metal_test_hazards --only
-     bindless`; 0 of 10 after the change (STATUS "Join model fix").
+   - **Order by stages (`work_order.h`).** Each queue keeps 48 `MTLFence`s. A render encoder updates one after its
+     vertex (object, mesh) stages and one after its fragment stage, a compute or blit encoder one when it ends. A barrier
+     names the stages it is between (`Barrier::stages_before/after`; all of them unless the caller knows better): from then
+     on work of the later stages waits for the earlier work of the named ones and for what that waited for. So the vertices
+     of a pass run beside the pixels of the pass before it, and compute work beside passes it has nothing to do with. A
+     fence stands for all that its encoder waited for, and only the ones no other stands for are waited on. A barrier
+     between two read-only states orders no reads, but hands on what the earlier readers waited for. Encoders no barrier
+     stands between do not wait for each other (D3D12 needs no ordering without a barrier). Timestamp encoders and the
+     present compose pass *observe*: they wait for everything without anything waiting for them. Close to the end of the
+     pool one full barrier is put in, after which one fence stands for all. `d3d12_metal` takes the stages from the title's
+     barriers (`barrier_stages.h`; `GTA6RT_METAL_STAGE_ORDER=0` orders everything). An earlier form, a wait for all fences
+     since the last barrier before any stage, left the GPU of an M4 Pro with two stages at once 1-1.4 % of the time.
    - **Join points:** every barrier except a transition between two read-only D3D12 states (UAV, aliasing, null,
      and any transition whose `before` or `after` includes a write state or COMMON); the start of every `execute`
      (D3D12 state decay: resources return to COMMON when an ExecuteCommandLists finishes, so work of the next one
      may touch them without a barrier); the encoder after a value wait (5.2); the present compose pass.
-   - **Untracked render targets.** D3D12 orders render-target writes without barriers, so a render pass whose
-     attachment is a placed (untracked) texture already attached since the last join also joins (`target_joins`).
+   - **Untracked render targets.** D3D12 orders render-target writes without barriers, so the pixels of a render pass
+     whose attachment is a placed (untracked) texture wait for the last pass that drew into it (`target_joins`).
    - Pending clears are flushed at a fenced barrier, so a clear is never moved past one.
    - **Compute encoders are concurrent** (`MTLDispatchTypeConcurrent`, as D3D12 dispatches may overlap). A barrier
-     inside a compute encoder that started an epoch (so nothing earlier in its epoch is outside it) is an in-encoder
-     `memoryBarrierWithScope:(buffers | textures)` instead of an encoder split, and the next encoder still joins
+     after which the encoder still waited for all that further work has to wait for is an in-encoder
+     `memoryBarrierWithScope:(buffers | textures)` instead of an encoder split, and the next encoder still waits
      (measured: 63 barriers in one encoder, 0 of 262,144 wrong; without barriers 56,835 wrong; the missing join made
      a copy after such a barrier read stale texels, 184 in the ocean test, before it was added).
    - A draw that reads a resource through a table *without* a barrier after the write is not ordered. D3D12 requires
@@ -262,7 +262,7 @@ barriers (3.3), residency (3.5), command-buffer splits at value waits, rectangle
    - Timestamps: an `MTLCounterSampleBuffer` from the timestamp counter set. This GPU samples only at stage (encoder)
      boundaries, so `end_query` on a timestamp heap and `write_timestamp` are a one-thread compute encoder
      (`gta6rt_nop`) whose start-of-encoder sample is taken; the encoder observes (3.3: it waits for the earlier work
-     of its queue without starting an epoch). Later work does not wait for it, as in D3D12: a draw recorded right
+     of its queue, and nothing waits for it). Later work does not wait for it, as in D3D12: a draw recorded right
      after a timestamp may start before the sample is taken (measured under GPU load from another process: a 1.4 ms
      draw bracketed without a barrier measured 0.013 ms), so a caller that brackets work needs a barrier after the
      first timestamp, which the test now records. Samples reach memory after the encoder's fence, so resolves go into a

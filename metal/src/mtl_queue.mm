@@ -162,40 +162,34 @@ id<MTLBuffer> MetalQueue::plane_scratch(std::uint64_t bytes) {
     return b;
 }
 
-EncoderFences MetalQueue::open_encoder(Join mode, std::span<const void* const> untracked_targets) {
-    static const bool no_target_join = [] {
-        const char* v = std::getenv("GTA6RT_METAL_NO_TARGET_JOIN");
-        return v && *v && *v != '0';
-    }();
-    EncoderFences out;
-    bool target_join = false;
-    if (!no_target_join)
-        for (const void* t : untracked_targets) target_join |= epoch_targets_.count(t) != 0;
-    const std::uint32_t all = (1u << kFencePool) - 1;
-    const bool join = mode == Join::join || target_join;
-    if (join || (~(waits_ | epoch_) & all) == 0) {
-        if (epoch_) {
-            waits_ = epoch_;
-            device_->counters().fence_joins++;
-            if (target_join && mode != Join::join) device_->counters().target_joins++;
-        }
-        epoch_ = 0;
-        epoch_targets_.clear();
-        out.joined = true;
+void MetalQueue::count_join(Join mode) {
+    using W = leonida::WorkOrder;
+    if (mode == Join::join) {
+        order_.barrier(W::every, W::every);
+        barrier_since_ = true;
     }
-    const std::uint32_t wait = waits_ | (mode == Join::observe ? epoch_ : 0u);
-    for (std::uint32_t i = 0; i < kFencePool; ++i)
-        if (wait & (1u << i)) out.wait[out.wait_count++] = fences_[i];
-    std::uint32_t slot = 0;
-    for (std::uint32_t k = 0; k < kFencePool; ++k) {
-        slot = (next_fence_ + k) % kFencePool;
-        if (!((waits_ | epoch_) & (1u << slot))) break;
-    }
-    next_fence_ = (slot + 1) % kFencePool;
-    epoch_ |= 1u << slot;
-    out.update = fences_[slot];
-    for (const void* t : untracked_targets) epoch_targets_.insert(t);
-    return out;
+    if (barrier_since_ && order_.live()) device_->counters().fence_joins++;
+    barrier_since_ = false;
+}
+
+MetalQueue::Work MetalQueue::open_render(Join mode, std::span<const void* const> untracked_targets,
+                                         leonida::WorkOrder::Slots also) {
+    static const bool no_target_join = env_flag("GTA6RT_METAL_NO_TARGET_JOIN");
+    count_join(mode);
+    const Work w = order_.render(no_target_join ? std::span<const void* const>{} : untracked_targets, mode == Join::observe, also);
+    if (w.target_again) device_->counters().target_joins++;
+    return w;
+}
+
+MetalQueue::Work MetalQueue::open_encoder(Join mode) {
+    count_join(mode);
+    return order_.other(mode == Join::observe);
+}
+
+void MetalQueue::order(const Barrier& b, bool reads_only) {
+    if (reads_only) return order_.hand_on(b.stages_before, b.stages_after);
+    order_.barrier(b.stages_before, b.stages_after);
+    barrier_since_ = true;
 }
 
 namespace {
@@ -1126,7 +1120,6 @@ MTLPrimitiveType primitive(std::uint32_t topo) {
     }
 }
 
-constexpr MTLRenderStages kAllRenderStages = MTLRenderStageVertex | MTLRenderStageFragment;
 constexpr MTLRenderStages kWaitStages =
     MTLRenderStageVertex | MTLRenderStageFragment | MTLRenderStageObject | MTLRenderStageMesh;
 
@@ -2138,7 +2131,6 @@ private:
     id<MTLRenderCommandEncoder> render_ = nil;
     id<MTLBlitCommandEncoder> blit_ = nil;
     id<MTLComputeCommandEncoder> compute_ = nil;
-    bool compute_joined_ = false;
     bool render_mesh_ = false;
     bool explicit_ = false;
     CmdSetTargets bound_{};
@@ -2150,8 +2142,8 @@ private:
     std::vector<PendingClear> pending_;
     std::unordered_set<const gpu::Resource*> discarded_;
     bool join_ = true;
-    id<MTLFence> update_ = nil;
-    id<MTLFence> prepass_fence_ = nil;
+    MetalQueue::Work work_;             // of the open encoder
+    leonida::WorkOrder::Slots prepass_ = 0;  // the encoder that made the next pass's indirect records
     std::vector<const void*> rp_targets_;
     std::vector<MetalDescriptorHeap*> cb_tables_;
     std::vector<std::uint8_t> stage_block_;
@@ -2524,17 +2516,27 @@ void Encoder::barrier(const CmdBarrier& c) {
             fenced = true;
         }
     }
-    if (!fenced) return;
-    if (census_ && render_) barrier_cause(c);
-    if (compute_ && compute_joined_ && pending_.empty()) {
-        [compute_ memoryBarrierWithScope:MTLBarrierScopeBuffers | MTLBarrierScopeTextures];
-        d_->counters().barriers_in_encoder++;
-        join_ = true;
-        return;
+    if (fenced) {
+        if (census_ && render_) barrier_cause(c);
+        if (!compute_ || !pending_.empty()) {
+            end_encoder();
+            flush_clears();
+        }
     }
-    end_encoder();
-    flush_clears();
-    join_ = true;
+    bool inside = false;  // work of a compute encoder may wait for other work in it
+    for (const Barrier& b : c.barriers) {
+        const bool reads_only = barrier_is_noop(b);
+        q_->order(b, reads_only);
+        inside |= (b.stages_after & stage::compute) && (b.stages_before & (reads_only ? ~stage::compute : ~0u));
+    }
+    const leonida::WorkOrder& order = q_->work_order();
+    if (render_ && !order.stays_render(work_)) end_encoder();
+    if (blit_ && (!order.stays(work_.slot) || order.waits_for(work_.slot))) end_encoder();
+    if (!compute_) return;
+    if (!order.stays(work_.slot)) return end_encoder();
+    if (!inside || !order.waits_for(work_.slot)) return;
+    [compute_ memoryBarrierWithScope:MTLBarrierScopeBuffers | MTLBarrierScopeTextures];
+    d_->counters().barriers_in_encoder++;
 }
 
 // DispatchTiming and the pass-timing split and serial modes end or join encoders around single dispatches, which a
@@ -2912,11 +2914,9 @@ id<MTLBlitCommandEncoder> Encoder::blit() {
         } else {
             blit_ = [cb_ blitCommandEncoder];
         }
-        const EncoderFences f =
-            q_->open_encoder(join_ || pass_serial() ? MetalQueue::Join::join : MetalQueue::Join::none, {});
+        work_ = q_->open_encoder(join_ || pass_serial() ? MetalQueue::Join::join : MetalQueue::Join::none);
         join_ = false;
-        for (std::uint32_t i = 0; i < f.wait_count; ++i) [blit_ waitForFence:f.wait[i]];
-        update_ = f.update;
+        q_->wait(blit_, work_.wait);
         d_->counters().blit_encoders++;
         begin_label("blit");
         open_record('B', timed, sample);
@@ -2941,12 +2941,9 @@ id<MTLComputeCommandEncoder> Encoder::compute() {
             compute_ = [cb_ computeCommandEncoderWithDispatchType:MTLDispatchTypeConcurrent];
         }
         declare_named(compute_);
-        const EncoderFences f =
-            q_->open_encoder(join_ || pass_serial() ? MetalQueue::Join::join : MetalQueue::Join::none, {});
+        work_ = q_->open_encoder(join_ || pass_serial() ? MetalQueue::Join::join : MetalQueue::Join::none);
         join_ = false;
-        for (std::uint32_t i = 0; i < f.wait_count; ++i) [compute_ waitForFence:f.wait[i]];
-        update_ = f.update;
-        compute_joined_ = f.joined;
+        q_->wait(compute_, work_.wait);
         d_->counters().compute_encoders++;
         begin_label("compute");
         open_record('C', timed, sample);
@@ -3022,35 +3019,32 @@ void Encoder::end_encoder() {
             log("occlusion query open across render passes: the result counts the last pass only");
             span_logged_ = true;
         }
-        [render_ updateFence:update_
-                 afterStages:kAllRenderStages | (render_mesh_ ? MTLRenderStageObject | MTLRenderStageMesh : 0)];
+        const MTLRenderStages shapes = MTLRenderStageVertex | (render_mesh_ ? MTLRenderStageObject | MTLRenderStageMesh : 0);
+        [render_ updateFence:q_->fence(work_.vertices) afterStages:shapes];
+        [render_ updateFence:q_->fence(work_.slot) afterStages:shapes | MTLRenderStageFragment];
         close_record();
         finish_label(render_);
         [render_ endEncoding];
         render_mesh_ = false;
         render_ = nil;
-        update_ = nil;
         pass_vis_ = nullptr;
-        prepass_fence_ = nil;
+        prepass_ = 0;
     }
     if (blit_) {
-        [blit_ updateFence:update_];
+        [blit_ updateFence:q_->fence(work_.slot)];
         close_record();
         finish_label(blit_);
         [blit_ endEncoding];
         blit_ = nil;
-        update_ = nil;
     }
     if (compute_) {
         if (seg_on_) seg_end(SegmentCensus::encoder);
         ++compute_serial_;
-        [compute_ updateFence:update_];
+        [compute_ updateFence:q_->fence(work_.slot)];
         close_record();
         finish_label(compute_);
         [compute_ endEncoding];
         compute_ = nil;
-        update_ = nil;
-        compute_joined_ = false;
     }
 }
 
@@ -3076,7 +3070,6 @@ void Encoder::begin_render(MTLRenderPassDescriptor* rp, std::uint32_t w, std::ui
         rp.visibilityResultBuffer = vis->results();
         keep(vis->results());
     }
-    id<MTLFence> extra = prepass_fence_;
     std::uint32_t sample = 0, local = 0;
     const bool timed = pass_sample(4, &sample, &local);
     if (timed) {
@@ -3092,14 +3085,12 @@ void Encoder::begin_render(MTLRenderPassDescriptor* rp, std::uint32_t w, std::ui
     pass_vis_ = vis;
     pass_w_ = w;
     pass_h_ = h;
-    const EncoderFences f =
-        q_->open_encoder(join_ || pass_serial() ? MetalQueue::Join::join : MetalQueue::Join::none, rp_targets_);
+    work_ = q_->open_render(join_ || pass_serial() ? MetalQueue::Join::join : MetalQueue::Join::none, rp_targets_, prepass_);
     rp_targets_.clear();
     join_ = false;
-    for (std::uint32_t i = 0; i < f.wait_count; ++i) [render_ waitForFence:f.wait[i] beforeStages:kWaitStages];
-    if (extra) [render_ waitForFence:extra beforeStages:kWaitStages];
-    prepass_fence_ = nil;
-    update_ = f.update;
+    q_->wait(render_, work_.wait, kWaitStages);
+    q_->wait(render_, work_.wait_pixels, MTLRenderStageFragment);
+    prepass_ = 0;
     d_->counters().render_encoders++;
     begin_label("render");
     open_record('R', timed, sample, w, h);
@@ -3481,7 +3472,7 @@ void Encoder::scan_prepasses(std::size_t from, bool explicit_pass) {
         prepared_[c] = run_prepass(*c);
         d_->counters().prepasses_hoisted++;
     }
-    prepass_fence_ = update_;
+    prepass_ = leonida::WorkOrder::Slots(1) << work_.slot;
     MetalQueryHeap* keep_vis = pass_vis_;
     end_encoder();
     pass_vis_ = keep_vis;
@@ -4338,11 +4329,9 @@ bool Encoder::timed_compute(const PipelineCore* p) {
     cpd.sampleBufferAttachments[0].startOfEncoderSampleIndex = timing_used_;
     cpd.sampleBufferAttachments[0].endOfEncoderSampleIndex = timing_used_ + 1;
     compute_ = [cb_ computeCommandEncoderWithDescriptor:cpd];
-    const EncoderFences f = q_->open_encoder(join_ ? MetalQueue::Join::join : MetalQueue::Join::observe, {});
+    work_ = q_->open_encoder(join_ ? MetalQueue::Join::join : MetalQueue::Join::observe);
     join_ = false;
-    for (std::uint32_t i = 0; i < f.wait_count; ++i) [compute_ waitForFence:f.wait[i]];
-    update_ = f.update;
-    compute_joined_ = f.joined;
+    q_->wait(compute_, work_.wait);
     d_->counters().compute_encoders++;
     begin_label("compute");
     open_record('C', false, 0);
@@ -4518,14 +4507,14 @@ void Encoder::sample_timestamp(id<MTLCounterSampleBuffer> buffer, std::uint32_t 
     cpd.sampleBufferAttachments[0].startOfEncoderSampleIndex = index;
     cpd.sampleBufferAttachments[0].endOfEncoderSampleIndex = MTLCounterDontSample;
     id<MTLComputeCommandEncoder> enc = [cb_ computeCommandEncoderWithDescriptor:cpd];
-    const EncoderFences f = q_->open_encoder(join_ ? MetalQueue::Join::join : MetalQueue::Join::observe, {});
+    const MetalQueue::Work w = q_->open_encoder(join_ ? MetalQueue::Join::join : MetalQueue::Join::observe);
     join_ = false;
-    for (std::uint32_t i = 0; i < f.wait_count; ++i) [enc waitForFence:f.wait[i]];
+    q_->wait(enc, w.wait);
     [enc setComputePipelineState:nop];
     if (!constants_) constants_ = [d_->mtl() newBufferWithLength:64 options:MTLResourceStorageModeShared];
     [enc setBuffer:constants_ offset:0 atIndex:0];
     [enc dispatchThreads:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
-    [enc updateFence:f.update];
+    [enc updateFence:q_->fence(w.slot)];
     [enc endEncoding];
     keep(buffer);
     d_->counters().compute_encoders++;
