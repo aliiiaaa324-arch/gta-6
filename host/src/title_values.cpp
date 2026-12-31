@@ -17,6 +17,7 @@ enum class Rule {
     Free,
     Lower,  // the title has room for its own number and no more
     Mask,   // only bits of its own are taken away
+    Targets,  // a switch by which the title makes targets too: from its 1 to 0 only, and 1 again while it makes them
 };
 }  // namespace
 
@@ -72,6 +73,8 @@ constexpr Value kValues[] = {
     {"queue_mask", 0x76B8FE0, Kind::Word, 0, 65535, Rule::Mask},
     // Sounds mixed at a time. Under 96 parts of them are missing.
     {"voices", 0x9CE1118, Kind::Word, 96, 255, Rule::Lower},
+    // The passes of indirect light.
+    {"indirect", 0x876A0D8, Kind::Byte, 0, 1, Rule::Targets},
     // The title's own byte that leaves a phase out: the one that looks for what goes into the ray tracing structures.
     {"rt_off", 0x751, Kind::Byte, 0, 1, Rule::Free, 0x13},
 };
@@ -240,6 +243,7 @@ void Values::look(Place& p, std::optional<std::uint32_t> asked) {
     std::uint32_t want = asked.value_or(p.own);
     if (v.rule == Rule::Mask) want &= p.own;
     if (v.rule == Rule::Lower) want = std::min(want, p.own);
+    if (v.rule == Rule::Targets && p.own != 1) want = p.own;
     if (want != now) write(v, want);
     p.ours = want == p.own ? std::nullopt : std::optional(want);
 }
@@ -274,9 +278,14 @@ bool Values::shadow_maps_are_clear() {
     return clear;
 }
 
-// Some targets are made another way when a pass stays on the first queue, so they are made with the title's own mask, in the copy too that is
-// taken only as the next frame begins; the shadow maps are new ones afterwards.
+// Some targets are not made while their passes are off, and some are made another way when a pass stays on the first queue, so all are made
+// with the title's own numbers, the mask in the copy too that is taken only as the next frame begins; the shadow maps are new ones afterwards.
 void Values::before_reset() {
+    for (Place& p : places_) {
+        if (p.value->rule != Rule::Targets) continue;
+        if (p.ours && read(*p.value) == *p.ours) write(*p.value, p.own);
+        p.ours.reset();
+    }
     Place& queues = place(kQueueMask);
     if (queues.ours && read(*queues.value) == *queues.ours) {
         write(*queues.value, queues.own);

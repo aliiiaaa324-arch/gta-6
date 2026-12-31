@@ -97,6 +97,39 @@ void test_when() {
     CHECK(i.real(kPeople) == 3);
 }
 
+// The title makes the targets of its indirect light only while the switch is its 1.
+void test_targets() {
+    Image i;
+    Values v(i.base);
+    std::string said;
+    std::uint8_t& light = i.base[0x876A0D8];
+    const auto reset = [&](std::uint32_t from) {
+        i.base[kReset] = 1;
+        v.answer(from, &said);
+        const std::uint8_t found = light;
+        i.base[kReset] = 0;
+        return found;
+    };
+    light = 0;  // not made yet: nothing to take away, and nothing to put there
+    v.hold(held({{"indirect", 1}}));
+    v.answer(kEnd, &said);
+    CHECK(light == 0);
+    v.hold(held({{"indirect", 0}}));
+    v.answer(kEnd, &said);
+    light = 1;
+    v.answer(kEnd, &said);
+    CHECK(light == 0);
+    CHECK(reset(kEnd) == 1 && reset(kOver) == 1 && reset(kMainThread) == 1);
+    v.answer(kEnd, &said);
+    CHECK(light == 0);
+    CHECK(reset(kLoading) == 1);
+    CHECK(reset(kOver) == 1);
+    v.answer(kEnd, &said);
+    v.hold({});
+    v.answer(kEnd, &said);
+    CHECK(light == 1 && reset(kEnd) == 1);
+}
+
 // The sun's shadows as the title draws them: two maps with four parts each, which the scene takes one of.
 struct Sun {
     Image& i;
@@ -267,6 +300,7 @@ int main() {
     CHECK(!bits_of(*value_named("people"), -1) && !bits_of(*value_named("people"), 5) && !bits_of(*value_named("lamp_views"), 0));
     CHECK(text_of({value_named("cascades"), 0xF1}) == "cascades 241");
     test_when();
+    test_targets();
     test_shadows();
     test_phase();
     std::printf("title_values_test: %d checks, %d failed\n", g_checks, g_failed);

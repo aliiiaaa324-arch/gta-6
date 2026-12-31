@@ -130,6 +130,8 @@ constexpr Word kWords[] = {
     {"cars=all", "traffic=title;parked=title"},
     {"rays=on", "rt_off=title"},
     {"rays=off", "rt_off=1"},
+    {"indirect_light=on", "indirect=title"},
+    {"indirect_light=off", "indirect=0"},
     {"sun_shadows=off", "sun_min=1e9"},
     {"sun_shadows=near", "sun_min=title;cascades=0xF1;cascade_dist=0.5"},
     {"sun_shadows=all", "sun_min=title;cascades=title;cascade_dist=title"},

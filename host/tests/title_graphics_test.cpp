@@ -87,6 +87,7 @@ int main() {
         CHECK(g.choose("people=few;cars=fewest") == "" && held(g) == "people 0.25, people2 0.25, scenario_people 0.5, scenario2 0.5, traffic 0, parked 0.25");
         CHECK(g.choose("people=few;cars=half;people=all") == "" && held(g) == "traffic 0.5, parked 0.5");
         CHECK(g.choose("sun_shadows=off;sun_shadows=near") == "" && held(g) == "cascades 241, cascade_dist 0.5");
+        CHECK(g.choose("indirect_light=off") == "" && held(g) == "indirect 0" && g.choose("indirect_light=off;indirect_light=on") == "" && held(g).empty());
         CHECK(g.choose("lamps=off;lamps=near") == "" && held(g) == "lamp_views 3, lamp_distance 0.6");
         CHECK(g.choose("lightest;far_models=all;lamps=all") == "" && held(g) == "decal_dist 0.3, far_faces 5, queue_mask 0");
         CHECK(g.choose("lightest;far_models=all") == "" && held(g) == "lamp_views 1, lamp_distance 0, decal_dist 0.3, far_faces 5, queue_mask 0" && !g.detail_distance());

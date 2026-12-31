@@ -64,6 +64,10 @@ const std::vector<Option>& options() {
          .hint = "The game collects it in every frame, though this app draws without it. Off saves that work; light in the shade may look different.",
          .values = {{"on", "On"}, {"off", "Off"}}, .usual = "on", .live = true, .word = "rays"},
 
+        {.key = "indirect", .group = "Performance", .title = "Indirect light",
+         .hint = "Light that comes back from walls and the ground. Off saves its passes; places in the shade may look flatter and darker.",
+         .values = {{"on", "On"}, {"off", "Off"}}, .usual = "on", .live = true, .word = "indirect_light"},
+
         {.key = "upscaler", .group = "Display", .title = "Upscaling",
          .hint = "Makes the picture as large as the screen. MetalFX is the sharpest, Light uses one frame, Simple costs the least.",
          .values = {{"metalfx-temporal", "MetalFX"}, {"metalfx-spatial", "Light"}, {"bilinear", "Simple"}}, .usual = "metalfx-temporal"},
@@ -156,8 +160,8 @@ std::string label_of(const Option& o, const std::string& value) {
 const std::vector<Preset>& presets() {
     static const std::vector<Preset> all = {
         {"Recommended", "An even picture of 480p that MetalFX enlarges, quiet streets, the shadows of the sun and of the lamps.", {}},
-        {"Fastest", "As many frames as the phone can make: 360p, no limit, no shadows, the simplest models, details only from very near.",
-         {{"fps", "max"}, {"size", "360p"}, {"sun_shadows", "off"}, {"lamps", "off"}, {"far_models", "simplest"}, {"detail", "0.25"}, {"rays", "off"}}},
+        {"Fastest", "As many frames as the phone can make: 360p, no limit, no shadows, no indirect light, the simplest models, details only from very near.",
+         {{"fps", "max"}, {"size", "360p"}, {"sun_shadows", "off"}, {"lamps", "off"}, {"far_models", "simplest"}, {"detail", "0.25"}, {"rays", "off"}, {"indirect", "off"}}},
         {"Best quality", "The game as it was made: full streets, all shadows, its own graphics. Far fewer frames.",
          {{"size", "720p"}, {"enlarged", "1080"}, {"menus", "2160"}, {"textures", "0"}, {"people", "all"}, {"cars", "all"}, {"far_models", "all"}, {"detail", "title"}, {"graphics", "game"}, {"lighter", "off"}}},
     };
