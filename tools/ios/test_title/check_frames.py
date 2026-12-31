@@ -108,7 +108,7 @@ def checks(p, parts, frame):
         out.append(("the triangle of the native pipeline: a red, a green and a blue corner",
                     all(sum(c[i] > 170 and c[(i + 1) % 3] < 110 and c[(i + 2) % 3] < 110 for c in inside) > 25 for i in range(3))))
     if "t" in parts:
-        share = text_matches(p, "POCKET VI - FRAME TEST", 8, 6, (255, 255, 255))
+        share = text_matches(p, "LEONIDA - FRAME TEST", 8, 6, (255, 255, 255))
         out.append(("the text of the uploaded texture, upright and in place (%d %% of the letter pixels)" % round(100 * share), share > 0.97))
     if "c" in parts or "s" in parts:
         # The compute pass's square, 288 pixels wide at (960, 403) or 192 at (1064, 24), with a white edge.

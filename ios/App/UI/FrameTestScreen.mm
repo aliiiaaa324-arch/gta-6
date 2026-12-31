@@ -231,7 +231,7 @@ static void Tell(NSString* why, UIViewController* over) {
 }
 
 - (void)shareLogFrom:(UIView*)button {
-    NSURL* copy = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:@"pocket-vi-frame-test.log"];
+    NSURL* copy = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:@"leonida-frame-test.log"];
     [NSFileManager.defaultManager removeItemAtURL:copy error:nil];
     NSURL* log = [NSURL fileURLWithPath:ns_of(via::app::run_log_path([VIaEngineBridge runLogDirectory].fileSystemRepresentation))];
     if (![NSFileManager.defaultManager copyItemAtURL:log toURL:copy error:nil]) return;

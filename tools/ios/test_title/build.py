@@ -173,7 +173,7 @@ def main():
                 for n in sorted(names):
                     path = os.path.relpath(os.path.join(folder, n), PACKAGE)
                     if a.prepared or path in (EXE, "shaders.rpf"):
-                        z.write(os.path.join(PACKAGE, path), os.path.join("Pocket VI test title", path))
+                        z.write(os.path.join(PACKAGE, path), os.path.join("Leonida test title", path))
     print("package: %d files, %d bytes" % (len(contents(PACKAGE)), sum(os.path.getsize(os.path.join(d, n)) for d, _, ns in os.walk(PACKAGE) for n in ns)))
 
 

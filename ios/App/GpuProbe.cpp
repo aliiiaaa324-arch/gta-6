@@ -1,5 +1,6 @@
 #include "GpuProbe.h"
 
+#include "AppName.h"
 #include <dlfcn.h>
 
 #include <cstdarg>
@@ -95,7 +96,7 @@ GpuCaps query_vulkan_driver(const std::string& dylib_path) {
 
     VkApplicationInfo app{};
     app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-    app.pApplicationName = "Pocket VI GPU probe";
+    app.pApplicationName = VIA_APP_NAME " GPU probe";
     app.apiVersion = inst_version >= VK_API_VERSION_1_3 ? VK_API_VERSION_1_3 : inst_version;
     VkInstanceCreateInfo ici{};
     ici.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;

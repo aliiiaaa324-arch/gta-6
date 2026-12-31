@@ -116,7 +116,7 @@ static std::vector<std::pair<std::string, std::string>> Folders() {
     if ([NSUserDefaults.standardUserDefaults boolForKey:kTold]) return YES;
     UIWindow* window = _root.view.window;
     if (!window || _waiting) return NO;
-    VIaBanner(@"When something goes wrong, the app sends its log to Pocket VI's Discord. You can turn that off under Support, Help.", window, kNote);
+    VIaBanner(@"When something goes wrong, the app sends its log to the project's Discord. You can turn that off under Support, Help.", window, kNote);
     _waiting = YES;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(kNote * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         self->_waiting = NO;
@@ -199,7 +199,7 @@ static std::vector<std::pair<std::string, std::string>> Folders() {
     NSString* commit = [NSBundle.mainBundle objectForInfoDictionaryKey:@"VIACommit"];
     NSString* message = [NSString stringWithFormat:@"**%@**\n%@ · iOS %@ · %@ %@ %@", ns_of(title.substr(0, 600)), [VIaDeviceInfo modelIdentifier], [VIaDeviceInfo systemVersion], name, version, commit ?: @""];
     NSString* boundary = NSUUID.UUID.UUIDString;
-    const std::string body = via::app::webhook_body(std_of(boundary), std_of(message), "pocket-vi-log.txt", text);
+    const std::string body = via::app::webhook_body(std_of(boundary), std_of(message), "leonida-log.txt", text);
     NSMutableURLRequest* request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:Webhook()]];
     request.HTTPMethod = @"POST";
     [request setValue:[@"multipart/form-data; boundary=" stringByAppendingString:boundary] forHTTPHeaderField:@"Content-Type"];

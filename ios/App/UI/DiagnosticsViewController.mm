@@ -402,7 +402,7 @@ static via::app::RunLogState LastRunState(size_t lines) {
 }
 
 - (NSString*)reportText {
-    NSMutableString* head = [NSMutableString stringWithString:@"Pocket VI device report (memory, JIT, GPU)\n"];
+    NSMutableString* head = [NSMutableString stringWithString:@VIA_APP_NAME " device report (memory, JIT, GPU)\n"];
     [head appendFormat:@"device: %@, iOS %@%@\n", [VIaDeviceInfo modelIdentifier], [VIaDeviceInfo systemVersion],
                        [VIaDeviceInfo isSimulator] ? @" (Simulator)" : @""];
     [head appendFormat:@"memory: %@, still allowed for this app: %@\n", [VIaTheme formatBytes:[VIaDeviceInfo physicalMemory]],

@@ -1,9 +1,11 @@
 #pragma once
 
-// Colours, fonts and small helpers shared by every Pocket VI screen. The look is plain: black, cream words, one
+// Colours, fonts and small helpers shared by every screen of the app. The look is plain: black, cream words, one
 // typeface, and one strong colour for each page.
 
 #import <UIKit/UIKit.h>
+
+#include "AppName.h"
 
 NS_ASSUME_NONNULL_BEGIN
 

@@ -264,8 +264,8 @@ int main() {
         o[2].id = "a.three";
         o[2].title = "Third";
         o[2].verdict = Verdict::Info;
-        const std::string t = format_report("Pocket VI\nphone: test", o);
-        CHECK(t.rfind("Pocket VI\nphone: test\n\n", 0) == 0);
+        const std::string t = format_report("Leonida\nphone: test", o);
+        CHECK(t.rfind("Leonida\nphone: test\n\n", 0) == 0);
         CHECK(has(t, "[pass] a.one - First  (<1 ms)\n       line one\n       line two\n"));
         CHECK(has(t, "[skip] a.two - Second  (1234 ms)\n       no GPU\n"));
         CHECK(has(t, "[info] a.three - Third"));

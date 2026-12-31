@@ -58,7 +58,7 @@ bool mouse_pad_active();
 // Defined by the hub: the keyboard pad is connected now.
 bool keyboard_pad_connected();
 
-// Pocket VI's on-screen controls (iOS): a virtual gamepad named "Pocket VI touch controls" that exists while enabled.
+// The iPhone app's on-screen controls: a virtual gamepad named "Leonida touch controls" that exists while enabled.
 // touch_enable may be called before the backend has started; it connects when it does. touch_state is ignored while
 // the pad is not connected. (C entry points for the app: gta6rt_gameinput_touch_enable / _touch_state.)
 void touch_enable(bool on);

@@ -327,7 +327,7 @@ static const int kUnpackedScanDepth = 4;
         return;
     }
     const auto stop = std::make_shared<std::atomic<bool>>(false);
-    UIAlertController* shown = [UIAlertController alertControllerWithTitle:@"Adding files" message:@"Keep Pocket VI open until this is done." preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController* shown = [UIAlertController alertControllerWithTitle:@"Adding files" message:@"Keep " VIA_APP_NAME " open until this is done." preferredStyle:UIAlertControllerStyleAlert];
     [shown addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction*) { *stop = true; }]];
     [VIaDeviceInfo keepAwake:YES for:@"adding"];
     [page presentViewController:shown animated:YES completion:^{
@@ -342,7 +342,7 @@ static const int kUnpackedScanDepth = 4;
                     one = via::app::add_files({here.fileSystemRepresentation}, into.fileSystemRepresentation, [stop, shown, last = 0.0](uint64_t done, uint64_t all, const std::string& name) mutable {
                         if (const double now = CACurrentMediaTime(); now - last > 0.2) {
                             last = now;
-                            NSString* line = [NSString stringWithFormat:@"%@\n%@ of %@\nKeep Pocket VI open until this is done.", ns_of(name), [VIaTheme formatBytes:done], [VIaTheme formatBytes:all]];
+                            NSString* line = [NSString stringWithFormat:@"%@\n%@ of %@\nKeep " VIA_APP_NAME " open until this is done.", ns_of(name), [VIaTheme formatBytes:done], [VIaTheme formatBytes:all]];
                             dispatch_async(dispatch_get_main_queue(), ^{ shown.message = line; });
                         }
                         return !stop->load();
@@ -404,8 +404,8 @@ static const int kUnpackedScanDepth = 4;
     if (!_rel) return [self forgetDeleting:NO from:page];
     UIAlertController* a = [UIAlertController
         alertControllerWithTitle:@"Remove this game?"
-                         message:[NSString stringWithFormat:@"“%@” is stored inside Pocket VI%@. Delete its files to get the space back, or keep them "
-                                                            @"(the Files app shows them under Pocket VI, Games) and only remove the game from this page.",
+                         message:[NSString stringWithFormat:@"“%@” is stored inside " VIA_APP_NAME "%@. Delete its files to get the space back, or keep them "
+                                                            @"(the Files app shows them under " VIA_APP_NAME ", Games) and only remove the game from this page.",
                                                             self.name, _storedBytes ? [NSString stringWithFormat:@" (%@)", [VIaTheme formatBytes:_storedBytes]] : @""]
                   preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"Delete files" style:UIAlertActionStyleDestructive handler:^(UIAlertAction*) { [self forgetDeleting:YES from:page]; }]];
@@ -441,7 +441,7 @@ static const int kUnpackedScanDepth = 4;
             [self changed];
             if (all) return;
             UIAlertController* a = [UIAlertController alertControllerWithTitle:@"Some files could not be deleted"
-                                                                       message:@"Remove the rest in the Files app: Pocket VI, then Games."
+                                                                       message:@"Remove the rest in the Files app: " VIA_APP_NAME ", then Games."
                                                                 preferredStyle:UIAlertControllerStyleAlert];
             [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
             [weakPage presentViewController:a animated:YES completion:nil];
@@ -465,7 +465,7 @@ static const int kUnpackedScanDepth = 4;
     if (!folders.count) return;
     UIAlertController* a = [UIAlertController
         alertControllerWithTitle:@"Delete the unfinished files?"
-                         message:[NSString stringWithFormat:@"“%@” is removed from Pocket VI's storage. The archive it came from is not touched.",
+                         message:[NSString stringWithFormat:@"“%@” is removed from the app's storage. The archive it came from is not touched.",
                                                             [folders componentsJoinedByString:@"”, “"]]
                   preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"Delete" style:UIAlertActionStyleDestructive handler:^(UIAlertAction*) {

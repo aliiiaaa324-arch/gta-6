@@ -268,7 +268,7 @@ static void make_device(void) {
     cls.proc = (void*)DefWindowProcA;
     cls.name = "VIaTestTitle";
     need(RegisterClassExA(&cls) != 0, kStepWindow, "RegisterClassExA", 0);
-    void* window = CreateWindowExA(0, cls.name, "Pocket VI frame test", 0x00CF0000, 0, 0, 3840, 2160, 0, 0, 0, 0);
+    void* window = CreateWindowExA(0, cls.name, "Leonida frame test", 0x00CF0000, 0, 0, 3840, 2160, 0, 0, 0, 0);
     need(window != 0, kStepWindow, "CreateWindowExA", 0);
     ShowWindow(window, 1);
     say("window made", 0, 0);
@@ -838,7 +838,7 @@ static void record(u32 scene, u64 frame, u32 slot, f32 seconds) {
         u8* const pixels = g_upload_pixels[slot];
         for (u32 i = 0; i < kPitch * kTextH / 4; ++i) ((u32*)pixels)[i] = 0xB0000000;
         char line[48];
-        draw_text(pixels, 8, 6, "POCKET VI - FRAME TEST", 0xFFFFFFFF);
+        draw_text(pixels, 8, 6, "LEONIDA - FRAME TEST", 0xFFFFFFFF);
         draw_text(pixels, 8, 18, "OUR OWN CODE. NOT THE GAME.", 0xFF50C8FF);
         draw_text(pixels, 8, 34, "X86-64 WINDOWS CODE ON ARM64", 0xFFC0C0C0);
         put_number(put(line, "FRAME "), frame, 10, 6);

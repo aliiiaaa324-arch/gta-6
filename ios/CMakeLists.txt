@@ -62,7 +62,7 @@ target_include_directories(via_ios_shader_maker PUBLIC ShaderMaker PRIVATE ${VIA
 target_compile_features(via_ios_shader_maker PRIVATE cxx_std_20)
 target_link_libraries(via_ios_shader_maker PUBLIC via_ios_spirv_cross via_ios_spirv_tools)
 
-# ---- The app: Pocket VI (launcher + game surface). The engine is linked here once the host builds for iOS. -----------
+# ---- The app, Leonida (launcher + game surface). The engine is linked here once the host builds for iOS. ----------
 option(VIA_IOS_BUILD_APP "Build the PortBeta app bundle" ON)
 if(VIA_IOS_BUILD_APP)
   file(GLOB VIA_UI_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/App/UI/*.mm)

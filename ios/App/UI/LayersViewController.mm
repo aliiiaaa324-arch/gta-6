@@ -69,7 +69,7 @@ static UIView* Layer(NSInteger n, VIaStatus st, NSString* name, NSString* detail
         @[ @"Python 3.13", @"PSF-2.0" ],
         @[ @"bcdec", @"MIT / Unlicense" ],
         @[ @"D3D12 to Vulkan layer (from leonida)", @"GPL-3.0-or-later" ],
-        @[ @"Pocket VI app and glue", @"GPL-3.0" ],
+        @[ @"The app " VIA_APP_NAME " and its glue", @"GPL-3.0" ],
     ];
     for (NSArray<NSString*>* it in items) [lic.stack addArrangedSubview:[VIaRows key:it[0] value:it[1]]];
     [lic.stack addArrangedSubview:[VIaRows separator]];

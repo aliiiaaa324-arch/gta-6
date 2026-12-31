@@ -479,7 +479,7 @@ void* run_on_thread(void* p) {
         mk.done(out);
     };
 
-    out += "Pocket VI engine self-test\n";
+    out += "Leonida engine self-test\n";
     out += strf("platform: %s, page %ld bytes\n", kPlatform, static_cast<long>(sysconf(_SC_PAGESIZE)));
     uint32_t cs = 0;
     const bool have_cs = csops(getpid(), 0, &cs, sizeof cs) == 0;

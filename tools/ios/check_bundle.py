@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the identity of the Pocket VI app: its name, bundle id and executable, and that the icon files Info.plist names are in the bundle.
+"""Check the identity of the app: its name, bundle id and executable, and that the icon files Info.plist names are in the bundle.
 
 Pure Python (plistlib + a PNG header reader), so it runs the same on the macOS CI runner and on a Linux box. It reads files,
 nothing more, and never executes anything.
@@ -8,7 +8,7 @@ nothing more, and never executes anything.
   check_bundle.py --source ios/App [--summary FILE] the sources (Info.plist + Resources/), before anything is built
 
 Failures (exit status 1):
-  * CFBundleDisplayName or CFBundleName is not "Pocket VI"
+  * CFBundleDisplayName or CFBundleName is not the name of ios/App/AppName.h
   * any Info.plist string still holds a build-setting placeholder, $(...) or ${...}: Xcode expands those, a Ninja or Makefile
     build does not, and an app whose CFBundleExecutable is "$(EXECUTABLE_NAME)" cannot be installed
   * CFBundleExecutable is not a file of the bundle (built bundles only), or CFBundleIdentifier is not a reverse-DNS name
@@ -25,7 +25,14 @@ import re
 import struct
 import sys
 
-APP_NAME = "Pocket VI"
+
+def app_name():
+    """VIA_APP_NAME of ios/App/AppName.h, the one place where the app's name is written."""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "ios", "App", "AppName.h"), encoding="utf-8") as f:
+        return re.search(r'^#define VIA_APP_NAME "([^"]+)"$', f.read(), re.M).group(1)
+
+
+APP_NAME = app_name()
 ICON_PX = {"@2x": 120, "@3x": 180}  # a 60 pt iPhone icon at 2x and 3x
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*(\.[A-Za-z0-9-]+)+$")
@@ -177,7 +184,7 @@ def main():
         print(("ok:   " if good else "FAIL: ") + text)
     failed = [t for good, t in res if not good]
     if args.summary:
-        with open(args.summary, "a") as f:
+        with open(args.summary, "a", encoding="utf-8") as f:
             f.write("### %s name and icon: %s\n\n" % (title, "OK" if not failed else "%d problem(s)" % len(failed)))
             for good, text in res:
                 f.write("- %s %s\n" % ("✅" if good else "❌", text))

@@ -30,6 +30,31 @@ static void KeepWidth(UIView* v) {
     [v setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
 }
 
+@implementation VIaLogo {
+    UIImageView* _picture;
+    CGFloat _height;
+}
+- (instancetype)initWithHeight:(CGFloat)height whole:(BOOL)whole {
+    if (!(self = [super initWithFrame:CGRectZero])) return nil;
+    _height = height;
+    _picture = [[UIImageView alloc] initWithImage:[UIImage imageNamed:whole ? @"Logo" : @"Name"]];
+    _picture.contentMode = UIViewContentModeScaleAspectFit;
+    [self addSubview:_picture];
+    self.isAccessibilityElement = YES;
+    self.accessibilityLabel = @VIA_APP_NAME;
+    self.accessibilityTraits = UIAccessibilityTraitImage;
+    return self;
+}
+- (CGSize)intrinsicContentSize {
+    const CGSize size = _picture.image.size;
+    return CGSizeMake(size.height > 0 ? ceil(_height * size.width / size.height) : 0, _height);
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    _picture.frame = self.bounds;
+}
+@end
+
 @implementation VIaCardView {
     UIStackView* _stack;
     NSString* _title;

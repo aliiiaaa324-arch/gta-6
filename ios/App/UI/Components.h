@@ -8,6 +8,11 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+// The logo (Resources/logo.png): all of it, or its word alone for where it stands small. As wide as it is at that height.
+@interface VIaLogo : UIView
+- (instancetype)initWithHeight:(CGFloat)height whole:(BOOL)whole;
+@end
+
 // A field with a group of rows in it, under a heading or without one.
 @interface VIaCardView : UIView
 @property(nonatomic, readonly) UIStackView* stack;  // add the card's content here

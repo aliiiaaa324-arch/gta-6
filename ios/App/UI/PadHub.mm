@@ -4,6 +4,7 @@
 
 #include <cstring>
 
+#include "AppName.h"
 #include "PadProfile.h"
 #import "../../../shims_gdk/src/gameinput_gc_read.h"
 
@@ -244,7 +245,7 @@ namespace gi = rt::gameinput_mac;
         for (const gi::SystemButton& b : gi::hand_system_buttons_to_app(c)) {
             if (!b.present) continue;
             [report addObject:[NSString stringWithFormat:@"%@ button: %@%@", [NSString stringWithUTF8String:b.name] ?: @"",
-                               b.handed_to_app ? @"handed to Pocket VI" : @"left to iOS",
+                               b.handed_to_app ? @"handed to " VIA_APP_NAME : @"left to iOS",
                                b.bound_to_system ? @" (iOS binds it to screenshots / recording)" : @" (no system gesture bound)"]];
         }
     }

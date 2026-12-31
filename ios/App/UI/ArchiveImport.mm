@@ -60,7 +60,7 @@
     [card.stack addArrangedSubview:_subtitle];
     [card.stack addArrangedSubview:_bar];
     [card.stack addArrangedSubview:_detail];
-    [card.stack addArrangedSubview:[VIaRows caption:@"Keep Pocket VI open until this finishes. If it is interrupted, import the same archive again: it continues where it stopped. The archive itself is not changed."]];
+    [card.stack addArrangedSubview:[VIaRows caption:@"Keep " VIA_APP_NAME " open until this finishes. If it is interrupted, import the same archive again: it continues where it stopped. The archive itself is not changed."]];
     [card.stack addArrangedSubview:_cancel];
 
     [NSLayoutConstraint activateConstraints:@[
@@ -382,7 +382,7 @@ uint64_t FreeBytes(NSString* path) {
     if (_options.free_bytes) [text appendFormat:@" About %@ is free on this phone.", [VIaTheme formatBytes:_options.free_bytes]];
     [text appendString:@"\n"];
     for (const auto& n : scan->notes) [text appendFormat:@"%@.\n", Str(n)];
-    [text appendString:@"\nThe files are copied into Pocket VI's own storage (the Files app shows them under Pocket VI, Games). "
+    [text appendString:@"\nThe files are copied into the storage of " VIA_APP_NAME " (the Files app shows them under " VIA_APP_NAME ", Games). "
                        @"The archive itself is not changed or deleted."];
     if (_autoConfirm) {
         [self startUnpack];

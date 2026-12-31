@@ -20,8 +20,8 @@ REPO = os.path.normpath(os.path.join(HERE, "..", ".."))
 BASE = {
     "CFBundleExecutable": "PortBeta",
     "CFBundleIdentifier": "com.portbeta.app",
-    "CFBundleName": "Pocket VI",
-    "CFBundleDisplayName": "Pocket VI",
+    "CFBundleName": "Leonida",
+    "CFBundleDisplayName": "Leonida",
     "MinimumOSVersion": "18.0",
     mv.KEY: False,
 }
@@ -72,7 +72,7 @@ class Variants(unittest.TestCase):
             raw_d, info_d = plist_in(developer)
             self.assertIs(info_n[mv.KEY], False)
             self.assertIs(info_d[mv.KEY], True)
-            self.assertEqual(info_n["CFBundleDisplayName"], "Pocket VI")
+            self.assertEqual(info_n["CFBundleDisplayName"], "Leonida")
             self.assertEqual(info_d["CFBundleDisplayName"], mv.DEVELOPER_NAME)
             self.assertEqual(info_d["CFBundleName"], mv.DEVELOPER_NAME)
             self.assertEqual(info_n["CFBundleIdentifier"], info_d["CFBundleIdentifier"])

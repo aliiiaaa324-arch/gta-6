@@ -202,7 +202,8 @@ NSString* percent(double part) { return part < 0 ? @"–" : [NSString stringWith
         return;
     }
 
-    [self text:@"POCKET VI" at:CGPointMake(9, 8) font:[VIaTheme heavy:10.6 * u] color:VIaTheme.textPrimary right:NO];
+    UIImage* const name = [UIImage imageNamed:@"Name"];  // the logo's word
+    [name drawInRect:CGRectMake(8 * u, 2 * u, 20 * u * name.size.width / std::max<CGFloat>(name.size.height, 1), 20 * u)];
     [self text:@"by osama" at:CGPointMake(wide, 9.5) font:small color:VIaTheme.textSecondary right:YES];
     UIFont* const large = [VIaTheme heavy:29 * u];
     [self text:fps at:CGPointMake(9, 19) font:large color:VIaTheme.textPrimary right:NO];

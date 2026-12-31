@@ -45,9 +45,9 @@ jobs:
 
       - name: Film it
         run: |
-          python3 -I -B tools/ios/test_title/more_shaders.py 60 "$PWD/fixture/Pocket VI test program"
-          (cd fixture && zip -qr "$PWD/../Pocket VI test program.zip" .)
-          sed "s|TEST_ZIP|$PWD/Pocket VI test program.zip|" tools/ios/tour.txt > tour.txt
+          python3 -I -B tools/ios/test_title/more_shaders.py 60 "$PWD/fixture/Leonida test program"
+          (cd fixture && zip -qr "$PWD/../Leonida test program.zip" .)
+          sed "s|TEST_ZIP|$PWD/Leonida test program.zip|" tools/ios/tour.txt > tour.txt
           # Once without a film, so that nothing is seen for the first time while it is filmed.
           xcrun simctl launch "$UDID" "$BID"; sleep 15; xcrun simctl terminate "$UDID" "$BID"
           DATA=$(xcrun simctl get_app_container "$UDID" "$BID" data)

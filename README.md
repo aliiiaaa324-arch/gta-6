@@ -1,4 +1,6 @@
-# Pocket VI
+<img src="ios/App/Resources/logo.png" width="220" alt="Leonida">
+
+# Leonida (ليواندا)
 
 A host for the Xbox Series build of a certain open-world game on Apple hardware, started from game files you own: no Wine, no
 CrossOver, no virtual machine. The game's own x86-64 executable runs unchanged, the project supplies everything it expects from the

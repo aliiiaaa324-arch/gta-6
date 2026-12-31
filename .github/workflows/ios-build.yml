@@ -439,7 +439,7 @@ jobs:
           { echo "### FEXCore's code memory used up several times over (arm64 Linux runner)"; echo '```'; cat code-handover.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   engine:
-    name: Pocket VI for the iPhone, the engine linked in (two unsigned IPAs)
+    name: Leonida for the iPhone, the engine linked in (two unsigned IPAs)
     runs-on: macos-15   # no needs: Macs come one at a time, and this one makes what goes on the phone
     timeout-minutes: 90
     outputs:
@@ -748,7 +748,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           rm -rf /tmp/pub-engine && mkdir /tmp/pub-engine && cp shots-engine/*.png /tmp/pub-engine/
-          printf 'Screenshots of the Pocket VI app built WITH the engine, running in the iOS Simulator, taken by CI for commit %s.\nThe Simulator has no debugger for the code memory: 13, 14, 16 and 17 use its stand-in (the same two mappings of the same pages a phone with TXM needs, no debugger steps).\ntitle-*, 18 to 20 show a small Windows program of ours (tools/ios/test_title), not the game: title-* are frames it presented without the app, 18 to 20 the app after Play, 20 with shaders the app made itself. Nothing here ran on a phone.\n' "$GITHUB_SHA" > /tmp/pub-engine/README.txt
+          printf 'Screenshots of the app built WITH the engine, running in the iOS Simulator, taken by CI for commit %s.\nThe Simulator has no debugger for the code memory: 13, 14, 16 and 17 use its stand-in (the same two mappings of the same pages a phone with TXM needs, no debugger steps).\ntitle-*, 18 to 20 show a small Windows program of ours (tools/ios/test_title), not the game: title-* are frames it presented without the app, 18 to 20 the app after Play, 20 with shaders the app made itself. Nothing here ran on a phone.\n' "$GITHUB_SHA" > /tmp/pub-engine/README.txt
           git checkout --orphan ci-screenshots-engine-new
           git rm -rf . -q
           cp /tmp/pub-engine/* .
@@ -945,7 +945,7 @@ jobs:
             gh api -X DELETE "$api/releases/$id"
           done
           gh release create "unsigned-ipa-$short" --draft --target "$GITHUB_SHA" --title "$title" \
-            --notes "Built by CI run $GITHUB_RUN_ID from commit $GITHUB_SHA. Not signed and with no game data: sign it with your own certificate. Two versions of each IPA: the plain name is the NORMAL version (no developer options), the one with DEVELOPER in its name is the DEVELOPER version (the same binary; internal tests behind the secret developer code, called Pocket VI Dev). The pair with engine in its name has the engine linked in." \
+            --notes "Built by CI run $GITHUB_RUN_ID from commit $GITHUB_SHA. Not signed and with no game data: sign it with your own certificate. Two versions of each IPA: the plain name is the NORMAL version (no developer options), the one with DEVELOPER in its name is the DEVELOPER version (the same binary; internal tests behind the secret developer code, called «Leonida Dev»). The pair with engine in its name has the engine linked in." \
             ipas/*.ipa
           # Older drafts of this kind beyond the newest three go away.
           for id in $(gh api "$api/releases?per_page=100" --jq '[.[] | select(.draft and (.name | startswith("Unsigned IPAs of ")))] | sort_by(.created_at) | reverse | .[3:] | .[].id'); do
@@ -954,7 +954,7 @@ jobs:
           gh api "$api/releases?per_page=100" --jq '.[] | select(.draft) | [.id, .name, (.assets | length)] | @tsv'
 
   screenshots:
-    name: Pocket VI UI on the iOS Simulator (real screenshots of the real app)
+    name: Leonida UI on the iOS Simulator (real screenshots of the real app)
     runs-on: macos-15
     needs: engine
     if: ${{ !cancelled() }}
@@ -1172,7 +1172,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           rm -rf /tmp/pub && mkdir /tmp/pub && cp shots/*.png /tmp/pub/
-          printf 'Screenshots of the Pocket VI app running in the iOS Simulator (iPhone Pro Max) on a CI Mac, taken for commit %s. Nothing here ran on a phone.\nThis is the app without the engine, so its pages say that it cannot start a game. The files in the pictures are not game data but ours: a small program, 3000 copies of its seven shaders, textures of random blocks, and zeros.\n01 to 18 and 32 to 35: the normal build. 11 to 13 show a SIMULATED DualSense in a fixed pose; 09 shows the virtual gamepad the Simulator always has.\n20 to 31: the developer build, with its console, Code page and internal tests. The errors in them are real ones: a folder without the game files, a file that is no archive, what iOS logged about the app, and lines the internal tests print on purpose.\n36 to 42: the coding menu of the developer build. A script of the shader translator was changed on purpose so that it refuses ten of sixty shaders; the problem opens the script at its line, and a pasted fix takes the change out again.\n32 to 35: an interrupted unpack (staged), the same ZIP imported again, a new ZIP imported, and the app started again after that.\n' "$GITHUB_SHA" > /tmp/pub/README.txt
+          printf 'Screenshots of the app running in the iOS Simulator (iPhone Pro Max) on a CI Mac, taken for commit %s. Nothing here ran on a phone.\nThis is the app without the engine, so its pages say that it cannot start a game. The files in the pictures are not game data but ours: a small program, 3000 copies of its seven shaders, textures of random blocks, and zeros.\n01 to 18 and 32 to 35: the normal build. 11 to 13 show a SIMULATED DualSense in a fixed pose; 09 shows the virtual gamepad the Simulator always has.\n20 to 31: the developer build, with its console, Code page and internal tests. The errors in them are real ones: a folder without the game files, a file that is no archive, what iOS logged about the app, and lines the internal tests print on purpose.\n36 to 42: the coding menu of the developer build. A script of the shader translator was changed on purpose so that it refuses ten of sixty shaders; the problem opens the script at its line, and a pasted fix takes the change out again.\n32 to 35: an interrupted unpack (staged), the same ZIP imported again, a new ZIP imported, and the app started again after that.\n' "$GITHUB_SHA" > /tmp/pub/README.txt
           git checkout --orphan ci-screenshots-new
           git rm -rf . -q
           cp /tmp/pub/* .

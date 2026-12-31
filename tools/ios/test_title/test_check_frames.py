@@ -49,7 +49,7 @@ def frame(parts, upside_down=False, mirrored_text=False, number=0):
         box(760, 480, 830, 560, (30, 30, 240))
     if "t" in parts:
         box(24, 24, 792, 216, (20, 10, 25))
-        text, glyphs = "POCKET VI - FRAME TEST", c.font()
+        text, glyphs = "LEONIDA - FRAME TEST", c.font()
         for i, letter in enumerate(text):
             for column in range(5):
                 for row in range(7):

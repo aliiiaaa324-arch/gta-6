@@ -363,7 +363,7 @@ static const std::vector<DevProject>& DevProjects() {
     NSString* build = NSBundle.mainBundle.infoDictionary[@"CFBundleVersion"] ?: @"?";
     const via::app::PhoneMatch phone = via::app::this_phone();
     NSMutableString* header = [NSMutableString new];
-    [header appendString:@"Pocket VI developer report\n"];
+    [header appendString:@VIA_APP_NAME " developer report\n"];
     [header appendFormat:@"app %@ (%@)  ·  engine %@\n", app, build, [VIaEngineBridge state] == VIaEngineStateLinked ? @"linked" : @"not linked"];
     [header appendFormat:@"model %@ (%@)  ·  iOS %@  ·  %@\n", [VIaDeviceInfo modelIdentifier], ns_of(phone.name), [VIaDeviceInfo systemVersion],
                          [VIaDeviceInfo isSimulator] ? @"SIMULATOR, not a phone" : @"a phone"];

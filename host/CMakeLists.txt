@@ -6,7 +6,7 @@ if(GTA6RT_ARCH STREQUAL "x86_64")
   list(APPEND _gta6rt_host_sources src/trace_x86_64.S)
 endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
-  # No separate process on iOS: the engine is a static library inside the Pocket VI app. main() becomes gta6rt_host_main
+  # No separate process on iOS: the engine is a static library inside the app (ios/). main() becomes gta6rt_host_main
   # and ios_entry.cpp provides gta6rt_host_ios_main, the app's door (ios/App/EngineBridge.h).
   add_library(gta6rt STATIC ${_gta6rt_host_sources} src/ios_entry.cpp src/ios_selftest.cpp)
   set_source_files_properties(src/main.cpp PROPERTIES COMPILE_DEFINITIONS "main=gta6rt_host_main")

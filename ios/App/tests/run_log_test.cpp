@@ -133,7 +133,7 @@ int main() {
     std::fprintf(stderr, "\n[gov] memory +1s footprint 4100 MiB\n");
     {
         const std::string log = slurp(run_log_path(dir));
-        CHECK(has(log, "=== Pocket VI engine log ==="));
+        CHECK(has(log, "=== Leonida engine log ==="));
         CHECK(has(log, "device: test phone") && has(log, "package: /x/y"));
         CHECK(has(log, "=== the engine's output follows ==="));
         CHECK(has(log, "[rt] first line on stderr"));

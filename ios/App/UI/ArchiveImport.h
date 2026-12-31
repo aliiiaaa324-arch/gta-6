@@ -4,7 +4,7 @@
 // checked, the user confirms what will be unpacked, and the archive is unpacked into the app's own storage with a progress sheet
 // that can be cancelled. The unpacking itself is ArchiveExtract.cpp (plain C++, tested on a host); this file is the UIKit around it.
 //
-// Where things go: <Documents>/Games/<name>/ (the Files app shows it under Pocket VI; excluded from backups). The archive itself
+// Where things go: <Documents>/Games/<name>/ (the Files app shows it under the app's name; excluded from backups). The archive itself
 // is read where it is and never changed or deleted. There is no download and no Torrent in this app: the files come from the
 // user's own storage.
 

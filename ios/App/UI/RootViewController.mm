@@ -37,7 +37,8 @@ static const VIaPage kOrder[] = {VIaPagePlay, VIaPageSettings, VIaPageControls, 
     VIaCodePageViewController* _code;
     UIViewController* _shown;
     VIaPills* _nav;
-    UILabel *_name, *_by;
+    VIaLogo* _name;
+    UILabel* _by;
 }
 
 + (VIaRootViewController*)over:(UIViewController*)page {
@@ -59,12 +60,11 @@ static const VIaPage kOrder[] = {VIaPagePlay, VIaPageSettings, VIaPageControls, 
     _nav.tapped = ^(NSInteger i) { weak.page = kOrder[i]; };
     [self.view addSubview:_nav];
 
-    _name = [UILabel new];
-    _name.accessibilityLabel = @"Pocket VI";
+    _name = [[VIaLogo alloc] initWithHeight:U(38) whole:NO];
     NSString* version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
     _by = [VIaRows label:[NSString stringWithFormat:@"by osama  ·  %@%@", version, [VIaDeveloperMode isDeveloperBuild] ? @"  ·  Developer" : @""] size:U(11.6) weight:UIFontWeightMedium color:VIaTheme.textSecondary];
     _by.adjustsFontSizeToFitWidth = YES;
-    for (UILabel* l in @[ _name, _by ]) [self.view addSubview:l];
+    for (UIView* v in @[ _name, _by ]) [self.view addSubview:v];
     [VIaDeveloperMode attachUnlockTo:_name];
 
     [self showPages];
@@ -73,7 +73,28 @@ static const VIaPage kOrder[] = {VIaPagePlay, VIaPageSettings, VIaPageControls, 
     [center addObserver:self selector:@selector(showPages) name:VIaConsoleDidChange object:nil];
     for (NSNotificationName each in @[ VIaSetupDidChange, UIApplicationDidBecomeActiveNotification ]) [center addObserver:self selector:@selector(showCount) name:each object:nil];
     [self showCount];
-    [VIaLog add:@"Pocket VI started"];
+    [VIaLog add:@"Started " VIA_APP_NAME];
+    [self greet];
+}
+
+// The logo, large, over the first page for a moment after the start. It takes no touches: the page under it works already.
+- (void)greet {
+    UIView* cover = [[UIView alloc] initWithFrame:self.view.bounds];
+    cover.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    cover.backgroundColor = [VIaTheme hex:0x220126 alpha:1];  // the logo's own ground
+    cover.userInteractionEnabled = NO;
+    VIaLogo* logo = [[VIaLogo alloc] initWithHeight:U(250) whole:YES];
+    logo.translatesAutoresizingMaskIntoConstraints = NO;
+    logo.alpha = 0;
+    [cover addSubview:logo];
+    [self.view addSubview:cover];
+    [NSLayoutConstraint activateConstraints:@[
+        [logo.centerXAnchor constraintEqualToAnchor:cover.centerXAnchor],
+        [logo.centerYAnchor constraintEqualToAnchor:cover.centerYAnchor],
+    ]];
+    [UIView animateWithDuration:0.35 animations:^{ logo.alpha = 1; } completion:^(BOOL) {
+        [UIView animateWithDuration:0.35 delay:0.7 options:UIViewAnimationOptionCurveEaseIn animations:^{ cover.alpha = 0; } completion:^(BOOL) { [cover removeFromSuperview]; }];
+    }];
 }
 
 - (void)viewDidLayoutSubviews {
@@ -120,9 +141,6 @@ static const VIaPage kOrder[] = {VIaPagePlay, VIaPageSettings, VIaPageControls, 
     _page = page;
     _nav.chosen = std::find(std::begin(kOrder), std::end(kOrder), page) - std::begin(kOrder);
     VIaTheme.accent = (const VIaAccent[]){VIaAccentPlay, VIaAccentSupport, VIaAccentSettings, VIaAccentControls, VIaAccentCode}[MIN(page, VIaPageCode)];
-    NSMutableAttributedString* name = [[NSMutableAttributedString alloc] initWithString:@"POCKET " attributes:@{NSFontAttributeName : [VIaTheme heavy:U(16.2)], NSForegroundColorAttributeName : VIaTheme.textPrimary}];
-    [name appendAttributedString:[[NSAttributedString alloc] initWithString:@"VI" attributes:@{NSFontAttributeName : [VIaTheme heavy:U(16.2)], NSForegroundColorAttributeName : VIaTheme.accentA}]];
-    _name.attributedText = name;
     if (next == _shown) return;
     UIViewController* last = _shown;
     [last willMoveToParentViewController:nil];

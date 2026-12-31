@@ -136,7 +136,7 @@ int main() {
 
     // ---- NSLog's prefix
     CHECK(without_nslog_prefix("2026-12-23 03:01:02.123 PortBeta[88:1234] [portbeta] hello") == "[portbeta] hello");
-    CHECK(without_nslog_prefix("2026-12-23 03:01:02.123456+0000 Pocket VI Dev[88:1a2f] text [x] more") == "text [x] more");
+    CHECK(without_nslog_prefix("2026-12-23 03:01:02.123456+0000 Leonida Dev[88:1a2f] text [x] more") == "text [x] more");
     CHECK(without_nslog_prefix("[rt] d3d12: ready") == "[rt] d3d12: ready");
     CHECK(without_nslog_prefix("2026-12-23 03:01:02.123 no brackets") == "2026-12-23 03:01:02.123 no brackets");
     CHECK(without_nslog_prefix("2026-12-23 03:01:02").size() == 19);
