@@ -2,6 +2,7 @@
 
 #include "between.h"
 #include "pair_pace.h"
+#include "pair_queue.h"
 
 #include <TargetConditionals.h>
 #if TARGET_OS_IPHONE
@@ -225,7 +226,6 @@ public:
         std::array<PresentPlane, kPlanes> plane{};
         std::uint32_t count = 0;
         double end = 0;
-        bool taken = false;
     };
 
     Pairs(MetalDevice* device, CAMetalLayer* layer, double refresh) : device_(device), layer_(layer), refresh_(refresh), maker_(device->mtl()) {
@@ -236,64 +236,25 @@ public:
         thread_ = std::thread([this] { run(); });
     }
     void stop() {
-        {
-            std::lock_guard lock(mutex_);
-            stop_ = true;
-        }
-        cv_.notify_all();
+        pictures_.stop();
         if (thread_.joinable()) thread_.join();
         [last_ waitUntilCompleted];
     }
 
-    // Room for the title's next picture; null when none came free in a second.
-    Kept* room() {
-        std::unique_lock lock(mutex_);
-        Kept* free = nullptr;
-        cv_.wait_for(lock, std::chrono::seconds(1), [&] {
-            for (Kept& k : kept_)
-                if (!k.taken) return free = &k, true;
-            return false;
-        });
-        if (free) free->taken = true, ++open_;
-        return free;
-    }
+    Kept* room() { return pictures_.room(std::chrono::seconds(1)); }
     void ready(Kept* k, double end) {
-        {
-            std::lock_guard lock(mutex_);
-            k->end = end;
-            ready_.push_back(k);
-        }
-        cv_.notify_all();
+        k->end = end;
+        pictures_.ready(k);
     }
-    void give_back(Kept* k) {
-        {
-            std::lock_guard lock(mutex_);
-            k->taken = false, --open_;
-        }
-        cv_.notify_all();
-    }
+    void give_back(Kept* k) { pictures_.give_back(k); }
     // Until the pictures that are under way are shown, for one that goes to the display directly.
-    void drain() {
-        std::unique_lock lock(mutex_);
-        if (!open_) return;
-        forget_ = true;
-        cv_.notify_all();
-        cv_.wait_for(lock, std::chrono::seconds(1), [&] { return open_ == 0; });
-    }
+    void drain() { pictures_.drain(std::chrono::seconds(1)); }
 
 private:
     void run() {
         pthread_setname_np("gta6rt-between");
         pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
-        for (;;) {
-            Kept* k = nullptr;
-            {
-                std::unique_lock lock(mutex_);
-                cv_.wait(lock, [&] { return stop_ || forget_ || !ready_.empty(); });
-                if (stop_) return;
-                if (!ready_.empty()) k = ready_.front(), ready_.pop_front();
-                else forget_ = false;
-            }
+        for (Kept* k = nullptr; pictures_.next(k);) {
             @autoreleasepool {
                 if (k) show(k);
                 else if (Kept* before = std::exchange(before_, nullptr)) give_back(before);
@@ -357,12 +318,7 @@ private:
     CAMetalLayer* layer_;
     const double refresh_;
     id<MTLCommandQueue> queue_ = nil;
-    std::mutex mutex_;
-    std::condition_variable cv_;
-    std::array<Kept, 4> kept_;  // the one before, the one that is shown, and two that the title is ahead
-    std::deque<Kept*> ready_;
-    int open_ = 0;
-    bool stop_ = false, forget_ = false;
+    leonida::PairQueue<Kept, 4> pictures_;  // the one before, the one that is shown, and two that the title is ahead
     std::thread thread_;
     // Of the thread alone.
     BetweenMaker maker_;

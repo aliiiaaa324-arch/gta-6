@@ -95,7 +95,7 @@ kernel void middle(texture2d<float> before [[texture(0)]], texture2d<float> now 
     // Something nearer that comes over this place moves otherwise than what is here now: its movement is asked for around.
     const float2 world(motion.get_width(), motion.get_height());
     for (int i = 0; i < 8; ++i) {
-        const float2 other = one(motion, uv + kAround[i]).xy, there = uv - 0.5 * other, wrong = abs(one(motion, there).xy - other) * world;
+        const float2 texels = one(motion, uv + kAround[i]).xy, other = texels / world, there = uv - 0.5 * other, wrong = abs(one(motion, there).xy - texels);
         const float d = one(depth, there).x;
         if ((p.reversed ? d > nearest : d < nearest) && max(wrong.x, wrong.y) < 0.5) nearest = d, m = other;
     }
@@ -255,7 +255,11 @@ struct BetweenMaker::Impl {
             d.motionTextureFormat = MTLPixelFormatRG16Float;
             d.inputWidth = w.depth.width, d.inputHeight = w.depth.height;
             d.outputWidth = now.width, d.outputHeight = now.height;
-            interpolator = [d newFrameInterpolatorWithDevice:device];
+            @try {
+                interpolator = [d newFrameInterpolatorWithDevice:device];
+            } @catch (NSException* e) {
+                interpolator = nil;
+            }
             why = "it does not take these pictures";
         }
         const MTLTextureUsage ours = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget;
@@ -268,6 +272,25 @@ struct BetweenMaker::Impl {
         else std::fprintf(stderr, "[metal] pictures in between by MetalFX's frame interpolator, %s\n", key);
         made_for = key;
         return !refused;
+    }
+
+    void settle(id<MTLTexture> before, id<MTLTexture> now, const WorldFrame& w, double seconds, bool from_new) {
+        id<GTA6RTFrameInterpolator> i = interpolator;
+        const float degrees = w.fov_y * 57.29578f;
+        i.colorTexture = now;
+        i.prevColorTexture = before;
+        i.depthTexture = w.depth;
+        i.motionTexture = w.motion;
+        i.outputTexture = out;
+        i.motionVectorScaleX = i.motionVectorScaleY = 1;  // keep_world_frame() has applied the title's
+        i.jitterOffsetX = i.jitterOffsetY = 0;            // the pictures are the upscaled ones
+        i.deltaTime = float(seconds);
+        i.nearPlane = std::isfinite(w.near_plane) && w.near_plane > 0 && w.near_plane < 1000 ? w.near_plane : 0.1f;
+        i.farPlane = std::isfinite(w.far_plane) && w.far_plane > i.nearPlane && w.far_plane < 1e6f ? w.far_plane : 1000.0f;
+        i.fieldOfView = degrees > 1 && degrees < 179 ? degrees : 60.0f;
+        i.aspectRatio = float(now.width) / float(now.height);
+        i.depthReversed = w.depth_reversed;
+        i.shouldResetHistory = from_new;
     }
 };
 
@@ -286,23 +309,8 @@ id<MTLTexture> BetweenMaker::encode(id<MTLCommandBuffer> cb, Between mode, id<MT
     const bool fresh = by != s.last;
     s.last = by;
     if (by == Between::metalfx) {
-        id<GTA6RTFrameInterpolator> i = s.interpolator;
-        const float degrees = w.fov_y * 57.29578f;
-        i.colorTexture = now;
-        i.prevColorTexture = before;
-        i.depthTexture = w.depth;
-        i.motionTexture = w.motion;
-        i.outputTexture = s.out;
-        i.motionVectorScaleX = i.motionVectorScaleY = 1;  // keep_world_frame() has applied the title's
-        i.jitterOffsetX = i.jitterOffsetY = 0;            // the pictures are the upscaled ones
-        i.deltaTime = float(seconds);
-        i.nearPlane = std::isfinite(w.near_plane) && w.near_plane > 0 && w.near_plane < 1000 ? w.near_plane : 0.1f;
-        i.farPlane = std::isfinite(w.far_plane) && w.far_plane > i.nearPlane && w.far_plane < 1e6f ? w.far_plane : 1000.0f;
-        i.fieldOfView = degrees > 1 && degrees < 179 ? degrees : 60.0f;
-        i.aspectRatio = float(now.width) / float(now.height);
-        i.depthReversed = w.depth_reversed;
-        i.shouldResetHistory = new_history || fresh;
-        [i encodeToCommandBuffer:cb];
+        s.settle(before, now, w, seconds, new_history || fresh);
+        [s.interpolator encodeToCommandBuffer:cb];
         return s.out;
     }
     const Programs& p = programs(s.device);

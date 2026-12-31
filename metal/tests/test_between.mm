@@ -7,6 +7,23 @@
 #include <cstdio>
 #include <vector>
 
+#if __has_include(<MetalFX/MTLFXFrameInterpolator.h>)
+#import <MetalFX/MetalFX.h>
+// src/between.mm calls MetalFX by name, because the app is built with an SDK that lacks it: these are the names in one that has it.
+API_AVAILABLE(macos(26.0), ios(26.0))
+[[maybe_unused]] static void names(MTLFXFrameInterpolatorDescriptor* d, id<MTLFXFrameInterpolator> i, id<MTLDevice> dev, id<MTLCommandBuffer> cb, id<MTLTexture> t) {
+    d.colorTextureFormat = d.outputTextureFormat = d.depthTextureFormat = d.motionTextureFormat = MTLPixelFormatR32Float;
+    d.inputWidth = d.inputHeight = d.outputWidth = d.outputHeight = NSUInteger(1);
+    i = [MTLFXFrameInterpolatorDescriptor supportsDevice:dev] ? [d newFrameInterpolatorWithDevice:dev] : nil;
+    [[maybe_unused]] const MTLTextureUsage u = i.colorTextureUsage | i.outputTextureUsage | i.depthTextureUsage | i.motionTextureUsage;
+    i.colorTexture = i.prevColorTexture = i.depthTexture = i.motionTexture = i.outputTexture = t;
+    i.motionVectorScaleX = i.motionVectorScaleY = i.deltaTime = i.nearPlane = i.farPlane = i.fieldOfView = i.aspectRatio = i.jitterOffsetX = i.jitterOffsetY = float(1);
+    [i setDepthReversed:YES];
+    [i setShouldResetHistory:YES];
+    [i encodeToCommandBuffer:cb];
+}
+#endif
+
 using namespace gta6rt::metal;
 
 namespace {
