@@ -186,6 +186,8 @@ MetalSwapchain::MetalSwapchain(MetalDevice* device, const SwapchainDesc& desc, C
         pacer_->start();
         log("frame events: %s", pacer_->display_link() ? "CADisplayLink" : "timer at the display rate");
     }
+    const char* even = std::getenv("GTA6RT_METAL_EVEN_PICTURES");  // on the iPhone 1
+    if (even ? *even != '0' : bool(TARGET_OS_IPHONE)) even_ = std::make_shared<leonida::EvenPictures>();
 }
 
 MetalSwapchain::~MetalSwapchain() {
@@ -316,15 +318,27 @@ Status MetalSwapchain::encode_present(MetalQueue* queue, const PresentDesc& desc
         }];
 #else
         const double hud_present_at = CACurrentMediaTime();
+        const double refresh = 1 / display_refresh_hz();
+        const std::shared_ptr<leonida::EvenPictures> pictures = even_;
+        const double held = pictures ? pictures->hold(refresh) : 0;
+        if ((held > 0) != even_now_) {
+            even_now_ = !even_now_;
+            static std::atomic<int> logged{0};
+            if (logged++ < 20) log("pictures: %s", even_now_ ? "fewer than 15 a second, shown evenly" : "shown as they come");
+        }
+        const auto ready = std::make_shared<std::atomic<double>>(0.0);
+        if (pictures) [cb addCompletedHandler:^(id<MTLCommandBuffer> done) { ready->store(done.GPUEndTime); }];
         [drawable addPresentedHandler:^(id<MTLDrawable> d) {
+          if (pictures) pictures->shown(held, ready->load(), d.presentedTime);
           if (d.presentedTime > hud_present_at && gta6rt_hud_active())
               gta6rt_hud_note_display_latency_ns(std::uint64_t((d.presentedTime - hud_present_at) * 1e9));
           auto a = alive.lock();
           if (a && a->load()) self->on_presented(d.presentedTime);
         }];
         // A quarter of a refresh less than it is meant to be shown for: which refresh that is does not hang on rounding.
-        if (desc.sync_interval > 1)
-            [cb presentDrawable:drawable afterMinimumDuration:(desc.sync_interval - 0.25) / display_refresh_hz()];
+        const double at_least = std::max(held, desc.sync_interval > 1 ? (desc.sync_interval - 0.25) * refresh : 0);
+        if (at_least > 0)
+            [cb presentDrawable:drawable afterMinimumDuration:at_least];
         else
             [cb presentDrawable:drawable];
 #endif

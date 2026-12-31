@@ -6,6 +6,7 @@
 #include "gta6rt_metal/gpu.h"
 #include "gta6rt_metal/metal_backend.h"
 #include "gta6rt_metal/rect_list.h"
+#include "even_pictures.h"
 #include "front_gate.h"
 #include "msl_rewrite.h"
 #include "wire_ready.h"
@@ -796,6 +797,8 @@ private:
     double last_presented_time_ = 0;
     std::deque<double> intervals_;
     std::shared_ptr<FramePacer> pacer_;
+    std::shared_ptr<leonida::EvenPictures> even_;  // null: each picture is shown when it is ready
+    bool even_now_ = false;
     std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
 };
 
