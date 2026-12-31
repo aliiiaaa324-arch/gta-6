@@ -1,0 +1,81 @@
+name: Engine on another Mac
+
+on:
+  push:
+    branches: ["engine/**"]
+
+jobs:
+  engine:
+    name: Pocket VI for the iPhone, the engine linked in (two unsigned IPAs)
+    runs-on: macos-15-intel
+    permissions:
+      contents: write
+    timeout-minutes: 90
+    outputs:
+      packed: ${{ steps.pack.outcome == 'success' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Tools
+        run: |
+          which ninja || brew install ninja
+          rustup target add aarch64-apple-ios
+          ninja --version; cargo --version; cmake --version
+      - name: Configure the whole tree for iOS
+        id: configure
+        run: |
+          set -o pipefail
+          cmake -S . -B build/engine-ios -G Ninja \
+            -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Release \
+            -DGTA6RT_METAL_TESTS=OFF -DGTA6RT_GDK_TESTS=OFF -DGTA6RT_MEDIA_TESTS=OFF -DGTA6RT_AUDIO_OUT_TESTS=OFF \
+            2>&1 | tee configure.log
+      - name: Build every target, keep going
+        if: steps.configure.conclusion == 'success'
+        run: |
+          cmake --build build/engine-ios -- -k 0 2>&1 | tee build.log || true
+          { echo "### iOS engine build"; echo '```'; grep -E "^FAILED:|error:" build.log | head -60; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify the linked app (the engine must really be in it)
+        id: verify
+        if: steps.configure.conclusion == 'success'
+        run: |
+          APP=build/engine-ios/ios/PortBeta.app
+          if [ ! -f "$APP/PortBeta" ]; then
+            { echo "### PortBeta.app was not linked with the engine"; echo; echo "See the FAILED lines above."; } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          python3 -I -B tools/ios/verify_binary.py "$APP/PortBeta" --require-defined _gta6rt_host_ios_main \
+            --require-defined _gta6rt_engine_selftest \
+            --require-defined _gta6rt_gameinput_touch_enable --require-defined _gta6rt_gameinput_touch_state \
+            --require-defined _gta6rt_ios_jit_acquire --require-defined _gta6rt_ios_jit_status_get --require-defined _gta6rt_ios_jit_set_state_dir \
+            --require-defined _gta6rt_jit26_prepare_region --require-defined _gta6rt_jit26_detach \
+            --require-defined-contains FEXCore --require-defined-contains d3d12 --summary "$GITHUB_STEP_SUMMARY"
+          # A Ninja build does not expand Xcode placeholders in Info.plist: this fails on an app that could not be installed.
+          python3 -I -B tools/ios/check_bundle.py "$APP" --summary "$GITHUB_STEP_SUMMARY"
+          ST=build/engine-ios/host/gta6rt_engine_selftest.app/gta6rt_engine_selftest
+          if [ -f "$ST" ]; then
+            python3 -I -B tools/ios/verify_binary.py "$ST" --require-defined _gta6rt_engine_selftest --require-defined-contains FEXCore --summary "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: MoltenVK as it is in the last version
+        run: |
+          curl -fsSL -o last.ipa "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/ipa/Pocket-VI-unsigned.ipa"
+          mkdir last out out/device && unzip -q last.ipa -d last
+          cp last/Payload/PortBeta.app/libMoltenVK.dylib out/device/ && cp last/Payload/PortBeta.app/Licenses/MoltenVK-LICENSE.txt out/device/LICENSE
+      - name: The two unsigned IPAs (normal and developer) with libMoltenVK.dylib in the bundle root
+        id: pack
+        env:
+          LOG_WEBHOOK: ${{ secrets.DISCORD_LOGS_WEBHOOK }}   # the app sends its error logs there (ios/App/UI/Reports.h); without it, nowhere
+        run: |
+          APP=build/engine-ios/ios/PortBeta.app
+          cp out/device/libMoltenVK.dylib "$APP/libMoltenVK.dylib"
+          mkdir -p "$APP/Licenses" && cp out/device/LICENSE "$APP/Licenses/MoltenVK-LICENSE.txt"
+          file "$APP/PortBeta" "$APP/libMoltenVK.dylib"
+          GITHUB_SHA=$(git rev-parse HEAD^) python3 -I -B tools/ios/make_variants.py "$APP" --normal-ipa GTA-VI-Port-engine-unsigned.ipa \
+            --developer-ipa GTA-VI-Port-engine-DEVELOPER-unsigned.ipa --summary "$GITHUB_STEP_SUMMARY"
+          ls -l GTA-VI-Port-engine-unsigned.ipa GTA-VI-Port-engine-DEVELOPER-unsigned.ipa
+      - name: The draft for signing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(git rev-parse HEAD^); short=${sha::7}
+          gh release create "unsigned-ipa-$short" --draft --target "$sha" --title "Unsigned IPAs of $short (draft)" --notes "Built by run $GITHUB_RUN_ID. Not signed, no game data." GTA-VI-Port-engine-unsigned.ipa GTA-VI-Port-engine-DEVELOPER-unsigned.ipa
