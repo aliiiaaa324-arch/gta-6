@@ -22,13 +22,13 @@ alignas(16) uint8_t g_static_reserved[1232];
 
 struct Package {
     bool inited = false;
-    std::string dir;
+    std::string dir, second_dir;
     gta6rt_import_resolver resolver = nullptr;
     void* resolver_user = nullptr;
     uint32_t flags = 0;
     bool explicit_exclusive = false;
     std::set<std::string> exclusive;
-    std::unordered_map<std::string, std::string> files;
+    std::unordered_map<std::string, std::string> files;  // its path by the name in small letters
     std::unordered_map<std::string, Image*> loaded;
     std::map<std::string, gta6rt_status> failed;
     std::vector<Image*> init_order;
@@ -58,17 +58,19 @@ bool is_exclusive(const std::string& n) {
 
 void scan_dir() {
     g_pkg.files.clear();
-    DIR* d = opendir(g_pkg.dir.c_str());
-    if (!d) {
-        ldr::log_error("package: cannot open %s", g_pkg.dir.c_str());
-        return;
+    for (const std::string& dir : {g_pkg.dir, g_pkg.second_dir}) {
+        if (dir.empty()) continue;
+        DIR* d = opendir(dir.c_str());
+        if (!d) {
+            ldr::log_error("package: cannot open %s", dir.c_str());
+            continue;
+        }
+        while (dirent* e = readdir(d)) {
+            const std::string l = ldr::lower(e->d_name);
+            if (l.size() > 4 && l.compare(l.size() - 4, 4, ".dll") == 0) g_pkg.files.emplace(l, dir + "/" + e->d_name);
+        }
+        closedir(d);
     }
-    while (dirent* e = readdir(d)) {
-        std::string n = e->d_name;
-        const std::string l = ldr::lower(n);
-        if (l.size() > 4 && l.compare(l.size() - 4, 4, ".dll") == 0) g_pkg.files[l] = n;
-    }
-    closedir(d);
 }
 
 struct DynamicScope {
@@ -172,7 +174,7 @@ gta6rt_status load_locked(const std::string& n, bool dynamic, Image** out) {
         fit = g_pkg.files.find(n);
         if (fit == g_pkg.files.end()) return GTA6RT_E_NOT_FOUND;
     }
-    const std::string path = g_pkg.dir + "/" + fit->second;
+    const std::string path = fit->second, leaf = path.substr(path.rfind('/') + 1);
     DynamicScope scope(dynamic);
     const bool dyn = g_pkg.dynamic_depth > 0;
 
@@ -197,17 +199,17 @@ gta6rt_status load_locked(const std::string& n, bool dynamic, Image** out) {
     for (uint64_t cand : candidates) {
         gta6rt_map_options opt{};
         opt.base_override = cand;
-        st = gta6rt_loader_map_memory(data, size, fit->second.c_str(), &opt, &img);
+        st = gta6rt_loader_map_memory(data, size, leaf.c_str(), &opt, &img);
         if (st != GTA6RT_E_ADDRESS_IN_USE) break;
     }
     if (st == GTA6RT_E_ADDRESS_IN_USE) {
         gta6rt_map_options opt{};
         opt.flags = GTA6RT_MAP_ALLOW_RELOCATE;
-        st = gta6rt_loader_map_memory(data, size, fit->second.c_str(), &opt, &img);
+        st = gta6rt_loader_map_memory(data, size, leaf.c_str(), &opt, &img);
     }
     ldr::ops().file_unmap(data, size);
     if (st != GTA6RT_OK) {
-        ldr::log_error("package: mapping %s failed (%s); its imports will be trapped", fit->second.c_str(),
+        ldr::log_error("package: mapping %s failed (%s); its imports will be trapped", leaf.c_str(),
                        gta6rt_status_name(st));
         g_pkg.failed[n] = st;
         return st;
@@ -216,7 +218,7 @@ gta6rt_status load_locked(const std::string& n, bool dynamic, Image** out) {
 
     st = finish_load(img, dyn);
     if (st != GTA6RT_OK) {
-        ldr::log_error("package: loading %s failed (%s); its imports will be trapped", fit->second.c_str(),
+        ldr::log_error("package: loading %s failed (%s); its imports will be trapped", leaf.c_str(),
                        gta6rt_status_name(st));
         gta6rt_loader_unmap(img);
         g_pkg.failed[n] = st;
@@ -315,7 +317,10 @@ gta6rt_status gta6rt_loader_package_init(const gta6rt_package_desc* desc) {
     if (g_pkg.inited) return GTA6RT_E_ALREADY_EXISTS;
     g_pkg = Package{};
     g_pkg.dir = desc->dir_utf8;
-    while (g_pkg.dir.size() > 1 && g_pkg.dir.back() == '/') g_pkg.dir.pop_back();
+    if (desc->size >= sizeof *desc && desc->second_dir_utf8) g_pkg.second_dir = desc->second_dir_utf8;
+    for (std::string* d : {&g_pkg.dir, &g_pkg.second_dir})
+        while (d->size() > 1 && d->back() == '/') d->pop_back();
+    if (g_pkg.second_dir == g_pkg.dir) g_pkg.second_dir.clear();
     g_pkg.resolver = desc->resolver;
     g_pkg.resolver_user = desc->resolver_user;
     g_pkg.flags = desc->flags;
@@ -325,7 +330,7 @@ gta6rt_status gta6rt_loader_package_init(const gta6rt_package_desc* desc) {
     }
     scan_dir();
     g_pkg.inited = true;
-    ldr::log_info("package: %s, %zu DLLs", g_pkg.dir.c_str(), g_pkg.files.size());
+    ldr::log_info("package: %s%s%s, %zu DLLs", g_pkg.dir.c_str(), g_pkg.second_dir.empty() ? "" : " and ", g_pkg.second_dir.c_str(), g_pkg.files.size());
     return GTA6RT_OK;
 }
 

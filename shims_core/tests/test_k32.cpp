@@ -1,6 +1,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <vector>
 
 #include <gta6rt/os.h>
 
@@ -150,6 +151,26 @@ TEST(k32_system_info) {
     CHECK_EQ(call<int>(kK, "GlobalMemoryStatusEx", &ms), 0);
 
     uint32_t len = 0;
+    uint32_t ex = 0, all = 0;
+    CHECK_EQ(call<int>(kK, "GetLogicalProcessorInformationEx", 4u, static_cast<void*>(nullptr), &ex), 0);
+    CHECK_EQ(ex, 80u);
+    uint8_t group[80] = {};
+    CHECK_EQ(call<int>(kK, "GetLogicalProcessorInformationEx", 4u, group, &ex), 1);
+    uint64_t mask = 0;
+    std::memcpy(&mask, group + 72, 8);
+    CHECK_EQ(group[32], group[33]);
+    CHECK_EQ(__builtin_popcountll(mask), group[33]);
+    CHECK_EQ(call<int>(kK, "GetLogicalProcessorInformationEx", 0xffffu, static_cast<void*>(nullptr), &all), 0);
+    std::vector<uint8_t> every(all);
+    CHECK_EQ(call<int>(kK, "GetLogicalProcessorInformationEx", 0xffffu, every.data(), &all), 1);
+    size_t at = 0, cores = 0;
+    for (uint32_t size; at + 8 <= every.size(); at += size) {
+        std::memcpy(&size, &every[at + 4], 4);
+        cores += every[at] == 0;
+        if (size < 48) break;
+    }
+    CHECK_EQ(at, every.size());
+    CHECK(cores >= 1);
     CHECK_EQ(call<int>(kK, "GetLogicalProcessorInformation", static_cast<void*>(nullptr), &len), 0);
     CHECK_EQ(call<uint32_t>(kK, "GetLastError"), 122u);
     CHECK(len >= 64 && len % 32 == 0);

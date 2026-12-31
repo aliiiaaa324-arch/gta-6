@@ -224,6 +224,7 @@ typedef struct gta6rt_package_desc {
     const char* const* exclusive_dlls;
     uint32_t exclusive_count; /* used only when exclusive_dlls != NULL */
     uint32_t flags;           /* GTA6RT_PKG_NO_* */
+    const char* second_dir_utf8; /* NULL, or a folder searched for the DLLs that dir_utf8 lacks (the program's own) */
 } gta6rt_package_desc;
 
 gta6rt_status gta6rt_loader_package_init(const gta6rt_package_desc* desc);

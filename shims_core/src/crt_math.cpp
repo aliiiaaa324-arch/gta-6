@@ -50,6 +50,11 @@ int16_t classify(int c) {
 }
 int16_t WINAPI w_dtest(const double* p) { return classify(std::fpclassify(*p)); }
 int16_t WINAPI w_fdtest(const float* p) { return classify(std::fpclassify(*p)); }
+int16_t WINAPI w_dclass(double x) { return classify(std::fpclassify(x)); }
+int16_t WINAPI w_fdclass(float x) { return classify(std::fpclassify(x)); }
+double WINAPI w_copysign(double x, double y) { return std::copysign(x, y); }
+double WINAPI w_lgamma(double x) { return ::lgamma(x); }
+float WINAPI w_lgammaf(float x) { return ::lgammaf(x); }
 int16_t WINAPI w_fdsign(float x) { return std::signbit(x) ? static_cast<int16_t>(0x8000) : 0; }
 int16_t WINAPI w_dsign(double x) { return std::signbit(x) ? static_cast<int16_t>(0x8000) : 0; }
 
@@ -68,6 +73,9 @@ SHIM_TABLE(crt_math,
     MR(tan), MR(acosf), MR(asinf), MR(atanf), MR(atan2f), MR(cbrtf), MR(ceilf), MR(cosf), MR(erff), MR(exp2f), MR(expf),
     MR(fmodf), MR(log10f), MR(log2f), MR(logf), MR(powf), MR(remainderf), MR(sinf), MR(sinhf), MR(tanf), MR(modf),
     MR(modff), MR(nextafterf), MR(nexttowardf), MR(lroundf),
+    MR(copysign), MR(lgamma), MR(lgammaf), SHIM("ucrtbase.dll", "lgammal", w_lgamma),  // a long double is a double there
+    SHIM("ucrtbase.dll", "_dclass", w_dclass),
+    SHIM("ucrtbase.dll", "_fdclass", w_fdclass),
     SHIM("ucrtbase.dll", "_dtest", w_dtest),
     SHIM("ucrtbase.dll", "_fdtest", w_fdtest),
     SHIM("ucrtbase.dll", "_fdsign", w_fdsign),

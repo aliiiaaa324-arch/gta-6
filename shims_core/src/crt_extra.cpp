@@ -75,6 +75,13 @@ char* WINAPI w_setlocale(int category, const char* name) {
     return nullptr;
 }
 
+char16_t g_c_locale_w[] = u"C";
+char16_t* WINAPI w_wsetlocale(int category, const char16_t* name) {
+    std::string n;
+    for (; name && *name; ++name) n += *name < 0x80 ? static_cast<char>(*name) : '?';
+    return w_setlocale(category, n.c_str()) ? g_c_locale_w : nullptr;
+}
+
 const uint16_t* WINAPI w_pctype_func() { return g_ctype.t + 1; }
 uint32_t WINAPI w_lc_codepage_func() { return 0; }
 uint32_t WINAPI w_lc_collate_cp_func() { return 0; }
@@ -336,6 +343,17 @@ uint64_t WINAPI w_wcstoull(const char16_t* s, char16_t** end, int base) {
     if (end) *end = const_cast<char16_t*>(s) + (e - a.c_str());
     return v;
 }
+
+template <class T>
+T wide_number(const char16_t* s, char16_t** end, T (*read)(const char*, char**)) {
+    const std::string a = ascii_prefix(s, nullptr);
+    char* e = nullptr;
+    const T v = read(a.c_str(), &e);
+    if (end) *end = const_cast<char16_t*>(s) + (e - a.c_str());
+    return v;
+}
+double WINAPI w_wcstod(const char16_t* s, char16_t** end) { return wide_number<double>(s, end, &::strtod); }
+float WINAPI w_wcstof(const char16_t* s, char16_t** end) { return wide_number<float>(s, end, &::strtof); }
 
 size_t WINAPI w_wcstombs(char* dst, const char16_t* src, size_t n) {
     if (!src) {
@@ -768,7 +786,7 @@ using namespace rt::crt;
 
 SHIM_TABLE(crt_extra,
     SHIM("ucrtbase.dll", "_lock_locales", w_lock_locales), SHIM("ucrtbase.dll", "_unlock_locales", w_unlock_locales),
-    CX(setlocale), SHIM("ucrtbase.dll", "__pctype_func", w_pctype_func),
+    CX(setlocale), SHIM("ucrtbase.dll", "_wsetlocale", w_wsetlocale), SHIM("ucrtbase.dll", "__pctype_func", w_pctype_func),
     SHIM("ucrtbase.dll", "___lc_codepage_func", w_lc_codepage_func),
     SHIM("ucrtbase.dll", "___lc_collate_cp_func", w_lc_collate_cp_func),
     SHIM("ucrtbase.dll", "___lc_locale_name_func", w_lc_locale_name_func),
@@ -779,7 +797,7 @@ SHIM_TABLE(crt_extra,
     SHIM("ucrtbase.dll", "_Gettnames", w_Gettnames), SHIM("ucrtbase.dll", "_W_Gettnames", w_W_Gettnames),
     SHIM("ucrtbase.dll", "_Strftime", w_Strftime), SHIM("ucrtbase.dll", "_Wcsftime", w_Wcsftime),
     SHIM("ucrtbase.dll", "_wcsdup", w_wcsdup), CX(wcscpy_s), CX(wcsnlen), SHIM("ucrtbase.dll", "__strncnt", w_strncnt),
-    CX(wcstok_s), SHIM("ucrtbase.dll", "_wtoi", w_wtoi), CX(wcstoull), CX(wcstombs), CX(atol), CX(frexp), CX(ldexp),
+    CX(wcstok_s), SHIM("ucrtbase.dll", "_wtoi", w_wtoi), CX(wcstoull), CX(wcstod), CX(wcstof), CX(wcstombs), CX(atol), CX(frexp), CX(ldexp),
     CX(rand_s), CX(strerror), SHIM("ucrtbase.dll", "_putenv_s", w_putenv_s),
     SHIM("ucrtbase.dll", "_set_new_handler", w_set_new_handler), SHIM("ucrtbase.dll", "_callnewh", w_callnewh),
     SHIM("ucrtbase.dll", "_beginthreadex", w_beginthreadex), SHIM("ucrtbase.dll", "_endthreadex", w_endthreadex),

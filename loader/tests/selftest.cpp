@@ -761,6 +761,25 @@ void test_package() {
     CHECK(gta6rt_loader_package_load("missing.dll", 0, nullptr) == GTA6RT_E_NOT_FOUND);
     gta6rt_loader_package_shutdown();
 
+    std::printf("  the program's own folder serves what the package lacks, and nothing the package has\n");
+    const std::string beside = d + "/beside";
+    mkdir(beside.c_str(), 0755);
+    Spec cs2 = a;
+    cs2.exps = {{"Gamma", kText + 0x10, "", 1}};
+    cs2.imps = {{"aaa.dll", {"ExpA"}, false}};
+    cs2.tls = false;
+    write_file(beside + "/ccc.dll", Pe(cs2).build().f);
+    write_file(beside + "/AAA.DLL", std::vector<uint8_t>(0x300, 0));
+    pd.second_dir_utf8 = beside.c_str();
+    CHECK(gta6rt_loader_package_init(&pd) == GTA6RT_OK);
+    gta6rt_image* second = nullptr;
+    CHECK(gta6rt_loader_package_exists("ccc") == 1 && gta6rt_loader_package_load("ccc", 0, &second) == GTA6RT_OK && second);
+    gta6rt_image_info ci{};
+    CHECK(gta6rt_loader_info(second, &ci) == GTA6RT_OK && ci.path_utf8 && beside + "/ccc.dll" == ci.path_utf8);
+    CHECK(gta6rt_loader_info(gta6rt_loader_package_find("aaa.dll"), &ci) == GTA6RT_OK && ci.path_utf8 && d + "/Aaa.dll" == ci.path_utf8);
+    gta6rt_loader_package_shutdown();
+    pd.second_dir_utf8 = nullptr;
+
     std::printf("  a DLL that cannot be loaded degrades to trap thunks\n");
     write_file(d + "/broken.dll", std::vector<uint8_t>(0x300, 0));
     Spec cs = base_spec();

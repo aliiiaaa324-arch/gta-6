@@ -1076,6 +1076,8 @@ int main(int argc, char** argv) {
     pkg.size = sizeof pkg;
     pkg.dir_utf8 = g_args.package.c_str();
     pkg.resolver = &host_resolver;
+    const std::string beside = g_args.exe.substr(0, g_args.exe.rfind('/'));
+    pkg.second_dir_utf8 = beside.c_str();
     if (gta6rt_status st = gta6rt_loader_package_init(&pkg); st != GTA6RT_OK) {
         logf("package_init: %s", gta6rt_status_name(st));
         return 1;

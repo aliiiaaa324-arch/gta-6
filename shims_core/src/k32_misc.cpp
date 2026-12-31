@@ -288,6 +288,56 @@ BOOL WINAPI w_GetLogicalProcessorInformation(SYSTEM_LOGICAL_PROCESSOR_INFORMATIO
     return TRUE;
 }
 
+// SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX: relationship, size, then what the relationship says. One group, one package, one node.
+BOOL WINAPI w_GetLogicalProcessorInformationEx(uint32_t relationship, uint8_t* buf, DWORD* length) {
+    if (!length) {
+        gta6rt_last_error_set(kErrorInvalidParameter);
+        return FALSE;
+    }
+    std::string out;
+    const auto put = [&out](auto... v) { (out.append(reinterpret_cast<const char*>(&v), sizeof v), ...); };
+    const auto pad = [&out](size_t n) { out.append(n, '\0'); };
+    const auto asked = [&](LOGICAL_PROCESSOR_RELATIONSHIP r) { return relationship == static_cast<uint32_t>(r) || relationship == 0xffff; };
+    const uint32_t logical = logical_cpus() > 64 ? 64 : logical_cpus();
+    const uint32_t physical = physical_cpus() > logical ? logical : physical_cpus();
+    const uint32_t threads_per_core = physical ? (logical + physical - 1) / physical : 1;
+    const auto processors = [&](LOGICAL_PROCESSOR_RELATIONSHIP r, bool shared, uint64_t mask) {
+        put(static_cast<uint32_t>(r), uint32_t{48}, static_cast<uint8_t>(shared ? 1 : 0));
+        pad(21);
+        put(uint16_t{1}, mask, uint64_t{0});
+    };
+    if (asked(RelationProcessorCore))
+        for (uint32_t core = 0, bit = 0; core < physical; ++core) {
+            uint64_t mask = 0;
+            for (uint32_t t = 0; t < threads_per_core && bit < logical; ++t, ++bit) mask |= 1ull << bit;
+            processors(RelationProcessorCore, threads_per_core > 1, mask);
+        }
+    if (asked(RelationNumaNode)) {
+        put(static_cast<uint32_t>(RelationNumaNode), uint32_t{48});
+        pad(22);
+        put(uint16_t{1}, affinity_mask(), uint64_t{0});
+    }
+    if (asked(RelationProcessorPackage)) processors(RelationProcessorPackage, false, affinity_mask());
+    if (asked(RelationGroup)) {
+        put(static_cast<uint32_t>(RelationGroup), uint32_t{80}, uint16_t{1}, uint16_t{1});
+        pad(20);
+        put(static_cast<uint8_t>(logical), static_cast<uint8_t>(logical));
+        pad(38);
+        put(affinity_mask());
+    }
+    const DWORD need = static_cast<DWORD>(out.size());
+    const bool fits = buf && *length >= need;
+    *length = need;
+    if (!fits) {
+        gta6rt_last_error_set(kErrorInsufficientBuffer);
+        return FALSE;
+    }
+    std::memcpy(buf, out.data(), need);
+    return TRUE;
+}
+
+BOOL WINAPI w_AreFileApisANSI() { return TRUE; }
+
 // ---- time
 
 constexpr uint64_t kTicksPerSecond = 10000000ull;
@@ -818,7 +868,7 @@ SHIM_TABLE(k32_misc,
     K(SetProcessPriorityBoost), K(GetThreadGroupAffinity), K(RegisterAppConstrainedChangeNotification),
     K(UnregisterAppConstrainedChangeNotification), K(WerRegisterFile), K(SetNamedPipeHandleState),
     K(WaitNamedPipeW), K(LocalAlloc), K(LocalFree), K(InitializeSListHead), K(GlobalMemoryStatusEx),
-    K(GetLogicalProcessorInformation), K(FileTimeToSystemTime), K(SystemTimeToFileTime), K(GetSystemTimeAsFileTime),
+    K(GetLogicalProcessorInformation), K(GetLogicalProcessorInformationEx), K(AreFileApisANSI), K(FileTimeToSystemTime), K(SystemTimeToFileTime), K(GetSystemTimeAsFileTime),
     SHIM("kernel32.dll", "GetSystemTimePreciseAsFileTime", w_GetSystemTimeAsFileTime), K(GetSystemTime),
     K(GetLocalTime), K(FileTimeToLocalFileTime), K(LocalFileTimeToFileTime), K(GetTickCount64), K(Sleep),
     K(QueryPerformanceCounter), K(QueryPerformanceFrequency), K(MultiByteToWideChar), K(WideCharToMultiByte),
