@@ -13,6 +13,9 @@ path uses). Nothing in `leonida/` or `spike/` was edited.
 Without the new flags the fork writes the corpus byte for byte (checked: `+MS_VS_PropFoliageDeferred_7cf79608_Wrapped~8`,
 `library/lib_cs_00977`, the top-10 pixel shaders and 7 top compute kernels with the flags on, which do not touch them).
 
+Since then both copies read and write buffers in fewer operations (`Gen.lean_buffers`); with it off the sentence above
+still holds.
+
 ## Added (all off unless the flag is given; flags only act under `--wave64-emulate`)
 
 | flag | where | what |

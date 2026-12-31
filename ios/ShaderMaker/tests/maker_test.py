@@ -217,6 +217,23 @@ def another_version(work, store):
     check(result["made"] == 0 and result["refused"] == 0, "one that makes them better makes every shader again", result)
 
 
+def format_tables():
+    """What a typed read looks up says the same of a format as the format's own row: component c is channel c mod n."""
+    gen = maker.rdna2spirv.Gen
+    table, wrong = gen.fmt_layout_table(), []
+    for code in range(128):
+        size, kind, widths = gen.FORMATS.get(code, (0, None, ()))
+        first, second = table[2 * code:2 * code + 2]
+        channels = [widths[c % len(widths)] if widths else 0 for c in range(4)]
+        starts = [sum(widths[:c % len(widths)]) if widths else 0 for c in range(4)]
+        read = [(first >> 12 & 63, 0)] + [(v & 31, v >> 5 & 63) for v in (first >> 18, second, second >> 11)]
+        if widths[:1] == (32,):
+            read[1:] = zip(channels[1:], starts[1:])            # these take whole dwords and no fields
+        if (first & 15, first >> 4 & 7, first >> 7 & 31) != (gen.FMT_KINDS.get(kind, gen.FMT_NONE), len(widths), size) or read != list(zip(channels, starts)):
+            wrong.append(code)
+    check(not wrong, "the table of a typed read has every buffer format as it is", wrong)
+
+
 def several_workers(work, done):
     """Three workers share a store."""
     game, store = os.path.join(work, "game"), maker.Store(os.path.join(work, "workers"))
@@ -277,6 +294,7 @@ def main():
         check(names[1] - names[0] == maker.TEXTURE_SCRIPTS, "maker.py knows the scripts that no shader depends on", (names[1] - names[0]) ^ maker.TEXTURE_SCRIPTS)
         store = compare(work)
         results(store)
+        format_tables()
         several_workers(work, store)
         changed_texture_script(work)
         if a.app:

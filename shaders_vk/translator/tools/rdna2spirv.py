@@ -283,8 +283,11 @@ class Unsupported(Exception):
 
 
 class Gen:
+    lean_buffers = True       # buffer addresses and bounds in as few operations as we know (tests compare with False)
+
     def __init__(self, stage, hoist_reg_ptrs=False, cache_active=False):
         self.stage = stage
+        self.extended = set()     # addresses that are sign-extended already (host_addr)
         self.descriptor_hash = DESCRIPTOR_HASH
         self.hoist_reg_ptrs = hoist_reg_ptrs
         self.reg_ptrs = {}
@@ -431,6 +434,8 @@ class Gen:
         self.fmt_fn = None    # lines of the typed-buffer format-decode function, once a dynamic-format load needs it
         self.fmt_norm_fn = None    # lines of the shared exact norm quotient for a run-time width (SHADER-849)
         self.fmt_enc_fn = None    # shared format encoder for stores through a dynamic V#
+        self.fmt_all_fn = None          # lines of the function that decodes a whole element (lean_buffers)
+        self.uses_fmt_layout = False    # %fmt_lay_tab: a format's kind, size and channels in two words (lean_buffers)
         self.uses_fmt_tables = False    # %fmt_desc_tab / %fmt_norm_rep_tab: a format's kind and channel widths
         self.x_round_fns: dict[str, list[str]] = {}       # emulate_inline: helper functions for x_round pre-barrier setup
         self.x_round_fn_types: dict[int, str] = {}        # emulate_inline: arity -> OpTypeFunction id for x_round_fns
@@ -1591,6 +1596,12 @@ class Gen:
         """Add the sign-extended 48-bit effective VA to the heap base built in the entry block."""
         # V# truncates device_address - heap_base to 48 bits, including when an import lies below the heap.
         # Extend after adding byte offsets. Console user VAs and full-width root VAs already fit signed 48 bits.
+        if xbox_va in self.extended:                # buffer_address extended the base itself
+            r = self.tmp()
+            self.emit(f"{r} = OpIAdd %ulong %heap_base {xbox_va}")
+            self.uses_heap = True
+            self.cu(1), self.cu(2)
+            return r
         shift = self.cu(16)
         high, offset, r = (self.tmp() for _ in range(3))
         self.emit(f"{high} = OpShiftLeftLogical %ulong {xbox_va} {shift}")
@@ -2405,6 +2416,36 @@ class Gen:
             cond = self.tmp()
             self.emit(f"{cond} = OpLogicalAnd %bool {act} {in_b}")
             phis = guarded(cond, range(n))
+        elif n > 1 and self.lean_buffers:
+            # A dword in range has every dword before it in range, so the last one's check answers for all of them;
+            # only a load that passes the end looks at each.
+            cond, last = self.tmp(), raw_parts(n - 1)
+            self.emit(f"{cond} = OpLogicalAnd %bool {act} {last}")
+            lbl_all, lbl_some, lbl_end = self.tmp() + "_all", self.tmp() + "_some", self.tmp() + "_end"
+            self.emit(f"OpSelectionMerge {lbl_end} None")
+            self.emit(f"OpBranchConditional {cond} {lbl_all} {lbl_some}")
+            self.emit(f"{lbl_all} = OpLabel")
+            whole = []
+            for i in range(n):
+                p, v = self.buf_dword_ptr(ptr, host, step, i), self.tmp()
+                self.emit(f"{v} = OpLoad %uint {p} Aligned 4")
+                whole.append(v)
+            self.emit(f"OpBranch {lbl_end}")
+            self.emit(f"{lbl_some} = OpLabel")
+            some = []
+            for i in range(n - 1):
+                cond = self.tmp()
+                self.emit(f"{cond} = OpLogicalAnd %bool {act} {raw_parts(i)}")
+                some += guarded(cond, [i])
+            some.append(self.cu(0))
+            came = self.current_label_placeholder()
+            self.emit(f"OpBranch {lbl_end}")
+            self.emit(f"{lbl_end} = OpLabel")
+            phis = []
+            for x, y in zip(whole, some):
+                v = self.tmp()
+                self.emit(f"{v} = OpPhi %uint {x} {lbl_all} {y} {came}")
+                phis.append(v)
         else:                               # mode 0/3 (or a run-time V#): each dword checks its own end
             phis = []
             for i in range(n):
@@ -2542,6 +2583,27 @@ class Gen:
 
         The quotient m / (2^n - 1) is m's n bits repeated; the constant holds the first 64 of them."""
         return [0] + [sum(1 << (64 - n * (k + 1)) for k in range(64 // n)) for n in range(1, 17)]
+
+    @classmethod
+    def fmt_layout_table(cls):
+        """Two uints per format code, for lean_buffers. The first: kind | channel count << 4 | bytes << 7 | width of
+        channel 0 << 12 | width << 18 and bit offset << 23 of output component 1 | "DST_SEL 1 is 1.0" << 29. The second: width
+        and offset of components 2 (from bit 0) and 3 (from bit 11). Component c takes channel c mod n. A code outside FORMATS
+        has no channel and no bytes; formats of 32-bit channels have their widths of components 1 to 3 as 0."""
+        table = []
+        for code in range(128):
+            size, kind, widths = cls.FORMATS.get(code, (0, None, ()))
+            n = len(widths)
+            field = lambda c: 0 if not n or widths[0] == 32 else widths[c % n] | sum(widths[:c % n]) << 5
+            one = code < 96 and _FLOAT_FMT_MASKS[code >> 5] >> (code & 31) & 1
+            table += [cls.FMT_KINDS.get(kind, cls.FMT_NONE) | n << 4 | size << 7 | (widths[0] if n else 0) << 12 | field(1) << 18 | one << 29,
+                      field(2) | field(3) << 11]
+        return table
+
+    @staticmethod
+    def fmt_reciprocals():
+        """The f32 bits of 1 / (2^n - 1), n = 0..16 (0 for n = 0)."""
+        return [0] + [struct.unpack("<I", struct.pack("<f", 1.0 / ((1 << n) - 1)))[0] for n in range(1, 17)]
 
     def encode_norm_bits(self, u, w, signed):
         """Exact single-rounded UNORM/SNORM channel bits from an f32 bit pattern u (NaN already mapped to 0).
@@ -3528,10 +3590,293 @@ class Gen:
             comps.append(r)
         return comps
 
+    def fmt_layout(self, fmt, half):
+        """Word `half` of fmt_layout_table for the run-time code `fmt`."""
+        self.uses_fmt_layout = True
+        for v in {256, *Gen.fmt_layout_table(), *Gen.fmt_reciprocals()}:        # while the constant section takes them
+            self.cu(v)
+        i, k = self.tmp(), self.tmp()
+        self.emit(f"{i} = OpShiftLeftLogical %uint {fmt} {self.cu(1)}")
+        self.emit(f"{k} = OpBitwiseOr %uint {i} {self.cu(half)}")
+        return self.fmt_table_get("%_ptr_Private_lay_elem", "%fmt_lay_tab", k)
+
+    def bits_of(self, word, at, count):
+        r = self.tmp()
+        self.emit(f"{r} = OpBitFieldUExtract %uint {word} {self.cu(at)} {self.cu(count)}")
+        return r
+
+    def pick(self, cond, yes, no):
+        r = self.tmp()
+        self.emit(f"{r} = OpSelect %uint {cond} {yes} {no}")
+        return r
+
+    def fmt_norm_float(self, m, n):
+        """f32 bits of m / (2^n - 1), correctly rounded, for a run-time n: the product with the rounded reciprocal, put
+        right by its exact remainder. Equal to fmt_norm_bits_dyn for every m < 2^n and n <= 16 (all were compared)."""
+        c, one, d, fm, fd, q, nq, r, a = (self.tmp() for _ in range(9))
+        self.emit(f"{c} = OpBitcast %float {self.fmt_table_get('%_ptr_Private_lay_elem', '%fmt_rcp_tab', n)}")
+        self.emit(f"{one} = OpShiftLeftLogical %uint {self.cu(1)} {n}")
+        self.emit(f"{d} = OpISub %uint {one} {self.cu(1)}")
+        self.emit(f"{fm} = OpConvertUToF %float {m}")
+        self.emit(f"{fd} = OpConvertUToF %float {d}")
+        self.emit(f"{q} = OpExtInst %float %glsl Fma {fm} {c} {self.tof(self.cu(0))}")
+        self.emit(f"{nq} = OpFNegate %float {q}")
+        self.emit(f"{r} = OpExtInst %float %glsl Fma {nq} {fd} {fm}")
+        self.emit(f"{a} = OpExtInst %float %glsl Fma {r} {c} {q}")
+        return self.tou(a)
+
+    def fmt_all_function(self):
+        """%fmt_dec_all(format, four dwords): the four components at once. The kind picks one path, so a read pays for
+        its own format only: a descriptor is the same for every lane of a draw or a dispatch, or nearly."""
+        if self.fmt_all_fn is not None:
+            return
+        saved, self.body = self.body, []
+        e, cu, T = self.emit, self.cu, self.tmp
+        head = self.fmt_layout("%fa_fmt", 0)
+        words = []
+        for i in range(4):
+            w = T()
+            e(f"{w} = OpCompositeExtract %uint %fa_words {i}")
+            words.append(w)
+        x, y, z, w = words
+        width0, whole = self.bits_of(head, 12, 6), T()
+        e(f"{whole} = OpIEqual %bool {width0} {cu(32)}")
+        e("OpSelectionMerge %fa_end None")
+        e(f"OpBranchConditional {whole} %fa_whole %fa_parts")
+        # channels of 32 bits: the dwords themselves, component c from dword c mod n
+        e("%fa_whole = OpLabel")
+        n, one, two, three = self.bits_of(head, 4, 3), T(), T(), T()
+        for r, v in ((one, 1), (two, 2), (three, 3)):
+            e(f"{r} = OpIEqual %bool {n} {cu(v)}")
+        c2 = self.pick(one, x, self.pick(two, x, z))
+        whole_c = [x, self.pick(one, x, y), c2, self.pick(one, x, self.pick(two, y, self.pick(three, x, w)))]
+        e("OpBranch %fa_end")
+        # narrower channels: at most two dwords
+        e("%fa_parts = OpLabel")
+        rest = self.fmt_layout("%fa_fmt", 1)
+        width = [width0, self.bits_of(head, 18, 5), self.bits_of(rest, 0, 5), self.bits_of(rest, 11, 5)]
+        offset = [None, self.bits_of(head, 23, 6), self.bits_of(rest, 5, 6), self.bits_of(rest, 16, 6)]
+        raw = []
+        for k in range(4):
+            word = x
+            if k:
+                far, low, moved = T(), T(), T()
+                e(f"{far} = OpUGreaterThanEqual %bool {offset[k]} {cu(32)}")
+                e(f"{low} = OpBitwiseAnd %uint {offset[k]} {cu(31)}")
+                e(f"{moved} = OpShiftRightLogical %uint {self.pick(far, y, x)} {low}")
+                word = moved
+            top, mask, r = T(), T(), T()
+            e(f"{top} = OpShiftLeftLogical %uint {cu(1)} {width[k]}")
+            e(f"{mask} = OpISub %uint {top} {cu(1)}")
+            e(f"{r} = OpBitwiseAnd %uint {word} {mask}")
+            raw.append(r)
+
+        def signed(k):
+            up, left, si = T(), T(), T()
+            e(f"{up} = OpISub %uint {cu(32)} {width[k]}")
+            e(f"{left} = OpShiftLeftLogical %uint {raw[k]} {up}")
+            e(f"{si} = OpShiftRightArithmetic %int {self.as_int(left)} {up}")
+            return si
+
+        def snorm(k):
+            si, ab, au, less, neg, sgn, top, near = signed(k), *(T() for _ in range(7))
+            e(f"{ab} = OpExtInst %int %glsl SAbs {si}")
+            e(f"{au} = OpBitcast %uint {ab}")
+            e(f"{less} = OpISub %uint {width[k]} {cu(1)}")
+            q = self.fmt_norm_float(au, less)
+            e(f"{neg} = OpSLessThan %bool {si} {self.as_int(cu(0))}")
+            e(f"{sgn} = OpBitwiseOr %uint {q} {cu(0x80000000)}")
+            e(f"{top} = OpShiftLeftLogical %uint {cu(1)} {less}")
+            e(f"{near} = OpULessThan %bool {au} {top}")
+            return self.pick(near, self.pick(neg, sgn, q), cu(0xBF800000))
+
+        def to_float(op, v):
+            f = T()
+            e(f"{f} = {op} %float {v}")
+            return self.tou(f)
+
+        kinds = {self.FMT_UNORM: lambda k: self.fmt_norm_float(raw[k], width[k]), self.FMT_SNORM: snorm,
+                 self.FMT_F16: lambda k: self.f16_widen_bits(raw[k]), self.FMT_UFLOAT: lambda k: self.ufloat_decode_bits(raw[k], width[k]),
+                 self.FMT_SINT: lambda k: self.int_bits(signed(k)), self.FMT_USCALED: lambda k: to_float("OpConvertUToF", raw[k]),
+                 self.FMT_SSCALED: lambda k: to_float("OpConvertSToF", signed(k))}
+        kind = self.bits_of(head, 0, 4)
+        e("OpSelectionMerge %fa_got None")
+        e(f"OpSwitch {kind} %fa_got " + " ".join(f"{v} %fa_kind{v}" for v in kinds))
+        came = [(raw, "%fa_parts")]                 # unsigned integers, and no format: the fields
+        for v, value in kinds.items():
+            e(f"%fa_kind{v} = OpLabel")
+            came.append(([value(k) for k in range(4)], f"%fa_kind{v}"))
+            e("OpBranch %fa_got")
+        e("%fa_got = OpLabel")
+        got = []
+        for k in range(4):
+            r = T()
+            e(f"{r} = OpPhi %uint " + " ".join(f"{v[k]} {label}" for v, label in came))
+            got.append(r)
+        e("OpBranch %fa_end")
+        e("%fa_end = OpLabel")
+        out = []
+        for k in range(4):
+            r = T()
+            e(f"{r} = OpPhi %uint {whole_c[k]} %fa_whole {got[k]} %fa_got")
+            out.append(r)
+        res = T()
+        e(f"{res} = OpCompositeConstruct %v4uint_fmt " + " ".join(out))
+        e(f"OpReturnValue {res}")
+        lines, self.body = self.body, saved
+        self.fmt_all_fn = ["%fmt_dec_all = OpFunction %v4uint_fmt None %fn_fmt_all", "%fa_fmt = OpFunctionParameter %uint",
+                           "%fa_words = OpFunctionParameter %v4uint_fmt", "%fa_entry = OpLabel"] + lines + ["OpFunctionEnd"]
+
+    def typed_read(self, addr, d3, in_b, fmt, ncomp):
+        """The components of a typed load whose format the V# names (buffer_load_format), and whether DST_SEL 1 is the
+        integer 1. Only the dwords of the element are read, and nothing is decoded for a lane out of range."""
+        e, cu, T = self.emit, self.cu, self.tmp
+        self.fmt_all_function()
+        head = self.fmt_layout(fmt, 0)
+        size, alo, b3 = self.bits_of(head, 7, 5), T(), T()
+        e(f"{alo} = OpUConvert %uint {addr}")
+        e(f"{b3} = OpBitwiseAnd %uint {alo} {cu(3)}")
+        # no bytes: a format without decoder; two bytes at an odd address read like out of range
+        known, half, odd, low, even, c0, c1, cond = (T() for _ in range(8))
+        e(f"{known} = OpINotEqual %bool {size} {cu(0)}")
+        e(f"{half} = OpShiftRightLogical %uint {size} {cu(1)}")
+        e(f"{odd} = OpBitwiseAnd %uint {alo} {cu(1)}")
+        e(f"{low} = OpBitwiseAnd %uint {odd} {half}")
+        e(f"{even} = OpIEqual %bool {low} {cu(0)}")
+        e(f"{c0} = OpLogicalAnd %bool {in_b} {known}")
+        e(f"{c1} = OpLogicalAnd %bool {c0} {even}")
+        e(f"{cond} = OpLogicalAnd %bool {self.active_b()} {c1}")
+        names = [T() for _ in range(12)]
+        do, no, end, l1, m1, l2, m2, l4, m4, turn, straight, other = (x + "_l" for x in names)
+        same = T() + "_same"
+        integer = T()
+        e(f"{integer} = OpIEqual %bool {self.bits_of(head, 29, 1)} {cu(0)}")
+        e(f"OpSelectionMerge {end} None")
+        e(f"OpBranchConditional {cond} {do} {no}")
+        e(f"{do} = OpLabel")
+        b64, aligned, ptr = T(), T(), T()
+        e(f"{b64} = OpUConvert %ulong {b3}")
+        e(f"{aligned} = OpISub %ulong {addr} {b64}")
+        if addr in self.extended:
+            self.extended.add(aligned)
+        host = self.host_addr(aligned)
+        e(f"{ptr} = OpConvertUToPtr %_ptr_PSB_arr {host}")
+
+        def load(i):
+            p, v = self.buf_dword_ptr(ptr, host, None, i), T()
+            e(f"{v} = OpLoad %uint {p} Aligned 4")
+            return v
+
+        def more_than(k, yes, after):
+            b = T()
+            e(f"{b} = OpUGreaterThan %bool {need} {cu(k)}")
+            e(f"OpSelectionMerge {after} None")
+            e(f"OpBranchConditional {b} {yes} {after}")
+            e(f"{yes} = OpLabel")
+
+        def join(values, frm, before, after):
+            e(f"OpBranch {after}")
+            e(f"{after} = OpLabel")
+            out = []
+            for v in values:
+                r = T()
+                e(f"{r} = OpPhi %uint {v} {frm} {cu(0)} {before}")
+                out.append(r)
+            return out
+        # need = ceil((b3 + size) / 4) dwords, at most five
+        sum_, sum3, need = T(), T(), T()
+        e(f"{sum_} = OpIAdd %uint {b3} {size}")
+        e(f"{sum3} = OpIAdd %uint {sum_} {cu(3)}")
+        e(f"{need} = OpShiftRightLogical %uint {sum3} {cu(2)}")
+        w0 = load(0)
+        more_than(1, l1, m1)
+        w1 = load(1)
+        more_than(2, l2, m2)
+        w2, four = load(2), T()
+        e(f"{four} = OpUGreaterThan %bool {need} {cu(3)}")
+        w3 = load(self.pick(four, cu(3), cu(0)))
+        more_than(4, l4, m4)
+        w4, = join([load(4)], l4, l2, m4)
+        w2, w3, w4 = join([w2, w3, w4], m4, l1, m2)
+        w1, w2, w3, w4 = join([w1, w2, w3, w4], m2, do, m1)
+        words = [w0, w1, w2, w3, w4]
+        # an element that starts within a dword: move it to the start
+        askew = T()
+        e(f"{askew} = OpINotEqual %bool {b3} {cu(0)}")
+        e(f"OpSelectionMerge {straight} None")
+        e(f"OpBranchConditional {askew} {turn} {straight}")
+        e(f"{turn} = OpLabel")
+        down, up, moved = T(), T(), []
+        e(f"{down} = OpShiftLeftLogical %uint {b3} {cu(3)}")
+        e(f"{up} = OpISub %uint {cu(32)} {down}")
+        for i in range(4):
+            a, b, r = T(), T(), T()
+            e(f"{a} = OpShiftRightLogical %uint {words[i]} {down}")
+            e(f"{b} = OpShiftLeftLogical %uint {words[i + 1]} {up}")
+            e(f"{r} = OpBitwiseOr %uint {a} {b}")
+            moved.append(r)
+        e(f"OpBranch {straight}")
+        e(f"{straight} = OpLabel")
+        at = []
+        for a, b in zip(moved, words):
+            r = T()
+            e(f"{r} = OpPhi %uint {a} {turn} {b} {m1}")
+            at.append(r)
+        wvec, dec, comps = T(), T(), []
+        e(f"{wvec} = OpCompositeConstruct %v4uint_fmt " + " ".join(at))
+        e(f"{dec} = OpFunctionCall %v4uint_fmt %fmt_dec_all {fmt} {wvec}")
+        for k in range(4):
+            r = T()
+            e(f"{r} = OpCompositeExtract %uint {dec} {k}")
+            comps.append(r)
+        # DST_SEL: X, Y, Z, W in order is the rule; anything else goes through the selectors
+        used, order, one = T(), T(), cu((1 << 3 * ncomp) - 1)
+        e(f"{used} = OpBitwiseAnd %uint {d3} {one}")
+        e(f"{order} = OpIEqual %bool {used} {cu(0xFAC & (1 << 3 * ncomp) - 1)}")
+        e(f"OpSelectionMerge {same} None")
+        e(f"OpBranchConditional {order} {same} {other}")
+
+        def constants():
+            """(selectors, the value of DST_SEL 1 or else 0) of the components"""
+            first, sels, base = self.pick(integer, cu(1), cu(0x3F800000)), [], []
+            for c in range(ncomp):
+                sel, is1 = self.bits_of(d3, 3 * c, 3), T()
+                e(f"{is1} = OpIEqual %bool {sel} {cu(1)}")
+                sels.append(sel)
+                base.append(self.pick(is1, first, cu(0)))
+            return sels, base
+        e(f"{other} = OpLabel")
+        sels, picked = constants()
+        for c in range(ncomp):
+            for k in range(4):
+                is_k = T()
+                e(f"{is_k} = OpIEqual %bool {sels[c]} {cu(4 + k)}")
+                picked[c] = self.pick(is_k, comps[k], picked[c])
+        e(f"OpBranch {same}")
+        e(f"{same} = OpLabel")
+        inside = []
+        for c in range(ncomp):
+            r = T()
+            e(f"{r} = OpPhi %uint {comps[c]} {straight} {picked[c]} {other}")
+            inside.append(r)
+        e(f"OpBranch {end}")
+        e(f"{no} = OpLabel")
+        _, outside = constants()
+        e(f"OpBranch {end}")
+        e(f"{end} = OpLabel")
+        outs = []
+        for a, b in zip(inside, outside):
+            r = T()
+            e(f"{r} = OpPhi %uint {a} {same} {b} {no}")
+            outs.append(r)
+        return outs, integer
+
     def fmt_size_of(self, fmt):
         """Byte size of the 7-bit buffer FORMAT code `fmt` (a uint id), 0 for a code FORMATS does not decode: one load
         from %fmt_size_tab. Typed loads used to select it through a chain over all of FORMATS per load (about 150
         instructions); ScreenProbes_ActivateProbes has 3,281 such loads and its module was 2.5 M ids."""
+        if self.lean_buffers:
+            return self.bits_of(self.fmt_layout(fmt, 0), 7, 5)
         self.uses_fmt_size = True
         # The table's length and entries are constants: register them here, while the constant section can still
         # take them, not at assembly (an OpTypeArray naming a constant declared after it fails spirv-val).
@@ -3542,33 +3887,8 @@ class Gen:
         self.emit(f"{size} = OpLoad %uint {ptr}")
         return size
 
-    def buffer_load_format(self, op, a, mods, fixed_fmt=None):
-        """buffer_load_format_[x|xy|xyz|xyzw]: element at V#.base + offsets, decoded per the V# FORMAT field
-        (word3 bits 12-18), then swizzled by DST_SEL_X/Y/Z/W (word3 bits 0-11: 0=0, 1=1, 4..7 = X..W).
-        Formats outside FORMATS decode to 0. An element that starts mid-dword may spill into later dwords:
-        need = ceil((byte_shift + size) / 4) loaded dwords, then the window is shifted so decode sees a
-        packed stream starting at the element. The bounds check is on the whole element (buffer_address, elem="fmt")."""
-        if fixed_fmt is not None:
-            self.fixed_format_codes.add(fixed_fmt)
-        else:
-            self.dynamic_format = True
-        if any(m in mods for m in ("lds", "tfe", "d16")):
-            raise Unsupported(op + " form")
-        d16 = "_d16_" in op
-        ncomp = len(op.rsplit("_", 1)[1])
-        vd = a[0]
-        addr, d3, in_b, step = self.buffer_address(a, mods, elem="fmt", fixed_fmt=fixed_fmt)
-        if fixed_fmt is not None:
-            # An INVALID V# format denotes an unbound resource, even for an explicit MTBUF format.
-            descriptor_format, bound, accessible = (self.tmp() for _ in range(3))
-            self.emit(f"{descriptor_format} = OpBitFieldUExtract %uint {d3} {self.cu(12)} {self.cu(7)}")
-            self.emit(f"{bound} = OpINotEqual %bool {descriptor_format} {self.cu(0)}")
-            self.emit(f"{accessible} = OpLogicalAnd %bool {in_b} {bound}")
-            in_b = accessible
-            fmt = self.cu(fixed_fmt)          # tbuffer: format from the instruction
-        else:
-            fmt = self.tmp()
-            self.emit(f"{fmt} = OpBitFieldUExtract %uint {d3} {self.cu(12)} {self.cu(7)}")
+    def typed_read_plain(self, addr, d3, in_b, step, fmt, fixed_fmt, ncomp):
+        """typed_read with selects only, and the one for a format that the instruction names (fixed_fmt)."""
         # Byte address of the element, split into a dword-aligned address and a byte shift (for 1/2-byte formats).
         alo, bsh, al64, aligned, b3 = (self.tmp() for _ in range(5))
         self.emit(f"{alo} = OpUConvert %uint {addr}")
@@ -3672,14 +3992,6 @@ class Gen:
         self.emit(f"{fsh} = OpShiftRightLogical %uint {fmask} {bit}")
         self.emit(f"{fbit} = OpBitwiseAnd %uint {fsh} {self.cu(1)}")
         self.emit(f"{is_int_fmt} = OpIEqual %bool {fbit} {self.cu(0)}")
-        is_signed = "%false"
-        if d16:
-            for code_v, (_, kind, _) in self.FORMATS.items():
-                if kind in ("i32", "sint"):
-                    e, signed = self.tmp(), self.tmp()
-                    self.emit(f"{e} = OpIEqual %bool {fmt} {self.cu(code_v)}")
-                    self.emit(f"{signed} = OpLogicalOr %bool {is_signed} {e}")
-                    is_signed = signed
         dst1 = self.tmp()
         self.emit(f"{dst1} = OpSelect %uint {is_int_fmt} {self.cu(1)} {self.cu(0x3F800000)}")
         # In-bounds gate applies to components read from buffer memory, leaving DST_SEL=1 intact (SHADER-429).
@@ -3698,10 +4010,51 @@ class Gen:
                 self.emit(f"{e} = OpIEqual %bool {sel} {self.cu(code_v)}")
                 self.emit(f"{s} = OpSelect %uint {e} {src} {r}")
                 r = s
-            if d16:
-                outs.append(r)
-            else:
+            outs.append(r)
+        return outs, is_int_fmt
+
+    def buffer_load_format(self, op, a, mods, fixed_fmt=None):
+        """buffer_load_format_[x|xy|xyz|xyzw]: element at V#.base + offsets, decoded per the V# FORMAT field
+        (word3 bits 12-18), then swizzled by DST_SEL_X/Y/Z/W (word3 bits 0-11: 0=0, 1=1, 4..7 = X..W).
+        Formats outside FORMATS decode to 0. An element that starts mid-dword may spill into later dwords:
+        need = ceil((byte_shift + size) / 4) loaded dwords, then the window is shifted so decode sees a
+        packed stream starting at the element. The bounds check is on the whole element (buffer_address, elem="fmt")."""
+        if fixed_fmt is not None:
+            self.fixed_format_codes.add(fixed_fmt)
+        else:
+            self.dynamic_format = True
+        if any(m in mods for m in ("lds", "tfe", "d16")):
+            raise Unsupported(op + " form")
+        d16 = "_d16_" in op
+        ncomp = len(op.rsplit("_", 1)[1])
+        vd = a[0]
+        addr, d3, in_b, step = self.buffer_address(a, mods, elem="fmt", fixed_fmt=fixed_fmt)
+        if fixed_fmt is not None:
+            # An INVALID V# format denotes an unbound resource, even for an explicit MTBUF format.
+            descriptor_format, bound, accessible = (self.tmp() for _ in range(3))
+            self.emit(f"{descriptor_format} = OpBitFieldUExtract %uint {d3} {self.cu(12)} {self.cu(7)}")
+            self.emit(f"{bound} = OpINotEqual %bool {descriptor_format} {self.cu(0)}")
+            self.emit(f"{accessible} = OpLogicalAnd %bool {in_b} {bound}")
+            in_b = accessible
+            fmt = self.cu(fixed_fmt)          # tbuffer: format from the instruction
+        else:
+            fmt = self.tmp()
+            self.emit(f"{fmt} = OpBitFieldUExtract %uint {d3} {self.cu(12)} {self.cu(7)}")
+        if fixed_fmt is None and self.lean_buffers:
+            outs, is_int_fmt = self.typed_read(addr, d3, in_b, fmt, ncomp)
+        else:
+            outs, is_int_fmt = self.typed_read_plain(addr, d3, in_b, step, fmt, fixed_fmt, ncomp)
+        if not d16:
+            for c, r in enumerate(outs):
                 self.dst({"k": "vgpr", "r": vd["r"] + c, "n": 1}, r)
+        is_signed = "%false"
+        if d16:
+            for code_v, (_, kind, _) in self.FORMATS.items():
+                if kind in ("i32", "sint"):
+                    e, signed = self.tmp(), self.tmp()
+                    self.emit(f"{e} = OpIEqual %bool {fmt} {self.cu(code_v)}")
+                    self.emit(f"{signed} = OpLogicalOr %bool {is_signed} {e}")
+                    is_signed = signed
         if d16:
             # D16 packs two results per register, saturating integer formats according to signedness.
             def int_half(word):
@@ -4053,7 +4406,10 @@ class Gen:
             raise Unsupported("buffer V#")
         d0, d1, d2, d3 = self.sgpr_words(rsrc, 4)
         hi, stride = self.tmp(), self.tmp()
-        self.emit(f"{hi} = OpBitwiseAnd %uint {d1} {self.cu(0xFFFF)}")
+        if self.lean_buffers:               # base word 1, extended to the signed 48-bit address host_addr wants
+            self.emit(f"{hi} = OpBitFieldSExtract %uint {d1} {self.cu(0)} {self.cu(16)}")
+        else:
+            self.emit(f"{hi} = OpBitwiseAnd %uint {d1} {self.cu(0xFFFF)}")
         self.emit(f"{stride} = OpBitFieldUExtract %uint {d1} {self.cu(16)} {self.cu(14)}")
         # Swizzled buffers (docs/design.md, Swizzled buffer addressing; native gfx1036 measurement): SWIZZLE_ENABLE is
         # word1[31], INDEX_STRIDE word3[22:21] (IS = 8 << n), ADD_TID_ENABLE word3[23], element_size fixed at 4.
@@ -4198,11 +4554,17 @@ class Gen:
         self.emit(f"{base} = OpBitwiseOr %ulong {sh} {l64}")
         self.emit(f"{o64} = OpUConvert %ulong {total}")
         self.emit(f"{addr} = OpIAdd %ulong {base} {o64}")
+        if self.lean_buffers:
+            self.extended.add(addr)
         mode = None if lit3 is None else lit3 >> 28 & 3
-        mode0_rule = mode in (None, 0) or (mode == 3 and sw3 is not False)
-        need_raw = mode in (None, 3) and sw3 is not True
-        need_p3 = mode in (None, 3) and sw3 is not False
-        need_p1 = mode in (None, 0, 1) or (need_p3 and soff_zero)
+        lean_end = None
+        if self.lean_buffers and mode is None and soff_zero:
+            lean_end = self.lean_bounds(d2, d3, stride, idx, off, sw3)
+        lean = lean_end is not None
+        mode0_rule = not lean and (mode in (None, 0) or (mode == 3 and sw3 is not False))
+        need_raw = not lean and mode in (None, 3) and sw3 is not True
+        need_p3 = not lean and mode in (None, 3) and sw3 is not False
+        need_p1 = not lean and (mode in (None, 0, 1) or (need_p3 and soff_zero))
         p1 = p2 = p3_idx = None
         if need_p1:
             p1 = self.tmp()
@@ -4210,7 +4572,7 @@ class Gen:
                 self.emit(f"{p1} = OpINotEqual %bool {d2} {self.cu(0)}")
             else:
                 self.emit(f"{p1} = OpULessThan %bool {idx} {d2}")
-        if mode in (None, 2):
+        if mode in (None, 2) and not lean:
             p2 = self.tmp()
             self.emit(f"{p2} = OpINotEqual %bool {d2} {self.cu(0)}")
         off64 = d2_64 = soff64 = None
@@ -4247,7 +4609,7 @@ class Gen:
                 self.emit(f"{offs64} = OpIAdd %ulong {off64} {soff64}")
             lim[3] = (offs64, d2_64)
         sel = None
-        if mode is None:
+        if mode is None and not lean:
             md, m1, m2, m3 = (self.tmp() for _ in range(4))
             self.emit(f"{md} = OpBitFieldUExtract %uint {d3} {self.cu(28)} {self.cu(2)}")
             self.emit(f"{m1} = OpIEqual %bool {md} {self.cu(1)}")
@@ -4282,6 +4644,8 @@ class Gen:
 
         def check_end(end_bytes):
             """in-range bool of an access that ends end_bytes after its first byte."""
+            if lean:
+                return lean_end(end_bytes)
             if mode == 1:
                 return p1
             if mode == 2:
@@ -4335,7 +4699,7 @@ class Gen:
                 self.emit(f"{sz} = OpSelect %uint {unknown} {self.cu(4)} {tab}")
                 size = self.tmp()
                 self.emit(f"{size} = OpUConvert %ulong {sz}")
-            in_b = check_end(size)
+            in_b = check_end(sz if lean and code is None else size)
             if scratch_swz is not False:
                 # Native gfx1036 measurement (wave32 & wave64): in scratch-swizzle mode (SWIZZLE_ENABLE=1, idxen=0,
                 # ADD_TID_ENABLE=1), typed formats > 4 bytes and 8-byte buffer_atomic_*_x2 are suppressed even in
@@ -4372,6 +4736,98 @@ class Gen:
                 return in_b if k == 0 else check(k)
             return addr, d3, in_b, (part if mode in (None, 0, 3) else None), step
         return addr, d3, in_b, step
+
+    def lean_bounds(self, num, word3, stride, idx, off, sw3):
+        """buffer_address's rule for a run-time V# without soffset, in two 32-bit comparisons: returns end -> in-range
+        bool id. With `last` = off + end - 1 (the largest uint when that wraps, which no num_records passes):
+            (raw ? last : mode 2 ? 0 : idx) < num_records and (raw or mode 1 or mode 2 or last < stride)
+        where raw = mode 3 that is not swizzled with a stride. The parts without `end` are made once."""
+        mode, two, less, free = (self.tmp() for _ in range(4))
+        self.emit(f"{mode} = OpBitFieldUExtract %uint {word3} {self.cu(28)} {self.cu(2)}")
+        self.emit(f"{less} = OpISub %uint {mode} {self.cu(1)}")
+        self.emit(f"{free} = OpULessThan %bool {less} {self.cu(2)}")
+        raw = None
+        if sw3 is not True:
+            raw = self.tmp()
+            self.emit(f"{raw} = OpIEqual %bool {mode} {self.cu(3)}")
+            if sw3 is not False:
+                linear, both = self.tmp(), self.tmp()
+                self.emit(f"{linear} = OpLogicalNot %bool {sw3}")
+                self.emit(f"{both} = OpLogicalAnd %bool {raw} {linear}")
+                raw = both
+            either = self.tmp()
+            self.emit(f"{either} = OpLogicalOr %bool {free} {raw}")
+            free = either
+        first = self.cu(0)
+        if idx is not None:
+            first = self.tmp()
+            self.emit(f"{two} = OpIEqual %bool {mode} {self.cu(2)}")
+            self.emit(f"{first} = OpSelect %uint {two} {self.cu(0)} {idx}")
+        literal = next((v for v, name in self.consts.items() if name == off), None)
+
+        def end_ok(end):
+            if isinstance(end, int) and literal is not None:
+                last = self.cu(min(literal + end - 1, 0xFFFFFFFF))
+            else:
+                last = self.tmp()
+                if isinstance(end, int):
+                    more, most = self.cu(end - 1), self.cu(~(end - 1))
+                else:
+                    more, most = self.tmp(), self.tmp()
+                    self.emit(f"{more} = OpISub %uint {end} {self.cu(1)}")
+                    self.emit(f"{most} = OpNot %uint {more}")
+                wraps, held = self.tmp(), self.tmp()
+                self.emit(f"{wraps} = OpULessThan %bool {off} {most}")
+                self.emit(f"{held} = OpSelect %uint {wraps} {off} {most}")
+                self.emit(f"{last} = OpIAdd %uint {held} {more}")
+            what, inside, short, fits, ok = first, *(self.tmp() for _ in range(4))
+            if raw is not None:
+                what = self.tmp()
+                self.emit(f"{what} = OpSelect %uint {raw} {last} {first}")
+            self.emit(f"{inside} = OpULessThan %bool {what} {num}")
+            self.emit(f"{short} = OpULessThan %bool {last} {stride}")
+            self.emit(f"{fits} = OpLogicalOr %bool {free} {short}")
+            self.emit(f"{ok} = OpLogicalAnd %bool {inside} {fits}")
+            return ok
+        return end_ok
+
+    def constants_in_range(self, num, stride, reg, imm):
+        """s_buffer_load's rule for a run-time V#, in 32 bits: returns end -> bool id of (reg or 0) + imm + end <= limit,
+        limit = num * max(stride, 1). None when the constant offset is too large for it. With only a constant offset (at
+        most 2^17) num_records counts up to 2^17, so that the product stays in 32 bits. With a register the limit and the
+        last byte stop at the largest uint: a buffer past 4 GiB, which the console can't have, would read 0 there."""
+        if not 0 <= imm < 1 << 16:
+            return None
+        def least(a, b):
+            c, r = self.tmp(), self.tmp()
+            self.emit(f"{c} = OpULessThan %bool {a} {b}")
+            self.emit(f"{r} = OpSelect %uint {c} {a} {b}")
+            return r
+        none, step, limit = self.tmp(), self.tmp(), self.tmp()
+        self.emit(f"{none} = OpIEqual %bool {stride} {self.cu(0)}")
+        self.emit(f"{step} = OpSelect %uint {none} {self.cu(1)} {stride}")
+        if reg is None:
+            self.emit(f"{limit} = OpIMul %uint {least(num, self.cu(1 << 17))} {step}")
+        else:
+            n64, s64, p64, h64, hi, over, lo = (self.tmp() for _ in range(7))
+            self.emit(f"{n64} = OpUConvert %ulong {num}")
+            self.emit(f"{s64} = OpUConvert %ulong {step}")
+            self.emit(f"{p64} = OpIMul %ulong {n64} {s64}")
+            self.emit(f"{h64} = OpShiftRightLogical %ulong {p64} {self.cu(32)}")
+            self.emit(f"{hi} = OpUConvert %uint {h64}")
+            self.emit(f"{lo} = OpUConvert %uint {p64}")
+            self.emit(f"{over} = OpINotEqual %bool {hi} {self.cu(0)}")
+            self.emit(f"{limit} = OpSelect %uint {over} {self.cu(0xFFFFFFFF)} {lo}")
+
+        def ok(end):
+            last, r = self.cu(imm + end - 1), self.tmp()
+            if reg is not None:
+                t = self.tmp()
+                self.emit(f"{t} = OpIAdd %uint {least(reg, self.cu(~(imm + end - 1)))} {last}")
+                last = t
+            self.emit(f"{r} = OpULessThan %bool {last} {limit}")
+            return r
+        return ok
 
     def format_encode_call(self, fmt, fc, normalized, unorm_view, ic, signed_ic, two):
         """The 4 words of the element a typed store writes, per the run-time FORMAT, and its size in bytes (0 for a code
@@ -4487,7 +4943,19 @@ class Gen:
             # writes the dwords before it); a store past the end of the buffer is a host-memory hazard otherwise
             ptr, host = self.tmp(), self.host_addr(addr)
             self.emit(f"{ptr} = OpConvertUToPtr %_ptr_PSB_arr {host}")
-            for i, w in enumerate(words):
+            lbl_out = None
+            if self.lean_buffers:           # as buffer_load: the last dword in range answers for all of them
+                cond, last = self.tmp(), per(len(words) - 1)
+                self.emit(f"{cond} = OpLogicalAnd %bool {self.active_b()} {last}")
+                lbl_all, lbl_some, lbl_out = self.tmp() + "_all", self.tmp() + "_some", self.tmp() + "_out"
+                self.emit(f"OpSelectionMerge {lbl_out} None")
+                self.emit(f"OpBranchConditional {cond} {lbl_all} {lbl_some}")
+                self.emit(f"{lbl_all} = OpLabel")
+                for i, w in enumerate(words):
+                    self.emit(f"OpStore {self.buf_dword_ptr(ptr, host, step, i)} {w} Aligned 4")
+                self.emit(f"OpBranch {lbl_out}")
+                self.emit(f"{lbl_some} = OpLabel")
+            for i, w in enumerate(words[:-1] if lbl_out else words):
                 cond, lbl_do, lbl_end = self.tmp(), self.tmp() + "_do", self.tmp() + "_end"
                 self.emit(f"{cond} = OpLogicalAnd %bool {self.active_b()} {per(i)}")
                 self.emit(f"OpSelectionMerge {lbl_end} None")
@@ -4497,6 +4965,9 @@ class Gen:
                 self.emit(f"OpStore {p} {w} Aligned 4")
                 self.emit(f"OpBranch {lbl_end}")
                 self.emit(f"{lbl_end} = OpLabel")
+            if lbl_out:
+                self.emit(f"OpBranch {lbl_out}")
+                self.emit(f"{lbl_out} = OpLabel")
             return
         if fixed_fmt is not None:
             # A V# whose FORMAT is 0 (INVALID) disables the store, though MTBUF brings its own format (measured natively
@@ -12653,7 +13124,10 @@ class Gen:
         word1 = hi
         if sbuf:
             m = self.tmp()
-            self.emit(f"{m} = OpBitwiseAnd %uint {hi} {self.cu(0xFFFF)}")
+            if self.lean_buffers:           # extended to the signed 48-bit address host_addr wants
+                self.emit(f"{m} = OpBitFieldSExtract %uint {hi} {self.cu(0)} {self.cu(16)}")
+            else:
+                self.emit(f"{m} = OpBitwiseAnd %uint {hi} {self.cu(0xFFFF)}")
             hi = m
         off = a[2] if len(a) > 2 else {"k": "imm", "v": 0}
         inst = [m.split(":", 1)[1] for m in mods if m.startswith("offset:")]
@@ -12704,11 +13178,14 @@ class Gen:
         self.emit(f"{sh} = OpShiftLeftLogical %ulong {h64} %c64_32")
         self.emit(f"{addr} = OpBitwiseOr %ulong {sh} {l64}")
         self.emit(f"{full} = OpIAdd %ulong {addr} {o64}")
+        if sbuf and self.lean_buffers:
+            self.extended.add(full)
         ptr = self.tmp()
         self.emit(f"{ptr} = OpConvertUToPtr %_ptr_PSB_arr {self.host_addr(full)}")
         self.uses_psb = True
         lim = None
         lim_val = None
+        in_range = None
         if sbuf:
             # limit = NUM_RECORDS * stride, or NUM_RECORDS when stride is 0 (bytes, 64-bit so the product can't wrap)
             lit1 = self.sgpr_imm.get(base_slots[1]) if isinstance(base_slots[1], int) else None
@@ -12721,6 +13198,8 @@ class Gen:
                 stride, nr64, st64, prod, raw, lim = (self.tmp() for _ in range(6))
                 nr = load_slot(base_slots[2])
                 self.emit(f"{stride} = OpBitFieldUExtract %uint {word1} {self.cu(16)} {self.cu(14)}")
+                if self.lean_buffers:
+                    in_range = self.constants_in_range(nr, stride, None if reg is None else r4, imm)
                 self.emit(f"{nr64} = OpUConvert %ulong {nr}")
                 self.emit(f"{st64} = OpUConvert %ulong {stride}")
                 self.emit(f"{prod} = OpIMul %ulong {nr64} {st64}")
@@ -12736,6 +13215,9 @@ class Gen:
             # the cascade-shadow CS whose pipeline NVIDIA's compiler could not build in 16 GB.
             oks = []
             for i in range(n):
+                if in_range is not None:
+                    oks.append(in_range(4 * i + 4))
+                    continue
                 end, ok = self.tmp(), self.tmp()
                 if reg is not None:
                     self.emit(f"{end} = OpIAdd %ulong {o64} {self.cl(4 * i + 4)}")
@@ -12744,6 +13226,21 @@ class Gen:
                 self.emit(f"{ok} = OpUGreaterThanEqual %bool {lim} {end}")
                 oks.append(ok)
             lbl_do, lbl_end = self.tmp() + "_do", self.tmp() + "_end"
+            whole = None
+            if self.lean_buffers and n > 1:
+                # the last dword in range: all of them, as they lie
+                lbl_all, lbl_some, lbl_out = self.tmp() + "_all", self.tmp() + "_some", self.tmp() + "_out"
+                self.emit(f"OpSelectionMerge {lbl_out} None")
+                self.emit(f"OpBranchConditional {oks[-1]} {lbl_all} {lbl_some}")
+                self.emit(f"{lbl_all} = OpLabel")
+                whole = []
+                for i in range(n):
+                    p, got = self.tmp(), self.tmp()
+                    self.emit(f"{p} = OpAccessChain %_ptr_PSB_uint {ptr} {self.cu(i)}")
+                    self.emit(f"{got} = OpLoad %uint {p} Aligned 4")
+                    whole.append(got)
+                self.emit(f"OpBranch {lbl_out}")
+                self.emit(f"{lbl_some} = OpLabel")
             pre = self.current_label_placeholder()
             self.emit(f"OpSelectionMerge {lbl_end} None")
             self.emit(f"OpBranchConditional {oks[0]} {lbl_do} {lbl_end}")
@@ -12768,6 +13265,13 @@ class Gen:
                 v = self.tmp()
                 self.emit(f"{v} = OpPhi %uint {got_in[i]} {lbl_do} {self.cu(0)} {pre}")
                 guarded[i] = v
+            if whole is not None:
+                self.emit(f"OpBranch {lbl_out}")
+                self.emit(f"{lbl_out} = OpLabel")
+                for i in range(n):
+                    v = self.tmp()
+                    self.emit(f"{v} = OpPhi %uint {whole[i]} {lbl_all} {guarded[i]} {lbl_end}")
+                    guarded[i] = v
         for i in range(n):
             p, v = self.tmp(), self.tmp()
             if i in guarded:
@@ -15785,6 +16289,7 @@ def assemble(gen):
         ["%fmt_norm_mask", "%fmt_f32_mask"] if gen.uses_d16_image else []) + \
         (["%fmt_size_tab"] if gen.uses_fmt_size else []) + \
         (["%fmt_desc_tab", "%fmt_norm_rep_tab"] if gen.uses_fmt_tables else []) + \
+        (["%fmt_lay_tab", "%fmt_rcp_tab"] if gen.uses_fmt_layout else []) + \
         [f"%stv{c}_{d}" for d in sorted(store_dims) for c in range(3)] + \
         [f"%itx{c}_{d}" for d in sorted(gen.uses_int_fetch) for c in (1, 2)]
     psb = gen.uses_psb
@@ -16096,6 +16601,9 @@ def assemble(gen):
     if gen.uses_fmt_tables:
         gen.cu(128)
         gen.cu(17)
+    if gen.uses_fmt_layout:
+        gen.cu(256)
+        gen.cu(17)
     if gen.uses_store_views or gen.uses_int_fetch:
         gen.cu(16)
         for words in Gen.int_format_masks():
@@ -16109,13 +16617,15 @@ def assemble(gen):
         types.append("%fn_desc_lookup = OpTypeFunction %uint " + " ".join(["%uint"] * 8))
     if gen.tbuffer_norm_fns:
         types.append("%fn_tbuffer_norm = OpTypeFunction %uint %uint")
-    if gen.fmt_fn or gen.fmt_enc_fn:
+    if gen.fmt_fn or gen.fmt_enc_fn or gen.fmt_all_fn:
         types.append("%v4uint_fmt = OpTypeVector %uint 4")      # dedupe_types merges it with any other uvec4
     if gen.fmt_fn:
         # The decode function takes the format code and the element's four dwords as a v4uint: a type of its own
         # structure, so it never repeats another function type in the module (SPIR-V forbids that).
         types.append("%fn_fmt_dec = OpTypeFunction %uint %uint %v4uint_fmt")
         types.append("%fn_fmt_norm = OpTypeFunction %uint %uint %uint")
+    if gen.fmt_all_fn:
+        types.append("%fn_fmt_all = OpTypeFunction %v4uint_fmt %uint %v4uint_fmt")
     if gen.fmt_enc_fn:
         types.append("%fn_fmt_encode = OpTypeFunction %v4uint_fmt " + " ".join(["%uint"] * 29))
     for arity, fn_type in sorted(gen.x_round_fn_types.items()):
@@ -16179,6 +16689,13 @@ def assemble(gen):
                      " ".join(gen.lconsts[v] for v in Gen.fmt_norm_reps()))
         gvars += ["%fmt_desc_tab = OpVariable %_ptr_Private_fmt_desc Private %fmt_desc_init",
                   "%fmt_norm_rep_tab = OpVariable %_ptr_Private_fmt_rep Private %fmt_norm_rep_init"]
+    if gen.uses_fmt_layout:
+        types += [f"%fmt_lay_arr = OpTypeArray %uint {gen.cu(256)}", f"%fmt_rcp_arr = OpTypeArray %uint {gen.cu(17)}",
+                  "%_ptr_Private_lay = OpTypePointer Private %fmt_lay_arr", "%_ptr_Private_rcp = OpTypePointer Private %fmt_rcp_arr",
+                  "%_ptr_Private_lay_elem = OpTypePointer Private %uint"]
+        for name, table in (("lay", Gen.fmt_layout_table()), ("rcp", Gen.fmt_reciprocals())):
+            types.append(f"%fmt_{name}_init = OpConstantComposite %fmt_{name}_arr " + " ".join(gen.consts[v] for v in table))
+            gvars.append(f"%fmt_{name}_tab = OpVariable %_ptr_Private_{name} Private %fmt_{name}_init")
     if store_dims or gen.uses_int_fetch or gen.uses_d16_image:
         u, si = Gen.int_format_masks()
         types += ["%v4uint_st = OpTypeVector %uint 4", "%v4int_st = OpTypeVector %int 4",
@@ -16554,7 +17071,7 @@ def assemble(gen):
         fn.append(f"{p} = OpAccessChain %_ptr_Function_uint {arr} {gen.cu(r)}")
     # Spill pointers last: a spilled value's type may be declared anywhere above.
     types += [f"{ptr} = OpTypePointer Function {t}" for t, ptr in gen.x_ptr_types.items()]
-    helpers = (gen.desc_fn or []) + (gen.fmt_fn or []) + (gen.fmt_enc_fn or [])
+    helpers = (gen.desc_fn or []) + (gen.fmt_all_fn or []) + (gen.fmt_fn or []) + (gen.fmt_enc_fn or [])
     for function in gen.tbuffer_norm_fns.values():
         helpers.extend(function)
     for function in gen.x_round_fns.values():
