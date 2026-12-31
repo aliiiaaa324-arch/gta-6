@@ -833,6 +833,8 @@ def finish_text(r, text, w, passes, extra, base, path, lane_map=None):
         r["threadgroup_bytes"] = text_speed.mesh_tg_pack.tg_bytes(text)[0]
     elif r["stage"] in ("ps", "vs"):
         text, names = text_speed.shading(text)
+    elif r["stage"] == "cs":
+        text, names = text_speed.compute(text)
     r["passes"] = passes + [{"pass": n, "level": "msl"} for n in names]
     for ov in (p for p in passes if p["pass"] == "output_variants"):
         r["output_variants"] = {}

@@ -2,10 +2,10 @@
 """The fastest measured form of a text store's shaders (shaderc_msl.finish_text): the store recipe's MSL with the passes that
 paid on the Mac (STATUS.md, "mesh-speed worker"; d3d12_metal/STATUS.md, "two console lanes a thread"). Each pass is exact.
 
-  pixel, vertex             fp_inline, hash_memo
+  pixel, vertex             one_lookup, short_lookup, fp_inline, hash_memo
   mesh, two lanes a thread  the same; its staged outputs stay in threadgroup memory while they fit Metal's limits
   mesh, one lane a thread   its staged outputs in thread variables, the exchange rounds' passes, then the same
-  compute                   none: they made the world's hot kernels no faster
+  compute                   one_lookup, short_lookup, fp_inline (hash_memo costs a loop more than it saves there)
 
 A pass that does not know a text's shape leaves it alone and the others still run."""
 import os
@@ -17,10 +17,13 @@ sys.path.insert(1, os.path.join(HERE, "..", "..", "d3d12_metal", "tools"))
 import mesh_out_private  # noqa: E402
 import mesh_tg_pack  # noqa: E402
 import mspeed_passes  # noqa: E402
+import one_lookup  # noqa: E402
 import w64p_msl  # noqa: E402
 
 ROUNDS = ("chain_segments", "round_counts_simd", "barrier_tg_only", "simd_votes")
-SHADING = ("fp_inline", "hash_memo")
+SHADING = ("one_lookup", "short_lookup", "fp_inline", "hash_memo")
+COMPUTE = ("one_lookup", "short_lookup", "fp_inline")
+PASSES = {**mspeed_passes.PASSES, "one_lookup": one_lookup.one_lookup, "short_lookup": one_lookup.short_lookup}
 
 
 def apply(text, names):
@@ -28,7 +31,7 @@ def apply(text, names):
     done = []
     for name in names:
         try:
-            new, _ = mspeed_passes.PASSES[name](text)
+            new, _ = PASSES[name](text)
         except (AttributeError, KeyError, ValueError):
             continue
         if new != text:
@@ -41,6 +44,10 @@ def shading(text, entry="main0"):
     """A pixel or vertex text whose entry function is `entry`."""
     text, done = apply(text.replace(entry + "(", "main0("), SHADING)
     return text.replace("main0(", entry + "("), done
+
+
+def compute(text):
+    return apply(text, COMPUTE)
 
 
 def fits(text):

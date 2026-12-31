@@ -25,6 +25,7 @@ for var, name in (("SPIRV_CROSS", "spirv-cross"), ("SPIRV_AS", "spirv-as"), ("SP
     os.environ.setdefault("SHADERC_" + var, shutil.which(name) or name)
 sys.path[:0] = [HERE, TOOLS, os.path.join(ROOT, "d3d12_metal", "tools")]
 import mesh_tg_pack  # noqa: E402
+import one_lookup  # noqa: E402
 import synth_corpus  # noqa: E402
 import text_speed  # noqa: E402
 
@@ -144,7 +145,70 @@ def check_speed(store, man, t):
     fp = "#pragma clang fp contract(off) reassociate(off)"
     check("fp_inline" in passes["synth_ps_ids"] and fp in ids[:ids.find("namespace ofu")] and fp in ids[ids.find("namespace ofu"):],
           "a pixel shader's exact arithmetic is inlined, in its output variant too")
-    check(not any(p in ("fp_inline", "hash_memo") for p in passes["synth_cs"]), "compute shaders are left as they are")
+    helper = "[[clang::optnone]] T spvFMul(T l, T r)\n{\n    return fma(l, r, T(0));\n}\n"
+    check(text_speed.compute(helper + LOOKUP)[1] == ["one_lookup", "fp_inline"] and "hash_memo" not in passes["synth_cs"],
+          "a compute shader's too, and it has no memory for lookups")
+    check_lookups()
+
+
+LOOKUP = """uint _9(uint _1, uint _2, const device _19& _14)
+{
+    return _14._m0[((2166136261u ^ _1) * 16777619u) ^ _2];
+}
+kernel void main0(const device spvDescriptorSetBuffer3& spvDescriptorSet3 [[buffer(3)]], constant _22& _15 [[buffer(4)]], uint _16 [[thread_index]])
+{
+    uint _20 = _15._m0[0u];
+    uint _21;
+    _21 = _20;
+    uint _23 = 0u;
+    uint _30;
+    spvUnsafeArray<uint, 8> _50 = spvUnsafeArray<uint, 8>({ 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u });
+    _50[0u] = _20 + 1u;
+    use(_9(_50[0u], 3u, (*spvDescriptorSet3.m_14)));
+    _50[0u] = _50[0u] + 1u;
+    _50[1u] = _50[0u];
+    for (;;)
+    {
+        use(_9(_50[0u], 3u, (*spvDescriptorSet3.m_14)), _9(_50[1u], 3u, (*spvDescriptorSet3.m_14)));
+        _50[1u] = _50[0u] * 2u;
+        uint _24 = _9(_21, 7u, (*spvDescriptorSet3.m_14));
+        uint _25 = _9(_23, 7u, (*spvDescriptorSet3.m_14));
+        uint _26 = _15._m0[_23];
+        uint _27 = _9(_26, 7u, (*spvDescriptorSet3.m_14));
+        if (_24 > _25)
+        {
+            _30 = _27;
+            uint _28 = _9(_26, 7u, (*spvDescriptorSet3.m_14));
+            uint _29 = _9(_16, 8u, (*spvDescriptorSet3.m_14));
+            use(_28, _29, _30);
+        }
+        else
+        {
+            use(_9(_16, 9u, (*spvDescriptorSet3.m_14)), _9((*(device uint*)(_40)), 9u, (*spvDescriptorSet3.m_14)), 0u);
+        }
+        _23++;
+    }
+    use(_9(_20, 7u, (*spvDescriptorSet3.m_14)), _9(_30, 7u, (*spvDescriptorSet3.m_14)), _9(_26, 7u, (*spvDescriptorSet3.m_14)));
+}
+"""
+
+
+def check_lookups():
+    """one_lookup.py: what stands in front of the loop, what takes an earlier answer, and what stays."""
+    text, info = one_lookup.one_lookup(LOOKUP)
+    lines = [l.strip() for l in text.split("\n")]
+    loop, table = lines.index("for (;;)"), "(*spvDescriptorSet3.m_14))"
+    ahead = {l.split(" = ")[1][:-1]: l.split()[1] for l in lines[:loop] if "_lookup" in l}
+    check(set(ahead) == {"_9(%s, %s" % (w, table) for w in ("_20, 7u", "_16, 8u", "_16, 9u", "_50[0u], 3u")}, "lookups by words no round changes stand in front of the loop: %s" % sorted(ahead))
+    first = ahead["_9(_20, 7u, " + table]
+    check("uint _24 = %s;" % first in lines and lines[-3].startswith("use(%s, " % first), "a word that passes another on, and the same words after the loop, take that answer")
+    check("uint _25 = _9(_23, 7u, %s;" % table in lines and "_9((*(device uint*)(_40)), 9u, " + table in text, "a word that changes, or comes from memory, is looked up where it was")
+    third = next(l.split()[3][:-1] for l in lines if l.startswith("uint _27 = "))
+    check("uint %s = _9(_26, 7u, %s;" % (third, table) in lines[loop:] and "uint _28 = %s;" % third in lines, "one the round has looked up is not looked up again in it")
+    check(lines[-3].endswith("_9(_30, 7u, %s, _9(_26, 7u, %s);" % (table, table)), "but after the loop, where that answer is out of reach, it is")
+    check(lines[loop + 2] == "use(%s, _9(_50[1u], 3u, %s);" % (ahead["_9(_50[0u], 3u, " + table], table)
+          and lines[:loop].count("use(_9(_50[0u], 3u, %s);" % table) == 1, "a register with two values is looked up for each, once if the loop leaves it alone")
+    check(info == {"calls": 13, "left": 11}, "%s" % info)
 
 
 def main():
