@@ -73,7 +73,7 @@ MANIFEST_HEAD = "# shaderc_msl manifest v3 hash=fnv1a_fmix32 root=../..\n" + bat
 UNSUPPORTED_HEAD = "# shaders with no manifest row: name, stage, status, reason, where the scripts gave up\n"
 # Raised when what an older app made is wrong or slow. An app with other scripts and the same number keeps it and only tries the refused
 # shaders again, because making all of them takes a phone very long. tests/results.txt tells when the results change.
-EDITION = 4
+EDITION = 5
 
 
 # What textures.py makes the texture profile with. No shader depends on them.

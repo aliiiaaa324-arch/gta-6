@@ -129,7 +129,7 @@ def compare(work):
     made = entries_made(store)
     check(result["new"] and result["shaders"] == len(listed), "the list is new", result)
     check(all(listed.get(n, {}).get("stage") == s and not listed[n]["made"] for n, s in expected.items()), "every shader of the archive is in it")
-    check({"LeafMs", "CountMs", "ManyMs", "LanesCs"} == set(faster), "the computer makes the faster form of those for waves of 64", set(faster))
+    check({"LeafMs", "CountMs", "ManyMs", "LanesCs", "HalfCs"} == set(faster), "the computer makes the faster form of those for waves of 64", set(faster))
     check(set(made) == set(computer) and set(expected) <= set(made), "both ways translate the same shaders", set(made) ^ set(computer),
           set(expected) - set(made))
     for name in sorted(made):

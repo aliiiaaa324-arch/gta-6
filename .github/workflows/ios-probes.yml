@@ -10,6 +10,7 @@ on:
       - tools/ios/split_view_probe.c
       - .github/workflows/ios-probes.yml
       - "metal/**"
+      - "shaderc_msl/tests/half/**"
   workflow_dispatch:
 
 jobs:
@@ -70,6 +71,12 @@ jobs:
         run: |
           mkdir -p dump; export GTA6RT_TEST_DUMP_DIR=$PWD/dump
           ctest --test-dir build/metal --output-on-failure --timeout 120 -j 1 2>&1 | tee tests.txt || true
+      - name: The arithmetic that the title's shaders leave to the GPU
+        if: ${{ !cancelled() && matrix.where == 'mac' }}
+        run: |
+          DEVELOPER_DIR=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)/Contents/Developer; export DEVELOPER_DIR
+          clang++ -std=c++20 -O2 -fobjc-arc -framework Foundation -framework Metal shaderc_msl/tests/half/half_test.mm -o half_test
+          ./half_test shaderc_msl/tests/half/half.metal
       - name: Run in the Simulator
         if: ${{ !cancelled() && matrix.where == 'simulator' }}
         run: |

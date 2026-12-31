@@ -54,7 +54,7 @@ def write(folder, broken=False, without=(), changed=None):
     code = {name: title_shaders.code(name) for name in title_shaders.SHADERS}
     code.update(LeafMs=mesh("wave64_ms_leaf"), CountMs=mesh("wave64_ms_count"), ManyMs=mesh("wave64_ms_many"), FewPs=sum_ps(2),
                 ManyPs=sum_ps(24), LayoutVs=own("layout_vs"), TablePs=own("table_ps"), SharedCs=own("shared_cs"),
-                LanesCs=own("lanes_cs"), BuffersCs=own("buffers_cs"))
+                LanesCs=own("lanes_cs"), BuffersCs=own("buffers_cs"), HalfCs=own("half_cs"))
     target = C.signature(b"OSG1", [TARGET])
     shared = dict(registers=16, groups=1, shared=20000)
     box = {name: title_shaders.container(name) for name in title_shaders.SHADERS}
@@ -67,7 +67,8 @@ def write(folder, broken=False, without=(), changed=None):
     box["LayoutVs"] = C.container(C.fssm(code["LayoutVs"], False), "vs", C.signature(b"ISG1", layout),
                                   C.signature(b"OSG1", [POSITION] + coordinates(1)))
     box["SharedCs"] = C.container(C.fssm(code["SharedCs"], False, dispatch=C.dispatch_words((64, 1, 1), **shared)), "cs")
-    box["LanesCs"] = C.container(C.fssm(code["LanesCs"], False, dispatch=C.dispatch_words((128, 1, 1), registers=16, groups=1)), "cs")
+    for name, threads in (("LanesCs", 128), ("BuffersCs", 64), ("HalfCs", 64)):
+        box[name] = C.container(C.fssm(code[name], False, dispatch=C.dispatch_words((threads, 1, 1), registers=16, groups=1)), "cs")
     made = {name: title_shaders.stage(name) for name in box}
     box["TrianglePsAgain"], made["TrianglePsAgain"] = box["TrianglePs"], "ps"                 # one container under two names
     box.update({name: box[other] for name, other in (changed or {}).items()})

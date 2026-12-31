@@ -292,6 +292,7 @@ class Unsupported(Exception):
 
 
 class Gen:
+    apple_math = True         # leave to Apple's GPU what it does as the console does: half arithmetic, denormals, rounding (tests compare with False)
     lean_buffers = True       # buffer addresses and bounds in as few operations as we know (tests compare with False)
 
     def __init__(self, stage, hoist_reg_ptrs=False, cache_active=False):
@@ -353,6 +354,7 @@ class Gen:
         self.round_mode = False     # the program writes MODE.FP_ROUND[3:2] (f16/f64 rounding): kept in %mode_r16
         self.uses_fhalf = False        # %fhalf_g (0.5) constant
         self.uses_f64 = False
+        self.uses_half = False
         self.uses_fma_khr = False      # an OpFmaKHR was emitted: capability FMAKHR + extension SPV_KHR_fma
         self.uses_fma_khr32 = False    # ... on f32 (feature shaderFmaFloat32)
         self.uses_fma_khr64 = False    # ... on f64 (feature shaderFmaFloat64)
@@ -793,6 +795,8 @@ class Gen:
         samples and gathers, typed buffer loads): those are converted outside the VALU, so they stay round to
         nearest even and don't go through f16_pack2. f16_bits replaced #489's own f32_to_f16_int on 2026-11-22; the
         two gave the same bits on 30,648 inputs (every f32 exponent, ties, the subnormal and overflow edges, NaN)."""
+        if self.apple_math:
+            return self.f16_pack_native(f0, f1)
         lo = self.f16_bits(f0)
         hi = self.f16_bits(f1)
         hi_s, out = self.tmp(), self.tmp()
@@ -856,6 +860,8 @@ class Gen:
         v2, f = self.tmp(), self.tmp()
         self.emit(f"{v2} = OpExtInst %v2float %glsl UnpackHalf2x16 {u}")
         self.emit(f"{f} = OpCompositeExtract %float {v2} {1 if hi else 0}")
+        if self.apple_math and not apply_mods:
+            return self.modify_f(f, s), None, None
         ex, small, mant, mf, den, neg, isneg, sden, out = (self.tmp() for _ in range(9))
         h = self._f16_half_word(u, hi)
         self.emit(f"{ex} = OpBitwiseAnd %uint {h} {self.cu(0x7C00)}")
@@ -903,6 +909,8 @@ class Gen:
         NaN -> quiet NaN with the top payload bits kept; +-inf -> +-inf.
         ``exact_tiny``: the caller guarantees that every ``f`` below 2^-14 in magnitude is already an f16 value (a
         sum of two f16 values, without omod: a multiple of 2^-24), so that range needs no rounding."""
+        if self.apple_math:
+            return self.f16_pack_native(f, "%f0", rtz, is_z)
         t = self.tmp
         x, sgn, sg, a = t(), t(), t(), t()
         self.emit(f"{x} = OpBitcast %uint {f}")
@@ -975,6 +983,27 @@ class Gen:
         self.emit(f"{r5} = OpSelect %uint {isnan} {nanb} {r4}")
         self.emit(f"{res} = OpBitwiseOr %uint {r5} {sg}")
         return res
+
+    def f16_pack_native(self, lo, hi, rtz=False, is_z=None):
+        """Two f32 values as one %uint of two f16, rounded to nearest even by the GPU's own conversion (Apple's gives the bits of f16_bits
+        for every f32, NaN payloads aside: shaderc_msl/tests/half). Toward zero: one step back where that went away from zero."""
+        t = self.tmp
+        pair, r = t(), t()
+        self.emit(f"{pair} = OpCompositeConstruct %v2float {lo} {hi}")
+        self.emit(f"{r} = OpExtInst %uint %glsl PackHalf2x16 {pair}")
+        if rtz or is_z:
+            back, x, ax, af, over, step, z = t(), t(), t(), t(), t(), t(), t()
+            self.emit(f"{back} = OpExtInst %v2float %glsl UnpackHalf2x16 {r}")
+            self.emit(f"{x} = OpCompositeExtract %float {back} 0")
+            self.emit(f"{ax} = OpExtInst %float %glsl FAbs {x}")
+            self.emit(f"{af} = OpExtInst %float %glsl FAbs {lo}")
+            self.emit(f"{over} = OpFOrdGreaterThan %bool {ax} {af}")
+            if is_z:
+                over = self.emit_land(over, is_z)
+            self.emit(f"{step} = OpSelect %uint {over} {self.cu(1)} {self.cu(0)}")
+            self.emit(f"{z} = OpISub %uint {r} {step}")
+            r = z
+        return r
 
     def emit_and(self, v, k):
         r = self.tmp()
@@ -1433,6 +1462,14 @@ class Gen:
         format with at most 22 bits, so f16_bits gives the single-rounded f16. The FAdd/FMul carry NoContraction
         (no_contraction), so the driver can't fuse or reorder TwoSum."""
         t = self.tmp
+        if self.apple_math and not self.round_mode:
+            self.uses_half = True
+            hx, hy, hz, h, r = (t() for _ in range(5))
+            for a, b in ((hx, x), (hy, y), (hz, z)):
+                self.emit(f"{a} = OpFConvert %half {b}")
+            self.emit(f"{h} = OpExtInst %half %glsl Fma {hx} {hy} {hz}")
+            self.emit(f"{r} = OpFConvert %float {h}")
+            return r
         pr, s_, bb, sb, da, db, err = (t() for _ in range(7))
         self.emit(f"{pr} = OpFMul %float {x} {y}")
         self.emit(f"{s_} = OpFAdd %float {pr} {z}")
@@ -1562,6 +1599,8 @@ class Gen:
 
     def f16_pack2(self, lo, hi, exact_tiny=False):
         """Two f32 values -> one %uint of two f16 halves (lo | hi << 16), each rounded as f16_res, without PackHalf2x16."""
+        if self.apple_math and not self.round_mode:
+            return self.f16_pack_native(lo, hi)
         a, b, sh, r = self.f16_res(lo, exact_tiny), self.f16_res(hi, exact_tiny), self.tmp(), self.tmp()
         self.emit(f"{sh} = OpShiftLeftLogical %uint {b} {self.cu(16)}")
         self.emit(f"{r} = OpBitwiseOr %uint {a} {sh}")
@@ -5309,7 +5348,9 @@ class Gen:
                    b(f"OpLogicalAnd %bool {denorm} {neg}"), b(f"OpLogicalAnd %bool {is_zero} {neg}"),
                    b(f"OpLogicalAnd %bool {is_zero} {pos}"), b(f"OpLogicalAnd %bool {denorm} {pos}"),
                    b(f"OpLogicalAnd %bool {normal} {pos}"), b(f"OpLogicalAnd %bool {is_inf} {pos}")]
-        acc = "%false"
+        acc, known = "%false", self.imm_val(a[-1]) if self.apple_math and ty == "f32" else None
+        if known is not None:
+            acc, classes = self.classes_of_bits(u, absu, known & 0x3FF), []
         for i, c in enumerate(classes):
             bit = b(f"OpBitwiseAnd %uint {mask} {self.cu(1 << i)}")
             on = b(f"OpINotEqual %bool {bit} {self.cu(0)}")
@@ -5322,6 +5363,41 @@ class Gen:
             return
         r = b(f"OpSelect %uint {acc} {self.cu(0xFFFFFFFF)} {self.cu(0)}")
         self.mask_dst({"k": "special", "t": "vcc"} if len(a) == 2 else a[0], r)
+
+    def classes_of_bits(self, u, absu, mask):
+        """Whether the f32 bits ``u`` (``absu`` without the sign) are of one of the classes of the known mask of v_cmp_class_f32. By size
+        the classes stand in a row, so what is asked is a few ranges of a whole number."""
+        ends = [(0x7F800001, 0x7FBFFFFF), (0x7FC00000, 0x7FFFFFFF), (0x7F800000, 0x7F800000), (0x00800000, 0x7F7FFFFF), (0x00000001, 0x007FFFFF),
+                (0, 0), (0, 0), (0x00000001, 0x007FFFFF), (0x00800000, 0x7F7FFFFF), (0x7F800000, 0x7F800000)]
+        minus = [ends[i] for i in range(6) if mask >> i & 1]
+        plus = [ends[i] for i in (0, 1, 6, 7, 8, 9) if mask >> i & 1]
+        x, spans = (absu, plus) if sorted(minus) == sorted(plus) else (u, plus + [(lo + 0x80000000, hi + 0x80000000) for lo, hi in minus])
+        most, rows = 0x7FFFFFFF if x == absu else 0xFFFFFFFF, []
+        for lo, hi in sorted(spans):
+            if rows and rows[-1][1] + 1 == lo:
+                rows[-1][1] = hi
+            else:
+                rows.append([lo, hi])
+        acc = None
+        for lo, hi in rows:
+            if (lo, hi) == (0, most):
+                return "%true"
+            r, d = self.tmp(), x
+            if lo == hi:
+                self.emit(f"{r} = OpIEqual %bool {x} {self.cu(lo)}")
+            elif hi == most:
+                self.emit(f"{r} = OpUGreaterThanEqual %bool {x} {self.cu(lo)}")
+            else:
+                if lo:
+                    d = self.tmp()
+                    self.emit(f"{d} = OpISub %uint {x} {self.cu(lo)}")
+                self.emit(f"{r} = OpULessThanEqual %bool {d} {self.cu(hi - lo)}")
+            if acc is not None:
+                both = self.tmp()
+                self.emit(f"{both} = OpLogicalOr %bool {acc} {r}")
+                r = both
+            acc = r
+        return acc or "%false"
 
     @staticmethod
     def mod_int(mods, name, default):
@@ -7310,6 +7386,8 @@ class Gen:
         v_mad_legacy_f32 is the same VALU. Emulated as |x| < FLT_MIN -> copysign(0, x): inf and NaN compare
         false and pass through, and 0 keeps its sign. Counted over the corpus before writing this (SHADER-118):
         9,297 of the 26,503 shaders use at least one of the three, 440,858 occurrences (0.99% of the corpus)."""
+        if self.apple_math:
+            return f        # Apple's GPUs do this themselves in every f32 operation but min and max (shaderc_msl/tests/half)
         a, small, sign, z, r = (self.tmp() for _ in range(5))
         self.emit(f"{a} = OpExtInst %float %glsl FAbs {f}")
         self.emit(f"{small} = OpFOrdLessThan %bool {a} {self.fconst(2.0 ** -126)}")
@@ -7512,6 +7590,10 @@ class Gen:
         gives -1.0, +1.0 and 0x3f7fffff), and a NaN operand passes through unchanged (signalling ones too).
         fract(+-inf) is the negative quiet NaN 0xffc00000. Done here rather than left to the driver's f32 denormal
         handling, which Vulkan does not fix."""
+        if self.apple_math:      # flushes by itself and keeps a NaN one; its fract gives 1.0 for the tiny negative ones
+            r = self.tmp()
+            self.emit(f"{r} = OpExtInst %float %glsl {fn} {x}")
+            return self.fract_below_one(r) if fn == "Fract" else r
         bits, mag, exp, den, sgn, sz, xf, r = (self.tmp() for _ in range(8))
         self.emit(f"{bits} = OpBitcast %uint {x}")
         self.emit(f"{mag} = OpBitwiseAnd %uint {bits} {self.cu(0x7FFFFFFF)}")
@@ -7679,7 +7761,7 @@ class Gen:
 
     def _read_f16_minmax_srcs(self, srcs, sels, mods):
         """Read f16 min/max/med3 sources and track raw modified ``src0`` half when ``clamp`` is absent."""
-        if "clamp" in mods:
+        if "clamp" in mods or self.apple_math:     # all operands NaN: a NaN, of whatever payload
             return [self.f16_in(s, sel) for s, sel in zip(srcs, sels)], None, None
         in_bits = [self.f16_in_bits(s, sel, apply_mods=(i == 0)) for i, (s, sel) in enumerate(zip(srcs, sels))]
         vals = [v for v, _, _ in in_bits]
@@ -7700,6 +7782,19 @@ class Gen:
             lo = sel_u
         self.put_f16_bits(dst_op, lo, dhi)
 
+    @staticmethod
+    def const_float(s, half=None):
+        """The number a constant float operand is, abs and neg in it, or None: a register or a NaN. `half`: which half of it, of an f16 one."""
+        if s["k"] == "fimm":
+            f = s["v"]
+        elif s["k"] == "imm":
+            u = s["v"] & 0xFFFFFFFF
+            f = struct.unpack("<f", struct.pack("<I", u))[0] if half is None else struct.unpack("<e", struct.pack("<H", u >> (16 if half else 0) & 0xFFFF))[0]
+        else:
+            return None
+        f = abs(f) if s.get("abs") else f
+        return None if f != f or "sdwa_sel" in s else -f if s.get("neg") else f
+
     def med3_f(self, vals, srcs, sel=None):
         """v_med3_f32 / v_med3_f16 on the f32 values ``vals`` of operands ``srcs`` (``sel``: the f16 half each one
         reads). Without NaN: the median, NMin(NMax(z, NMin(x, y)), NMax(x, y)) — using NMax/NMin rather than FClamp
@@ -7707,6 +7802,13 @@ class Gen:
         are NaN. With any NaN operand the hardware returns min3(x, y, z) with the NaN-ignoring min (docs/design.md).
         An inline or literal constant that is not a NaN gets no OpIsNan; with no operand left to check there is no
         select."""
+        limits = [self.const_float(s, None if sel is None else sel[i]) for i, s in enumerate(srcs)]
+        if self.apple_math and limits.count(None) == 1:     # a clamp: of a NaN it is the lower limit, as min3 is
+            low, high = [v for _, v in sorted(((c, v) for c, v in zip(limits, vals) if c is not None), key=lambda e: e[0])]
+            up, r = self.tmp(), self.tmp()
+            self.emit(f"{up} = OpExtInst %float %glsl NMax {vals[limits.index(None)]} {low}")
+            self.emit(f"{r} = OpExtInst %float %glsl NMin {up} {high}")
+            return r
         x, y, z = vals
         lo, hi, m1, m = self.tmp(), self.tmp(), self.tmp(), self.tmp()
         self.emit(f"{lo} = OpExtInst %float %glsl NMin {x} {y}")
@@ -10072,7 +10174,7 @@ class Gen:
             ns = 3 if op == "v_pk_fma_f16" else 2
             sel, selhi = bits("op_sel", [0] * ns), bits("op_sel_hi", [1] * ns)
             nlo, nhi = bits("neg_lo", [0] * ns), bits("neg_hi", [0] * ns)
-            track_pk_nan = op in ("v_pk_min_f16", "v_pk_max_f16") and "clamp" not in mods
+            track_pk_nan = op in ("v_pk_min_f16", "v_pk_max_f16") and "clamp" not in mods and not self.apple_math
             pk_raw, pk_st, pk_h0 = ([], []), ([], []), []
             srcs = []
             for i in range(ns):
@@ -12140,7 +12242,16 @@ class Gen:
             self.scc_nonzero(r)
         elif op in ("v_fma_mixlo_f16", "v_fma_mixhi_f16"):
             vals = self.fma_mix_srcs(a, mods)
-            r = self.fma_mix_odd(*vals)
+            if self.apple_math and not self.round_mode:
+                # Of three halves the half multiply-add, as v_fma_f16. With an f32 among them the f32 one, rounded again: where that lies
+                # on the middle between two halves the last bit may be the other one, as the best f16 is no better there than its neighbour.
+                if "op_sel_hi:[1,1,1]" in mods:
+                    r = self.fma_f16_odd(*vals)
+                else:
+                    r = self.tmp()
+                    self.emit_fma(r, *vals)
+            else:
+                r = self.fma_mix_odd(*vals)
             r = self.clamp_f16(r, mods)
             self.f16_out(a[0], r, hi=(op == "v_fma_mixhi_f16"))
         elif op == "v_cvt_pk_u8_f32":
@@ -12208,6 +12319,13 @@ class Gen:
                 self.emit(f"{z} = OpSelect %float {nan} %f0 {f}")
                 self.emit(f"{c} = OpExtInst %float %glsl FClamp {z} {self.fconst(-1.0) if snorm else '%f0'} %f1")
                 scale = self.fconst(32767.0 if snorm else 65535.0)
+                if self.apple_math:
+                    # Beside a number whose last bit is worth 1 the multiply-add itself rounds the exact product to a whole number, ties to
+                    # even, and leaves it in the low bits.
+                    self.emit_fma(m, c, scale, self.fconst(12582912.0))
+                    self.emit(f"{h} = OpBitwiseAnd %uint {self.tou(m)} {self.cu(0xFFFF)}")
+                    halves.append(h)
+                    continue
                 self.emit(f"{m} = OpFMul %float {c} {scale}")
                 re_, nm, e, fl, fr, tie, epos, eneg, up, pick = (self.tmp() for _ in range(10))
                 self.emit(f"{re_} = OpExtInst %float %glsl RoundEven {m}")
@@ -12844,6 +12962,18 @@ class Gen:
             x = self.src_f(a[1])
             x_bits = self.tou(x)
             x_mag, x_neg, x_in_range, bound, safe_x_u, fl, signed, converted, result = (self.tmp() for _ in range(9))
+            if self.apple_math and op == "v_cvt_flr_i32_f32" and self.imm_val(a[1]) is None:     # of a NaN only the sign counts
+                low, nan = self.tmp(), self.tmp()
+                self.emit(f"{fl} = OpExtInst %float %glsl Floor {x}")
+                self.emit(f"{signed} = OpConvertFToS %int {fl}")
+                self.emit(f"{converted} = OpBitcast %uint {signed}")
+                self.emit(f"{low} = OpShiftRightLogical %uint {x_bits} {self.cu(31)}")
+                self.emit(f"{bound} = OpIAdd %uint {low} {self.cu(0x7FFFFFFF)}")
+                self.emit(f"{x_mag} = OpBitwiseAnd %uint {x_bits} {self.cu(0x7FFFFFFF)}")
+                self.emit(f"{nan} = OpUGreaterThan %bool {x_mag} {self.cu(0x7F800000)}")
+                self.emit(f"{result} = OpSelect %uint {nan} {bound} {converted}")
+                self.dst(a[0], result)
+                return
             self.emit(f"{x_mag} = OpBitwiseAnd %uint {x_bits} {self.cu(0x7FFFFFFF)}")
             self.emit(f"{x_in_range} = OpULessThan %bool {x_mag} {self.cu(0x4F000000)}")  # |x| < 2^31
             self.emit(f"{x_neg} = OpINotEqual %bool {x_bits} {x_mag}")
@@ -12873,6 +13003,14 @@ class Gen:
             self._validate_cvt32_valu(ins, op, mods, float_src=True, float_dst=False)
             # Compare binary32 words before converting: the raw SPIR-V conversion
             # must only see a representable operand, even when its result is discarded.
+            if self.apple_math and self.imm_val(a[1]) is None:      # saturates by itself, and makes a NaN zero
+                kind, r = ("U", "uint") if op == "v_cvt_u32_f32" else ("S", "int"), self.tmp()
+                self.emit(f"{r} = OpConvertFTo{kind[0]} %{kind[1]} {self.src_f(a[1])}")
+                if kind[0] == "S":
+                    signed, r = r, self.tmp()
+                    self.emit(f"{r} = OpBitcast %uint {signed}")
+                self.dst(a[0], r)
+                return
             bits = self.src_u(a[1])
             zero = self.cu(0)
             past_inf = self.cu(0x7F800001)
@@ -16710,6 +16848,8 @@ def assemble(gen):
         caps += [c for c in ("GroupNonUniform", "GroupNonUniformArithmetic") if c not in caps]
     if gen.uses_quad:
         caps += [c for c in ("GroupNonUniform", "GroupNonUniformQuad") if c not in caps]
+    if gen.uses_half:
+        caps.append("Float16")
     if gen.uses_f64:
         caps.append("Float64")
     if gen.uses_fma_khr:
@@ -17022,6 +17162,8 @@ def assemble(gen):
         gvars += ["%pc_tail = OpVariable %_ptr_Uniform_PcTail Uniform"]
     if gen.uses_fhalf:
         types += ["%fhalf_g = OpConstant %float 0.5"]
+    if gen.uses_half:
+        types += ["%half = OpTypeFloat 16"]
     if gen.uses_f64:
         types += ["%double = OpTypeFloat 64"]
     if gen.uses_f64 or gen.uses_clock:
