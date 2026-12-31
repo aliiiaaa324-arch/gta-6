@@ -1,0 +1,24 @@
+name: Between
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "probe/between" ]
+concurrency:
+  group: between
+  cancel-in-progress: true
+jobs:
+  between:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: A picture between two
+        run: |
+          sw_vers; ls -d /Applications/Xcode_26*.app | tail -1 || true
+          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1); [ -z "$X" ] || export DEVELOPER_DIR=$X/Contents/Developer
+          clang++ -std=c++20 -O2 -fobjc-arc -Imetal/include -framework Foundation -framework Metal metal/tests/test_between.mm metal/src/between.mm metal/src/own_programs.cpp -o between_test
+          MTL_DEBUG_LAYER=1 ./between_test
