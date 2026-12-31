@@ -6,6 +6,7 @@
 #include "fault_guard.h"
 
 #include <gta6rt/os.h>
+#include <gta6rt/thread_rank.h>
 #include <gta6rt/vm_outside.hpp>
 
 #include <dirent.h>
@@ -451,8 +452,9 @@ void* host_thread_main(void* p) {
 struct PoolWait {
     PTP_WAIT_CALLBACK callback;
     PVOID context;
+    HANDLE changed;  // auto-reset; set with each change of what follows, so that nobody has to look for one
     std::mutex mutex;
-    std::condition_variable cv;
+    std::condition_variable cv;  // a callback has returned
     HANDLE handle = nullptr;
     std::chrono::steady_clock::time_point timeout = std::chrono::steady_clock::time_point::max();
     std::uint64_t generation = 0;
@@ -462,26 +464,43 @@ struct PoolWait {
 };
 
 void pool_wait_main(PoolWait* w) {
+    using clock = std::chrono::steady_clock;
+    gta6rt::take_rank(gta6rt::Rank::submit);  // the value the title's threads wait for in memory passes here (d3d12_xs_device.cpp, FenceMirror)
     std::unique_lock lock(w->mutex);
     while (!w->closing) {
         if (!w->handle) {
-            w->cv.wait(lock);
+            lock.unlock();
+            rthost_WaitForSingleObject(w->changed, INFINITE);
+            lock.lock();
             continue;
         }
         const HANDLE h = w->handle;
         const auto timeout = w->timeout;
         const std::uint64_t generation = w->generation;
         lock.unlock();
-        // Sliced so that a re-arm or close is noticed; a signal is never consumed after the wait was replaced.
+        gta6rt_waitable* both[] = {os_waitable(w->changed), os_waitable(h)};
         DWORD result = WAIT_TIMEOUT;
-        for (;;) {
-            const auto now = std::chrono::steady_clock::now();
-            if (now >= timeout) break;
-            const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(timeout - now).count();
-            result = rthost_WaitForSingleObject(h, DWORD(std::min<long long>(left, 2)));
-            if (result != WAIT_TIMEOUT) break;
-            std::lock_guard check(w->mutex);
-            if (w->closing || w->generation != generation) break;
+        if (both[0] && both[1]) {
+            std::uint64_t left = GTA6RT_WAIT_INFINITE;
+            if (timeout != clock::time_point::max())
+                left = std::uint64_t(std::max<long long>(0, std::chrono::duration_cast<std::chrono::nanoseconds>(timeout - clock::now()).count()));
+            std::uint32_t index = 0;
+            const gta6rt_status s = gta6rt_wait_any(both, 2, left, &index);
+            if (s == 0) {  // changed; the handle's signal is still there
+                lock.lock();
+                continue;
+            }
+            result = s == 1 ? WAIT_OBJECT_0 : WAIT_TIMEOUT;
+        } else {  // a timer or another object of this file: in slices, for the change
+            for (;;) {
+                const auto now = clock::now();
+                if (now >= timeout) break;
+                const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(timeout - now).count();
+                result = rthost_WaitForSingleObject(h, DWORD(std::min<long long>(left, 2)));
+                if (result != WAIT_TIMEOUT) break;
+                std::lock_guard check(w->mutex);
+                if (w->closing || w->generation != generation) break;
+            }
         }
         lock.lock();
         if (w->closing) break;
@@ -944,7 +963,7 @@ BOOL rthost_SetWaitableTimer(HANDLE timer, const LARGE_INTEGER* due, LONG period
 
 PTP_WAIT rthost_CreateThreadpoolWait(PTP_WAIT_CALLBACK callback, PVOID context, PTP_CALLBACK_ENVIRON) {
     if (!callback) return nullptr;
-    auto* w = new PoolWait{callback, context};
+    auto* w = new PoolWait{callback, context, rthost_CreateEventW(nullptr, FALSE, FALSE, nullptr)};
     w->worker = std::thread(&pool_wait_main, w);
     return reinterpret_cast<PTP_WAIT>(w);
 }
@@ -960,7 +979,7 @@ void rthost_SetThreadpoolWait(PTP_WAIT wait, HANDLE handle, PFILETIME timeout) {
         const LONGLONG t = (LONGLONG(timeout->dwHighDateTime) << 32) | timeout->dwLowDateTime;
         if (t <= 0) w->timeout = std::chrono::steady_clock::now() + std::chrono::nanoseconds(-t * 100);
     }
-    w->cv.notify_all();
+    rthost_SetEvent(w->changed);
 }
 
 void rthost_WaitForThreadpoolWaitCallbacks(PTP_WAIT wait, BOOL cancel_pending) {
@@ -970,6 +989,7 @@ void rthost_WaitForThreadpoolWaitCallbacks(PTP_WAIT wait, BOOL cancel_pending) {
     if (cancel_pending) {
         ++w->generation;
         w->handle = nullptr;
+        rthost_SetEvent(w->changed);
     }
     if (w->worker.get_id() == std::this_thread::get_id()) return;
     w->cv.wait(lock, [w] { return !w->in_callback; });
@@ -983,12 +1003,13 @@ void rthost_CloseThreadpoolWait(PTP_WAIT wait) {
         w->closing = true;
         w->handle = nullptr;
     }
-    w->cv.notify_all();
+    rthost_SetEvent(w->changed);
     if (w->worker.get_id() == std::this_thread::get_id()) {
         w->worker.detach();  // closed from its own callback: the worker loop sees `closing` and ends; w leaks
         return;
     }
     w->worker.join();
+    rthost_CloseHandle(w->changed);
     delete w;
 }
 

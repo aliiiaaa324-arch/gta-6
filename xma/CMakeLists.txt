@@ -81,7 +81,7 @@ add_dependencies(gta6rt_xma_decoder gta6rt_xma_decoder_build)
 
 add_library(gta6rt_xma STATIC src/engine.cpp)
 add_dependencies(gta6rt_xma gta6rt_xma_decoder_build)
-target_include_directories(gta6rt_xma PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_include_directories(gta6rt_xma PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include" PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../include")
 target_compile_features(gta6rt_xma PUBLIC cxx_std_20)
 target_compile_options(gta6rt_xma PRIVATE -Wall -Wextra)
 target_compile_definitions(gta6rt_xma INTERFACE GTA6RT_HAVE_XMA=1)

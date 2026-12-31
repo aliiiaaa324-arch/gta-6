@@ -12,6 +12,9 @@
 #include "stage.h"
 
 #include "../../../metal/src/mtl_internal.h"
+#include "../../../metal/src/poll_pace.h"
+
+#include <gta6rt/thread_rank.h>
 
 #include <algorithm>
 #include <atomic>
@@ -132,21 +135,29 @@ private:
         return *slot;
     }
 
+    metal::ValuePump& pump() { return static_cast<metal::MetalDevice&>(dev_).pump(); }
+
     void release(const Job& j) {
         __atomic_store_n(&done_cpu_[j.slot], j.n, __ATOMIC_RELEASE);
+        pump().look();
     }
 
     void run() {
         pthread_setname_np("gta6rt-upscale");
+        gta6rt::take_rank(gta6rt::Rank::submit);  // the rest of the title's frame waits for this thread
+        leonida::PollPace pace(std::chrono::microseconds(50), std::chrono::microseconds(1000));
         auto report_at = clock_type::now() + std::chrono::seconds(10);
         for (;;) {
             std::vector<Job> ready;
+            auto rest = std::chrono::microseconds::max();
             {
                 std::unique_lock lock(mutex_);
                 if (pending_.empty()) cv_.wait_for(lock, std::chrono::milliseconds(200));
+                const auto now = clock_type::now();
                 for (auto it = pending_.begin(); it != pending_.end();) {
                     const std::uint64_t g = __atomic_load_n(const_cast<std::uint64_t*>(&gate_cpu_[it->slot]), __ATOMIC_ACQUIRE);
                     if (g >= it->n) {
+                        pace.came(now - it->queued);
                         ready.push_back(std::move(*it));
                         it = pending_.erase(it);
                     } else if (ms_since(it->queued) > 30000.0) {
@@ -156,6 +167,7 @@ private:
                         release(*it);
                         it = pending_.erase(it);
                     } else {
+                        rest = std::min(rest, pace.rest(now - it->queued));
                         ++it;
                     }
                 }
@@ -166,12 +178,7 @@ private:
                 report();
                 report_at = clock_type::now() + std::chrono::seconds(10);
             }
-            bool idle;
-            {
-                std::lock_guard lock(mutex_);
-                idle = pending_.empty();
-            }
-            if (ready.empty() && !idle) std::this_thread::sleep_for(std::chrono::microseconds(50));
+            if (ready.empty() && rest != std::chrono::microseconds::max()) std::this_thread::sleep_for(rest);
         }
     }
 
@@ -256,6 +263,7 @@ private:
         const std::uint64_t frame = j.frame.id;
         const double budget = budget_ms_;
         std::uint64_t* done = done_cpu_;
+        metal::ValuePump* pump = &this->pump();
         const std::string dir = dump_dir_;
         const auto commit_time = clock_type::now();
         {
@@ -273,6 +281,7 @@ private:
                 counters().ran.fetch_add(1);
             }
             __atomic_store_n(&done[slot], n, __ATOMIC_RELEASE);
+            pump->look();
             if (probe && b.status != MTLCommandBufferStatusError)
                 std::fprintf(stderr, "[upscale] probe frame %llu (n %llu, reset %d): %s\n", static_cast<unsigned long long>(frame),
                              static_cast<unsigned long long>(n), int(reset), MetalUpscaler::probe_stats(probe).c_str());

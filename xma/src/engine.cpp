@@ -1,5 +1,7 @@
 #include "gta6rt/xma.h"
 
+#include <gta6rt/thread_rank.h>
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -684,7 +686,8 @@ private:
         stats_.workers.store(0);
     }
 
-    void worker( uint32_t k, uint32_t n) {
+    void worker(uint32_t k, uint32_t n) {
+        gta6rt::take_rank(gta6rt::Rank::decode);
         const int interval = env_int("GTA6RT_XMA_LOG_INTERVAL", 10);
         uint64_t next_summary = now_ns() + uint64_t(std::max(interval, 1)) * 1000000000ull;
         uint64_t seen = 0, last_frames = 0;

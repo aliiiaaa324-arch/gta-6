@@ -63,6 +63,8 @@
 #include <windows.h>
 #include <d3d12.h>
 
+#include <gta6rt/thread_rank.h>
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -685,10 +687,12 @@ private:
     }
 
     static DWORD WINAPI pump_main(LPVOID self) {
+        gta6rt::take_rank(gta6rt::Rank::submit);  // it opens the gates the queues wait at
         static_cast<Pump*>(self)->run();
         return 0;
     }
     static DWORD WINAPI releaser_main(LPVOID self) {
+        gta6rt::take_rank(gta6rt::Rank::submit);
         static_cast<Pump*>(self)->release_loop();
         return 0;
     }

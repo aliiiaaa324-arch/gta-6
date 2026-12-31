@@ -18,6 +18,13 @@
 
 #include "record_locate.h"
 
+#include <gta6rt/thread_rank.h>
+
+#ifdef __APPLE__
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
+
 // GTA6RT_METAL_TSHARP_SCAN=1: finds the T#s that material pixel shaders read from tables the layer never sees by reading the
 // title's memory, so the miss feed needs no shader rows. Two threads of their own (never the present thread):
 // - discovery, at world entry and then every GTA6RT_METAL_TSHARP_SCAN_EVERY_S (10) seconds, walks the title ranges (alias
@@ -26,6 +33,8 @@
 //   pass stopped; the runs are kept as regions (neighbours merged, GTA6RT_METAL_TSHARP_SCAN_REGION_MB (64) in all);
 // - maintenance, every GTA6RT_METAL_TSHARP_SCAN_MAINT_MS (500) ms, reads the regions only and hands every T# whose exact
 //   words the layer holds no image entry for to the feed.
+// Both leave out pages that are not in memory where GTA6RT_METAL_TSHARP_SCAN_ABSENT is 0 (on the iPhone, whose title memory is files: a look at
+// all of it would read back from the storage what was put there to make room).
 namespace tsharp_scan {
 
 using Words = std::array<std::uint32_t, 8>;
@@ -82,6 +91,11 @@ public:
         disc_every_ = std::chrono::milliseconds(env("GTA6RT_METAL_TSHARP_SCAN_EVERY_S", 10) * 1000);
         maint_every_ = std::chrono::milliseconds(std::max<std::uint64_t>(50, env("GTA6RT_METAL_TSHARP_SCAN_MAINT_MS", 500)));
         region_cap_ = env("GTA6RT_METAL_TSHARP_SCAN_REGION_MB", 64) << 20;
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+        read_absent_ = env("GTA6RT_METAL_TSHARP_SCAN_ABSENT", 0) != 0;
+#else
+        read_absent_ = env("GTA6RT_METAL_TSHARP_SCAN_ABSENT", 1) != 0;
+#endif
         discovery_ = std::thread([this] { discovery_loop(); });
         maintenance_ = std::thread([this] { maintenance_loop(); });
     }
@@ -161,6 +175,25 @@ private:
         }
     }
 
+    // The first `n` bytes from `at` that are all in memory, or all not.
+    std::size_t same_run(std::uint64_t at, std::size_t n, bool& in_memory) const {
+        in_memory = true;
+#ifdef __APPLE__
+        if (read_absent_) return n;
+        static const std::uint64_t page = std::uint64_t(::getpagesize());
+        const std::uint64_t first = at & ~(page - 1), pages = (at + n - first + page - 1) / page;
+        char state[kChunk / kPage + 1];
+        if (pages > sizeof state || ::mincore(reinterpret_cast<const void*>(first), std::size_t(pages * page), state)) return n;
+        in_memory = state[0] & MINCORE_INCORE;
+        std::uint64_t same = 1;
+        while (same < pages && bool(state[same] & MINCORE_INCORE) == in_memory) ++same;
+        return std::size_t(std::min<std::uint64_t>(n, first + same * page - at));
+#else
+        (void)at;
+        return n;
+#endif
+    }
+
     bool quick(const std::uint8_t* p) const {
         std::uint32_t w0, w1, w3;
         std::memcpy(&w0, p, 4);
@@ -228,10 +261,18 @@ private:
                     end = std::min(end, hi);
                 }
                 while (at < end && !cut) {
-                    const std::size_t n = std::size_t(std::min<std::uint64_t>(kChunk, end - at)) & ~std::size_t(kRecord - 1);
+                    std::size_t n = std::size_t(std::min<std::uint64_t>(kChunk, end - at)) & ~std::size_t(kRecord - 1);
                     if (!n) {
                         at = end;
                         break;
+                    }
+                    bool in_memory;
+                    n = same_run(at, n, in_memory);
+                    if (!in_memory) {
+                        flush();
+                        reached = at += n;
+                        if (std::chrono::duration<double>(clock::now() - began).count() > disc_seconds_cap_) cut = true;
+                        continue;
                     }
                     const auto scan_piece = [&](std::uint64_t base, std::size_t bytes) {
                         if (run_len && run_end != base) flush();
@@ -288,6 +329,7 @@ private:
     }
 
     void discovery_loop() {
+        gta6rt::take_rank(gta6rt::Rank::idle);
         while (!stopping() && !world()) wait(std::chrono::milliseconds(100));
         while (!stopping()) {
             const auto began = clock::now();
@@ -328,9 +370,17 @@ private:
         for (const Range& region : regions) {
             const std::size_t before = found.size();
             std::uint64_t faulted = 0, read = 0;
+            bool absent = false;
             for (std::uint64_t at = region.first; at < region.second;) {
-                const std::size_t n = std::size_t(std::min<std::uint64_t>(kChunk, region.second - at)) & ~std::size_t(kRecord - 1);
+                std::size_t n = std::size_t(std::min<std::uint64_t>(kChunk, region.second - at)) & ~std::size_t(kRecord - 1);
                 if (!n) break;
+                bool in_memory;
+                n = same_run(at, n, in_memory);
+                if (!in_memory) {
+                    absent = true;
+                    at += n;
+                    continue;
+                }
                 const auto take = [&](std::size_t bytes_in) {
                     read += bytes_in;
                     for (std::size_t j = 0; j + kRecord <= bytes_in; j += kRecord) {
@@ -354,6 +404,7 @@ private:
             }
             bytes += read;
             faults += faulted;
+            if (absent) continue;  // its records may be in the part that is not there
             const bool empty = found.size() == before;
             std::uint32_t& misses = empty_[region.first];
             misses = empty ? misses + 1 : 0;
@@ -440,6 +491,7 @@ private:
     }
 
     void maintenance_loop() {
+        gta6rt::take_rank(gta6rt::Rank::idle);
         buffer_.resize(kChunk);
         while (!stopping() && !world()) wait(std::chrono::milliseconds(100));
         while (!stopping()) {
@@ -450,7 +502,7 @@ private:
         }
     }
 
-    bool started_ = false;
+    bool started_ = false, read_absent_ = true;
     Hooks hooks_;
     std::uint64_t disc_bytes_cap_ = 0, region_cap_ = 0;
     double disc_seconds_cap_ = 0;

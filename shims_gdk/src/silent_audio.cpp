@@ -17,6 +17,7 @@
 #include <propidl.h>
 #include <propsys.h>
 #include <spatialaudioclient.h>
+#include <gta6rt/thread_rank.h>
 
 #if defined(GTA6RT_HAVE_AUDIO_OUT)
 #include <gta6rt/audio_out.h>
@@ -212,6 +213,7 @@ public:
 
 private:
     void run() {
+        gta6rt::take_rank(gta6rt::Rank::sound);
         const int64_t f = qpc_frequency();
         const int64_t step = period_hns_ * f / 10000000;
         int64_t next = qpc_now() + step;
@@ -271,6 +273,7 @@ public:
 
 private:
     void run() {
+        gta6rt::take_rank(gta6rt::Rank::sound);
         for (uint32_t n = 1; !stopping_.load(); ++n) {
             gta6rt_audio_stream_wait_progress(stream_, 5);
             if (!stopping_.load()) tick_(context_);

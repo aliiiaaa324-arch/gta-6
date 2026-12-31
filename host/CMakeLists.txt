@@ -1,6 +1,6 @@
 # The gta6rt executable. Owned by the integrator. verify.sh s1 reads build/macos/gta6rt (x86_64 tree).
 set(_gta6rt_host_sources src/main.cpp src/trace.cpp src/window_shim.cpp src/d3d12_trace_switch.cpp src/title_watch.cpp
-  src/title_fixes.cpp src/title_graphics.cpp src/title_values.cpp)
+  src/title_fixes.cpp src/title_graphics.cpp src/title_threads.cpp src/title_values.cpp)
 list(APPEND _gta6rt_host_sources src/governor/governor.cpp src/governor/title_hooks.cpp src/governor/gpu_metal.mm)
 if(GTA6RT_ARCH STREQUAL "x86_64")
   list(APPEND _gta6rt_host_sources src/trace_x86_64.S)

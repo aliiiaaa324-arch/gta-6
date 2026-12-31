@@ -87,6 +87,7 @@ jobs:
           done
           clang++ -std=c++20 -O1 -Wall -Wextra metal/tests/wire_ready_test.cpp -o /tmp/wire_ready_test && /tmp/wire_ready_test
           clang++ -std=c++20 -O1 -Wall -Wextra metal/tests/front_gate_test.cpp -o /tmp/front_gate_test && /tmp/front_gate_test
+          clang++ -std=c++20 -O1 -Wall -Wextra metal/tests/poll_pace_test.cpp -o /tmp/poll_pace_test && /tmp/poll_pace_test
           clang++ -std=c++20 -O1 -Wall -Wextra metal/tests/compile_again_test.cpp -o /tmp/compile_again_test && /tmp/compile_again_test
           clang++ -std=c++20 -O1 -Id3d12_metal/src d3d12_metal/tests/frame_pacer_console_test.cpp -o /tmp/frame_pacer_console_test
           env -u GTA6RT_FRAME_STATS /tmp/frame_pacer_console_test
@@ -241,6 +242,8 @@ jobs:
           /tmp/title_graphics_test
           clang++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined host/tests/title_values_test.cpp host/src/title_values.cpp -o /tmp/title_values_test
           /tmp/title_values_test
+          clang++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined -Iinclude host/tests/title_threads_test.cpp host/src/title_threads.cpp -o /tmp/title_threads_test
+          /tmp/title_threads_test
       - name: Console lines test (which printed lines are errors and warnings, the store that keeps them, the reader of the growing log)
         run: |
           clang++ -std=c++20 -Wall -Wextra -Werror -pthread -fsanitize=address,undefined ios/App/tests/log_lines_test.cpp ios/App/LogLines.cpp -o /tmp/log_lines_test

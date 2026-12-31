@@ -35,6 +35,8 @@ struct gta6rt_thread {
     void* slots[8] = {};
     char name[64] = {};
     int priority = 0;
+    uint32_t role = 0;      // gta6rt_thread_ranks; 0: none
+    int system_priority = 31;
     gta6rt_thread_fn fn = nullptr;
     void* arg = nullptr;
     bool guest = false, adopted = false, started = false, finished = false, hooks_ran = false;
@@ -66,6 +68,7 @@ pthread_mutex_t g_reg_mx = PTHREAD_MUTEX_INITIALIZER;
 std::unordered_map<uint32_t, gta6rt_thread*>* g_registry;
 gta6rt_thread_hooks g_hooks;
 bool g_have_hooks;
+gta6rt_thread_ranks g_ranks;
 pthread_key_t g_key;
 pthread_once_t g_key_once = PTHREAD_ONCE_INIT;
 
@@ -107,11 +110,13 @@ void fill_stack_bounds(gta6rt_thread* t) {
 // What a priority of Win32's gives: "below normal" and "lowest" stay under a thread's default of 31, "idle" gets that of utility
 // work, "time critical" (the title's sound) the top for applications. "Above normal" and "highest" get the default, because the
 // title's job threads ask for them and spin while they wait, over the threads that make its frames (seen in Darner and Mandy on
-// PCs). All of them share time, so that none is shut out. Under g_wait_mx.
+// PCs). All of them share time, so that none is shut out. A thread with a role (gta6rt_thread_ranks) follows that. Under g_wait_mx.
 void apply_priority_locked(gta6rt_thread* t) {
     const int p = t->priority;
     sched_param param = {};
-    param.sched_priority = p >= THREAD_PRIORITY_TIME_CRITICAL ? 47 : p >= 0 ? 31 : p > THREAD_PRIORITY_IDLE ? 25 : 20;
+    param.sched_priority = t->role ? g_ranks.system_priority(t->role, p, g_ranks.user)
+                           : p >= THREAD_PRIORITY_TIME_CRITICAL ? 47 : p >= 0 ? 31 : p > THREAD_PRIORITY_IDLE ? 25 : 20;
+    t->system_priority = param.sched_priority;
     const int r = pthread_setschedparam(t->pt, SCHED_OTHER, &param);
     static std::atomic<bool> logged{false};
     if (r && !logged.exchange(true)) OS_LOG(GTA6RT_LOG_WARN, "thread %#x: priority %d is not taken: %s", t->tid, p, strerror(r));
@@ -176,8 +181,14 @@ void* trampoline(void* p) {
     if (t->name[0]) pthread_setname_np(t->name);
     pthread_mutex_lock(&g_wait_mx);
     while (t->start_suspend > 0) pthread_cond_wait(&t->gate_cv, &g_wait_mx);
+    if (g_ranks.role && t->guest) {
+        pthread_mutex_unlock(&g_wait_mx);
+        t->role = g_ranks.role(t->name, t->win_start, t->win_param, g_ranks.user);
+        pthread_mutex_lock(&g_wait_mx);
+        while (t->start_suspend > 0) pthread_cond_wait(&t->gate_cv, &g_wait_mx);
+    }
     t->started = true;
-    if (t->priority) apply_priority_locked(t);
+    if (t->priority || t->role) apply_priority_locked(t);
     pthread_mutex_unlock(&g_wait_mx);
     // Names set while the thread was suspended, or the guest start address for unnamed title threads (profiling).
     char start_name[24];
@@ -321,6 +332,12 @@ gta6rt_status gta6rt_thread_set_hooks(const gta6rt_thread_hooks* hooks) {
     return GTA6RT_OK;
 }
 
+gta6rt_status gta6rt_thread_set_ranks(const gta6rt_thread_ranks* ranks) {
+    if (ranks && (!ranks->role || !ranks->system_priority)) return GTA6RT_E_INVALID_ARG;
+    g_ranks = ranks ? *ranks : gta6rt_thread_ranks{};
+    return GTA6RT_OK;
+}
+
 gta6rt_status gta6rt_thread_create(const gta6rt_thread_desc* desc, gta6rt_thread** out) {
     if (!desc || !desc->fn) return GTA6RT_E_INVALID_ARG;
     gta6rt_thread* t = alloc_thread();
@@ -444,18 +461,19 @@ gta6rt_status gta6rt_thread_set_priority(gta6rt_thread* t, int win32_priority) {
 }
 
 // Sleep(0) and SwitchToThread. A thread that yields again and again in a tight loop waits for something: after 128 in a row, none more than
-// 200 us after the last, its further ones rest for LEONIDA_YIELD_NAP_US (250 on the iPhone, which has two fast cores to share; 0 elsewhere).
-// What it waits for is seen that much later at most. From BareMetalVI-iOS (GPL-3.0, crates/baremetal-hle/src/host_posix.rs).
+// 200 us after the last, its further ones rest for LEONIDA_YIELD_NAP_US (on the iPhone, which has two fast cores to share, 1000, and 250 for
+// a thread that stands over the job workers; 0 elsewhere). What it waits for is seen that much later at most. From BareMetalVI-iOS
+// (GPL-3.0, crates/baremetal-hle/src/host_posix.rs).
 void gta6rt_thread_yield(void) {
-    static const uint64_t nap = [] {
-#if defined(__APPLE__) && TARGET_OS_IPHONE
-        uint64_t us = 250;
-#else
-        uint64_t us = 0;
-#endif
-        if (const char* v = getenv("LEONIDA_YIELD_NAP_US")) us = strtoul(v, nullptr, 10);
-        return (us < 10000 ? us : 10000) * 1000;
+    static const uint64_t given = [] {
+        const char* v = getenv("LEONIDA_YIELD_NAP_US");
+        return v ? std::min<uint64_t>(strtoul(v, nullptr, 10), 10000) * 1000 : UINT64_MAX;
     }();
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+    const uint64_t nap = given != UINT64_MAX ? given : t_self && t_self->system_priority > 31 ? 250000 : 1000000;
+#else
+    const uint64_t nap = given != UINT64_MAX ? given : 0;
+#endif
     thread_local uint64_t last = 0;
     thread_local uint32_t in_a_row = 0;
     if (!nap) {

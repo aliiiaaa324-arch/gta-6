@@ -182,6 +182,33 @@ static int system_priority() {
 }
 static DWORD WINAPI own_priority(LPVOID) { return (DWORD)system_priority(); }
 
+static DWORD priority_of_new_thread(LPVOID role, int asked) {
+    HANDLE h = CreateThread(nullptr, 0, own_priority, role, CREATE_SUSPENDED, nullptr);
+    CHECK(SetThreadPriority(h, asked));
+    ResumeThread(h);
+    CHECK_EQ(WaitForSingleObject(h, 10000), WAIT_OBJECT_0);
+    DWORD at = 0;
+    CHECK(GetExitCodeThread(h, &at));
+    CloseHandle(h);
+    return at;
+}
+
+static uint32_t role_by_parameter(const char*, gta6rt_gva start, uint64_t param, void*) { return start ? (uint32_t)param : 0; }
+static int priority_by_role(uint32_t role, int asked, void*) { return role == 1 ? 46 : asked > 0 ? 37 : 22; }
+
+static void test_ranks() {
+    SECTION("ranks: what a thread is for decides over the priority it asks for");
+    const DWORD plain = priority_of_new_thread(nullptr, THREAD_PRIORITY_BELOW_NORMAL);
+    const gta6rt_thread_ranks ranks = {role_by_parameter, priority_by_role, nullptr};
+    CHECK_EQ(gta6rt_thread_set_ranks(&ranks), GTA6RT_OK);
+    CHECK_EQ(priority_of_new_thread((LPVOID)1, THREAD_PRIORITY_BELOW_NORMAL), 46u);
+    CHECK_EQ(priority_of_new_thread((LPVOID)2, THREAD_PRIORITY_HIGHEST), 37u);
+    CHECK_EQ(priority_of_new_thread((LPVOID)2, THREAD_PRIORITY_LOWEST), 22u);
+    CHECK_EQ(priority_of_new_thread(nullptr, THREAD_PRIORITY_BELOW_NORMAL), plain);  // no role
+    CHECK_EQ(gta6rt_thread_set_ranks(nullptr), GTA6RT_OK);
+    CHECK_EQ(priority_of_new_thread((LPVOID)1, THREAD_PRIORITY_BELOW_NORMAL), plain);
+}
+
 static void test_priority_affinity() {
     SECTION("priority, affinity, ideal processor, description");
     HANDLE self = GetCurrentThread();
@@ -552,6 +579,7 @@ int main() {
     test_priority_affinity();
     test_yields();
     test_tls_fls();
+    test_ranks();
     test_hooks_and_direct_api();
     test_invoker();
     test_apc_and_abandon();

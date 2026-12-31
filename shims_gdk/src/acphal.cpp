@@ -16,6 +16,8 @@
 
 #include <windows.h>
 
+#include <gta6rt/thread_rank.h>
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -765,6 +767,7 @@ private:
     }
 
     void worker_loop(const std::atomic<bool>& stop) {
+        gta6rt::take_rank(gta6rt::Rank::decode);
         const auto stopped = [&stop]() { return stop.load(std::memory_order_acquire); };
         for (;;) {
             {

@@ -6,6 +6,7 @@
 #include "title_texture_memory.h"
 #include "title_va_alias.h"
 
+#include <gta6rt/thread_rank.h>
 #include <gta6rt_metal/metal_backend.h>
 
 #include <algorithm>
@@ -1133,7 +1134,7 @@ std::uint64_t MetalQueue::run(Deferred& op, Waits& waits) {
 // after_held) until it has run; then the worker pumps, since a Signal it submitted may release other queues' work.
 void MetalQueue::worker_main() {
     pthread_setname_np("gta6rt metal release");
-    pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);  // every frame passes here: before the title's job threads
+    if (!gta6rt::take_rank(gta6rt::Rank::submit)) pthread_set_qos_class_self_np(QOS_CLASS_USER_INITIATED, 0);
     for (;;) {
         Deferred op;
         {

@@ -1,5 +1,7 @@
 #include "internal.h"
 
+#include <gta6rt/thread_rank.h>
+
 #include <os/lock.h>
 #include <os/os_sync_wait_on_address.h>
 
@@ -323,6 +325,7 @@ void timer_arm_locked(gta6rt_waitable* w);
 
 void* timer_main(void*) {
     pthread_setname_np("gta6rt-timers");
+    gta6rt::take_rank(gta6rt::Rank::frame);  // sleeping threads of the title are woken from here
     pthread_mutex_lock(&g_wait_mx);
     for (;;) {
         uint64_t now = monotonic_ns();

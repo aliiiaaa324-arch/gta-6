@@ -2,6 +2,8 @@
 
 #include "media_common.h"
 
+#include <gta6rt/thread_rank.h>
+
 #include <pthread.h>
 
 #include <algorithm>
@@ -919,6 +921,7 @@ void Engine::stop_thread() {
 void Engine::thread_main() {
     engine_thread_marker_.store(self_marker());
     pthread_setname_np("xaudio2");
+    gta6rt::take_rank(gta6rt::Rank::sound);
     std::vector<float> buf;
     while (!thread_stop_.load()) {
         if (!output_->wait_ready()) break;

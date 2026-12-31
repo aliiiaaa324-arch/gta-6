@@ -15,6 +15,8 @@
 #include <cerrno>
 #include <d3d12.h>
 
+#include <gta6rt/thread_rank.h>
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -774,6 +776,7 @@ private:
     }
     void loop() {
         if (io_policy().qos) pthread_set_qos_class_self_np(static_cast<qos_class_t>(io_policy().qos), 0);
+        else gta6rt::take_rank(gta6rt::Rank::load);
         std::unique_lock lock(mutex_);
         for (;;) {
             ready_.wait(lock, [&] { return !jobs_.empty(); });

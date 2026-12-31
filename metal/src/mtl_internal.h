@@ -805,6 +805,7 @@ public:
     ~ValuePump();
     void add(const volatile void* address, std::uint32_t bytes, std::uint64_t value, WaitCompare compare,
              id<MTLSharedEvent> gate, std::uint64_t gate_value);
+    void look();  // the CPU has just written one of the values
 
 private:
     void run();
@@ -815,6 +816,7 @@ private:
         WaitCompare compare;
         id<MTLSharedEvent> gate;
         std::uint64_t gate_value;
+        std::chrono::steady_clock::time_point since;
     };
     std::mutex mutex_;
     std::condition_variable cv_;

@@ -28,7 +28,7 @@ add_library(gta6rt_audio_out STATIC
   src/opus.cpp
   src/wav.cpp)
 target_include_directories(gta6rt_audio_out PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
-  PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+  PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/../include")
 target_compile_features(gta6rt_audio_out PUBLIC cxx_std_20)
 target_compile_options(gta6rt_audio_out PRIVATE -Wall -Wextra -Wno-unused-parameter)
 if(CMAKE_SYSTEM_NAME STREQUAL "iOS")

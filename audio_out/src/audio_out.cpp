@@ -1,4 +1,5 @@
 #include <gta6rt/audio_out.h>
+#include <gta6rt/thread_rank.h>
 
 #include "device.h"
 #include "downmix.h"
@@ -613,9 +614,11 @@ void Output::drain_tap() {
 
 void Output::service_loop() {
     service_port_.store(pthread_mach_thread_np(pthread_self()));
+    gta6rt::take_rank(gta6rt::Rank::sound);
     uint64_t last_drain = 0;
     while (!stop_.load()) {
-        semaphore_timedwait(wake_sem_, mach_timespec_t{0, 2'000'000});
+        // While a device pulls, this thread only looks whether it still does (kDeviceStallNs).
+        semaphore_timedwait(wake_sem_, mach_timespec_t{0, device_running_.load() && !clock_active_ ? 10'000'000 : 2'000'000});
         const uint64_t now = host_now_ns();
         clock_tick(host_now_ns());
         free_retired(false);

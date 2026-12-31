@@ -93,6 +93,16 @@ void* gta6rt_thread_user_slot(gta6rt_thread* t, int slot); /* 0: isa TEB, 1: loa
 void gta6rt_thread_set_user_slot(gta6rt_thread* t, int slot, void* value);
 gta6rt_status gta6rt_thread_set_name(gta6rt_thread* t, const char* name);
 gta6rt_status gta6rt_thread_set_priority(gta6rt_thread* t, int win32_priority);
+/* The title's threads by what they do, in place of the priorities it asks for (thread_rank.h). Set before the title starts. */
+typedef struct gta6rt_thread_ranks {
+    /* Once, on a new guest thread before its code runs: what it is for, 0 for a thread that is not the title's. start and param are
+     * CreateThread's, 0 for a thread the engine made. */
+    uint32_t (*role)(const char* name, gta6rt_gva start, uint64_t param, void* user);
+    /* The system priority for that role at the priority the title asks for. */
+    int (*system_priority)(uint32_t role, int win32_priority, void* user);
+    void* user;
+} gta6rt_thread_ranks;
+gta6rt_status gta6rt_thread_set_ranks(const gta6rt_thread_ranks* ranks);
 void gta6rt_thread_yield(void);
 void gta6rt_sleep_ns(uint64_t ns);
 

@@ -1,8 +1,10 @@
 #include "mtl_internal.h"
+#include "poll_pace.h"
 
 #import <QuartzCore/QuartzCore.h>
 #include <mach/mach.h>
 #include <gta6rt/mach_vm_compat.h>
+#include <gta6rt/thread_rank.h>
 #include <pthread.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
@@ -82,19 +84,29 @@ void ValuePump::add(const volatile void* address, std::uint32_t bytes, std::uint
                     id<MTLSharedEvent> gate, std::uint64_t gate_value) {
     {
         std::lock_guard lock(mutex_);
-        waits_.push_back({address, bytes, value, compare, gate, gate_value});
+        waits_.push_back({address, bytes, value, compare, gate, gate_value, std::chrono::steady_clock::now()});
         if (!thread_.joinable()) thread_ = std::thread([this] { run(); });
     }
     cv_.notify_all();
 }
 
+void ValuePump::look() {
+    { std::lock_guard lock(mutex_); }  // not between its look and its rest
+    cv_.notify_all();
+}
+
 void ValuePump::run() {
+    pthread_setname_np("gta6rt value pump");
+    gta6rt::take_rank(gta6rt::Rank::submit);
+    leonida::PollPace pace(std::chrono::microseconds(100), std::chrono::microseconds(1000));
     std::unique_lock lock(mutex_);
     while (!stop_) {
         if (waits_.empty()) {
             cv_.wait(lock, [&] { return stop_ || !waits_.empty(); });
             continue;
         }
+        const auto now = std::chrono::steady_clock::now();
+        auto rest = std::chrono::microseconds::max();
         for (std::size_t i = 0; i < waits_.size();) {
             const Wait& w = waits_[i];
             const std::uint64_t v = w.bytes == 8
@@ -105,12 +117,14 @@ void ValuePump::run() {
                                                                      : v != w.value;
             if (met) {
                 w.gate.signaledValue = w.gate_value;
+                pace.came(now - w.since);
                 waits_.erase(waits_.begin() + std::ptrdiff_t(i));
             } else {
+                rest = std::min(rest, pace.rest(now - w.since));
                 ++i;
             }
         }
-        cv_.wait_for(lock, std::chrono::microseconds(100));
+        if (!waits_.empty()) cv_.wait_for(lock, rest);
     }
 }
 
@@ -344,7 +358,7 @@ private:
     };
     CommitGate() {
         on_ = !env_is_zero("GTA6RT_METAL_COMMIT_GATE");
-        queue_ = dispatch_queue_create("gta6rt.metal.commit-gate", DISPATCH_QUEUE_SERIAL);
+        queue_ = dispatch_queue_create("gta6rt.metal.commit-gate", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
         listener_ = [[MTLSharedEventListener alloc] initWithDispatchQueue:queue_];
     }
     void check(const std::shared_ptr<Held>& h) {

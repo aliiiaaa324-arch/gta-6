@@ -4,6 +4,8 @@
 // LEONIDA_COPY_THREADS helpers (3 by default, 0: the caller alone). One copy of 56 MiB took the submitting thread
 // 2.4-2.8 ms a submission on the first-run pages (round 3); memory bandwidth is not the limit on an M4 Pro.
 
+#include <gta6rt/thread_rank.h>
+
 #include <atomic>
 #include <condition_variable>
 #include <cstddef>
@@ -74,7 +76,11 @@ private:
         }
         wake_.notify_all();
         work();
-        while (pending_.load(std::memory_order_acquire)) std::this_thread::yield();
+        // The helpers are at their last pieces. No std::this_thread::yield: it would put this thread behind every busy one of the title's.
+        for (int i = 0; i < 4000; ++i)
+            if (!pending_.load(std::memory_order_acquire)) return;
+        std::unique_lock lock(mutex_);
+        done_.wait(lock, [&] { return !pending_.load(std::memory_order_acquire); });
     }
 
     static unsigned helpers_from_env() {
@@ -92,10 +98,13 @@ private:
             const std::size_t i = next_.fetch_add(1, std::memory_order_relaxed);
             if (i >= jobs_) return;
             job_(i);
-            pending_.fetch_sub(1, std::memory_order_acq_rel);
+            if (pending_.fetch_sub(1, std::memory_order_acq_rel) != 1) continue;
+            std::lock_guard lock(mutex_);
+            done_.notify_all();
         }
     }
     void helper() {
+        gta6rt::take_rank(gta6rt::Rank::submit);  // the submitting thread waits for it
         std::uint64_t seen = 0;
         for (;;) {
             {
@@ -120,7 +129,7 @@ private:
     std::function<void(std::size_t)> job_;  // replaced only under mutex_ while no helper is in work()
     std::size_t jobs_ = 0;
     std::mutex mutex_;
-    std::condition_variable wake_, idle_;
+    std::condition_variable wake_, idle_, done_;
     std::uint64_t generation_ = 0;
     unsigned active_ = 0;  // helpers in work(), under mutex_
     std::atomic<std::size_t> next_{0};

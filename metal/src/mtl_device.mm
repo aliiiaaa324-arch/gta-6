@@ -275,7 +275,8 @@ MetalDevice::MetalDevice(id<MTLDevice> device, const DeviceOptions& options) : d
             }
         }
     }
-    listener_queue_ = dispatch_queue_create("gta6rt.metal.events", DISPATCH_QUEUE_SERIAL);
+    // The title waits for what is told here: before its busy threads.
+    listener_queue_ = dispatch_queue_create("gta6rt.metal.events", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
     listener_ = [[MTLSharedEventListener alloc] initWithDispatchQueue:listener_queue_];
     std::string err;
     double secs = 0;
