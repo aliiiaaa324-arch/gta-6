@@ -40,6 +40,10 @@ const std::vector<Option>& options() {
         {.key = "lighter", .group = "Performance", .title = "Lighter when it is slow",
          .hint = "Under 30 frames a second far models get simpler first, then the farthest shadows go. They come back when there is room. A hot phone counts as slow.",
          .values = {{"on", "On"}, {"off", "Off"}}, .usual = "on", .live = true, .word = "lighter"},
+        {.key = "response", .group = "Performance", .title = "Button response",
+         .hint = "Holds the game from making pictures ahead of the graphics chip, so what you press shows sooner. Quickest waits for each picture "
+                 "before the next is begun and can cost frames.",
+         .values = {{"0", "Normal"}, {"2", "Quicker"}, {"1", "Quickest"}}, .usual = "0", .live = true, .variable = "GTA6RT_PRESENT_AHEAD"},
         {.key = "size", .group = "Performance", .title = "Picture size", .hint = "What the game draws before it is made as large as the screen.",
          .values = {{"360p", "360p"}, {"480p", "480p"}, {"540p", "540p"}, {"720p", "720p"}}, .usual = "480p", .word = "size"},
         {.key = "enlarged", .group = "Performance", .title = "Enlarged to", .hint = "What MetalFX makes of that picture. 720p costs less in every frame, 1080p is sharper.",
@@ -75,6 +79,11 @@ const std::vector<Option>& options() {
          .hint = "Shows a made picture between two of the game's: smoother to look at, but the game itself is not faster and buttons answer a little later. "
                  "MetalFX makes it with Apple's AI and needs iOS 26. Needs Upscaling on MetalFX.",
          .values = {{"off", "Off"}, {"metalfx", "MetalFX (AI)"}, {"light", "Light"}}, .usual = "off", .live = true},
+        {.key = "between_floor", .group = "Display", .title = "Frame generation when slow",
+         .hint = "Under this rate of the game's own pictures no pictures are made between them (they answer late and their guesses show), "
+                 "nor while the phone is critically hot.",
+         .values = {{"0", "Stays on"}, {"20", "Off under 20 FPS"}, {"30", "Off under 30 FPS"}}, .usual = "0", .live = true,
+         .variable = "GTA6RT_METAL_BETWEEN_FLOOR"},
         {.key = "hud", .group = "Display", .title = "Performance panel", .hint = "Over the game: the frames alone, or with times, load, memory and shaders.",
          .values = {{"off", "Hidden"}, {"fps", "FPS"}, {"full", "Full"}}, .usual = "fps", .live = true},
         {.key = "hud_side", .group = "Display", .title = "Panel on the", .hint = "Side of the screen.",

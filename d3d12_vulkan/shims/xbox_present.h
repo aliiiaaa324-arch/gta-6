@@ -195,6 +195,7 @@ private:
     leonida::FramePacer pacer_;
     std::atomic<int> followed_limit_{-1};
     std::atomic<bool> steady_{false};           // the title is held at a steady rate
+    int frames_ahead_at_start_ = 0;             // GTA6RT_PRESENT_AHEAD, until gta6rt_frames_ahead says otherwise
     std::atomic<std::uint64_t> waited_us_{0};   // since the last present, in WaitFrameEventX
     leonida::SteadyRate steady_rate_;
     leonida::SceneLoad scene_load_;

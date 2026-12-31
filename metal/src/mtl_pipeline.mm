@@ -2219,6 +2219,7 @@ void hold_commits(bool on) {
     else FrontGate::get().come_back(FrontGate::Why::Home);
 }
 void make_pictures_between(int how) { set_between_mode(Between(how >= 0 && how <= 2 ? how : 0)); }
+void make_no_pictures_below(int fps) { set_between_floor(fps); }
 std::chrono::steady_clock::duration time_held() { return FrontGate::get().time_away(); }
 
 bool set_pipeline_cache_tag(gpu::Device* device, const std::string& tag) {

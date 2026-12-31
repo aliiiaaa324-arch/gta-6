@@ -45,6 +45,8 @@ static Environment FrameTestEnvironment() {
     if (!gRunning) return;
     const via::app::ValueOf value_of = [](const std::string& key) { return [VIaSettings.shared usedValueOf:key]; };
     if (gta6rt_d3d12_metal_between) gta6rt_d3d12_metal_between(via::app::between_way(via::app::in_force("between", value_of)));
+    if (gta6rt_d3d12_metal_between_floor) gta6rt_d3d12_metal_between_floor(atoi(via::app::in_force("between_floor", value_of).c_str()));
+    if (gta6rt_frames_ahead_set) gta6rt_frames_ahead_set(atoi(via::app::in_force("response", value_of).c_str()));
     const std::string fps = via::app::in_force("fps", value_of);
     if (gta6rt_frame_limit_set) gta6rt_frame_limit_set(fps == "max" ? 0 : fps == "steady" ? 1 : atoi(fps.c_str()));
     if (gta6rt_title_graphics_set) gta6rt_title_graphics_set(via::app::title_graphics(value_of).c_str());

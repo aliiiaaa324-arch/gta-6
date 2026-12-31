@@ -20,9 +20,18 @@
 extern "C" {
 #endif
 
-#define GTA6RT_HUD_STATS_VERSION 2
+#define GTA6RT_HUD_STATS_VERSION 3
 #define GTA6RT_HUD_STRING_LEN 64
 #define GTA6RT_HUD_FRAMES 512
+
+/* What frame generation did with the title's last picture (between_state). */
+enum {
+    GTA6RT_HUD_BETWEEN_NONE = 0, /* nothing made: it is off, or a menu, a pause or a cut */
+    GTA6RT_HUD_BETWEEN_METALFX = 1,
+    GTA6RT_HUD_BETWEEN_LIGHT = 2,
+    GTA6RT_HUD_BETWEEN_SLOW = 3, /* held back: the title makes too few (metal/src/pair_pace.h, PairFloor) */
+    GTA6RT_HUD_BETWEEN_HOT = 4   /* held back: the phone is critically hot */
+};
 
 enum {
     GTA6RT_HUD_HAVE_SUBMISSIONS = 1u << 0,
@@ -72,6 +81,9 @@ typedef struct gta6rt_hud_stats {
     uint64_t textures_waiting;
     uint64_t guest_imports;
     uint64_t made_pictures; /* shown between two of the title's own; not in presents or frame_us */
+    uint64_t between_state; /* GTA6RT_HUD_BETWEEN_... */
+    uint64_t screen_ns_sum; /* from the title beginning a picture to it being on the screen, where both times are known */
+    uint64_t screen_samples;
 
     gta6rt_hud_string state;
     gta6rt_hud_string driver;
@@ -120,6 +132,16 @@ static inline void gta6rt_hud_raise_max_(uint64_t* p, uint64_t v) {
 
 static inline void gta6rt_hud_note_made_picture(void) {
     if (gta6rt_hud_active()) GTA6RT_HUD_ADD_(&gta6rt_hud_stats_block()->made_pictures, 1);
+}
+
+static inline void gta6rt_hud_set_between_state(uint64_t state) { GTA6RT_HUD_STORE_(&gta6rt_hud_stats_block()->between_state, state); }
+
+/* From the title beginning to make a picture (its wait for the frame's turn ended) to that picture being on the screen. */
+static inline void gta6rt_hud_note_screen_ns(uint64_t ns) {
+    gta6rt_hud_stats* b = gta6rt_hud_stats_block();
+    if (!GTA6RT_HUD_LOAD_(&b->active)) return;
+    GTA6RT_HUD_ADD_(&b->screen_ns_sum, ns);
+    GTA6RT_HUD_ADD_(&b->screen_samples, 1);
 }
 
 /* Once per presented frame, from the presenting thread: counts the frame and the interval since the previous one. */

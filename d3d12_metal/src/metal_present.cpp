@@ -5,6 +5,7 @@
 #include "../shims/value_wait_tally.h"
 
 #include <sys/stat.h>
+#include <time.h>
 
 #include <algorithm>
 #include <array>
@@ -413,6 +414,30 @@ MetalPresenter::~MetalPresenter() {
     queue_.idle(2'000'000'000ull);
 }
 
+void MetalPresenter::frame_started(std::uint64_t token) {
+    const double now = double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) * 1e-9;  // the clock of a drawable's presentedTime
+    std::lock_guard lock(started_mutex_);
+    started_[started_next_++ % started_.size()] = {token, now};
+}
+
+std::shared_ptr<gpu::FramesAhead::Frame> MetalPresenter::new_frame() {
+    const std::uint64_t token = presenting_.exchange(0);
+    double began = 0;
+    if (token) {
+        std::lock_guard lock(started_mutex_);
+        for (const auto& [seen, at] : started_)
+            if (seen == token) began = at;
+    }
+    return ahead_.present(began);
+}
+
+void MetalPresenter::wait_frames_below(std::uint32_t most, std::uint32_t longest_ms) {
+    if (!most || ahead_.gave_up()) return;
+    if (!ahead_.wait_below(most, std::chrono::milliseconds(longest_ms)) && ahead_.gave_up())
+        std::fprintf(stderr, "[rt] d3d12-metal: the GPU's pictures do not finish while the title waits for them; "
+                             "\"Button response\" is off for this run\n");
+}
+
 void MetalPresenter::set_abort(std::function<bool()> abort) {
     std::lock_guard lock(order_->mutex);
     abort_ = std::move(abort);
@@ -568,6 +593,7 @@ std::int32_t MetalPresenter::present(ResourceId source, std::uint32_t sync_inter
     d.planes[0].source = b.texture;
     d.planes[0].blend = gpu::PlaneBlend::opaque;
     if (rect) d.planes[0].src = {rect->left, rect->top, rect->right, rect->bottom};
+    d.frame = new_frame();
     return in_turn([this, d](const Turn& turn) { return submit(d, turn); }, pin);
 }
 
@@ -579,6 +605,7 @@ std::int32_t MetalPresenter::present_blank(std::uint32_t sync_interval) {
     d.planes[0].source = black_.get();
     d.planes[0].blend = gpu::PlaneBlend::opaque;
     d.planes[0].filter = gpu::Filter::point;
+    d.frame = new_frame();
     return in_turn([this, d](const Turn& turn) { return submit(d, turn); }, {});
 }
 
@@ -586,13 +613,16 @@ std::int32_t MetalPresenter::present_planes(const PresentPlanes& planes, std::ui
     if (!planes.count || planes.count > 2) return kInvalidArg;
     for (std::uint32_t i = 0; i < planes.count; ++i)
         if (MetalBinding b; !context_.binding(planes.plane[i].source, b) || !b.texture) return kInvalidArg;
-    return in_turn([this, planes, sync_interval](const Turn& turn) { return present_planes_now(planes, sync_interval, turn); }, pin);
+    const std::shared_ptr<gpu::FramesAhead::Frame> frame = new_frame();
+    return in_turn([this, planes, sync_interval, frame](const Turn& turn) { return present_planes_now(planes, sync_interval, turn, frame); }, pin);
 }
 
-std::int32_t MetalPresenter::present_planes_now(const PresentPlanes& planes, std::uint32_t sync_interval, const Turn& turn) {
+std::int32_t MetalPresenter::present_planes_now(const PresentPlanes& planes, std::uint32_t sync_interval, const Turn& turn,
+                                                const std::shared_ptr<gpu::FramesAhead::Frame>& frame) {
     if (!ensure_swapchain()) return kFail;
     gpu::PresentDesc d;
     d.sync_interval = sync_interval;
+    d.frame = frame;
     for (std::uint32_t i = 0; i < planes.count; ++i) {
         const PresentPlane& p = planes.plane[i];
         MetalBinding b;

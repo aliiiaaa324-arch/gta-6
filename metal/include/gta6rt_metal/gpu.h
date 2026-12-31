@@ -6,6 +6,7 @@
 // No Metal, Vulkan or Windows types: the Metal implementation lives behind gta6rt::metal::create_device.
 
 #include <array>
+#include <gta6rt_metal/frames_ahead.h>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -905,6 +906,7 @@ struct PresentDesc {
     std::array<PresentPlane, 8> planes{};
     std::uint32_t plane_count = 0;
     std::uint32_t sync_interval = 1;  // above 1: the frame before stays up for at least so many refreshes
+    std::shared_ptr<FramesAhead::Frame> frame;  // when set: done() once the GPU has drawn the picture (frames_ahead.h)
 };
 
 struct ClockCalibration {

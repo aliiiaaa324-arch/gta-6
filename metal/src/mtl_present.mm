@@ -225,7 +225,7 @@ public:
         std::array<id<MTLTexture>, kPlanes> texture{};
         std::array<PresentPlane, kPlanes> plane{};
         std::uint32_t count = 0;
-        double end = 0;
+        double end = 0, began = 0;  // when the GPU had it, and when the title began it (0: not known)
     };
 
     Pairs(MetalDevice* device, CAMetalLayer* layer, double refresh) : device_(device), layer_(layer), refresh_(refresh), maker_(device->mtl()) {
@@ -283,6 +283,19 @@ private:
 #endif
     }
 
+    // For the panel: how long after the title began this picture it was on the screen.
+    static void note_screen(id<CAMetalDrawable> drawable, double began) {
+#if !TARGET_OS_SIMULATOR
+        if (began > 0)
+            [drawable addPresentedHandler:^(id<MTLDrawable> d) {
+              if (d.presentedTime > began) gta6rt_hud_note_screen_ns(std::uint64_t((d.presentedTime - began) * 1e9));
+            }];
+#else
+        (void)drawable;
+        (void)began;
+#endif
+    }
+
     void show(Kept* now) {
         Kept* const before = before_;
         const double took = before ? now->end - before->end : 0, half = pace_.next(now->end, refresh_);
@@ -291,7 +304,10 @@ private:
         const bool moved = world_frame_at(now->end, world) && world.number != world_;
         const bool follows = moved && world.number == world_ + 1 && !world.reset;
         if (moved) world_ = world.number;
-        const bool wanted = half > 0 && before && follows;
+        const int least = between_floor();
+        const bool fast = floor_.allows(pace_.typical(), least);
+        const bool hot = least && NSProcessInfo.processInfo.thermalState == NSProcessInfoThermalStateCritical;
+        const bool wanted = half > 0 && before && follows && fast && !hot;
         id<MTLCommandBuffer> cb = [queue_ commandBuffer];
         cb.label = @"gta6rt pictures in between";
         id<MTLTexture> made = wanted ? maker_.encode(cb, between_mode(), before->texture[0], now->texture[0], world, took, !made_last_) : nil;
@@ -300,10 +316,15 @@ private:
             present(cb, first, half);
             made_last_ = true;
             gta6rt_hud_note_made_picture();
+            gta6rt_hud_set_between_state(maker_.last_way() == Between::metalfx ? GTA6RT_HUD_BETWEEN_METALFX : GTA6RT_HUD_BETWEEN_LIGHT);
         } else {
             made_last_ = false;
+            gta6rt_hud_set_between_state(!fast ? GTA6RT_HUD_BETWEEN_SLOW : hot ? GTA6RT_HUD_BETWEEN_HOT : GTA6RT_HUD_BETWEEN_NONE);
         }
-        if (id<CAMetalDrawable> second = [layer_ nextDrawable]; second && compose(cb, second, now->texture[0], *now)) present(cb, second, half);
+        if (id<CAMetalDrawable> second = [layer_ nextDrawable]; second && compose(cb, second, now->texture[0], *now)) {
+            note_screen(second, now->began);
+            present(cb, second, half);
+        }
         before_ = now;
         std::weak_ptr<Pairs> self = weak_from_this();
         [cb addCompletedHandler:^(id<MTLCommandBuffer>) {
@@ -323,6 +344,7 @@ private:
     // Of the thread alone.
     BetweenMaker maker_;
     leonida::PairPace pace_;
+    leonida::PairFloor floor_;
     Kept* before_ = nullptr;
     std::uint64_t world_ = 0;
     bool made_last_ = false;
@@ -395,6 +417,8 @@ Status MetalSwapchain::keep_picture(MetalQueue* queue, const PresentDesc& desc) 
     display_wait_us_ += std::uint64_t((CACurrentMediaTime() - asked) * 1e6);
     if (!k) return Status::timeout;
     k->count = desc.plane_count;
+    const std::shared_ptr<FramesAhead::Frame> frame = desc.frame;
+    k->began = frame ? frame->began : 0;
     id<MTLCommandBuffer> cb = queue->begin_command_buffer();
     NSMutableArray* kept = [NSMutableArray new];
     bool ok = true;
@@ -429,6 +453,7 @@ Status MetalSwapchain::keep_picture(MetalQueue* queue, const PresentDesc& desc) 
     std::weak_ptr<Pairs> pairs = pairs_;
     [cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
         [kept removeAllObjects];
+        if (frame) frame->done();
         if (auto p = pairs.lock()) ok ? p->ready(k, done.GPUEndTime) : p->give_back(k);
     }];
     queue->end_command_buffer(cb);
@@ -516,8 +541,10 @@ Status MetalSwapchain::encode_present(MetalQueue* queue, const PresentDesc& desc
         }
         const auto ready = std::make_shared<std::atomic<double>>(0.0);
         if (pictures) [cb addCompletedHandler:^(id<MTLCommandBuffer> done) { ready->store(done.GPUEndTime); }];
+        const double began = desc.frame ? desc.frame->began : 0;
         [drawable addPresentedHandler:^(id<MTLDrawable> d) {
           if (pictures) pictures->shown(held, ready->load(), d.presentedTime);
+          if (began > 0 && d.presentedTime > began) gta6rt_hud_note_screen_ns(std::uint64_t((d.presentedTime - began) * 1e9));
           if (d.presentedTime > hud_present_at && gta6rt_hud_active())
               gta6rt_hud_note_display_latency_ns(std::uint64_t((d.presentedTime - hud_present_at) * 1e9));
           auto a = alive.lock();
@@ -530,8 +557,10 @@ Status MetalSwapchain::encode_present(MetalQueue* queue, const PresentDesc& desc
         else
             [cb presentDrawable:drawable];
 #endif
+        const std::shared_ptr<FramesAhead::Frame> frame = desc.frame;
         [cb addCompletedHandler:^(id<MTLCommandBuffer>) {
           [kept removeAllObjects];
+          if (frame) frame->done();
         }];
         queue->end_command_buffer(cb);
         last_cb_ = cb;

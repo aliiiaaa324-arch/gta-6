@@ -56,6 +56,7 @@ int gta6rt_d3d12_metal_left_out(void) __attribute__((weak_import));
 void gta6rt_d3d12_metal_set_shader_maker(gta6rt_shader_make _Nullable make, void* _Nullable context, unsigned threads) __attribute__((weak_import));
 void gta6rt_d3d12_metal_hold(int on) __attribute__((weak_import));  // no picture is made while it is on
 void gta6rt_d3d12_metal_between(int how) __attribute__((weak_import));  // frame generation: 0 off, 1 MetalFX, 2 the light way
+void gta6rt_d3d12_metal_between_floor(int fps) __attribute__((weak_import));  // none under so many of the game's a second; 0: always
 void gta6rt_audio_out_silence(int on) __attribute__((weak_import));  // audio_out/include/gta6rt/audio_out.h
 int gta6rt_d3d12_metal_shaders_waiting(void) __attribute__((weak_import));  // how many the game waits for
 // What that could not make is asked for again when the game uses it next: the number of those shaders.
@@ -63,6 +64,7 @@ int gta6rt_d3d12_metal_ask_refused_again(void) __attribute__((weak_import));
 
 // Settings a running game takes (include/gta6rt/os.h, host/src/title_fixes.h). Weak like the entry point.
 void gta6rt_frame_limit_set(int fps) __attribute__((weak_import));  // 0: no limit, 1: steady
+void gta6rt_frames_ahead_set(int most) __attribute__((weak_import));  // presented pictures that may wait for the GPU; 0: any
 void gta6rt_title_graphics_set(const char* choice) __attribute__((weak_import));  // Options.h, title_graphics()
 void gta6rt_title_least_step(int step) __attribute__((weak_import));  // HeatRule.h
 // For the performance panel: the size the game draws its world in, and the bytes Metal holds for it, all and in parts.

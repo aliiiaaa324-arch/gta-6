@@ -30,6 +30,8 @@ void hold_commits(bool on);
 std::chrono::steady_clock::duration time_held();
 // Pictures between two of the title's (src/between.h): 0 off, 1 by MetalFX where it can, 2 the light way. Any thread; from the next picture on.
 void make_pictures_between(int how);
+// None under so many of the title's a second (src/between.h); 0: always. Any thread.
+void make_no_pictures_below(int fps);
 // Name part of the shards the next flushes write (for example a title phase).
 bool set_pipeline_cache_tag(gpu::Device* device, const std::string& tag);
 // The player is in the world: GTA6RT_METAL_ARCHIVE_CLOSE_S only closes idle archive shards from here on.

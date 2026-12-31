@@ -1,8 +1,10 @@
 // Host test of src/pair_pace.h: a display of 120 pictures a second that shows what the rule asks for.
 #include "../src/pair_pace.h"
 
+#include <cmath>
 #include <cstdio>
 
+using leonida::PairFloor;
 using leonida::PairPace;
 
 static int g_failed = 0, g_checks = 0;
@@ -37,6 +39,18 @@ int main() {
     CHECK(p.next(end += 0.1, kRefresh) > 0);
     CHECK(p.next(end += 3, kRefresh) == 0 && p.next(end += 0.1, kRefresh) == 0);  // a loading screen: from the start again
     CHECK(p.next(end, kRefresh) == 0);
+    CHECK(p.typical() == 0);
+    for (int i = 0; i < 10; ++i) p.next(end += 0.05, kRefresh);
+    CHECK(std::fabs(p.typical() - 0.05) < 1e-9);
+
+    PairFloor f;  // no floor: always; a floor of 30: off below it, and on again only clearly above it
+    CHECK(f.allows(1.0, 0) && f.allows(0.001, 0));
+    CHECK(f.allows(0, 30));                                // not known yet: as before
+    CHECK(f.allows(1.0 / 31, 30) && !f.allows(1.0 / 29, 30));
+    CHECK(!f.allows(1.0 / 32, 30) && !f.allows(1.0 / 34, 30));  // within the margin
+    CHECK(f.allows(1.0 / 35, 30) && f.allows(1.0 / 31, 30));
+    CHECK(!f.allows(1.0 / 15, 20) && f.allows(1.0 / 24, 20));
+    CHECK(f.allows(1.0 / 5, 0));                           // taken away: at once
     std::printf("pair_pace_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

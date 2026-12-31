@@ -23159,6 +23159,10 @@ extern "C" __attribute__((visibility("default"))) void gta6rt_d3d12_metal_hold(i
 extern "C" __attribute__((visibility("default"))) void gta6rt_d3d12_metal_between(int how) {
     gta6rt::metal::make_pictures_between(how);
 }
+// None while the title makes fewer pictures a second than this (or the phone is critically hot); 0: always.
+extern "C" __attribute__((visibility("default"))) void gta6rt_d3d12_metal_between_floor(int fps) {
+    gta6rt::metal::make_no_pictures_below(fps);
+}
 
 // How many shaders the title uses and still has to wait for, for the iPhone app's game screen.
 extern "C" __attribute__((visibility("default"))) int gta6rt_d3d12_metal_shaders_waiting() {
@@ -23677,6 +23681,9 @@ float WindowPresenter::display_sdr_white_nits() const { return 0.0f; }
 bool WindowPresenter::enable_capture() { return false; }
 void WindowPresenter::set_abort(std::function<bool()> abort) { presenter_->set_abort(std::move(abort)); }
 void WindowPresenter::set_queue(ID3D12CommandQueue* queue) { presenter_->set_queue(queue ? metal_queue_of(queue) : nullptr); }
+void WindowPresenter::frame_started(std::uint64_t token) { presenter_->frame_started(token); }
+void WindowPresenter::presenting(std::uint64_t token) { presenter_->presenting(token); }
+void WindowPresenter::wait_frames_below(std::uint32_t most, std::uint32_t longest_ms) { presenter_->wait_frames_below(most, longest_ms); }
 bool WindowPresenter::read_back(std::vector<std::uint8_t>& pixels, std::uint32_t* width, std::uint32_t* height) {
     std::uint32_t w = 0, h = 0;
     const bool ok = presenter_->read_back(pixels, w, h);

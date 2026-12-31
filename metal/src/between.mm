@@ -161,6 +161,15 @@ std::atomic<int>& mode() {
     return m;
 }
 
+std::atomic<int>& floor_fps() {
+    static std::atomic<int> f{[] {
+        const char* v = std::getenv("GTA6RT_METAL_BETWEEN_FLOOR");
+        const int n = v ? std::atoi(v) : 0;
+        return n > 0 && n <= 120 ? n : 0;
+    }()};
+    return f;
+}
+
 struct World {
     std::mutex mutex;
     std::array<WorldFrame, 6> ring;  // more than are ever on their way to the display
@@ -175,6 +184,8 @@ World& world() {
 
 Between between_mode() { return Between(mode().load(std::memory_order_relaxed)); }
 void set_between_mode(Between m) { mode().store(int(m), std::memory_order_relaxed); }
+int between_floor() { return floor_fps().load(std::memory_order_relaxed); }
+void set_between_floor(int fps) { floor_fps().store(fps > 0 && fps <= 120 ? fps : 0, std::memory_order_relaxed); }
 
 void keep_world_frame(id<MTLCommandBuffer> cb, const WorldInputs& in) {
     if (between_mode() == Between::off || !in.depth || !in.motion || !in.width || !in.height) return;
@@ -296,6 +307,7 @@ struct BetweenMaker::Impl {
 
 BetweenMaker::BetweenMaker(id<MTLDevice> device) : impl_(std::make_unique<Impl>()) { impl_->device = device; }
 BetweenMaker::~BetweenMaker() = default;
+Between BetweenMaker::last_way() const { return impl_->last; }
 
 id<MTLTexture> BetweenMaker::encode(id<MTLCommandBuffer> cb, Between mode, id<MTLTexture> before, id<MTLTexture> now, const WorldFrame& w, double seconds,
                                     bool new_history) {

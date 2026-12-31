@@ -186,6 +186,10 @@ gta6rt_status gta6rt_random_bytes(void* buf, size_t size);
 #define GTA6RT_FRAME_LIMIT_STEADY 1
 void gta6rt_frame_limit_set(int fps);
 int gta6rt_frame_limit(void);
+/* How many of the title's presented pictures may wait for the GPU when it asks for its next one (metal/include/gta6rt_metal/frames_ahead.h):
+ * 0 for as many as it likes. -1, which it is until the person changes it: as the run was started (GTA6RT_PRESENT_AHEAD). */
+void gta6rt_frames_ahead_set(int most);
+int gta6rt_frames_ahead(void);
 /* How many steps lighter than chosen the title's scene is to be drawn (d3d12_vulkan/src/scene_load.h). Set by xbox_present.cpp, read by
  * host/src/title_fixes.cpp. */
 void gta6rt_scene_step_set(int step);

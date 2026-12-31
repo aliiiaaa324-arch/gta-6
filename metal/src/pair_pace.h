@@ -20,7 +20,7 @@ public:
         const bool first = end_ <= 0;
         end_ = end;
         if (first || took <= 0 || took > kLongest) {
-            count_ = 0;
+            count_ = 0, typical_ = 0;
             return 0;
         }
         last_[count_++ % last_.size()] = took;
@@ -32,15 +32,38 @@ public:
         std::size_t kept = 0;
         for (std::size_t i = 0; i < n; ++i)
             if (last_[i] < 1.8 * sorted[n / 2]) sum += last_[i], ++kept;  // one for which a shader was made says nothing about the next
+        typical_ = sum / double(kept);
         // Rounded down, so that pictures never queue up, and a quarter of a refresh off, so that which refresh it is does not hang on rounding.
-        const double steps = std::floor(0.97 * sum / double(kept) / 2 / refresh + 0.1);
+        const double steps = std::floor(0.97 * typical_ / 2 / refresh + 0.1);
         return steps < 1 ? 0 : (steps - 0.25) * refresh;
     }
+
+    // The seconds between two of the title's pictures as next() takes them; 0: not known yet.
+    double typical() const { return typical_; }
 
 private:
     std::array<double, 8> last_{};
     std::size_t count_ = 0;
-    double end_ = 0;
+    double end_ = 0, typical_ = 0;
+};
+
+// Whether a picture is made at all: not while the title makes fewer than `floor` a second, where the made ones answer late and their
+// guesses show, with a margin before they come back so that it does not switch to and fro; 0: always.
+class PairFloor {
+public:
+    static constexpr double kBack = 1.15;
+
+    bool allows(double seconds_a_picture, double floor) {
+        if (floor <= 0) return on_ = true;
+        if (seconds_a_picture <= 0) return on_;
+        const double rate = 1 / seconds_a_picture;
+        if (on_ && rate < floor) on_ = false;
+        else if (!on_ && rate >= floor * kBack) on_ = true;
+        return on_;
+    }
+
+private:
+    bool on_ = true;
 };
 
 }  // namespace leonida

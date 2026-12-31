@@ -6,10 +6,15 @@
 
 #include "metal_context.h"
 
+#include <gta6rt_metal/frames_ahead.h>
+
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
+#include <utility>
 #include <vector>
 
 namespace leonida {
@@ -52,6 +57,11 @@ public:
     // The title's queue whose operation the next presents are, by the thread that presents; null: none is known.
     void set_queue(MetalQueue* queue) { title_queue_ = queue; }
     void set_abort(std::function<bool()> abort);
+    // The title's wait for the turn of its picture `token` ended: it begins to make it now. The present after presenting(token) is that one's.
+    void frame_started(std::uint64_t token);
+    void presenting(std::uint64_t token) { presenting_ = token; }
+    // Until fewer than `most` presented pictures wait for the GPU, for at most `longest_ms` (frames_ahead.h); 0: at once.
+    void wait_frames_below(std::uint32_t most, std::uint32_t longest_ms);
     bool read_back(std::vector<std::uint8_t>& rgba, std::uint32_t& width, std::uint32_t& height);
     std::uint32_t width() const { return width_; }
     std::uint32_t height() const { return height_; }
@@ -69,7 +79,9 @@ private:
     void note_display();
     std::int32_t submit(const gpu::PresentDesc& desc, const Turn& turn);
     void after_present();
-    std::int32_t present_planes_now(const PresentPlanes& planes, std::uint32_t sync_interval, const Turn& turn);
+    std::int32_t present_planes_now(const PresentPlanes& planes, std::uint32_t sync_interval, const Turn& turn,
+                                    const std::shared_ptr<gpu::FramesAhead::Frame>& frame);
+    std::shared_ptr<gpu::FramesAhead::Frame> new_frame();  // for the picture that is being presented
     std::int32_t in_turn(std::function<std::int32_t(const Turn&)> compose, const MetalQueue::PinFn& pin);
     struct Order;
     std::shared_ptr<Order> order_;  // a call left in the title's queue keeps it
@@ -88,6 +100,11 @@ private:
     std::unique_ptr<gpu::Texture> black_;
     std::atomic<std::uint32_t> width_{0}, height_{0};
     std::atomic<std::uint64_t> presented_{0}, composed_{0};
+    gpu::FramesAhead ahead_;
+    std::mutex started_mutex_;
+    std::array<std::pair<std::uint64_t, double>, 16> started_{};  // the title's tokens and when it began them, seconds
+    std::size_t started_next_ = 0;
+    std::atomic<std::uint64_t> presenting_{0};
     struct Dump;
     std::unique_ptr<Dump> dump_;
     struct Check;

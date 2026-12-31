@@ -92,6 +92,18 @@ XboxPresentation::XboxPresentation(std::unique_ptr<WindowPresenter> presenter, l
             std::free(value);
         }
     }
+    // GTA6RT_PRESENT_AHEAD=1 or 2 ("Button response" in the app): at most so many presented pictures wait for the GPU when the title
+    // waits for its next one's turn, so that what is pressed is seen sooner (metal/include/gta6rt_metal/frames_ahead.h). Unset or 0: no limit.
+    {
+        char* value = nullptr;
+        std::size_t length = 0;
+        if (_dupenv_s(&value, &length, "GTA6RT_PRESENT_AHEAD") == 0 && value) {
+            frames_ahead_at_start_ = std::clamp(std::atoi(value), 0, 3);
+            if (frames_ahead_at_start_)
+                std::fprintf(stderr, "[rt] present: the title waits while %d of its pictures are still to be drawn\n", frames_ahead_at_start_);
+            std::free(value);
+        }
+    }
     display_white_thread_ = std::thread([this] { display_white_worker(); });
 }
 
@@ -200,9 +212,16 @@ void XboxPresentation::keep_steady() {
 
 HRESULT XboxPresentation::WaitFrameEventX(UINT event, DWORD timeout_ms, UINT flags, std::uint64_t* token) {
     follow_frame_limit();
+    // Before the time below is taken: waiting for the GPU is its load, not time that the title could have used.
+    if (event == xbox_frame_event_origin && timeout_ms != 0) {
+        const int set = gta6rt_frames_ahead();
+        if (const int most = set >= 0 ? set : frames_ahead_at_start_; most > 0)
+            presenter_->wait_frames_below(std::uint32_t(most), std::uint32_t(std::min<DWORD>(timeout_ms, 100)));
+    }
     const std::uint64_t called = clock_.now_us();
     const HRESULT result = from_pacer(pacer_.wait_frame_event(event, timeout_ms, flags, token));
     if (event != xbox_frame_event_vblank) waited_us_ += clock_.now_us() - called;
+    if (event == xbox_frame_event_origin && SUCCEEDED(result) && token) presenter_->frame_started(*token);
     return result;
 }
 
@@ -407,6 +426,7 @@ HRESULT XboxPresentation::present_x(UINT plane_count, const XboxPresentPlanePara
             const FramePacer::PresentTiming timing = pacer_.present_timing(token);
             tear = leonida::decide_present_sync(timing.late_us, timing.period_us, threshold) == leonida::PresentSync::immediate;
         }
+        presenter_->presenting(token);
         const HRESULT result = presenter_->present_planes(composed, sync_interval, tear);
         if (FAILED(result)) return present_diag(251, pacer_.suspended() ? from_pacer(hr::invalid_state) : result);
         pacer_.commit_present_token(token, plane_count,
@@ -439,6 +459,7 @@ HRESULT XboxPresentation::present_x(UINT plane_count, const XboxPresentPlanePara
         timing = pacer_.present_timing(token);
         tear = leonida::decide_present_sync(timing.late_us, timing.period_us, threshold) == leonida::PresentSync::immediate;
     }
+    presenter_->presenting(token);
     const HRESULT result = presenter_->present(resource, sync_interval, rect, tear);
     if (FAILED(result)) return present_diag(282, pacer_.suspended() ? from_pacer(hr::invalid_state) : result);
     pacer_.commit_present_token(token, plane_count,
