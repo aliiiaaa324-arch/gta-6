@@ -10,7 +10,7 @@ int main(int, char** argv) {
         for (int fast = 1; fast >= 0; --fast) {
             MTLCompileOptions* c = [MTLCompileOptions new]; c.languageVersion = MTLLanguageVersion3_1; c.mathMode = fast ? MTLMathModeFast : MTLMathModeSafe;
             NSError* e = nil; id<MTLLibrary> lib = [dev newLibraryWithSource:text options:c error:&e]; if (!lib) { printf("%s\n", e.localizedDescription.UTF8String); return 1; }
-            for (NSString* name in @[@"floats", @"pairs", @"triples", @"denormals"]) {
+            for (NSString* name in @[@"floats", @"pairs", @"triples", @"denormals", @"rounds"]) {
                 id<MTLComputePipelineState> p = [dev newComputePipelineStateWithFunction:[lib newFunctionWithName:name] error:&e]; if (!p) { printf("%s\n", e.localizedDescription.UTF8String); return 1; }
                 id<MTLBuffer> out = [dev newBufferWithLength:1024 options:MTLResourceStorageModeShared]; memset(out.contents, 0, 1024); double time = 0;
                 const uint64_t part = 1u << 26;

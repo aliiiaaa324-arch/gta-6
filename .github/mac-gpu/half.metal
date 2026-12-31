@@ -96,3 +96,16 @@ kernel void denormals(device Out& o [[buffer(0)]], constant uint& base [[buffer(
     got = as_type<uint>(x); if (got != a) bad(o, 4u, a, b, c, got, a);
     got = as_type<uint>(precise_add(precise_mul(x, y), z)); want = flushed(as_type<uint>(precise_add(as_type<float>(flushed(as_type<uint>(precise_mul(fx, fy)))), fz))); if (!same32(got, want)) bad(o, 5u, a, b, c, got, want);
 }
+[[clang::optnone]] static float precise_floor(float a) { return floor(a); }
+[[clang::optnone]] static float precise_ceil(float a) { return ceil(a); }
+// floor, ceil, fract and the conversions to whole numbers of every float, plainly written, against the console's (rdna2spirv.py round_f32_flushed, v_cvt_*)
+kernel void rounds(device Out& o [[buffer(0)]], constant uint& base [[buffer(1)]], uint i [[thread_position_in_grid]])
+{
+    uint x = base + i, a = x & 0x7FFFFFFFu, z = flushed(x); float f = as_type<float>(x), g = as_type<float>(z); bool nan = a > 0x7F800000u;
+    uint got = as_type<uint>(floor(f)), want = as_type<uint>(precise_floor(g)); if (!same32(got, want)) bad(o, nan ? 0u : z != x ? 1u : 2u, x, 0, 0, got, want);
+    got = as_type<uint>(ceil(f)); want = as_type<uint>(precise_ceil(g)); if (!same32(got, want)) bad(o, nan ? 0u : z != x ? 3u : 4u, x, 0, 0, got, want);
+    got = as_type<uint>(fract(f)); float r = precise_sub(g, precise_floor(g)); want = r == 1.0 ? 0x3F7FFFFFu : as_type<uint>(r); if (a >= 0x7F800000u) want = 0xFFC00000u;
+    if (!same32(got, want) && ((got | want) & 0x7FFFFFFFu)) bad(o, a >= 0x7F800000u ? 5u : z != x ? 6u : 7u, x, 0, 0, got, want);
+    bool in = a < 0x4F000000u, neg = x != a; want = in ? as_type<uint>(int(as_type<float>(in ? x : 0u))) : nan ? 0u : neg ? 0x80000000u : 0x7FFFFFFFu; got = as_type<uint>(int(f)); if (got != want) bad(o, nan ? 8u : 9u, x, 0, 0, got, want);
+    in = x < 0x4F800000u; want = in ? uint(as_type<float>(in ? x : 0u)) : nan || neg ? 0u : 0xFFFFFFFFu; got = uint(f); if (got != want) bad(o, nan ? 10u : 11u, x, 0, 0, got, want);
+}
