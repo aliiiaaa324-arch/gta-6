@@ -2,29 +2,43 @@
 
 #include <unistd.h>
 
+#include <memory>
+
+#import "Banner.h"
 #import "DeveloperMode.h"
 #import "DeviceFacts.h"
 #import "DeviceInfo.h"
 #import "EngineBridge.h"
 #import "Game.h"
 #import "LogBuffer.h"
+#import "Settings.h"
 
 #include "ErrorReport.h"
+#include "LogLines.h"
 #include "RunLog.h"
 
 using via::app::ns_of;
 using via::app::std_of;
 
-static NSString* const kAllowed = @"via.sendErrors";  // absent: not asked yet
+static NSString* const kAllowed = @"via.sendErrors";  // absent: on
+static NSString* const kTold = @"via.toldOfReports";  // the note was on the screen
 static NSString* const kSentRun = @"via.sentRun";     // the start time of the run that was sent
 static constexpr size_t kMost = 4 << 20;              // Discord takes files up to 10 MB
+static constexpr size_t kMostWhileItRuns = 1 << 20;
 static constexpr int kMostOfTheApp = 3;               // reports of the app's own errors while it is open
+static constexpr int kTries = 5;                      // of sending, a minute apart; then the next opening of the app
+static constexpr NSTimeInterval kNote = 8, kEvery = 20;
 
 @implementation VIaReports {
     __weak UIViewController* _root;
-    BOOL _asking, _sending, _waiting;
+    BOOL _sending, _waiting;
     uint64_t _seen;  // the newest error of the app that was sent
-    int _ofTheApp;
+    int _ofTheApp, _failed;
+    // Of a game that runs: what it printed since the last look, its first error, and the start of the last run that was sent for one.
+    std::unique_ptr<via::app::FileTail> _tail;
+    dispatch_queue_t _reading;
+    std::string _firstError;
+    NSString* _sentWhileItRan;
 }
 
 static VIaReports* gReports;
@@ -39,9 +53,13 @@ static std::vector<std::pair<std::string, std::string>> Folders() {
 }
 
 + (BOOL)possible { return Webhook() != nil; }
-+ (BOOL)allowed { return [NSUserDefaults.standardUserDefaults boolForKey:kAllowed]; }
++ (BOOL)allowed {
+    NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
+    return ![d objectForKey:kAllowed] || [d boolForKey:kAllowed];
+}
 + (void)setAllowed:(BOOL)yes {
     [NSUserDefaults.standardUserDefaults setBool:yes forKey:kAllowed];
+    [NSUserDefaults.standardUserDefaults setBool:YES forKey:kTold];
     [gReports look];
 }
 
@@ -51,6 +69,9 @@ static std::vector<std::pair<std::string, std::string>> Folders() {
     gReports->_root = root;
     for (NSNotificationName name in @[ VIaLogDidChange, UIApplicationDidBecomeActiveNotification ])
         [NSNotificationCenter.defaultCenter addObserver:gReports selector:@selector(lookSoon) name:name object:nil];
+    gReports->_reading = dispatch_queue_create("reports", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
+    gReports->_tail = std::make_unique<via::app::FileTail>(via::app::run_log_path([VIaEngineBridge runLogDirectory].fileSystemRepresentation), true);
+    [NSTimer scheduledTimerWithTimeInterval:kEvery target:gReports selector:@selector(followRun) userInfo:nil repeats:YES];
     [gReports lookSoon];
 }
 
@@ -80,47 +101,83 @@ static std::vector<std::pair<std::string, std::string>> Folders() {
 }
 
 - (void)look {
-    if (_sending || _asking || VIaGame.shared.playing || VIaEngineBridge.running || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+    if (_sending || !VIaReports.allowed || VIaGame.shared.playing || VIaEngineBridge.running || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
     via::app::RunLogState run;
     const std::string started = [self badRun:&run];
     const std::vector<via::app::LogEntry> errors = _ofTheApp < kMostOfTheApp ? [self newErrors] : std::vector<via::app::LogEntry>{};
     if (started.empty() && errors.empty()) return;
-    if (![NSUserDefaults.standardUserDefaults objectForKey:kAllowed]) return [self ask];
-    if (!VIaReports.allowed) return;
-    if (!started.empty()) return [self sendRun:run];
+    if (![self told]) return;
+    if (!started.empty()) return [self sendRun:run whileItRan:{}];
     [self sendErrors:errors];
 }
 
-- (void)ask {
-    if (!_root || _root.presentedViewController) return;  // later: every new line of the log asks again
-    _asking = YES;
-    UIAlertController* a = [UIAlertController alertControllerWithTitle:@"Send error logs?"
-        message:@"When something goes wrong, the app sends its log to Pocket VI's Discord, where others can read it: what the engine and the app wrote, this iPhone's model and iOS version, and your settings. The paths of your folders are taken out. You can change this under Support, Help."
-        preferredStyle:UIAlertControllerStyleAlert];
-    void (^answer)(BOOL) = ^(BOOL yes) {
-        self->_asking = NO;
-        VIaReports.allowed = yes;
-    };
-    [a addAction:[UIAlertAction actionWithTitle:@"Don't send" style:UIAlertActionStyleCancel handler:^(UIAlertAction*) { answer(NO); }]];
-    [a addAction:[UIAlertAction actionWithTitle:@"Send" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) { answer(YES); }]];
-    [_root presentViewController:a animated:YES completion:nil];
+// Says on the screen that logs are sent, once, and leaves time to switch it off before the first one.
+- (BOOL)told {
+    if ([NSUserDefaults.standardUserDefaults boolForKey:kTold]) return YES;
+    UIWindow* window = _root.view.window;
+    if (!window || _waiting) return NO;
+    VIaBanner(@"When something goes wrong, the app sends its log to Pocket VI's Discord. You can turn that off under Support, Help.", window, kNote);
+    _waiting = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(kNote * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        self->_waiting = NO;
+        [NSUserDefaults.standardUserDefaults setBool:YES forKey:kTold];
+        [self look];
+    });
+    return NO;
 }
 
-- (void)sendRun:(const via::app::RunLogState&)run {
+// A game that prints errors and goes on, as one that stays black: its log goes once, a while after the first of them.
+- (void)followRun {
+    if (!VIaEngineBridge.running) return;
+    dispatch_async(_reading, ^{
+        std::string bytes, first;
+        via::app::LineSplitter lines;
+        const auto line = [&](const std::string& text) {
+            if (first.empty() && via::app::classify_line(text) == via::app::LogLevel::Error) first = text;
+        };
+        for (int i = 0; i < 16 && self->_tail->read(1 << 20, &bytes); ++i) {
+            lines.feed(bytes, line);
+            bytes.clear();
+        }
+        lines.flush(line);
+        dispatch_async(dispatch_get_main_queue(), ^{ [self runPrinted:first]; });
+    });
+}
+
+- (void)runPrinted:(const std::string&)error {
+    const via::app::RunLogState run = via::app::run_log_state([VIaEngineBridge runLogDirectory].fileSystemRepresentation, static_cast<uint32_t>(getpid()), 0);
+    if (run.kind != via::app::RunLogState::Kind::Running || [ns_of(run.started) isEqualToString:_sentWhileItRan]) return _firstError.clear();
+    if (_firstError.empty()) {
+        _firstError = error;  // sent the next time, with what follows it
+        return;
+    }
+    if (_sending || !VIaReports.allowed || ![self told]) return;
+    [self sendRun:run whileItRan:_firstError];
+}
+
+- (void)sendRun:(const via::app::RunLogState&)run whileItRan:(const std::string&)error {
     NSString* started = ns_of(run.started);
     const std::string dir = [VIaEngineBridge runLogDirectory].fileSystemRepresentation;
-    const std::string what = via::app::run_log_summary(run), of = run.frame_test ? "Frame test: " : "";
+    const std::string what = via::app::run_log_summary(run), of = run.frame_test ? "Frame test: " : "", first = error;
     const uint64_t bytes = run.log_bytes;
+    const size_t most = first.empty() ? kMost : kMostWhileItRuns;
     const auto folders = Folders();
     _sending = YES;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        std::string text = via::app::run_log_read_tail(dir, kMost);
-        const via::app::RunEnd end = via::app::run_end(text);
-        if (bytes > kMost) {  // its beginning names the phone, the settings and the game's folder
+        std::string text = via::app::run_log_read_tail(dir, most);
+        const via::app::RunEnd end = first.empty() ? via::app::run_end(text) : via::app::RunEnd{"While it runs: " + first, {}, {}};
+        if (bytes > most) {  // its beginning names the phone, the settings and the game's folder
             NSData* head = [[NSFileHandle fileHandleForReadingAtPath:ns_of(via::app::run_log_path(dir))] readDataUpToLength:8192 error:nil];
             text = std::string(static_cast<const char*>(head.bytes), head.length) + "\n[...]\n" + text;
         }
-        [self send:via::app::without_folders(text, folders) title:of + (end.headline.empty() ? what : end.headline) then:^{ [NSUserDefaults.standardUserDefaults setObject:started forKey:kSentRun]; }];
+        const std::string title = via::app::without_folders(of + (end.headline.empty() ? what : end.headline), folders), log = via::app::without_folders(text, folders);
+        const bool running = !first.empty();
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self send:log title:title then:^{
+                if (running) self->_sentWhileItRan = started;
+                else [NSUserDefaults.standardUserDefaults setObject:started forKey:kSentRun];
+            }];
+        });
     });
 }
 
@@ -135,7 +192,8 @@ static std::vector<std::pair<std::string, std::string>> Folders() {
     }];
 }
 
-- (void)send:(const std::string&)text title:(const std::string&)title then:(void (^)(void))done {
+- (void)send:(const std::string&)log title:(const std::string&)title then:(void (^)(void))done {
+    const std::string text = via::app::without_player(log, [VIaSettings.shared valueOf:"name"]);
     NSString* name = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleDisplayName"];
     NSString* version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
     NSString* commit = [NSBundle.mainBundle objectForInfoDictionaryKey:@"VIACommit"];
@@ -149,11 +207,19 @@ static std::vector<std::pair<std::string, std::string>> Folders() {
     [[session uploadTaskWithRequest:request fromData:[NSData dataWithBytes:body.data() length:body.size()] completionHandler:^(NSData*, NSURLResponse* response, NSError* error) {
         const NSInteger status = [response isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse*)response).statusCode : 0;
         dispatch_async(dispatch_get_main_queue(), ^{
-            // After a failure it stays unsent, and `_sending` stays set: the next opening of the app tries again.
-            if (status / 100 != 2) return [VIaLog warn:@"The log was not sent to Discord: %@", error.localizedDescription ?: [NSString stringWithFormat:@"status %ld", (long)status]];
+            if (status / 100 != 2) {
+                [VIaLog warn:@"The log was not sent to Discord: %@", error.localizedDescription ?: [NSString stringWithFormat:@"status %ld", (long)status]];
+                if (++self->_failed < kTries) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+                    self->_sending = NO;
+                    [self look];
+                });
+                return;  // `_sending` stays set after the last try
+            }
             self->_sending = NO;
+            self->_failed = 0;
             done();
             [VIaLog add:@"The log was sent to Discord"];
+            if (UIWindow* window = VIaEngineBridge.running ? nil : self->_root.view.window) VIaBanner(@"Error log sent. Support, Help has the switch for it.", window);
         });
     }] resume];
     [session finishTasksAndInvalidate];

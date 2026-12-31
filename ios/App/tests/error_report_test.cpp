@@ -24,6 +24,9 @@ int main() {
     CHECK(inside == "package: <game>\nx <game>/b\n");
     CHECK(without_folders("no folders", {}) == "no folders");
 
+    CHECK(without_player("env: LEONIDA_GAMERTAG=on\nenv: GTA6RT_AUDIO=on\nuser \"on\"\n", "on") == "env: LEONIDA_GAMERTAG=<player>\nenv: GTA6RT_AUDIO=on\nuser \"<player>\"\n");
+    CHECK(without_player("env: LEONIDA_GAMERTAG=Player\n", "Player") == "env: LEONIDA_GAMERTAG=Player\n" && without_player("\"\"", "") == "\"\"");
+
     const std::string body = webhook_body("B", "a \"b\" \\ \n\x01 @everyone", "log.txt", "line\n");
     CHECK(has(body, "{\"content\":\"a \\\"b\\\" \\\\ \\n\\u0001 @everyone\",\"allowed_mentions\":{\"parse\":[]}}\r\n--B\r\n"));
     CHECK(body.rfind("--B\r\n", 0) == 0 && has(body, "filename=\"log.txt\"") && has(body, "\r\n\r\nline\n\r\n--B--\r\n"));

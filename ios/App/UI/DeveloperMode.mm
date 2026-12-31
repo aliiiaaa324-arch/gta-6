@@ -1,5 +1,6 @@
 #import "DeveloperMode.h"
 
+#import "Banner.h"
 #import "Theme.h"
 
 #include <cmath>
@@ -22,40 +23,6 @@ static via::app::devcode::Stored StoredCode() {
     for (size_t i = 0; i < s.hash.size(); ++i) s.hash[i] = kDevCodeHash[i];
     s.rounds = kDevCodeRounds;
     return s;
-}
-
-// A pill with the text near the bottom of the window, gone after two seconds.
-static void Banner(NSString* text, UIWindow* window) {
-    if (!window) return;
-    UILabel* label = [UILabel new];
-    label.text = text;
-    label.textColor = VIaTheme.textPrimary;
-    label.font = [VIaTheme font:14 weight:UIFontWeightSemibold];
-    label.textAlignment = NSTextAlignmentCenter;
-    label.numberOfLines = 0;
-    UIView* pill = [UIView new];
-    pill.backgroundColor = VIaTheme.cardRaised;
-    pill.layer.cornerRadius = 18;
-    pill.layer.borderWidth = 1;
-    pill.layer.borderColor = VIaTheme.stroke.CGColor;
-    pill.translatesAutoresizingMaskIntoConstraints = NO;
-    label.translatesAutoresizingMaskIntoConstraints = NO;
-    [pill addSubview:label];
-    [window addSubview:pill];
-    [NSLayoutConstraint activateConstraints:@[
-        [label.topAnchor constraintEqualToAnchor:pill.topAnchor constant:10],
-        [label.bottomAnchor constraintEqualToAnchor:pill.bottomAnchor constant:-10],
-        [label.leadingAnchor constraintEqualToAnchor:pill.leadingAnchor constant:20],
-        [label.trailingAnchor constraintEqualToAnchor:pill.trailingAnchor constant:-20],
-        [pill.centerXAnchor constraintEqualToAnchor:window.centerXAnchor],
-        [pill.widthAnchor constraintLessThanOrEqualToAnchor:window.widthAnchor constant:-40],
-        [pill.bottomAnchor constraintEqualToAnchor:window.safeAreaLayoutGuide.bottomAnchor constant:-96],
-    ]];
-    pill.alpha = 0;
-    [UIView animateWithDuration:0.2 animations:^{ pill.alpha = 1; }];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        [UIView animateWithDuration:0.3 animations:^{ pill.alpha = 0; } completion:^(BOOL) { [pill removeFromSuperview]; }];
-    });
 }
 
 static BOOL gAsking = NO;  // the question is on screen, or a code is being checked: one at a time
@@ -112,7 +79,7 @@ static BOOL gAsking = NO;  // the question is on screen, or a code is being chec
     NSDate* until = [defaults objectForKey:kLockedUntilKey];
     const NSTimeInterval left = until ? [until timeIntervalSinceNow] : 0;
     if (left > 0) {
-        Banner([NSString stringWithFormat:@"Too many wrong codes. Try again in %.0f s.", std::ceil(left)], window);
+        VIaBanner([NSString stringWithFormat:@"Too many wrong codes. Try again in %.0f s.", std::ceil(left)], window);
         return;
     }
     UIViewController* top = window.rootViewController;
@@ -148,14 +115,14 @@ static BOOL gAsking = NO;  // the question is on screen, or a code is being chec
                     [defaults removeObjectForKey:kFailuresKey];
                     [defaults removeObjectForKey:kLockedUntilKey];
                     [VIaDeveloperMode setEnabled:YES];
-                    Banner(@"Developer options on. The internal tests are on the Code page.", window);
+                    VIaBanner(@"Developer options on. The internal tests are on the Code page.", window);
                     return;
                 }
                 const NSInteger failures = [defaults integerForKey:kFailuresKey] + 1;
                 [defaults setInteger:failures forKey:kFailuresKey];
                 const double wait = via::app::devcode::wait_after_failures((int)failures);
                 if (wait > 0) [defaults setObject:[NSDate dateWithTimeIntervalSinceNow:wait] forKey:kLockedUntilKey];
-                Banner(wait > 0 ? [NSString stringWithFormat:@"Wrong code. The next try is possible in %.0f s.", wait] : @"Wrong code.", window);
+                VIaBanner(wait > 0 ? [NSString stringWithFormat:@"Wrong code. The next try is possible in %.0f s.", wait] : @"Wrong code.", window);
             });
         });
     }]];
@@ -175,7 +142,7 @@ static BOOL gAsking = NO;  // the question is on screen, or a code is being chec
     self.taps = 0;
     if ([VIaDeveloperMode enabled]) {  // hiding needs no code
         [VIaDeveloperMode setEnabled:NO];
-        Banner(@"Developer options off", recognizer.view.window);
+        VIaBanner(@"Developer options off", recognizer.view.window);
         return;
     }
     [VIaDeveloperMode requestUnlockInWindow:recognizer.view.window];

@@ -132,7 +132,7 @@ using via::app::ns_of;
     share.enabled = ran;
     NSMutableArray<UIView*>* rows = [NSMutableArray arrayWithObject:[self discordRow]];
     if (VIaReports.possible)
-        [rows addObject:[VIaRows toggle:@"Send error logs" detail:@"To the Discord, when something went wrong. Others can read them there." on:VIaReports.allowed changed:^(BOOL on) { VIaReports.allowed = on; }]];
+        [rows addObject:[VIaRows toggle:@"Send error logs" detail:@"By itself, to the Discord, when something went wrong. Others can read them there. Your folders and your player name are taken out." on:VIaReports.allowed changed:^(BOOL on) { VIaReports.allowed = on; }]];
     [rows addObjectsFromArray:@[
         [VIaRows row:@"Send the log" detail:ran ? @"What the engine wrote during the last game. Send it with a picture of what you saw." : @"There is one after the first game." end:share],
         [VIaRows row:@"Parts of the engine" detail:@"How a console game for another processor reaches this iPhone." end:[VIaRows button:@"Open" tapped:^(UIView*) { [weak openLayers]; }]],

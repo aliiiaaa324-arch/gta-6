@@ -44,6 +44,12 @@ std::string without_folders(std::string text, std::vector<std::pair<std::string,
     return text;
 }
 
+std::string without_player(std::string text, const std::string& name) {
+    if (name.empty() || name == "Player") return text;
+    for (const char* before : {"LEONIDA_GAMERTAG=", "\""}) replace_all(text, before + name + (*before == '"' ? "\"" : "\n"), before + std::string("<player>") + (*before == '"' ? "\"" : "\n"));
+    return text;
+}
+
 static std::string json(std::string_view text) {
     std::string out = "\"";
     for (const char c : text) {
