@@ -12,6 +12,7 @@
 #import "LogBuffer.h"
 #import "MetalSurface.h"
 #import "Setup.h"
+#import "MetalHud.h"
 #import "Theme.h"
 
 #include "FrameTest.h"
@@ -76,6 +77,7 @@ static void Tell(NSString* why, UIViewController* over) {
 - (void)loadView {
     _surface = [[VIaMetalSurface alloc] initWithFrame:UIScreen.mainScreen.bounds];
     self.view = _surface;
+    [VIaMetalHud followOn:_surface.metalLayer];
 }
 
 - (void)viewDidLoad {

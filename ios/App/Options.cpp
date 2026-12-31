@@ -75,6 +75,8 @@ const std::vector<Option>& options() {
          .values = {{"off", "Hidden"}, {"fps", "FPS"}, {"full", "Full"}}, .usual = "fps", .live = true},
         {.key = "hud_side", .group = "Display", .title = "Panel on the", .hint = "Side of the screen.",
          .values = {{"left", "Left"}, {"right", "Right"}}, .usual = "left", .live = true},
+        {.key = "metal_hud", .group = "Display", .title = "Metal HUD",
+         .hint = "Apple's own numbers over the game: frames, GPU time, memory. After switching it on, close the app and open it again if it does not show.", .kind = Kind::Switch, .usual = "off", .live = true},
         {.key = "awake", .group = "Display", .title = "Keep the screen on", .hint = "While the game is open.", .kind = Kind::Switch, .usual = "on"},
 
         {.key = "graphics", .group = "Graphics", .title = "Game graphics",

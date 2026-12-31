@@ -7,6 +7,7 @@
 #import "EngineBridge.h"
 #import "GameMenu.h"
 #import "LogBuffer.h"
+#import "MetalHud.h"
 #import "PadHub.h"
 #import "PerformancePanel.h"
 #include "PadProfile.h"
@@ -71,6 +72,7 @@ static void PushTouchState(const via::app::TouchState& t) {
     [self.view addSubview:_hud];
     _performance = [VIaPerformancePanel new];
     _performance.surface = (CAMetalLayer*)_surface.layer;
+    [VIaMetalHud followOn:_surface.metalLayer];
     [self.view addSubview:_performance];
 #if TARGET_OS_SIMULATOR
     if ([NSUserDefaults.standardUserDefaults boolForKey:@"via-demo-frames"]) {  // the screen's own rate, to look at the panel without a game
