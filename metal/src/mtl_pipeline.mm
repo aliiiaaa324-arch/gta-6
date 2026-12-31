@@ -2212,6 +2212,12 @@ bool set_compile_limits(gpu::Device* device, std::uint32_t active, std::uint32_t
     return true;
 }
 
+void hold_commits(bool on) {
+    if (on) FrontGate::get().leave(FrontGate::Why::Home);
+    else FrontGate::get().come_back(FrontGate::Why::Home);
+}
+std::chrono::steady_clock::duration time_held() { return FrontGate::get().time_away(); }
+
 bool set_pipeline_cache_tag(gpu::Device* device, const std::string& tag) {
     auto* d = dynamic_cast<MetalDevice*>(device);
     if (!d) return false;

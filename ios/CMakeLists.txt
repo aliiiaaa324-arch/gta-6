@@ -66,7 +66,7 @@ target_link_libraries(via_ios_shader_maker PUBLIC via_ios_spirv_cross via_ios_sp
 option(VIA_IOS_BUILD_APP "Build the PortBeta app bundle" ON)
 if(VIA_IOS_BUILD_APP)
   file(GLOB VIA_UI_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/App/UI/*.mm)
-  set(VIA_APP_SOURCES App/main.mm App/AppDelegate.mm App/EngineBridge.mm App/JitBridge.mm App/JitSetup.cpp App/GameFolder.cpp App/AddFiles.cpp App/FrameTest.cpp App/ArchiveExtract.cpp App/LibArchiveApi.cpp App/MemoryProbe.cpp App/GpuProbe.cpp App/TargetPhones.cpp App/RunLog.cpp App/Recovery.cpp App/ErrorReport.cpp App/LogLines.cpp App/SigningInfo.cpp App/PadProfile.cpp App/DevTests.cpp App/DevCode.cpp App/CodeDiff.cpp App/CodeEdits.cpp App/CodeText.cpp App/SetupChecks.cpp App/Options.cpp App/PadLayout.cpp App/PerfMeter.cpp ${VIA_UI_SOURCES})
+  set(VIA_APP_SOURCES App/main.mm App/AppDelegate.mm App/EngineBridge.mm App/JitBridge.mm App/JitSetup.cpp App/GameFolder.cpp App/GameParts.cpp App/AddFiles.cpp App/FrameTest.cpp App/ArchiveExtract.cpp App/LibArchiveApi.cpp App/MemoryProbe.cpp App/GpuProbe.cpp App/TargetPhones.cpp App/RunLog.cpp App/Recovery.cpp App/ErrorReport.cpp App/LogLines.cpp App/SigningInfo.cpp App/PadProfile.cpp App/DevTests.cpp App/DevCode.cpp App/CodeDiff.cpp App/CodeEdits.cpp App/CodeText.cpp App/SetupChecks.cpp App/Options.cpp App/PadLayout.cpp App/PerfMeter.cpp ${VIA_UI_SOURCES})
   add_executable(PortBeta MACOSX_BUNDLE ${VIA_APP_SOURCES})
   set_source_files_properties(App/main.mm App/AppDelegate.mm App/EngineBridge.mm App/JitBridge.mm ${VIA_UI_SOURCES}
                               PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
@@ -144,7 +144,9 @@ if(VIA_IOS_BUILD_APP)
   add_executable(portbeta_signing_info_test App/tests/signing_info_test.cpp App/SigningInfo.cpp)
   add_executable(portbeta_jit_setup_test App/tests/jit_setup_test.cpp App/JitSetup.cpp)
   # What the Setup and Play pages say for each state of things, and the table of settings with what a run starts with.
-  add_executable(portbeta_setup_checks_test App/tests/setup_checks_test.cpp App/SetupChecks.cpp App/JitSetup.cpp App/SigningInfo.cpp App/TargetPhones.cpp)
+  add_executable(portbeta_setup_checks_test App/tests/setup_checks_test.cpp App/SetupChecks.cpp App/GameParts.cpp App/GameFolder.cpp App/JitSetup.cpp App/SigningInfo.cpp App/TargetPhones.cpp)
+  # Which files of a copy are missing, cut short, empty inside or in another folder.
+  add_executable(portbeta_game_parts_test App/tests/game_parts_test.cpp App/GameParts.cpp App/GameFolder.cpp)
   add_executable(portbeta_recovery_test App/tests/recovery_test.cpp App/Recovery.cpp App/Options.cpp)
   add_executable(portbeta_options_test App/tests/options_test.cpp App/Options.cpp ../host/src/title_graphics.cpp ../host/src/title_values.cpp)
   # The runner of the developer suite (App/DevTests.h): its marker files, the list of checks that ended the app, the report.
@@ -162,7 +164,7 @@ if(VIA_IOS_BUILD_APP)
   add_executable(portbeta_archive_extract_test App/tests/archive_extract_test.cpp App/ArchiveExtract.cpp App/LibArchiveApi.cpp)
   target_include_directories(portbeta_archive_extract_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/App)
   target_include_directories(portbeta_gpu_probe_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/Vulkan-Headers/include)
-  foreach(t portbeta_pad_profile_test portbeta_pad_layout_test portbeta_perf_meter_test portbeta_frame_test_test portbeta_memory_probe_test portbeta_gpu_probe_test portbeta_target_phones_test portbeta_error_report_test portbeta_run_log_test portbeta_recovery_test portbeta_log_lines_test portbeta_signing_info_test portbeta_jit_setup_test portbeta_setup_checks_test portbeta_options_test portbeta_archive_extract_test portbeta_dev_tests_test portbeta_dev_code_test portbeta_code_edits_test portbeta_code_text_test portbeta_code_diff_test)
+  foreach(t portbeta_pad_profile_test portbeta_pad_layout_test portbeta_perf_meter_test portbeta_frame_test_test portbeta_memory_probe_test portbeta_gpu_probe_test portbeta_target_phones_test portbeta_error_report_test portbeta_run_log_test portbeta_recovery_test portbeta_log_lines_test portbeta_signing_info_test portbeta_jit_setup_test portbeta_setup_checks_test portbeta_game_parts_test portbeta_options_test portbeta_archive_extract_test portbeta_dev_tests_test portbeta_dev_code_test portbeta_code_edits_test portbeta_code_text_test portbeta_code_diff_test)
     target_compile_features(${t} PRIVATE cxx_std_20)
   endforeach()
   # The engine's window shim (d3d12_vulkan/platform/ios_window.mm) on its own: windows made on the title's thread, the layer the app

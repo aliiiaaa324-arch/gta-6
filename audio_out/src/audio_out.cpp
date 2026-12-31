@@ -31,6 +31,8 @@ using namespace gta6rt::audio_out;
 
 namespace {
 
+std::atomic<bool> g_silence{false};
+
 constexpr uint32_t kRate = 48000;
 constexpr uint32_t kMaxStreams = 16;
 constexpr uint32_t kScratchFrames = 8192;
@@ -406,6 +408,7 @@ void Output::mix(float* out, uint32_t frames, uint32_t channels, uint64_t now, b
     }
     const uint32_t limited = limiter_.process(out, frames, channels);
     if (limited) limiter_frames_.fetch_add(limited, std::memory_order_relaxed);
+    if (g_silence.load(std::memory_order_relaxed)) std::memset(out, 0, sizeof(float) * frames * channels);
     if (tap_on_.load(std::memory_order_acquire)) {
         const uint64_t w = tap_w_.load(std::memory_order_relaxed);
         const uint64_t r = tap_r_.load(std::memory_order_acquire);
@@ -730,6 +733,8 @@ void Output::log_summary(const char* why) {
 }  // namespace
 
 extern "C" {
+
+void gta6rt_audio_out_silence(int on) { g_silence.store(on != 0, std::memory_order_relaxed); }
 
 gta6rt_audio_mode gta6rt_audio_out_mode(void) {
     const char* v = env("GTA6RT_AUDIO");

@@ -3,6 +3,7 @@
 #import "CodeViewController.h"
 #import "Components.h"
 #import "DeveloperMode.h"
+#import "Game.h"
 #import "OptionRows.h"
 #import "PadEditorViewController.h"
 #import "Settings.h"
@@ -102,8 +103,12 @@
         }]];
     }
     [_rows addArrangedSubview:[VIaRows separator]];
-    if (_gameRuns)
-        [_rows addArrangedSubview:[VIaRows caption:@"To end the game, save in it and close the app."]];
+    if (_gameRuns) {
+        [_rows addArrangedSubview:[VIaButton buttonWithTitle:@"Home" symbol:@"house.fill" style:VIaButtonStyleSecondary tapped:^(UIView*) {
+            [weak dismissViewControllerAnimated:YES completion:^{ [VIaGame.shared goHome]; }];
+        }]];
+        [_rows addArrangedSubview:[VIaRows caption:@"The game stands still there, and Play brings you back to it. To end it, save in it and close the app."]];
+    }
     else
         [_rows addArrangedSubview:[VIaButton buttonWithTitle:@"Close the game screen" symbol:@"xmark" style:VIaButtonStyleDestructive tapped:^(UIView*) {
             void (^leave)(void) = weak.leave;

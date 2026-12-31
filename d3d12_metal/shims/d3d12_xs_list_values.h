@@ -60,6 +60,8 @@
 // - Census, log only, always: per 10 s window, the gates opened by outcome and by how long they stood, and the work
 //   each queue holds (operations, lists, IR bytes, pins).
 
+#include <gta6rt_metal/metal_backend.h>
+
 #include <windows.h>
 #include <d3d12.h>
 
@@ -537,7 +539,11 @@ public:
     }
 
 private:
-    using Clock = std::chrono::steady_clock;
+    // Stands still while no work may be committed (gta6rt_metal/metal_backend.h, hold_commits): a wait's time is not up because the app was away.
+    struct Clock {
+        using time_point = std::chrono::steady_clock::time_point;
+        static time_point now() { return std::chrono::steady_clock::now() - gta6rt::metal::time_held(); }
+    };
     static constexpr unsigned kDemoteAfter = 3;        // timeouts in a row before an address gets the short timeout
     static constexpr unsigned kDemoteAllAfter = 4;     // gates timed out in a row before every wait gets it
     static constexpr unsigned kDemotedTimeoutMs = 4;

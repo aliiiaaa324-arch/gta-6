@@ -71,7 +71,7 @@ UIView* VIaProgrammingMenuChoice(BOOL hint) {
     if ([self.sectionName isEqualToString:@"Game files"]) {
         [s appendFormat:@"|%@|%llu|%lu", VIaGame.shared.name, VIaGame.shared.storedBytes, (unsigned long)[VIaGame.shared unfinishedUnpacks].count];
         for (const Check& c : [VIaSetup.shared checks]) [s appendFormat:@"|%d", static_cast<int>(c.state)];
-        [s appendFormat:@"|%d%d", [VIaShaderCard needed], VIaShaders.shared.paused];
+        [s appendFormat:@"|%d%d%d%zu", [VIaShaderCard needed], VIaShaders.shared.paused, VIaGame.shared.files.whole(), VIaGame.shared.files.faults.size()];
     }
     return s;
 }
@@ -249,6 +249,8 @@ UIView* VIaProgrammingMenuChoice(BOOL hint) {
                           : game.storedBytes ? [NSString stringWithFormat:@"Unpacked into this app, %@.", [VIaTheme formatBytes:game.storedBytes]] : @"Unpacked into this app.";
         [rows addObject:[VIaRows row:game.name detail:found ? [ns_of(found->detail) stringByAppendingFormat:@"\n%@", place] : place end:add(@"Change")]];
         if (const Check* missing = via::app::find_check(checks, "missing")) [rows addObject:[VIaRows row:ns_of(missing->title) detail:ns_of(missing->detail) end:data()]];
+        if (const Check* files = via::app::find_check(checks, "files")) [rows addObject:[VIaRows row:ns_of(files->title) detail:ns_of(via::app::faults_text(game.files, 12)) end:data()]];
+        else if (game.files.whole()) [rows addObject:[VIaRows row:@"All files are right" detail:[NSString stringWithFormat:@"The %d data files are there, in their full size and in their places.", game.files.files] end:nil]];
         [rows addObject:[VIaRows row:@"Data files" detail:@"An .rpf, the .exe or a folder of them. Now one, later the next." end:data()]];
         [rows addObject:[VIaRows row:@"ZIP or RAR" detail:@"Unpacked into this game, or as another one." end:archive]];
         if (const Check* unpack = via::app::find_check(checks, "unpack"))
@@ -287,6 +289,10 @@ UIView* VIaProgrammingMenuChoice(BOOL hint) {
         [rows addObject:[VIaRows row:@"Unfinished files" detail:@"They take up room." end:[VIaButton buttonWithTitle:@"Delete" symbol:nil style:VIaButtonStyleDestructive tapped:^(UIView*) {
             if (weak) [VIaGame.shared deleteUnfinishedFrom:weak];
         }]]];
+    if (game.playing) {  // its files are in use
+        for (UIView* r in rows) r.userInteractionEnabled = NO;
+        [rows insertObject:[VIaRows row:@"The game is running" detail:@"Its files can be changed after the app was closed and opened again." end:nil] atIndex:0];
+    }
     [self addRows:rows];
     [self.content addArrangedSubview:[VIaRows caption:@"A folder stays where it is and is only read; a ZIP, a RAR or single files go into this app's storage. The app does not download games and does not open protected archives."]];
 }

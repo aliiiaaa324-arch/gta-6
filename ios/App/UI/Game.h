@@ -6,6 +6,7 @@
 #import <UIKit/UIKit.h>
 
 #include "GameFolder.h"
+#include "GameParts.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -18,7 +19,10 @@ extern NSNotificationName const VIaGameDidChange;  // another game or none, anot
 @property(nonatomic, readonly) uint64_t storedBytes;      // what it takes up there; 0 until it is counted
 @property(nonatomic, readonly) BOOL unpackUnfinished;     // the app was closed, or ran out of room, while it unpacked into this game
 @property(nonatomic, readonly) BOOL playing;
+@property(nonatomic, readonly) BOOL paused;               // it runs, but stands still behind the app's pages (goHome)
 - (const via::app::Scan&)scan;
+- (const via::app::FileReport&)files;  // of the whole copy, file by file; empty until it was looked through
+- (void)checkFilesThen:(dispatch_block_t)done;  // looks through them now
 - (void)lookAgain;  // files may have been added in the Files app
 
 // Asks for a folder, a ZIP or the parts of a RAR, or data files, over `page`. `done` gets YES when a game was added. A data file picked as an
@@ -31,6 +35,10 @@ extern NSNotificationName const VIaGameDidChange;  // another game or none, anot
 // Unpacks the app did not live to finish, other than one into this game: {folder, archive}. They take up room.
 - (NSArray<NSDictionary<NSString*, NSString*>*>*)unfinishedUnpacks;
 - (void)deleteUnfinishedFrom:(UIViewController*)page;
+
+// From the game to the app's pages: the game stands still and is silent until goBackFrom:.
+- (void)goHome;
+- (void)goBackFrom:(UIViewController*)page;
 
 // Opens the game screen and starts the engine in it.
 - (void)playFrom:(UIViewController*)page;

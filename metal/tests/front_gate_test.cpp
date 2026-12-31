@@ -44,6 +44,20 @@ int main() {
         gate.come_back();  // said twice: counted once
         CHECK(gate.returns() == std::uint64_t(round) + 1 && !gate.away());
     }
+    // Home and the background at once: shut until both are over, and the time away counts once.
+    using namespace std::chrono_literals;
+    const auto away = gate.time_away();
+    gate.leave(FrontGate::Why::Home);
+    std::this_thread::sleep_for(20ms);
+    gate.leave();
+    gate.come_back();
+    CHECK(gate.away() && gate.returns() == 50);
+    CHECK(gate.time_away() - away >= 20ms);
+    gate.come_back(FrontGate::Why::Home);
+    CHECK(!gate.away() && gate.returns() == 51);
+    const auto stands = gate.time_away();
+    std::this_thread::sleep_for(5ms);
+    CHECK(gate.time_away() == stands);
     CHECK(more());
     stop = true;
     for (auto& t : queues) t.join();

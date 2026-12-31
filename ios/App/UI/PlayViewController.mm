@@ -125,7 +125,7 @@ static RunLogState BadEnd() {
     const std::vector<Check> checks = [VIaSetup.shared checks];
     const via::app::PlayStep step = via::app::play_step(checks);
     NSMutableString* s = [NSMutableString new];
-    [s appendFormat:@"%@|%@|%d|%d", ns_of(step.detail), ns_of(step.button), VIaSetup.shared.going, VIaGame.shared.playing];
+    [s appendFormat:@"%@|%@|%d|%d", ns_of(step.detail), ns_of(step.button), VIaSetup.shared.going, VIaGame.shared.playing + VIaGame.shared.paused];
     for (const Check& c : checks) [s appendFormat:@"|%@%d%@", ns_of(c.key), static_cast<int>(c.state), c.key == "shaders" ? ns_of(c.detail) : @""];
     [s appendFormat:@"|%@|%@|%@|%lu|%d", VIaGame.shared.name, ns_of(BadEnd().started), ns_of(kChosen("boost") + via::app::words_of([VIaSettings.shared changesAfterBadEnd])), (unsigned long)[VIaSaves inUse].files, VIaGame.shared.unpacked];
     [s appendFormat:@"|%ld%d%d", (long)VIaDeviceInfo.thermalLevel, VIaDeviceInfo.lowPowerMode, [VIaJit busy]];
@@ -143,13 +143,18 @@ static RunLogState BadEnd() {
     _detail.text = detail;
 
     [_play removeFromSuperview];
+    const BOOL paused = VIaGame.shared.paused;
+    if (paused) _detail.text = @"The game stands still where you left it.";
+    else if (going && step.starts_game) _detail.text = @"Looking through the game's files.";
     const BOOL starts = step.starts_game && step.fix == Check::Fix::None;
     NSString* symbol = step.fix == Check::Fix::None || waiting ? @"play.fill" : step.fix == Check::Fix::AddGame ? @"folder.fill" : step.fix == Check::Fix::EnableJit ? @"bolt.fill" : @"arrow.right";
-    VIaPlayButton* b = [[VIaPlayButton alloc] initWithName:starts && [VIaSaves inUse].files ? @"Continue" : ns_of(step.button) symbol:symbol waiting:waiting];
+    VIaPlayButton* b = [[VIaPlayButton alloc] initWithName:paused ? @"Back to the game" : going && starts ? @"Checking the files" : starts && [VIaSaves inUse].files ? @"Continue" : ns_of(step.button) symbol:paused ? @"play.fill" : symbol waiting:!paused && (waiting || (going && starts))];
     [b addAction:[UIAction actionWithHandler:^(UIAction*) {
-        if (weak) [VIaSetup.shared goFrom:weak];
+        if (!weak) return;
+        if (VIaGame.shared.paused) [VIaGame.shared goBackFrom:weak];
+        else [VIaSetup.shared goFrom:weak];
     }] forControlEvents:UIControlEventTouchUpInside];
-    b.enabled = !VIaGame.shared.playing && (step.starts_game || step.fix != Check::Fix::None || waiting);
+    b.enabled = paused || (!VIaGame.shared.playing && (step.starts_game || step.fix != Check::Fix::None || waiting));
     b.accessibilityIdentifier = @"play";
     _play = b;
     [self.view addSubview:b];
@@ -169,9 +174,11 @@ static RunLogState BadEnd() {
     NSMutableArray<UIView*>* rows = [NSMutableArray new];
     for (const auto& p : parts) {
         const Check* c = via::app::find_check(checks, p.key);
-        const Check::State state = c ? c->state : Check::State::ToDo;
+        Check::State state = c ? c->state : Check::State::ToDo;
+        const bool part = p.key == std::string("game") && state == Check::State::Fine && (via::app::find_check(checks, "missing") || via::app::find_check(checks, "files") || via::app::find_check(checks, "unpack"));
+        if (part) state = Check::State::Problem;
         const BOOL game = p.key == std::string("game");
-        NSString* word = state == Check::State::Fine ? p.fine : state == Check::State::Working ? @"Being made ready" : state == Check::State::Problem ? @"Needs you" : game ? p.fine : @"To do";
+        NSString* word = part ? @"Not all right" : state == Check::State::Fine ? p.fine : state == Check::State::Working ? @"Being made ready" : state == Check::State::Problem ? @"Needs you" : game ? p.fine : @"To do";
         [rows addObject:[self part:p.name word:word status:VIaStatusOf(state) opens:game ? VIaPageSettings : VIaPageSupport]];
     }
     _boost = [UISwitch new];

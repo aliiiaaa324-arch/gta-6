@@ -36,6 +36,11 @@ static Environment FrameTestEnvironment() {
 
 + (BOOL)running { return gRunning; }
 
++ (void)holdGame:(BOOL)on {
+    if (gta6rt_d3d12_metal_hold) gta6rt_d3d12_metal_hold(on ? 1 : 0);
+    if (gta6rt_audio_out_silence) gta6rt_audio_out_silence(on ? 1 : 0);
+}
+
 + (void)settingsChanged {
     if (!gRunning) return;
     const via::app::ValueOf value_of = [](const std::string& key) { return [VIaSettings.shared usedValueOf:key]; };

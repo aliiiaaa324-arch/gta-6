@@ -100,6 +100,25 @@ static void test_an_incomplete_copy() {
     CHECK(has(play_step(setup_checks(f)).warning, "appdata0.rpf is not in") && has(play_step(setup_checks(f)).warning, "\n\nshaders.rpf (3.0 MB)"));
 }
 
+static void test_the_rest_of_the_copy() {
+    using Kind = FileFault::Kind;
+    SetupFacts f = ready();
+    f.files.known = true;
+    CHECK(find_check(setup_checks(f), "files") == nullptr && play_step(setup_checks(f)).warning.empty());
+    f.files.faults = {{"audio.rpf", Part::Sound, Kind::Missing, 0, 28543454672u, {}}};
+    PlayStep s = play_step(setup_checks(f));
+    CHECK(s.starts_game && s.light && has(s.warning, "audio.rpf (the sound) is missing.") && has(s.warning, "You can play without it."));
+    f.files.faults.insert(f.files.faults.begin(), {"levels.rpf", Part::City, Kind::Short, 12100000000u, 76155065056u, {}});
+    s = play_step(setup_checks(f));
+    CHECK(s.starts_game && !s.light && has(s.warning, "12.1 GB of 76.2 GB") && has(s.warning, "The game can stop at them.") && has(s.detail, "2 files are not right: "));
+    f.files.faults = {{"appdata0.rpf", Part::Start, Kind::Missing, 0, 8880, {}}};  // told once, as what the game stops itself without
+    f.game.missing = {"appdata0.rpf"};
+    CHECK(find_check(setup_checks(f), "files") == nullptr && find_check(setup_checks(f), "missing") != nullptr);
+    f.unpack_unfinished = true;
+    f.files.faults[0].file = "audio.rpf";
+    CHECK(find_check(setup_checks(f), "files") == nullptr);
+}
+
 // The files that start the game are there: nothing about the rest of the copy keeps Play shut.
 static void test_the_files_that_start_it_are_enough() {
     for (const auto shaders : {OwnShaders::State::Listed, OwnShaders::State::Failed, OwnShaders::State::CannotMake})
@@ -343,6 +362,7 @@ static void test_what_the_game_needs_comes_before_advice() {
 
 int main() {
     test_a_phone_that_is_ready();
+    test_the_rest_of_the_copy();
     test_an_incomplete_copy();
     test_the_files_that_start_it_are_enough();
     test_the_way_from_a_fresh_install();

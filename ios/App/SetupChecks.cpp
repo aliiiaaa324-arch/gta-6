@@ -18,6 +18,8 @@ std::string gib(uint64_t bytes) {
     return b;
 }
 
+bool has_text(const std::string& s, const char* part) { return s.find(part) != std::string::npos; }
+
 // "a, b and c"
 std::string list_of(const std::vector<std::string>& names) {
     std::string out;
@@ -59,6 +61,17 @@ Check missing_check(const Scan& game) {
     return {"missing", "Incomplete copy", list_of(game.missing) + (game.missing.size() > 1 ? " are" : " is") + " not in the game's folder. " +
             (dark ? "Without shaders.rpf nothing can be drawn, so the screen stays black. " : std::string("The game stops itself without ") + (game.missing.size() > 1 ? "them. " : "it. ")) +
             (libraries ? "The .dll files lie beside the .exe. " : "") + "Add what is missing from your own copy.", State::Problem, false, Fix::AddGame, "Add it"};
+}
+
+// The rest of the copy, looked at file by file.
+bool files_check(const SetupFacts& f, Check* out) {
+    FileReport r = f.files;
+    std::erase_if(r.faults, [&](const FileFault& x) { return x.kind == FileFault::Kind::Missing && std::find(f.game.missing.begin(), f.game.missing.end(), x.file) != f.game.missing.end(); });
+    if (r.faults.empty()) return false;
+    *out = {"files", r.faults.size() == 1 ? "A file is not right" : std::to_string(r.faults.size()) + " files are not right", faults_text(r) +
+            (r.only_sound_or_films() ? "\nYou can play without " : "\nThe game can stop at ") + (r.faults.size() == 1 ? "it." : "them.") + " Add from your own copy what is wrong.",
+            State::Problem, false, Fix::AddGame, "Add"};
+    return true;
 }
 
 // The game's shaders are machine code for the console's GPU. The engine gives this phone's GPU the Metal texts made of them: those the
@@ -190,7 +203,10 @@ std::vector<Check> setup_checks(const SetupFacts& f) {
     out.push_back(game_check(f));
     if (out.back().state == State::Fine) {
         if (f.unpack_unfinished) out.push_back(unpack_check(false));
-        else if (!f.game.missing.empty()) out.push_back(missing_check(f.game));
+        else {
+            if (!f.game.missing.empty()) out.push_back(missing_check(f.game));
+            if (Check c; files_check(f, &c)) out.push_back(std::move(c));
+        }
         if (f.game.shaders_rpf_bytes || f.game.brings_shaders()) out.push_back(shader_check(f.game, f.shaders));
         else out.push_back({"shaders", "Shaders", "They are in shaders.rpf, which is missing.", State::Problem, false, Fix::AddGame, "Add it"});
         if (!f.game.texture_profile && f.textures.state != OwnTextures::State::None) out.push_back(texture_check(f.textures));
@@ -274,14 +290,12 @@ PlayStep play_step(const std::vector<Check>& checks) {
         return s;
     }
     PlayStep s{"Ready", "", "Play", true, Fix::None, "", ""};
-    for (const char* key : {"unpack", "missing"})
-        if (const Check* c = find_check(checks, key)) {
-            s.warning = c->detail;
-            break;
-        }
+    for (const char* key : {"unpack", "missing", "files"})
+        if (const Check* c = find_check(checks, key)) s.warning += (s.warning.empty() ? "" : "\n\n") + c->detail;
+    s.light = !find_check(checks, "unpack") && !find_check(checks, "missing") && has_text(s.warning, "You can play without");
     if (const Check* c = find_check(checks, "shaders"); c && c->state == State::Problem && c->detail.starts_with(kShadersFile))
-        s.warning += (s.warning.empty() ? "" : "\n\n") + c->detail;
-    for (const char* key : {"unpack", "missing", "shaders", "textures"})
+        s.warning += (s.warning.empty() ? "" : "\n\n") + c->detail, s.light = false;
+    for (const char* key : {"unpack", "missing", "files", "shaders", "textures"})
         if (const Check* c = find_check(checks, key); c && c->state == State::Problem) {
             s.detail = c->title + ": " + c->detail;
             break;

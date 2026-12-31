@@ -38,6 +38,12 @@ static const int kUnpackedScanDepth = 4;
     via::app::Scan _scan;
     __weak UIViewController* _page;  // where a picker is open
     void (^_done)(BOOL);
+    via::app::FileReport _files;
+    dispatch_queue_t _checks;
+    std::shared_ptr<std::atomic<bool>> _stopCheck;  // of the newest one
+    NSMutableArray<dispatch_block_t>* _whenChecked;
+    VIaGameViewController* _screen;                 // of the game that runs, also while it is not shown
+    BOOL _away;
     __weak UIDocumentPickerViewController *_archivePicker, *_filesPicker;
 }
 
@@ -54,6 +60,8 @@ static const int kUnpackedScanDepth = 4;
 - (NSString*)name { return _folder.lastPathComponent; }
 - (BOOL)unpacked { return _rel != nil; }
 - (const via::app::Scan&)scan { return _scan; }
+- (const via::app::FileReport&)files { return _files; }
+- (BOOL)paused { return _playing && _away; }
 - (void)changed { [NSNotificationCenter.defaultCenter postNotificationName:VIaGameDidChange object:nil]; }
 
 #pragma mark - the folder
@@ -103,6 +111,43 @@ static const int kUnpackedScanDepth = 4;
             _scan = via::app::scan_game_folder(_folder.fileSystemRepresentation, kUnpackedScanDepth);
         }
     _unpackUnfinished = _rel && [NSFileManager.defaultManager fileExistsAtPath:[_folder.path stringByAppendingPathComponent:@(via::app::kIncompleteMarker)]];
+    if (_rel && !_playing && !_unpackUnfinished && _scan.ready())
+        if (const std::vector<std::string> done = via::app::put_in_place(_folder.fileSystemRepresentation, _scan.package_dir, _scan.executables.front()); !done.empty()) {
+            for (const std::string& d : done) [VIaLog add:@"Game files: %@", ns_of(d)];
+            _scan = via::app::scan_game_folder(_folder.fileSystemRepresentation, kUnpackedScanDepth);
+        }
+    [self checkFilesThen:^{}];
+}
+
+- (void)checkFilesThen:(dispatch_block_t)done {
+    if (_stopCheck) *_stopCheck = true;
+    if (!_whenChecked) _whenChecked = [NSMutableArray new];
+    [_whenChecked addObject:[done copy]];
+    if (!_scan.ready()) {
+        _files = {};
+        return [self checked];
+    }
+    if (!_checks) _checks = dispatch_queue_create("game files", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
+    const auto stop = std::make_shared<std::atomic<bool>>(false);
+    _stopCheck = stop;
+    const std::string package = _scan.package_dir, program = _scan.executables.front();
+    dispatch_async(_checks, ^{
+        const via::app::FileReport report = via::app::check_files(package, program, true, [stop] { return stop->load(); });
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (stop->load()) return;  // a newer one says it
+            const BOOL news = !(self->_files.faults == report.faults) || self->_files.known != report.known;
+            self->_files = report;
+            if (news) for (const via::app::FileFault& f : report.faults) [VIaLog warn:@"Game files: %@", ns_of(via::app::fault_text(f))];
+            if (news) [self changed];
+            [self checked];
+        });
+    });
+}
+
+- (void)checked {
+    NSArray<dispatch_block_t>* all = _whenChecked;
+    _whenChecked = nil;
+    for (dispatch_block_t done in all) done();
 }
 
 - (void)lookAgain {
@@ -128,16 +173,13 @@ static const int kUnpackedScanDepth = 4;
 
 - (void)addFrom:(UIViewController*)page done:(void (^)(BOOL))done {
     UIAlertController* a = [UIAlertController alertControllerWithTitle:@"Where is your game?"
-                                                               message:@"A folder stays where it is and is only read. A ZIP, a RAR or single files are put into this app's storage, so they need the room."
+                                                               message:@"A folder stays where it is and is only read. A ZIP, a RAR or data files are put into this app's storage, so they need the room. Pick as many files as you like at once; the app finds out what is what."
                                                         preferredStyle:UIAlertControllerStyleActionSheet];
     [a addAction:[UIAlertAction actionWithTitle:@"In a folder" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
         [self pick:@[ UTTypeFolder ] from:page done:done];
     }]];
-    [a addAction:[UIAlertAction actionWithTitle:@"In a ZIP or RAR" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+    [a addAction:[UIAlertAction actionWithTitle:@"In files (ZIP, RAR, .rpf, .exe)" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
         [self addArchiveFrom:page done:done];
-    }]];
-    [a addAction:[UIAlertAction actionWithTitle:@"In data files (.rpf, .exe)" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
-        [self addFilesFrom:page done:done];
     }]];
     [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction*) { done(NO); }]];
     [page presentViewController:a animated:YES completion:nil];
@@ -205,7 +247,22 @@ static const int kUnpackedScanDepth = 4;
     NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
     [d setObject:bookmark forKey:kBookmarkKey];
     [d removeObjectForKey:kUnpackedKey];
-    [self whenFree:page tries:30 then:^{ [self end:YES]; }];
+    [self whenFree:page tries:30 then:^{ [self offerArchivesIn:url from:page]; }];
+}
+
+// The folder a download went into often holds the parts of an archive and not the game itself.
+- (void)offerArchivesIn:(NSURL*)folder from:(UIViewController*)page {
+    NSMutableArray<NSURL*>* archives = [NSMutableArray new];
+    if (_scan.layout == via::app::Layout::NotFound)
+        for (NSURL* u in [NSFileManager.defaultManager contentsOfDirectoryAtURL:folder includingPropertiesForKeys:nil options:NSDirectoryEnumerationSkipsHiddenFiles error:nil])
+            if (via::app::is_archive_name(via::app::std_of(u.lastPathComponent))) [archives addObject:u];
+    if (!archives.count) return [self end:YES];
+    UIAlertController* a = [UIAlertController alertControllerWithTitle:@"The game is still packed"
+        message:[NSString stringWithFormat:@"This folder holds “%@”%@. Unpack it into the app's storage?", archives.firstObject.lastPathComponent, archives.count > 1 ? @" and its other parts" : @""]
+        preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Unpack" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) { [self importArchives:archives with:@[] from:page sure:NO]; }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction*) { [self end:NO]; }]];
+    [page presentViewController:a animated:YES completion:nil];
 }
 
 - (void)end:(BOOL)added {
@@ -222,8 +279,13 @@ static const int kUnpackedScanDepth = 4;
     });
 }
 
-- (void)importArchives:(NSArray<NSURL*>*)urls from:(UIViewController*)page sure:(BOOL)sure {
-    [VIaArchiveImporter importURLs:urls from:page existingRel:_rel autoConfirm:sure completion:^(NSString* rel) { [self end:[self useStored:rel]]; }];
+// `others` go into the game that was unpacked.
+- (void)importArchives:(NSArray<NSURL*>*)urls with:(NSArray<NSURL*>*)others from:(UIViewController*)page sure:(BOOL)sure {
+    [VIaArchiveImporter importURLs:urls from:page existingRel:_rel autoConfirm:sure completion:^(NSString* rel) {
+        const BOOL added = [self useStored:rel];
+        if (added && others.count) [self whenFree:page tries:30 then:^{ [self addPicked:others from:page]; }];
+        else [self end:added];
+    }];
 }
 
 - (BOOL)useStored:(nullable NSString*)rel {
@@ -238,17 +300,14 @@ static const int kUnpackedScanDepth = 4;
 
 // What was picked, whichever button it was picked with: archives are unpacked, everything else is put in as it is.
 - (void)take:(NSArray<NSURL*>*)urls from:(UIViewController*)page asked:(BOOL)asked sure:(BOOL)sure {
-    NSUInteger archives = 0;
+    NSMutableArray<NSURL*>*archives = [NSMutableArray new], *others = [NSMutableArray new];
     for (NSURL* u in urls) {
         const BOOL scoped = [u startAccessingSecurityScopedResource];
-        archives += via::app::is_archive_name(via::app::std_of(u.lastPathComponent)) || via::app::sniff_archive_file(u.fileSystemRepresentation) != via::app::ArchiveKind::Unknown;
+        const BOOL packed = via::app::is_archive_name(via::app::std_of(u.lastPathComponent)) || via::app::sniff_archive_file(u.fileSystemRepresentation) != via::app::ArchiveKind::Unknown;
+        [packed ? archives : others addObject:u];
         if (scoped) [u stopAccessingSecurityScopedResource];
     }
-    if (archives == urls.count) return [self importArchives:urls from:page sure:sure];
-    if (archives) {
-        [self tell:@"Archives go in on their own" text:@"Add the ZIP or RAR by itself first, then the other files." from:page then:^{ [self end:NO]; }];
-        return;
-    }
+    if (archives.count) return [self importArchives:archives with:others from:page sure:sure];
     if (asked) return [self addPicked:urls from:page];
     [self askToBeginFrom:page then:^(BOOL yes) {
         if (yes) [self addPicked:urls from:page];
@@ -312,16 +371,20 @@ static const int kUnpackedScanDepth = 4;
     else if (added.files) [self useStored:rel];
     NSString* title = added.cancelled ? @"Stopped" : added.error.empty() ? [NSString stringWithFormat:@"%d file%@ added", added.files, added.files == 1 ? @"" : @"s"] : @"Not everything was added";
     NSMutableString* text = [NSMutableString stringWithString:ns_of(added.error)];
-    if (added.files) {
-        const std::vector<std::string>& open = _scan.problems.empty() ? _scan.missing : _scan.problems;
-        if (text.length) [text appendString:@"\n\n"];
-        if (_scan.ready() && _scan.missing.empty()) [text appendString:@"The files that start the game are there."];
-        else if (_scan.ready()) [text appendFormat:@"Still missing: %@. You can add more at any time.", ns_of(open.front())];
-        else [text appendFormat:@"%@ You can add more at any time.", ns_of(open.empty() ? "" : open.front())];
-    }
-    dispatch_block_t say = ^{ [self tell:title text:text from:page then:^{ [self end:added.files > 0]; }]; };
-    if (sheet.presentingViewController && !sheet.isBeingDismissed) [sheet dismissViewControllerAnimated:YES completion:say];
-    else [self whenFree:page tries:30 then:say];
+    dispatch_block_t say = ^{
+        if (added.files) {
+            const std::vector<std::string>& open = self->_scan.problems.empty() ? self->_scan.missing : self->_scan.problems;
+            if (text.length) [text appendString:@"\n\n"];
+            if (self->_scan.ready() && self->_scan.missing.empty())
+                [text appendString:self->_files.whole() ? @"All files of the game are there and whole." : self->_files.faults.empty() ? @"The files that start the game are there." : ns_of(via::app::faults_text(self->_files))];
+            else if (self->_scan.ready()) [text appendFormat:@"Still missing: %@. You can add more at any time.", ns_of(open.front())];
+            else [text appendFormat:@"%@ You can add more at any time.", ns_of(open.empty() ? "" : open.front())];
+        }
+        [self tell:title text:text from:page then:^{ [self end:added.files > 0]; }];
+    };
+    const auto looked = ^(dispatch_block_t then) { added.files ? [self checkFilesThen:then] : then(); };
+    if (sheet.presentingViewController && !sheet.isBeingDismissed) [sheet dismissViewControllerAnimated:YES completion:^{ looked(say); }];
+    else [self whenFree:page tries:30 then:^{ looked(say); }];
 }
 
 - (void)tell:(NSString*)title text:(NSString*)text from:(UIViewController*)page then:(dispatch_block_t)then {
@@ -425,6 +488,7 @@ static const int kUnpackedScanDepth = 4;
     if (below.presentedViewController) return [below dismissViewControllerAnimated:YES completion:^{ [self playFrom:page]; }];
     VIaGameViewController* screen = [VIaGameViewController new];
     screen.modalPresentationStyle = UIModalPresentationFullScreen;
+    _screen = screen;
     [below presentViewController:screen animated:YES completion:^{
         [VIaLog add:@"Play: starting the engine for %@", package.lastPathComponent];
         self->_playing = YES;
@@ -434,15 +498,36 @@ static const int kUnpackedScanDepth = 4;
                                    completion:^(NSString* error) {
             if (error) [VIaLog error:@"Could not start: %@", error];
             else [VIaLog add:@"The engine ended normally"];
-            self->_playing = NO;
-            [below dismissViewControllerAnimated:YES completion:^{
+            self->_playing = self->_away = NO;
+            self->_screen = nil;
+            void (^ended)(void) = ^{
                 [self changed];
                 if (!error) return;
                 UIAlertController* a = [UIAlertController alertControllerWithTitle:@"Could not play the game" message:error preferredStyle:UIAlertControllerStyleAlert];
                 [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
                 [below presentViewController:a animated:YES completion:nil];
-            }];
+            };
+            if (screen.presentingViewController) [below dismissViewControllerAnimated:YES completion:ended];
+            else ended();
         }];
+    }];
+}
+
+- (void)goHome {
+    if (!_playing || _away || !_screen.presentingViewController) return;
+    _away = YES;
+    [VIaEngineBridge holdGame:YES];
+    [VIaLog add:@"The game stands still: back to the app's pages"];
+    [_screen.presentingViewController dismissViewControllerAnimated:YES completion:^{ [self changed]; }];
+}
+
+- (void)goBackFrom:(UIViewController*)page {
+    UIViewController* below = page.parentViewController ?: page;
+    if (!self.paused || !_screen || below.presentedViewController) return;
+    [below presentViewController:_screen animated:YES completion:^{
+        self->_away = NO;
+        [VIaEngineBridge holdGame:NO];
+        [self changed];
     }];
 }
 

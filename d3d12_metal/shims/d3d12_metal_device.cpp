@@ -23150,6 +23150,11 @@ extern "C" __attribute__((visibility("default"))) int gta6rt_d3d12_metal_ask_ref
     return int(n);
 }
 
+// The person left the game for the iPhone app's pages, or came back to it.
+extern "C" __attribute__((visibility("default"))) void gta6rt_d3d12_metal_hold(int on) {
+    gta6rt::metal::hold_commits(on != 0);
+}
+
 // How many shaders the title uses and still has to wait for, for the iPhone app's game screen.
 extern "C" __attribute__((visibility("default"))) int gta6rt_d3d12_metal_shaders_waiting() {
     std::lock_guard lock(live_devices_mutex);

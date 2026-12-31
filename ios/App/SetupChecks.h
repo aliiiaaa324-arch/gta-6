@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "GameFolder.h"
+#include "GameParts.h"
 #include "JitSetup.h"
 #include "SigningInfo.h"
 
@@ -43,6 +44,7 @@ struct SetupFacts {
     bool have_game = false;
     bool unpack_unfinished = false;  // into this game
     Scan game;
+    FileReport files;                // of the same game
     OwnShaders shaders;
     OwnTextures textures;
     JitFacts jit;                    // these also say whether the engine is in this build, and whether this is the Simulator
@@ -81,7 +83,8 @@ struct PlayStep {
     bool starts_game = false;
     Check::Fix fix = Check::Fix::None;  // what the button does when it does not start the game
     std::string waits_for;              // the key of the check that only takes time
-    std::string warning;                // files are missing: the game may start all the same, and the person decides
+    std::string warning;                // files are missing or damaged: the game may start all the same, and the person decides
+    bool light = false;                 // the warning is about sound or films alone
 };
 PlayStep play_step(const std::vector<Check>& checks);
 

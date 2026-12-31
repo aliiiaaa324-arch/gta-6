@@ -10,7 +10,7 @@ say files
 wait 3.4
 tap Select
 wait 1.9
-touch In a ZIP or RAR
+touch In files (ZIP, RAR, .rpf, .exe)
 wait 0.2
 back
 import TEST_ZIP

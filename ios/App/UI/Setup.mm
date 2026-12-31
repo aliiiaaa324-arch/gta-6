@@ -10,6 +10,8 @@
 
 NSNotificationName const VIaSetupDidChange = @"VIaSetupDidChange";
 
+static NSString* const kKnownWithout = @"via.playsWithout";  // the warning about sound or films that the person has read
+
 using via::app::ArenaState;
 using via::app::Check;
 using via::app::EngineTest;
@@ -70,6 +72,7 @@ VIaStatus VIaStatusOf(Check::State state) {
     f.have_game = game.name != nil;
     f.unpack_unfinished = game.unpackUnfinished;
     f.game = [game scan];
+    f.files = [game files];
     f.shaders = [VIaShaders.shared state];
     f.textures = [VIaShaders.shared textures];
     f.jit = [VIaJit facts];
@@ -140,7 +143,7 @@ VIaStatus VIaStatusOf(Check::State state) {
 }
 
 - (void)testEngineThen:(void (^)(BOOL))done {
-    if (_testing) return;
+    if (_testing || VIaEngineBridge.running) return;
     _testing = YES;
     _testEndedIn = nil;
     [VIaLog add:@"Engine self-test started"];
@@ -173,9 +176,14 @@ VIaStatus VIaStatusOf(Check::State state) {
     const std::vector<Check> checks = [self checks];
     const via::app::PlayStep step = via::app::play_step(checks);
     if (step.starts_game) {
-        [self stop];
-        if (!step.warning.empty()) [self warn:ns_of(step.warning) from:page];
-        else if (last == Check::Fix::None || step.detail.empty()) [VIaGame.shared playFrom:page];
+        _going = YES;
+        const NSUInteger walk = ++_walk;
+        [self changed];
+        [VIaGame.shared checkFilesThen:^{
+            if (walk != self->_walk) return;
+            [self stop];
+            [self play:page after:last];
+        }];
         return;
     }
     const Check::Fix what = step.waits_for == "jit" ? Check::Fix::EnableJit : !step.waits_for.empty() ? Check::Fix::PrepareShaders : step.fix;
@@ -195,10 +203,24 @@ VIaStatus VIaStatusOf(Check::State state) {
     [self changed];
 }
 
+- (void)play:(UIViewController*)page after:(Check::Fix)last {
+    const via::app::PlayStep step = via::app::play_step([self checks]);
+    if (!step.starts_game) return;
+    // Only the sound or the films: told once, until something else is wrong.
+    if (step.light && [ns_of(step.warning) isEqualToString:[NSUserDefaults.standardUserDefaults stringForKey:kKnownWithout]]) [VIaGame.shared playFrom:page];
+    else if (!step.warning.empty()) [self warn:step from:page];
+    else if (last == Check::Fix::None || step.detail.empty()) [VIaGame.shared playFrom:page];
+}
+
 // The person's game and their choice: the start is not refused.
-- (void)warn:(NSString*)text from:(UIViewController*)page {
-    UIAlertController* a = [UIAlertController alertControllerWithTitle:@"Something is missing" message:text preferredStyle:UIAlertControllerStyleAlert];
-    [a addAction:[UIAlertAction actionWithTitle:@"Play anyway" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) { [VIaGame.shared playFrom:page]; }]];
+- (void)warn:(const via::app::PlayStep&)step from:(UIViewController*)page {
+    NSString* text = ns_of(step.warning);
+    const BOOL light = step.light;
+    UIAlertController* a = [UIAlertController alertControllerWithTitle:light ? @"You can play, but not all is there" : @"Something is wrong with the game's files" message:text preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:light ? @"Play" : @"Play anyway" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+        if (light) [NSUserDefaults.standardUserDefaults setObject:text forKey:kKnownWithout];
+        [VIaGame.shared playFrom:page];
+    }]];
     [a addAction:[UIAlertAction actionWithTitle:@"Add data" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
         [VIaGame.shared addFilesFrom:page done:^(BOOL) { [self changed]; }];
     }]];

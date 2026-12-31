@@ -165,6 +165,8 @@ const std::vector<Preset>& presets() {
         {"Recommended", "An even picture of 480p that MetalFX enlarges, quiet streets, the shadows of the sun and of the lamps.", {}},
         {"Fastest", "As many frames as the phone can make: 360p, no limit, no shadows, no indirect light, the simplest models, details only from very near.",
          {{"fps", "max"}, {"size", "360p"}, {"sun_shadows", "off"}, {"lamps", "off"}, {"far_models", "simplest"}, {"detail", "0.25"}, {"rays", "off"}, {"indirect", "off"}}},
+        {"Balanced", "A 540p picture that MetalFX enlarges, a few more people and cars, far models as the game has them.",
+         {{"size", "540p"}, {"people", "few"}, {"cars", "few"}, {"far_models", "all"}}},
         {"Best quality", "The game as it was made: full streets, all shadows, its own graphics. Far fewer frames.",
          {{"size", "720p"}, {"enlarged", "1080"}, {"menus", "2160"}, {"textures", "0"}, {"people", "all"}, {"cars", "all"}, {"far_models", "all"}, {"detail", "title"}, {"graphics", "game"}, {"lighter", "off"}}},
     };

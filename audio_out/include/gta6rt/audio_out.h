@@ -58,6 +58,9 @@ typedef struct gta6rt_audio_device_stats {
 gta6rt_audio_mode gta6rt_audio_out_mode(void);
 const char* gta6rt_audio_mode_name(gta6rt_audio_mode);
 
+/* Nothing is heard while it is on; the streams are played on in silence, so the title's mixer keeps its pace. */
+void gta6rt_audio_out_silence(int on);
+
 /* Opens the shared output (device or null clock) on first use. Returns 0 on success, negative on failure. A failing
    device in mode on falls back to the null clock with a log line. */
 int gta6rt_audio_stream_open(const gta6rt_audio_stream_desc* desc, gta6rt_audio_stream** out);

@@ -2,6 +2,7 @@
 
 #include "gta6rt_metal/gpu.h"
 
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -23,6 +24,10 @@ std::unique_ptr<gpu::Device> create_device(const DeviceOptions& options = {});
 // work, so demanded pipelines always find a free worker. 0 keeps a value. GTA6RT_METAL_COMPILE_THREADS and
 // GTA6RT_METAL_COMPILE_BACKGROUND set the start values. Returns false for a device of another backend.
 bool set_compile_limits(gpu::Device* device, std::uint32_t active, std::uint32_t background);
+// No command buffer is committed while it is on (src/front_gate.h): the title stands still. The second is how long that was so, the app's
+// time in the background included.
+void hold_commits(bool on);
+std::chrono::steady_clock::duration time_held();
 // Name part of the shards the next flushes write (for example a title phase).
 bool set_pipeline_cache_tag(gpu::Device* device, const std::string& tag);
 // The player is in the world: GTA6RT_METAL_ARCHIVE_CLOSE_S only closes idle archive shards from here on.

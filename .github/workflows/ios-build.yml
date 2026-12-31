@@ -200,8 +200,10 @@ jobs:
           /tmp/jit_setup_test
       - name: Setup checks and settings tests (what the Setup and Play pages say for each state of things, the settings table and what a run starts with)
         run: |
-          clang++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined ios/App/tests/setup_checks_test.cpp ios/App/SetupChecks.cpp ios/App/JitSetup.cpp ios/App/SigningInfo.cpp ios/App/TargetPhones.cpp -o /tmp/setup_checks_test
+          clang++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined ios/App/tests/setup_checks_test.cpp ios/App/SetupChecks.cpp ios/App/GameParts.cpp ios/App/GameFolder.cpp ios/App/JitSetup.cpp ios/App/SigningInfo.cpp ios/App/TargetPhones.cpp -o /tmp/setup_checks_test
           /tmp/setup_checks_test
+          clang++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined ios/App/tests/game_parts_test.cpp ios/App/GameParts.cpp ios/App/GameFolder.cpp -o /tmp/game_parts_test
+          /tmp/game_parts_test
           clang++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined ios/App/tests/options_test.cpp ios/App/Options.cpp host/src/title_graphics.cpp host/src/title_values.cpp -o /tmp/options_test
           /tmp/options_test
       - name: Memory probe test (the app's memory and JIT checks; logic, guarded call, marker file)

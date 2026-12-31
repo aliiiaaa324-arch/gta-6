@@ -54,6 +54,8 @@ int gta6rt_d3d12_metal_reload_shaders(const char* overlay, int* _Nullable shader
 int gta6rt_d3d12_metal_left_out(void) __attribute__((weak_import));
 // Before a game starts: what makes the shaders that its folder lacks, on up to `threads` threads at a time. Null: nothing does.
 void gta6rt_d3d12_metal_set_shader_maker(gta6rt_shader_make _Nullable make, void* _Nullable context, unsigned threads) __attribute__((weak_import));
+void gta6rt_d3d12_metal_hold(int on) __attribute__((weak_import));  // no picture is made while it is on
+void gta6rt_audio_out_silence(int on) __attribute__((weak_import));  // audio_out/include/gta6rt/audio_out.h
 int gta6rt_d3d12_metal_shaders_waiting(void) __attribute__((weak_import));  // how many the game waits for
 // What that could not make is asked for again when the game uses it next: the number of those shaders.
 int gta6rt_d3d12_metal_ask_refused_again(void) __attribute__((weak_import));
@@ -78,6 +80,7 @@ typedef NS_ENUM(NSInteger, VIaEngineState) {
 @interface VIaEngineBridge : NSObject
 + (VIaEngineState)state;
 @property(class, nonatomic, readonly) BOOL running;  // from the start of a game to its end; main queue only
++ (void)holdGame:(BOOL)on;  // a running game stands still and is silent
 // A live option of Options.h was changed: a running game takes it now, and the next one starts with it anyway.
 + (void)settingsChanged;
 // Whether the engine's code memory is in the state its first translated block needs (JitBridge.h has the reasons and the steps).
