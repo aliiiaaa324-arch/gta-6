@@ -1,0 +1,13 @@
+name: parts
+on: {push: {branches: ['probe/parts']}}
+jobs:
+  t:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          F="-std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined"
+          clang++ $F ios/App/tests/game_parts_test.cpp ios/App/GameParts.cpp ios/App/GameFolder.cpp -o /tmp/g && /tmp/g
+          clang++ -std=c++20 -Wall -Wextra -Werror ios/App/tests/heat_rule_test.cpp -o /tmp/h && /tmp/h
+          clang++ $F ios/App/tests/options_test.cpp ios/App/Options.cpp host/src/title_graphics.cpp host/src/title_values.cpp -o /tmp/o && /tmp/o
