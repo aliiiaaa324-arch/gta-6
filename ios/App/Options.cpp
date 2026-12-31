@@ -33,10 +33,13 @@ const std::vector<Option>& options() {
         {.key = "boost", .group = "Performance", .title = "FPS Boost",
          .hint = "Everything that costs frames at its least, over your own choices below for as long as it is on.", .kind = Kind::Switch, .usual = "off", .live = true},
         {.key = "fps", .group = "Performance", .title = "Frame rate",
-         .hint = "Steady finds the highest rate the phone keeps up with and shows every frame equally long. Max has no limit: more frames, but uneven.",
+         .hint = "Steady finds the highest rate the phone keeps up with and shows every frame equally long. Max has no limit: more frames, less even.",
          .values = {{"steady", "Steady"}, {"30", "30"}, {"max", "Max"}}, .usual = "steady", .live = true},
         {.key = "pace", .group = "Performance", .title = "Real-time pace", .hint = "Under 15 frames a second the game goes into slow motion. This keeps its speed right.",
          .values = {{"150", "On"}, {"0", "Off"}}, .usual = "150", .variable = "GTA6RT_TITLE_STEP_MS"},
+        {.key = "lighter", .group = "Performance", .title = "Lighter when it is slow",
+         .hint = "Under 30 frames a second far models get simpler first, then the farthest shadows go. They come back when there is room.",
+         .values = {{"on", "On"}, {"off", "Off"}}, .usual = "on", .live = true, .word = "lighter"},
         {.key = "size", .group = "Performance", .title = "Picture size", .hint = "What the game draws before it is made as large as the screen.",
          .values = {{"360p", "360p"}, {"480p", "480p"}, {"540p", "540p"}, {"720p", "720p"}}, .usual = "480p", .word = "size"},
         {.key = "enlarged", .group = "Performance", .title = "Enlarged to", .hint = "What MetalFX makes of that picture. 720p costs less in every frame, 1080p is sharper.",
@@ -156,7 +159,7 @@ const std::vector<Preset>& presets() {
         {"Fastest", "As many frames as the phone can make: 360p, no limit, no shadows, the simplest models, details only from very near.",
          {{"fps", "max"}, {"size", "360p"}, {"sun_shadows", "off"}, {"lamps", "off"}, {"far_models", "simplest"}, {"detail", "0.25"}, {"rays", "off"}}},
         {"Best quality", "The game as it was made: full streets, all shadows, its own graphics. Far fewer frames.",
-         {{"size", "720p"}, {"enlarged", "1080"}, {"menus", "2160"}, {"textures", "0"}, {"people", "all"}, {"cars", "all"}, {"far_models", "all"}, {"detail", "title"}, {"graphics", "game"}}},
+         {{"size", "720p"}, {"enlarged", "1080"}, {"menus", "2160"}, {"textures", "0"}, {"people", "all"}, {"cars", "all"}, {"far_models", "all"}, {"detail", "title"}, {"graphics", "game"}, {"lighter", "off"}}},
     };
     return all;
 }

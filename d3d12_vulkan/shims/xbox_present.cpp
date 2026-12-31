@@ -185,6 +185,7 @@ void XboxPresentation::keep_steady() {
     const std::uint64_t now = clock_.now_us();
     const std::uint64_t interval = last_present_us_ ? now - last_present_us_ : 0;
     last_present_us_ = now;
+    if (interval && scene_load_.frame(interval, waited)) gta6rt_scene_step_set(scene_load_.step());
     if (steady_) {
         steady_rate_.set_refresh(presenter_->display_refresh_hz());
         if (interval) steady_rate_.frame(interval, waited);

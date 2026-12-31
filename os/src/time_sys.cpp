@@ -340,6 +340,10 @@ static std::atomic<int> g_frame_limit{-1};
 void gta6rt_frame_limit_set(int fps) { g_frame_limit.store(fps); }
 int gta6rt_frame_limit(void) { return g_frame_limit.load(); }
 
+static std::atomic<int> g_scene_step{0};
+void gta6rt_scene_step_set(int step) { g_scene_step.store(step); }
+int gta6rt_scene_step(void) { return g_scene_step.load(); }
+
 gta6rt_status gta6rt_random_bytes(void* buf, size_t size) {
     if (!buf && size) return GTA6RT_E_INVALID_ARG;
     arc4random_buf(buf, size);

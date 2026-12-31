@@ -29,6 +29,7 @@
 
 #include "d3d12_com.h"
 #include "../src/frame_pacer.h"
+#include "../src/scene_load.h"
 #include "../src/steady_rate.h"
 #include "../src/vulkan_present.h"
 
@@ -196,6 +197,7 @@ private:
     std::atomic<bool> steady_{false};           // the title is held at a steady rate
     std::atomic<std::uint64_t> waited_us_{0};   // since the last present, in WaitFrameEventX
     leonida::SteadyRate steady_rate_;
+    leonida::SceneLoad scene_load_;
     std::uint32_t steady_period_us_ = 0;        // the one the pacer has from it; 0: none
     std::uint64_t last_present_us_ = 0, display_wait_us_ = 0;
     std::mutex present_mutex_;  // PresentX, SuspendX and ResumeX one at a time

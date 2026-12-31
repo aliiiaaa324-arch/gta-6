@@ -45,6 +45,8 @@ constexpr Value kValues[] = {
     // The sun's shadow cascades that are drawn, a bit each, the nearest first; and how far they reach.
     {"cascades", 0x84DE7DA, Kind::Byte, 0, 255, Rule::Mask},
     {"cascade_dist", 0x84DDD30, Kind::Real, 0.1, 4},
+    // Cascades that take all objects; the others take only coarse ones.
+    {"cascade_limit", 0x84DDBE0, Kind::Word, 2, 4, Rule::Lower},
     // Shadow views the lamps get in a frame, and up to where their shadows are wanted.
     {"lamp_views", 0x6ADD8F4, Kind::Byte, 1, 16, Rule::Lower},
     {"lamp_distance", 0x6B520B8, Kind::Real, 0, 4},
@@ -123,6 +125,11 @@ std::string text_of(const Held& h) {
     char text[64];
     std::snprintf(text, sizeof text, "%s %g", h.value->key, number_of(*h.value, h.bits));
     return text;
+}
+
+Held lighter_of(const Held& a, const Held& b) {
+    if (a.value->rule == Rule::Mask) return {a.value, a.bits & b.bits};
+    return number_of(*a.value, a.bits) <= number_of(*b.value, b.bits) ? a : b;
 }
 
 std::uint32_t Values::read(const Value& v) const {

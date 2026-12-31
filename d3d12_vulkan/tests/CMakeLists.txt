@@ -25,6 +25,9 @@ add_executable(d3d12vk_steady_rate_test steady_rate_test.cpp)
 target_compile_features(d3d12vk_steady_rate_test PRIVATE cxx_std_20)
 target_include_directories(d3d12vk_steady_rate_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../src")
 
+add_executable(d3d12vk_scene_load_test scene_load_test.cpp)
+target_compile_features(d3d12vk_scene_load_test PRIVATE cxx_std_20)
+
 add_executable(d3d12vk_pso_accounting_test pso_accounting_test.cpp)
 target_compile_features(d3d12vk_pso_accounting_test PRIVATE cxx_std_20)
 

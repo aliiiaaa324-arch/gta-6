@@ -27,6 +27,7 @@ struct Held {
     std::uint32_t bits;
 };
 std::string text_of(const Held& h);  // "traffic 0"
+Held lighter_of(const Held& a, const Held& b);  // of two numbers for one place, neither of them the sun's
 
 // Copies `size` bytes from anywhere; false when they are not all mapped.
 using SafeRead = bool (*)(std::uint64_t from, void* to, std::size_t size);

@@ -142,6 +142,16 @@ constexpr Word kWords[] = {
      "lod0=title;lod1=title;lod2=title;lod3=title;lod4=title;lod5=title;lod6=title;people_lod=title;vehicle_lod=title;object_detail_distance=title"},
 };
 
+// Each step whole. BareMetalVI-iOS measured 5.17 to 7.61 pictures a second on an iPhone 17 Pro Max with the far models at about the second
+// one's distances, and a quarter less energy a frame with the sun's nearest cascade alone.
+constexpr const char* kLighter[Graphics::kSteps] = {
+    "lod0=0.8;lod1=0.8;lod2=0.8;lod3=0.8;lod4=0.8;lod5=0.8;lod6=0.8;people_lod=0.7;vehicle_lod=0.7;object_detail_distance=0.35",
+    "lod0=0.6;lod1=0.6;lod2=0.6;lod3=0.6;lod4=0.6;lod5=0.6;lod6=0.6;people_lod=0.5;vehicle_lod=0.5;object_detail_distance=0.25;decal_dist=0.3;"
+    "cascade_limit=2",
+    "lod0=0.5;lod1=0.5;lod2=0.5;lod3=0.5;lod4=0.5;lod5=0.5;lod6=0.5;people_lod=0.5;vehicle_lod=0.5;object_detail_distance=0.25;decal_dist=0.3;"
+    "cascade_limit=2;cascades=0xF1;cascade_dist=0.5;lamp_views=3;lamp_distance=0.6",
+};
+
 const Setting* setting(std::string_view key) {
     for (const Setting& s : kSettings)
         if (key == s.key) return &s;
@@ -205,6 +215,7 @@ void each(std::string_view text, const char* separators, const F& take) {
 std::string Graphics::choose(std::string_view text) {
     for (auto& [key, w] : words_) w.chosen.reset();
     scale_ = 0;
+    lighter_ = false;
     held_.clear();
     std::string refused;
     const auto take = [&](std::string_view part, const auto& again) -> void {
@@ -226,7 +237,8 @@ std::string Graphics::choose(std::string_view text) {
         if (v && (bits || text == "title")) {
             std::erase_if(held_, [&](const Held& h) { return h.value == v; });
             if (bits) held_.push_back({v, *bits});
-        } else if (key == "render_scale" && text == "title") scale_ = 0;
+        } else if (key == "lighter" && value && (*value == 0 || *value == 1)) lighter_ = *value != 0;
+        else if (key == "render_scale" && text == "title") scale_ = 0;
         else if (value && key == "render_scale" && *value >= 0.25 && *value <= 1) scale_ = *value;
         else if (value && key == "render_lines" && *value >= 360 && *value <= 1080) scale_ = *value;
         else if (s && text == "title") {
@@ -298,15 +310,43 @@ std::string Graphics::summary() const {
     return out.empty() ? "the title's own" : out;
 }
 
-std::optional<float> Graphics::detail_distance() const {
-    const auto it = words_.find(std::string_view("object_detail_distance"));
-    if (it == words_.end()) return std::nullopt;
-    const Words& w = it->second;
-    const std::optional<std::uint32_t> word = w.chosen ? w.chosen : w.ours ? w.own : std::nullopt;
-    if (!word) return std::nullopt;
-    float f;
-    std::memcpy(&f, &*word, 4);
-    return f > 0 ? std::optional(f) : std::nullopt;
+namespace {
+template <class F>
+void each_lighter(int step, const F& take) {  // key, number
+    each(kLighter[std::min(step, Graphics::kSteps) - 1], ";", [&](std::string_view part) {
+        const std::size_t eq = part.find('=');
+        take(part.substr(0, eq), *number(part.substr(eq + 1)));
+    });
+}
+}  // namespace
+
+std::optional<float> Graphics::detail_distance(int step) const {
+    std::optional<float> out;
+    if (const auto it = words_.find(std::string_view("object_detail_distance")); it != words_.end()) {
+        const Words& w = it->second;
+        float f = 0;
+        if (const std::optional<std::uint32_t> word = w.chosen ? w.chosen : w.ours ? w.own : std::nullopt) std::memcpy(&f, &*word, 4);
+        if (f > 0) out = f;
+    }
+    if (lighter_ && step > 0)
+        each_lighter(step, [&](std::string_view key, double value) {
+            if (key == "object_detail_distance" && (!out || *out > value)) out = static_cast<float>(value);
+        });
+    return out;
+}
+
+std::vector<Held> Graphics::held(int step) const {
+    std::vector<Held> out = held_;
+    if (lighter_ && step > 0)
+        each_lighter(step, [&](std::string_view key, double value) {
+            const Value* v = value_named(key);
+            if (!v) return;
+            const Held h{v, *bits_of(*v, value)};
+            const auto it = std::find_if(out.begin(), out.end(), [&](const Held& o) { return o.value == v; });
+            if (it == out.end()) out.push_back(h);
+            else *it = lighter_of(*it, h);
+        });
+    return out;
 }
 
 std::pair<std::int32_t, std::int32_t> drawn_size(double scale, std::int32_t out_width, std::int32_t out_height) {

@@ -4,6 +4,7 @@
 #include "../src/title_graphics.h"
 
 #include <gta6rt/isa.h>
+#include <gta6rt/os.h>
 
 #include <sys/mman.h>
 #include <unistd.h>
@@ -318,6 +319,14 @@ void test_settings(const std::string& kept) {
     CHECK(drawn() == std::pair(960, 544));
     call(at(0x26192A0), {});
     CHECK(drawn() == std::pair(1920, 1080));  // the title's own answer
+
+    // Too heavy a scene: far details go from the next frame on, and come back with the number the title had last.
+    gta6rt_title_graphics_set("game;lighter=on");
+    CHECK(ask() == 35 && in<float>(g_image, kDetail) == 1);
+    gta6rt_scene_step_set(2);
+    CHECK(ask() == 35 && in<float>(g_image, kDetail) == 0.25f);
+    gta6rt_scene_step_set(0);
+    CHECK(ask() == 35 && in<float>(g_image, kDetail) == 1);
 }
 
 }  // namespace

@@ -6,6 +6,7 @@
 #include "title_graphics.h"
 
 #include <gta6rt/isa.h>
+#include <gta6rt/os.h>
 #ifdef __APPLE__
 #include <mach/mach.h>
 
@@ -232,21 +233,27 @@ bool rest_the_loader() {
 constexpr std::uint32_t kDetailDistance = 0xA15E200;  // f32, what the title draws with
 constexpr std::uint32_t kCurrentBlock = 0x848, kPending = 0x2488, kRestartPending = 0x248B, kSetSlot = 0x40;  // of its settings manager
 
-std::mutex g_mu;  // graphics, its file, the texts
+std::mutex g_mu;  // graphics, its file, the texts, the step
 Graphics g_graphics;
+Values* g_values;
 std::string g_file, g_filed;
 bool g_said = false;
 std::atomic<bool> g_changed{false};
 std::atomic<std::uint32_t> g_detail{0};  // the held distance's bits, 0: the title's
+int g_step = 0;                          // how many steps lighter than chosen the scene is drawn (gta6rt_scene_step)
 std::atomic<double> g_scale{-1};         // what the title was last told to draw at, -1: it has not asked yet
 gta6rt_gva g_apply, g_asked, g_reset, g_drawn_size;
+
+void hold_the_detail() {
+    std::uint32_t word = 0;
+    if (const auto d = g_graphics.detail_distance(g_step)) std::memcpy(&word, &*d, sizeof word);
+    g_detail.store(word, std::memory_order_relaxed);
+}
 
 // The values into a block the title takes next; g_mu is held.
 void put(std::uint8_t* block) {
     g_graphics.put(block);
-    std::uint32_t word = 0;
-    if (const auto d = g_graphics.detail_distance()) std::memcpy(&word, &*d, sizeof word);
-    g_detail.store(word, std::memory_order_relaxed);
+    hold_the_detail();
     if (const std::string kept = g_graphics.kept(); kept != g_filed && !g_file.empty()) {
         const std::string next = g_file + ".new";
         std::ofstream(next, std::ios::binary | std::ios::trunc) << kept;
@@ -262,12 +269,26 @@ void on_apply(gta6rt_guest_frame* f, void*) {
     put(reinterpret_cast<std::uint8_t*>(f->rdx));
 }
 
+// Another step than in the last frame: the numbers of the title's data with it, before the frame that begins.
+void follow_the_step() {
+    const int step = gta6rt_scene_step();
+    if (step == g_step) return;
+    std::lock_guard lk(g_mu);
+    g_step = step;
+    hold_the_detail();
+    if (g_values) g_values->hold(g_graphics.held(step));
+    say("the scene is drawn %d of %d steps lighter than chosen", step, Graphics::kSteps);
+}
+
 // Before frame_settings_mgr_needs_update(manager), asked once a frame before the update can run: the place to hand over a change.
 void on_asked(gta6rt_guest_frame* f, void*) {
-    if (const std::uint32_t held = g_detail.load(std::memory_order_relaxed)) {
-        auto* at = reinterpret_cast<volatile std::uint32_t*>(g_base + kDetailDistance);
-        if (*at != held) *at = held;
-    }
+    follow_the_step();
+    static std::uint32_t own = 0, ours = 0;
+    auto* at = reinterpret_cast<volatile std::uint32_t*>(g_base + kDetailDistance);
+    const std::uint32_t held = g_detail.load(std::memory_order_relaxed), now = *at;
+    if (now != ours) own = now;
+    if (const std::uint32_t want = held ? held : own; want != now && (held || now == ours)) *at = want;
+    ours = held;
     if (!g_changed.load(std::memory_order_acquire)) return;
     const std::uint64_t manager = f->rcx;
     const auto flag = [&](std::uint32_t at) { return *reinterpret_cast<const volatile std::uint8_t*>(manager + at) != 0; };
@@ -332,7 +353,6 @@ bool take_the_drawn_size() {
 
 // ---- numbers of the title's data ----
 
-Values* g_values;
 gta6rt_gva g_reset_asked;
 
 bool peek([[maybe_unused]] std::uint64_t from, [[maybe_unused]] void* to, [[maybe_unused]] std::size_t size) {
@@ -527,7 +547,7 @@ bool fewer_rounds_of_sound() {
 void choose(const char* text) {
     std::lock_guard lk(g_mu);
     if (const std::string refused = g_graphics.choose(text ? text : ""); !refused.empty()) say("graphics settings not taken: %s", refused.c_str());
-    if (g_values) g_values->hold(g_graphics.held());
+    if (g_values) g_values->hold(g_graphics.held(g_step));
 }
 
 }  // namespace

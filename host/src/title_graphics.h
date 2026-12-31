@@ -36,11 +36,14 @@ public:
 
     std::string summary() const;  // "grass_lod 0.25 (the title's 1), …"
 
-    // The world's detail distance to hold: the title's start-up overwrites what its setting asked for.
-    std::optional<float> detail_distance() const;
+    // How many steps lighter than chosen the scene can be drawn when it is too heavy: far models simpler, then shadows less far. None but
+    // with "lighter=on".
+    static constexpr int kSteps = 3;
+    // The world's detail distance to hold, `step` steps lighter: the title's start-up overwrites what its setting asked for.
+    std::optional<float> detail_distance(int step = 0) const;
     // What the title draws at before it is scaled up: a part of the output, above 1 a number of lines, 0: its own (0.6667).
     double drawn_scale() const { return scale_; }
-    const std::vector<Held>& held() const { return held_; }
+    std::vector<Held> held(int step = 0) const;
 
 private:
     struct Words {  // as they lie in the block
@@ -48,6 +51,7 @@ private:
     };
     std::map<std::string, Words, std::less<>> words_;
     double scale_ = 0;
+    bool lighter_ = false;
     std::vector<Held> held_;
 };
 
