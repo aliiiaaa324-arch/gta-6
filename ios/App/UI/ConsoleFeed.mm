@@ -13,6 +13,7 @@
 #include <cstring>
 #include <memory>
 
+#include "DeviceFacts.h"
 #import "DeviceInfo.h"
 #import "EngineBridge.h"
 #import "LogBuffer.h"
@@ -35,7 +36,7 @@ void AddPrinted(const std::string& line) {
     const std::string_view text = without_nslog_prefix(line);
     if (text.find("[portbeta] ") != std::string_view::npos) return;
     const LogSource source = text.size() == line.size() ? LogSource::Engine : LogSource::System;
-    VIaLogStore().add(source, classify_line(text), text, VIaLogNow());
+    VIaLogStore().add(source, source == LogSource::System ? std::min(classify_line(text), LogLevel::Warning) : classify_line(text), text, VIaLogNow());
 }
 
 // The last errors of a log an earlier launch left.
@@ -119,9 +120,8 @@ void FollowSystemLog(dispatch_queue_t queue, NSDate* seen) {
                 OSLogEntryLog* log = (OSLogEntryLog*)entry;
                 if (log.level != OSLogEntryLogLevelError && log.level != OSLogEntryLogLevelFault) continue;
                 NSString* from = log.subsystem.length ? log.subsystem : log.sender;
-                NSString* text = [NSString stringWithFormat:@"%@: %@", from, log.composedMessage];
-                VIaLogStore().add(LogSource::System, log.level == OSLogEntryLogLevelFault ? LogLevel::Error : LogLevel::Warning, text.UTF8String ?: "",
-                                  static_cast<int64_t>(entry.date.timeIntervalSince1970 * 1000));
+                const std::string text = std_of([NSString stringWithFormat:@"%@: %@", from, log.composedMessage]);
+                VIaLogStore().add(LogSource::System, classify_system(text), text, static_cast<int64_t>(entry.date.timeIntervalSince1970 * 1000));
             }
         }
         const double pause = std::max(2.0, 30 * (CACurrentMediaTime() - begin));

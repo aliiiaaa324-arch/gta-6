@@ -187,6 +187,83 @@ st_seh_finally:
 1:      mov     eax, 1
         ret
 
+// The three functions below are compiled the way a compiler for Windows does it: their frames name __C_specific_handler, and a table of
+// scopes names the filter and the __finally (host/src/ios_selftest.cpp makes both).
+// LONG st_seh_filter(EXCEPTION_POINTERS*, establisher_frame): the filter of an __except in st_seh_catch and st_seh_fault, whose frames
+// keep `tbl` at +0x30. Records the exception as st_seh_handler does and answers with tbl +48.
+        .p2align 4, 0xcc
+        .globl st_seh_filter
+st_seh_filter:
+        mov     r8, qword ptr [rdx + 0x30]
+        mov     rcx, qword ptr [rcx]
+        mov     eax, dword ptr [rcx]
+        mov     qword ptr [r8 + 24], rax
+        mov     rax, qword ptr [rcx + 0x28]
+        mov     qword ptr [r8 + 32], rax
+        inc     qword ptr [r8 + 40]
+        mov     eax, dword ptr [r8 + 48]
+        ret
+
+// void st_seh_leave(abnormal, establisher_frame): the __finally of st_seh_try_finally; counts only an abnormal end.
+        .p2align 4, 0xcc
+        .globl st_seh_leave
+st_seh_leave:
+        mov     r8, qword ptr [rdx + 0x30]
+        movzx   ecx, cl
+        add     qword ptr [r8 + 16], rcx
+        ret
+
+// uint64 st_seh_try(tbl, mode): __try { mode 0: raise 0xE0000001, mode 1: st_seh_try_finally, mode 2: a write to address 0x10 }
+// __except (st_seh_filter) { return the exception's code; }. 1 when nothing was caught.
+        .p2align 4, 0xcc
+        .globl st_seh_try
+st_seh_try:
+        sub     rsp, 0x38
+        mov     qword ptr [rsp + 0x30], rcx
+st_seh_try_begin:
+        cmp     edx, 1
+        je      1f
+        ja      2f
+        mov     rax, qword ptr [rcx]
+        mov     ecx, 0xE0000001
+        xor     edx, edx
+        xor     r8d, r8d
+        xor     r9d, r9d
+        call    rax
+        jmp     3f
+1:      call    .Ltry_finally
+        jmp     3f
+2:      mov     eax, 0x10
+        mov     qword ptr [rax], 1
+3:      nop
+st_seh_try_end:
+        mov     eax, 1
+        add     rsp, 0x38
+        ret
+st_seh_try_land:
+        add     rsp, 0x38
+        ret
+
+// uint64 st_seh_try_finally(tbl): __try { __try { raise 0xE0000002 } __finally { st_seh_leave } } __finally { st_seh_leave }
+        .p2align 4, 0xcc
+        .globl st_seh_try_finally
+st_seh_try_finally:
+.Ltry_finally:
+        sub     rsp, 0x38
+        mov     qword ptr [rsp + 0x30], rcx
+st_seh_try_finally_begin:
+        mov     rax, qword ptr [rcx]
+        mov     ecx, 0xE0000002
+        xor     edx, edx
+        xor     r8d, r8d
+        xor     r9d, r9d
+        call    rax
+        nop
+st_seh_try_finally_end:
+        mov     eax, 2
+        add     rsp, 0x38
+        ret
+
 // LONG st_seh_veh(EXCEPTION_POINTERS*): a vectored handler that sets the context's rax to 0x100 for exception 0xE0000003 and
 // continues execution (-1); any other exception is left alone (0).
         .p2align 4, 0xcc

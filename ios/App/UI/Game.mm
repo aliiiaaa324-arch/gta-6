@@ -97,6 +97,11 @@ static const int kUnpackedScanDepth = 4;
 
 - (void)look {
     _scan = via::app::scan_game_folder(_folder.fileSystemRepresentation, _rel ? kUnpackedScanDepth : 1);
+    if (_rel && !_playing && !_scan.package_dir.empty())
+        if (const std::vector<std::string> done = via::app::put_names_right(_scan.package_dir); !done.empty()) {
+            for (const std::string& d : done) [VIaLog add:@"Game files: %@", ns_of(d)];
+            _scan = via::app::scan_game_folder(_folder.fileSystemRepresentation, kUnpackedScanDepth);
+        }
     _unpackUnfinished = _rel && [NSFileManager.defaultManager fileExistsAtPath:[_folder.path stringByAppendingPathComponent:@(via::app::kIncompleteMarker)]];
 }
 

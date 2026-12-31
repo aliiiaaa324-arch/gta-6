@@ -1,8 +1,13 @@
 #include "GameFolder.h"
 
+#include <sys/stat.h>
+
 #include <algorithm>
 #include <cctype>
+#include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <string_view>
 #include <system_error>
 #include <utility>
 
@@ -14,6 +19,11 @@ namespace {
 bool iequals(const std::string& a, const std::string& b) {
     return a.size() == b.size() &&
            std::equal(a.begin(), a.end(), b.begin(), [](unsigned char x, unsigned char y) { return std::tolower(x) == std::tolower(y); });
+}
+
+std::string lower(std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return s;
 }
 
 bool is_exe(const fs::path& p) {
@@ -67,6 +77,51 @@ bool holds_rpf(const fs::path& dir) {
 
 constexpr const char* kProgram = "game_scarlett_master.exe";
 
+// The libraries that come with the game and that nothing of the app stands in for (loader/src/package.cpp, is_exclusive).
+bool is_own_library(const std::string& name) {
+    static constexpr std::string_view kOwn[] = {"vcruntime140", "msvcp140", "concrt140", "vccorlib140", "vcomp140", "bink2scarlett", "libhttpclient.gdk", "xcurl", "amd_fidelityfx_"};
+    const std::string n = lower(name);
+    return n.ends_with(".dll") && std::any_of(std::begin(kOwn), std::end(kOwn), [&](std::string_view own) { return n.starts_with(own); });
+}
+
+// iCloud keeps some files of the person's own folders elsewhere, and reading one would hold the app up until it is here.
+bool is_elsewhere([[maybe_unused]] const std::string& path) {
+#if defined(__APPLE__) && defined(SF_DATALESS)
+    struct stat st;
+    return ::stat(path.c_str(), &st) == 0 && (st.st_flags & SF_DATALESS) != 0;
+#else
+    return false;
+#endif
+}
+
+// What the program needs of them, and what those need themselves, that is neither beside it nor in the package.
+std::vector<std::string> missing_libraries(const std::string& program, const std::string& package_dir) {
+    std::vector<std::pair<std::string, std::string>> there;  // the name in lower case, the path
+    for (const fs::path& dir : {fs::path(package_dir), fs::path(program).parent_path()}) {
+        std::error_code ec;
+        for (fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
+            const std::string name = lower(it->path().filename().string());
+            std::error_code e2;
+            if (is_own_library(name) && it->file_size(e2) > 0 && !e2) there.emplace_back(name, it->path().string());
+        }
+    }
+    std::vector<std::string> missing, seen, open{program};
+    while (!open.empty()) {
+        const std::string file = open.back();
+        open.pop_back();
+        for (const std::string& name : imported_libraries(file)) {
+            const std::string key = lower(name);
+            if (!is_own_library(key) || std::find(seen.begin(), seen.end(), key) != seen.end()) continue;
+            seen.push_back(key);
+            const auto it = std::find_if(there.begin(), there.end(), [&](const auto& t) { return t.first == key; });
+            if (it == there.end()) missing.push_back(key);
+            else open.push_back(it->second);
+        }
+    }
+    std::sort(missing.begin(), missing.end());
+    return missing;
+}
+
 void collect_exes(const fs::path& dir, std::vector<std::string>* out) {
     std::error_code ec;
     for (fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
@@ -78,7 +133,7 @@ void collect_exes(const fs::path& dir, std::vector<std::string>* out) {
     const auto rank = [](const std::string& p) {
         std::error_code e;
         const auto size = fs::file_size(p, e);
-        return std::pair(iequals(fs::path(p).filename().string(), kProgram), e ? 0 : size);
+        return std::pair(iequals(right_name(fs::path(p).filename().string()), kProgram), e ? 0 : size);
     };
     std::stable_sort(out->begin(), out->end(), [&](const std::string& a, const std::string& b) { return rank(a) > rank(b); });
 }
@@ -256,21 +311,107 @@ Scan scan_game_folder(const std::string& dir, int package_depth) {
         s.starts = {fs::path(s.executables.front()).filename().string()};
         if (s.shaders_rpf_bytes) s.starts.push_back("shaders.rpf");
     }
-    if (std::any_of(s.executables.begin(), s.executables.end(), [](const std::string& e) { return iequals(fs::path(e).filename().string(), kProgram); }))
+    if (std::any_of(s.executables.begin(), s.executables.end(), [](const std::string& e) { return iequals(right_name(fs::path(e).filename().string()), kProgram); }))
         for (const char* file : kStartFiles) {
             if (size_of_file(s.package_dir, file)) s.starts.push_back(fs::path(file).filename().string());
             else s.missing.push_back(file);
         }
+    if (!s.executables.empty())
+        for (std::string& name : missing_libraries(s.executables.front(), s.package_dir)) s.missing.push_back(std::move(name));
     return s;
 }
 
-std::string start_files_line(const std::string& package_dir) {
+std::string start_files_line(const std::string& package_dir, const std::string& program) {
     std::string line = kStartFilesLine;
     const auto add = [&](const std::string& file, uint64_t size) { line += file + (size ? " " + std::to_string(size) + " bytes, " : " missing, "); };
     add("shaders.rpf", find_shaders_rpf(package_dir));
     for (const char* file : kStartFiles) add(file, size_of_file(package_dir, file));
+    for (const std::string& name : missing_libraries(program, package_dir)) add(name, 0);
     line.resize(line.size() - 2);
     return line + "\n";
+}
+
+std::string right_name(const std::string& file) {
+    const size_t dot = file.rfind('.');
+    if (dot == std::string::npos) return file;
+    const std::string ending = file.substr(dot), kind = lower(ending);
+    if (kind != ".rpf" && kind != ".exe" && kind != ".dll" && kind != ".ttpf") return file;
+    size_t end = dot;
+    const bool bracket = end && file[end - 1] == ')';
+    if (bracket) --end;
+    size_t at = end;
+    while (at && std::isdigit(static_cast<unsigned char>(file[at - 1]))) --at;
+    if (at == end || end - at > 3 || at < 2) return file;
+    const char before = file[at - 1];
+    if (bracket ? before != '(' : before != ' ' && before != '-') return file;
+    --at;
+    if (bracket && at > 1 && file[at - 1] == ' ') --at;
+    const std::string name = file.substr(0, at) + ending;
+    // A number in brackets comes from a download. After a space or a dash it can belong to the name.
+    static constexpr const char* kKnown[] = {kProgram, "shaders.rpf", "appdata0.rpf", "ttdb_graphics.ttpf"};
+    return bracket || is_own_library(name) || std::any_of(std::begin(kKnown), std::end(kKnown), [&](const char* known) { return iequals(name, known); }) ? name : file;
+}
+
+std::vector<std::string> put_names_right(const std::string& dir) {
+    std::vector<std::string> names, done;
+    std::error_code ec;
+    for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code e2;
+        if (it->is_regular_file(e2) && !e2) names.push_back(it->path().filename().string());
+    }
+    std::sort(names.begin(), names.end());
+    for (std::string& name : names) {
+        const std::string right = right_name(name);
+        if (right == name || std::any_of(names.begin(), names.end(), [&](const std::string& n) { return iequals(n, right); })) continue;
+        fs::rename(fs::path(dir) / name, fs::path(dir) / right, ec);
+        if (ec) continue;
+        done.push_back(name + " -> " + right);
+        name = right;
+    }
+    return done;
+}
+
+std::vector<std::string> imported_libraries(const std::string& program) {
+    std::vector<std::string> out;
+    if (is_elsewhere(program)) return out;
+    std::ifstream f(program, std::ios::binary);
+    const auto read = [&](uint64_t at, void* to, size_t n) {
+        f.clear();
+        f.seekg(static_cast<std::streamoff>(at));
+        return static_cast<bool>(f.read(static_cast<char*>(to), static_cast<std::streamsize>(n)));
+    };
+    const auto u32 = [](const unsigned char* p) { return static_cast<uint32_t>(p[0] | p[1] << 8 | p[2] << 16) | static_cast<uint32_t>(p[3]) << 24; };
+    // The DOS header, then "PE\0\0", the COFF header, the optional header of a 64-bit image with its table of directories, the sections.
+    constexpr size_t kCoff = 4, kOptional = 24, kImports = kOptional + 112 + 8;
+    unsigned char dos[64], head[kImports + 8];
+    if (!read(0, dos, sizeof dos) || dos[0] != 'M' || dos[1] != 'Z') return out;
+    const uint64_t pe = u32(dos + 60);
+    if (!read(pe, head, sizeof head) || std::memcmp(head, "PE\0\0", 4) != 0 || head[kOptional] != 0x0b || head[kOptional + 1] != 0x02) return out;
+    const size_t sections = std::min<size_t>(head[kCoff + 2] | head[kCoff + 3] << 8, 96);
+    const uint64_t table = pe + kOptional + static_cast<uint64_t>(head[kCoff + 16] | head[kCoff + 17] << 8);
+    std::vector<unsigned char> rows(sections * 40);
+    if (rows.empty() || !read(table, rows.data(), rows.size())) return out;
+    const auto offset_of = [&](uint32_t address) -> uint64_t {
+        for (size_t i = 0; i < sections; ++i) {
+            const unsigned char* s = &rows[i * 40];
+            const uint32_t start = u32(s + 12), size = u32(s + 16);
+            if (address >= start && address - start < size) return static_cast<uint64_t>(u32(s + 20)) + (address - start);
+        }
+        return 0;
+    };
+    const uint64_t list = offset_of(u32(head + kImports));
+    for (size_t i = 0; list && i < 512; ++i) {
+        unsigned char entry[20];
+        if (!read(list + i * sizeof entry, entry, sizeof entry)) break;
+        const uint64_t at = offset_of(u32(entry + 12));
+        if (!at) break;  // the last one is all zeros
+        char name[64] = {};
+        f.clear();
+        f.seekg(static_cast<std::streamoff>(at));
+        f.read(name, sizeof name - 1);
+        out.emplace_back(name);
+    }
+    return out;
 }
 
 }  // namespace via::app

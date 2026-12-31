@@ -732,6 +732,33 @@ void fatal_exception(const rec_t* rec, const ctx_t* ctx, const char* why, int th
     abort();
 }
 
+// The first exceptions of a run, each code and place once: one that the title handles leaves no other trace, and what goes wrong later is
+// often its consequence.
+static void report_first(const rec_t* rec, const ctx_t* ctx) {
+    constexpr uint32_t kReported = 8;
+    static std::mutex lock;
+    static uint64_t seen[kReported][2];
+    static uint32_t count;
+    if (informational(rec->code)) return;
+    std::lock_guard held(lock);
+    if (count == kReported) return;
+    for (uint32_t i = 0; i < count; ++i)
+        if (seen[i][0] == rec->code && seen[i][1] == rec->address) return;
+    seen[count][0] = rec->code, seen[count++][1] = rec->address;
+    char where[200], access[48] = "";
+    describe_address(rec->address, where, sizeof where);
+    if (rec->code == kStatusAccessViolation && rec->n_params >= 2)
+        snprintf(access, sizeof access, ", %s 0x%llx", rec->params[0] == 0 ? "read" : rec->params[0] == 1 ? "write" : "execute", static_cast<unsigned long long>(rec->params[1]));
+    log("exception 0x%08x %s at %s%s%s", rec->code, code_name(rec->code), where, access, count == kReported ? " (later ones are not reported)" : "");
+    describe_cxx(rec);
+    uint64_t pcs[12];
+    const uint32_t n = backtrace(ctx, pcs, 12);
+    for (uint32_t i = 0; i < n; ++i) {
+        describe_address(pcs[i], where, sizeof where);
+        log("    #%-2u %s", i, where);
+    }
+}
+
 bool dispatch_exception(rec_t* rec, ctx_t* ctx) {
     init_blob();
     active_guard guard;
@@ -739,6 +766,8 @@ bool dispatch_exception(rec_t* rec, ctx_t* ctx) {
         char where[200];
         describe_address(rec->address, where, sizeof where);
         log("dispatch 0x%08x %s flags 0x%x at %s", rec->code, code_name(rec->code), rec->flags, where);
+    } else {
+        report_first(rec, ctx);
     }
     if (rec->code == kStatusStackBufferOverrun) fatal_exception(rec, ctx, "fastfail (not dispatched, as on Windows)", 0);
     if (call_vectored(false, rec, ctx) == -1) {
@@ -770,6 +799,27 @@ bool dispatch_exception(rec_t* rec, ctx_t* ctx) {
         if (r == -1 && !(rec->flags & kNonContinuable)) return true;
     }
     fatal_exception(rec, ctx, (rec->flags & kStackInvalid) ? "unhandled exception (stack invalid)" : "unhandled exception", -2);
+}
+
+bool dispatch_fault(rec_t* rec, ctx_t* ctx) {
+    constexpr uint32_t kStuck = 20000;  // under a second
+    struct state {
+        uint64_t code, address, param, rip, gpr[16];
+    };
+    static thread_local state last;
+    static thread_local uint32_t same;
+    const auto now = [&] {
+        state s{rec->code, rec->address, rec->n_params > 1 ? rec->params[1] : 0, ctx->rip, {}};
+        memcpy(s.gpr, &ctx->rax, sizeof s.gpr);
+        return s;
+    };
+    const state before = now();
+    if (!dispatch_exception(rec, ctx)) return false;
+    const state after = now();
+    if (memcmp(&before, &after, sizeof before) != 0 || memcmp(&last, &after, sizeof last) != 0) same = 0;
+    else if (++same == kStuck) fatal_exception(rec, ctx, "the same exception without end, a handler continues it and changes nothing", -2);
+    last = after;
+    return true;
 }
 
 void unwind(uint64_t end_frame, uint64_t target_ip, rec_t* rec, uint64_t retval, ctx_t* context, void* history,

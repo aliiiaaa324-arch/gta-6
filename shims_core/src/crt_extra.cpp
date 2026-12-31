@@ -371,6 +371,13 @@ int WINAPI w_rand_s(uint32_t* out) {
     return 0;
 }
 
+// The game's folder normally brings vcruntime140.dll and msvcp140.dll, and then these are not used (loader/src/package.cpp).
+uint32_t WINAPI w_random_device() { return arc4random(); }
+void* WINAPI w_set_purecall_handler(void* handler) {
+    static std::atomic<void*> current{nullptr};
+    return current.exchange(handler);
+}
+
 int WINAPI w_putenv_s(const char* name, const char* value) {
     if (!name || !value || !*name || std::strchr(name, '=')) return EINVAL;
     const gta6rt_status st = gta6rt_env_set(name, *value ? value : nullptr);
@@ -786,6 +793,7 @@ SHIM_TABLE(crt_extra,
     SHIM("ucrtbase.dll", "_wrmdir", w_wrmdir), SHIM("ucrtbase.dll", "_wchdir", w_wchdir),
     SHIM("ucrtbase.dll", "_wgetcwd", w_wgetcwd),
     SHIM("ucrtbase.dll", "__stdio_common_vsscanf", w_vsscanf), SHIM("ucrtbase.dll", "__stdio_common_vswscanf", w_vswscanf),
+    SHIM("vcruntime140.dll", "_set_purecall_handler", w_set_purecall_handler), SHIM("msvcp140.dll", "?_Random_device@std@@YAIXZ", w_random_device),
     SHIM("advapi32.dll", "EventRegister", w_EventRegister), SHIM("advapi32.dll", "EventUnregister", w_EventUnregister),
     SHIM("advapi32.dll", "EventSetInformation", w_EventSetInformation),
     SHIM("advapi32.dll", "EventWriteTransfer", w_EventWriteTransfer),

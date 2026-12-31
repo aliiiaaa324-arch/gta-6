@@ -85,6 +85,11 @@ class Stopped(Exception):
     """The caller of prepare() asked it to stop."""
 
 
+class Unfit(Exception):
+    """A file of the game cannot be used as it is. The message begins with its name and is for the person (ios/App/SetupChecks.cpp)."""
+    plain = True
+
+
 def in_process():
     """Uses the SPIRV-Cross and SPIRV-Tools in the app, and this repository's own SPIR-V assembler and disassembler, in place of the programs."""
     def run(command, _timeout):
@@ -202,6 +207,15 @@ def game_files(package, exe):
     for name, part in ((FSPX_DLL, "fspx"), (BVH_DLL, "bvh")):
         found += [(p, part) for p in [os.path.join(d, name) for d in beside] if os.path.isfile(p)][:1]
     return found + ([(exe, "exe")] if exe and os.path.isfile(exe) else [])
+
+
+def no_shader(archive, name):
+    """What a file without any shader looks like."""
+    size, places = len(archive), 100
+    starts = [size * i // places for i in range(places)]
+    empty = sum(not archive[at:at + 4096].strip(b"\0") for at in starts)
+    why = ", and about %d%% of it is empty: its download or copy did not finish." % empty if empty > 1 else ": it is damaged, or it is another file."
+    return "%s (%.1f MB) has no shader in it%s" % (name, size / 1e6, why)
 
 
 def stamps(files):
@@ -379,6 +393,9 @@ def prepare(package, exe, folder, progress=None, stop=None, again=False):
     others}, not counting geometry shaders, which Metal does not have. progress(step, done, total) hears how far it is; stop() ends it
     with Stopped."""
     store, files = Store(folder), game_files(package, exe)
+    shaders = os.path.basename(files[0][0])
+    if not os.path.isfile(files[0][0]) or not os.path.getsize(files[0][0]):
+        raise Unfit(shaders + (" is empty: its download or copy did not finish." if os.path.isfile(files[0][0]) else " is not in the game's folder."))
     os.makedirs(store.own, exist_ok=True)
     state = {"files": stamps(files), "edition": EDITION, "scripts": tools_digest()}
     before, drawn_before = read_json(store.state, {}), read_json(store.pairs, {})
@@ -395,8 +412,8 @@ def prepare(package, exe, folder, progress=None, stop=None, again=False):
         parts = {}
         with open(files[0][0], "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as archive:
             entries, names, library = list_archive(archive, store, tell)
-        if not entries:
-            raise ValueError("no shader found in " + os.path.basename(files[0][0]))
+            if not entries:
+                raise Unfit(no_shader(archive, shaders))
         pairs = {"graphics": [], "compute": [], "digest_aliases": {}}
         if library:
             parts["library"], pairs = list_library(store, names)

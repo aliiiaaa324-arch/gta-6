@@ -30,6 +30,10 @@ const char* log_source_tag(LogSource s);  // "[app] ", "" for the engine, "[iOS]
 // The severity of one line of printed output.
 LogLevel classify_line(std::string_view line);
 
+// The severity of a message in iOS's own log, "SUBSYSTEM: TEXT". What iOS calls an error there is one of its frameworks', mostly without
+// any effect on the app, so it is a warning at most.
+LogLevel classify_system(std::string_view text);
+
 // The message of a line NSLog wrote to stderr: "2026-12-23 03:01:02.123 PortBeta[88:1234] text" gives "text". Any other line is
 // returned as it is.
 std::string_view without_nslog_prefix(std::string_view line);

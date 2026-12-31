@@ -111,7 +111,7 @@ static Environment FrameTestEnvironment() {
     [h appendString:[VIaJit reportText]];
     [h appendFormat:@"package: %@\nexe: %@\nshaders: %@\ntexture profile: %@\n", pkg, exe, shaderDir.length ? shaderDir : @"none found (no pipeline that needs a shader can be built)",
                     [VIaShaders.shared textureProfile] ?: @"none"];
-    [h appendString:NS(via::app::start_files_line(pkg.fileSystemRepresentation))];
+    [h appendString:NS(via::app::start_files_line(pkg.fileSystemRepresentation, exe.fileSystemRepresentation))];
     for (const auto& [name, value] : environment)
         if (!value.empty()) [h appendFormat:@"env: %@=%@\n", NS(name), NS(value)];
     return h;

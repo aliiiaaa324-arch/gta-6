@@ -53,6 +53,11 @@ static const Case kCases[] = {
     {"[rt] error: not drawn: vs_hair,ps_hair (draw indexed): Metal refused the pipeline: program_source:12:5: error: no 'x'", E},
     {"[rt] error: still not run: cs_light (dispatch): not implemented (120 times)", E},
 
+    // ---- the engine's logger states it
+    {"[W shims] unimplemented: vcruntime140.dll!_set_purecall_handler called from a.exe+0x1 (call 1; policy fail: returns 0 (NULL/FALSE), last error 120 ERROR_CALL_NOT_IMPLEMENTED)", W},
+    {"[E loader] package: cannot open /x", E},
+    {"[I loader] package: /x, 0 DLLs", I},
+
     // ---- something is missing, ignored, or done another way
     {"[mvk-warn] VK_ERROR_FEATURE_NOT_PRESENT: something is unavailable", W},
     {"[rt] dxgi: unimplemented IDXGIOutput::TakeOwnership", W},
@@ -70,6 +75,10 @@ static const Case kCases[] = {
     {"[rt] warning: not drawn yet: vs_hair,ps_hair (draw indexed): pipeline compiling", W},
 
     // ---- ordinary output, whatever words it uses
+    {"[gov] memory +0s (stage game state 0): footprint 538 MiB (budget 7509, 7%); layer vk 0 in 0 (evictable 0, failed allocations 0); level 0", I},
+    {"[title] loader rests when memory is refused: done", I},
+    {"[host] shaders: (none, so nothing is drawn)", I},
+    {"sandbox_extension_issue_file failed for : 2 (No such file or directory)", I},
     {"", I},
     {"[rt] d3d12: 1200 translated shaders (900 fspx, 100 fspx_compute, 100 fspx_gfx, 90 bvh, 10 exe) from /x/index.json", I},
     {"[mvk-info] MoltenVK version 1.4.2, supporting Vulkan version 1.4.334.", I},
@@ -120,6 +129,11 @@ int main() {
     }
     CHECK(classify_line(std::string(100000, 'x') + " failed") == I);  // only the start of a line is read
     CHECK(classify_line(std::string(3000, ' ') + "[") == I);
+
+    // ---- iOS's own log
+    CHECK(classify_system("com.apple.runtime-issues: `UIScene` life cycle is now required when building with the latest SDKs. Apps that don't adopt will fail to launch.") == I);
+    CHECK(classify_system("com.apple.launchservices: 59638328 Plugin query method called") == I && classify_system("com.apple.ManagedConfiguration: Reading from public effective user settings.") == I);
+    CHECK(classify_system("com.apple.Metal: failed to compile") == W && classify_system("") == W);
 
     // ---- NSLog's prefix
     CHECK(without_nslog_prefix("2026-12-23 03:01:02.123 PortBeta[88:1234] [portbeta] hello") == "[portbeta] hello");

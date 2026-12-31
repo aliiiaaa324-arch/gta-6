@@ -54,6 +54,10 @@ static void test_run_end() {
     CHECK(e.headline == "The game cannot open its files" && has(e.detail, "is there (2.5 MB)") && has(with("appdata0.rpf 1500 bytes").detail, "(0.002 MB)"));
     e = run_end(seh("0x80000003 EXCEPTION_BREAKPOINT", "game_scarlett_master.exe+0x1234"));
     CHECK(e.headline == "The game stopped itself" && has(e.detail, "At game_scarlett_master.exe+0x1234."));
+    e = run_end("start files: shaders.rpf 5 bytes, appdata0.rpf missing, data/x 7 bytes, msvcp140.dll missing\n" + seh("0xc0000005 EXCEPTION_ACCESS_VIOLATION", "game_scarlett_master.exe+0x1234"));
+    CHECK(e.headline == "Files of the game are missing" && has(e.detail, "It stopped at game_scarlett_master.exe+0x1234. These were not in its folder: appdata0.rpf, msvcp140.dll. Add") && e.cause == RunEnd::Cause::Files);
+    e = run_end("start files: shaders.rpf 5 bytes, appdata0.rpf 6 bytes\n" + seh("0xc0000005 EXCEPTION_ACCESS_VIOLATION", "game_scarlett_master.exe+0x1234"));
+    CHECK(e.headline == "The game used memory that is not there");
     e = run_end(seh("0xc0000005 EXCEPTION_ACCESS_VIOLATION", "helper.dll+0x3e42541"));  // the known places are the executable's
     CHECK(e.headline == "The game used memory that is not there" && has(e.detail, "At helper.dll+0x3e42541."));
     e = run_end("[isa] FATAL: no room for 512 KiB of code memory after 900 ms\n");

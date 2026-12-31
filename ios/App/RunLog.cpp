@@ -365,6 +365,18 @@ RunEnd cannot_open(const std::string& log) {
     return {kCannotOpen, std::string("appdata0.rpf is there (") + size + "), but the game cannot read it: it is damaged, or its copy was cut short. Copy it again from your own copy of the game.", Cause::Files};
 }
 
+// The files that the head of the log calls missing: "a.rpf, b.dll".
+std::string missing_files(const std::string& log) {
+    constexpr const char* kMissing = " missing";
+    const std::string files = last_line_from(log, kStartFilesLine) + ", ";
+    std::string out;
+    for (size_t from = std::strlen(kStartFilesLine), to; from < files.size() && (to = files.find(", ", from)) != std::string::npos; from = to + 2) {
+        const std::string one = files.substr(from, to - from);
+        if (const size_t at = one.rfind(kMissing); at != std::string::npos && at + std::strlen(kMissing) == one.size()) out += (out.empty() ? "" : ", ") + one.substr(0, at);
+    }
+    return out;
+}
+
 }  // namespace
 
 RunEnd run_end(const std::string& log) {
@@ -378,6 +390,8 @@ RunEnd run_end(const std::string& log) {
         if (module.size() > 4 && module.compare(module.size() - 4, 4, ".exe") == 0)
             for (const KnownStop& s : kStops)
                 if (s.at == offset) return std::strcmp(s.headline, kCannotOpen) == 0 ? cannot_open(log) : RunEnd{s.headline, s.detail, s.cause};
+        if (const std::string missing = missing_files(log); !missing.empty())
+            return {"Files of the game are missing", "It stopped at " + place + ". These were not in its folder: " + missing + ". Add them from your own copy of the game.", Cause::Files};
         const uint64_t what = std::strtoull(line.c_str() + code + 10, nullptr, 16);
         return {what == 0x80000003 ? "The game stopped itself" : what == 0xc0000005 ? "The game used memory that is not there" : "The game stopped with an error",
                 "At " + place + ". The cause of this one is not known yet: share the log.", what == 0x80000003 ? Cause::Unknown : Cause::Crash};

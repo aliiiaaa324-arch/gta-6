@@ -25,6 +25,7 @@ sys.path[:0] = [HERE, os.path.dirname(HERE), os.path.join(ROOT, "tools", "ios"),
 import build_shader_corpus  # noqa: E402
 import bundle_python  # noqa: E402
 import maker  # noqa: E402
+import scripts  # noqa: E402
 from maker import batch  # noqa: E402
 import synth_game  # noqa: E402
 import synth_textures  # noqa: E402
@@ -217,6 +218,26 @@ def another_version(work, store):
     check(result["made"] == 0 and result["refused"] == 0, "one that makes them better makes every shader again", result)
 
 
+def unfit_files(work):
+    """A shaders.rpf that is not there, empty, cut off by zeros or another file: a sentence for the person, and no trace of the script."""
+    game, folder = os.path.join(work, "unfit"), os.path.join(work, "unfit_store")
+    os.makedirs(game)
+    exe, archive = os.path.join(game, synth_game.EXE), os.path.join(game, "shaders.rpf")
+    open(exe, "wb").close()
+    noise = b"".join(hashlib.sha256(b"%d" % i).digest() for i in range(1 << 15))
+    for content, said in ((None, "shaders.rpf is not in the game's folder."), (b"", "shaders.rpf is empty: its download or copy did not finish."),
+                          (noise, "shaders.rpf (1.0 MB) has no shader in it: it is damaged, or it is another file."),
+                          (noise + bytes(3 * len(noise)), "shaders.rpf (4.2 MB) has no shader in it, and about 75% of it is empty: its download or copy did not finish.")):
+        if content is not None:
+            with open(archive, "wb") as f:
+                f.write(content)
+        try:
+            maker.prepare(game, exe, folder)
+            check(False, "a file without shaders is refused", said)
+        except maker.Unfit as e:
+            check(scripts.tell(e) == said, "it says what is wrong with the file", scripts.tell(e), said)
+
+
 def format_tables():
     """What a typed read looks up says the same of a format as the format's own row: component c is channel c mod n."""
     gen = maker.rdna2spirv.Gen
@@ -294,6 +315,7 @@ def main():
         check(names[1] - names[0] == maker.TEXTURE_SCRIPTS, "maker.py knows the scripts that no shader depends on", (names[1] - names[0]) ^ maker.TEXTURE_SCRIPTS)
         store = compare(work)
         results(store)
+        unfit_files(work)
         format_tables()
         several_workers(work, store)
         changed_texture_script(work)

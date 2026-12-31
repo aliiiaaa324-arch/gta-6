@@ -55,14 +55,16 @@ Check game_check(const SetupFacts& f) {
 // The game starts without these and stops itself soon after (RunLog.cpp has the places).
 Check missing_check(const Scan& game) {
     const bool dark = !game.shaders_rpf_bytes && game.missing.front() == "shaders.rpf";
+    const bool libraries = game.missing.back().ends_with(".dll");
     return {"missing", "Incomplete copy", list_of(game.missing) + (game.missing.size() > 1 ? " are" : " is") + " not in the game's folder. " +
             (dark ? "Without shaders.rpf nothing can be drawn, so the screen stays black. " : std::string("The game stops itself without ") + (game.missing.size() > 1 ? "them. " : "it. ")) +
-            "Add what is missing from your own copy.", State::Problem, false, Fix::AddGame, "Add it"};
+            (libraries ? "The .dll files lie beside the .exe. " : "") + "Add what is missing from your own copy.", State::Problem, false, Fix::AddGame, "Add it"};
 }
 
 // The game's shaders are machine code for the console's GPU. The engine gives this phone's GPU the Metal texts made of them: those the
 // game's folder brings along, or else the app's own.
 constexpr const char* kWithoutShaders = "The game starts without them, but nothing is drawn.";
+constexpr const char* kShadersFile = "shaders.rpf ";  // an error of the maker that begins with it is about the file (maker.py, Unfit)
 
 Check shader_check(const Scan& game, const OwnShaders& own) {
     Check c{"shaders", "Shaders", "", State::Fine, false, Fix::None, ""};
@@ -86,7 +88,15 @@ Check shader_check(const Scan& game, const OwnShaders& own) {
             break;
         case OwnShaders::State::Failed:
             c.state = State::Problem;
-            c.detail = "They cannot be read from the game's files: " + own.error + ". " + kWithoutShaders;
+            if (own.error.starts_with(kShadersFile)) {
+                c.detail = own.error + " Put the right one in from your own copy. " + kWithoutShaders;
+                c.fix = Fix::AddGame;
+                c.button = "Add it again";
+            } else {
+                c.detail = "They cannot be read from the game's files: " + own.error + ". " + kWithoutShaders;
+                c.fix = Fix::PrepareShaders;
+                c.button = "Try again";
+            }
             break;
         case OwnShaders::State::Listed: {
             const std::string refused = own.refused ? " " + count_text(own.refused) + " cannot be translated, and what uses them is not drawn." : "";
@@ -97,9 +107,9 @@ Check shader_check(const Scan& game, const OwnShaders& own) {
         }
     }
     c.needed = c.state != State::Problem;
-    if (c.state == State::ToDo || own.state == OwnShaders::State::Failed) {
+    if (c.state == State::ToDo) {
         c.fix = Fix::PrepareShaders;
-        c.button = own.state == OwnShaders::State::Failed ? "Try again" : "Prepare shaders";
+        c.button = "Prepare shaders";
     }
     return c;
 }
@@ -269,6 +279,8 @@ PlayStep play_step(const std::vector<Check>& checks) {
             s.warning = c->detail;
             break;
         }
+    if (const Check* c = find_check(checks, "shaders"); c && c->state == State::Problem && c->detail.starts_with(kShadersFile))
+        s.warning += (s.warning.empty() ? "" : "\n\n") + c->detail;
     for (const char* key : {"unpack", "missing", "shaders", "textures"})
         if (const Check* c = find_check(checks, key); c && c->state == State::Problem) {
             s.detail = c->title + ": " + c->detail;

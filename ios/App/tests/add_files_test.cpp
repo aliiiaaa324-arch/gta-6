@@ -75,6 +75,14 @@ int main() {
     CHECK(a.ok() && a.files == 2 && read(game / "Data" / "audio" / "x.rpf") == "x" && read(game / "Data" / "old.rpf") == "old");
     CHECK(read(game / "Data" / "ttdb" / "graphics" / "ttdb_graphics.ttpf") == "t" && !holds(game, "data"));
 
+    // a second download of a file takes the first one's place; what lies in a folder keeps its name
+    put(from / "shaders(2).rpf", "second");
+    put(from / "ttdb_graphics 2.ttpf", "u");
+    put(from / "more" / "x(1).rpf", "x");
+    a = add_files({(from / "shaders(2).rpf").string(), (from / "ttdb_graphics 2.ttpf").string(), (from / "more").string()}, game.string());
+    CHECK(a.ok() && read(game / "SHADERS.rpf") == "second" && read(game / "Data" / "ttdb" / "graphics" / "ttdb_graphics.ttpf") == "u" && read(game / "more" / "x(1).rpf") == "x");
+    CHECK(add_files({(from / "b" / "shaders.rpf").string()}, game.string()).ok());
+
     // stopped half way: the file that was there stays whole, and no piece is left
     int calls = 0;
     a = add_files({(from / "SHADERS.rpf").string()}, game.string(), [&](std::uint64_t, std::uint64_t, const std::string&) { return pieces && ++calls < 3; });

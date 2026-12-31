@@ -24,7 +24,7 @@ using AddProgress = std::function<bool(std::uint64_t done, std::uint64_t all, co
 bool is_archive_name(const std::string& path);  // .zip, .rar, .r00, .7z: these are unpacked, not added
 
 // Copies `from` into the folder `into`. A folder keeps its name and goes into one of the same name that is there, in any letter case. A file
-// that is there already is replaced once the new one is whole.
+// that is there already is replaced once the new one is whole. One that a download numbered goes by its right name (right_name, GameFolder.h).
 Added add_files(const std::vector<std::string>& from, const std::string& into, const AddProgress& progress = {});
 
 }  // namespace via::app

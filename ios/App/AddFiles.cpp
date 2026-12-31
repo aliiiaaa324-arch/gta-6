@@ -1,5 +1,7 @@
 #include "AddFiles.h"
 
+#include "GameFolder.h"
+
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -106,7 +108,7 @@ Added add_files(const std::vector<std::string>& from, const std::string& into, c
     for (const std::string& f : from) {
         const fs::path source = fs::weakly_canonical(f, ec);
         if (within(root, source)) return out.error = quoted(source) + " holds the game itself, so it cannot be added to it.", out;
-        const std::string name = source.filename().string();
+        const std::string name = fs::is_directory(source, ec) ? source.filename().string() : right_name(source.filename().string());
         // The one file the game stops without that does not lie beside its .exe.
         const fs::path place = lower(name) == "ttdb_graphics.ttpf" ? fs::path("data/ttdb/graphics") / name : fs::path(name);
         if (!plan(source, place, &copies, &out.error)) return out;

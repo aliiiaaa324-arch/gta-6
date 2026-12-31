@@ -405,7 +405,7 @@ void configure_vulkan(const std::string& run_dir) {
     const std::string corpus = source_root() + "/build/shaders_vk/apple/spirv";
     if (!getenv("LEONIDA_SHADERS") && access((corpus + "/native_hashes.txt").c_str(), R_OK) == 0)
         setenv("LEONIDA_SHADERS", absolute(corpus).c_str(), 1);
-    logf("shaders: %s", getenv("LEONIDA_SHADERS") ? getenv("LEONIDA_SHADERS") : "(none: every PSO with a shader fails)");
+    logf("shaders: %s", getenv("LEONIDA_SHADERS") ? getenv("LEONIDA_SHADERS") : "(none, so nothing is drawn)");
     if (!getenv("LEONIDA_PIPELINE_CACHE_DIR")) {
         std::string base = d ? d : "default";
         if (const size_t s = base.rfind('/'); s != std::string::npos) base = base.substr(s + 1);
@@ -602,18 +602,16 @@ const char* const kSehExports[] = {
 
 #if !defined(__x86_64__)
 // arm64: seh/ has no Win64-ABI exports (gta6rt_seh_native_export returns 0); it offers the same functions as frame handlers
-// (gta6rt_seh_frame_exports). Kind 1 entries (stand-ins for vcruntime140) are for a title whose CRT is not mapped; they are
-// left unbound so that the real one is used.
+// (gta6rt_seh_frame_exports). Kind 1 entries stand in for vcruntime140: the loader asks for them only when the package has no such DLL.
 unsigned register_seh_frame_exports() {
     const gta6rt_seh_frame_export* table = nullptr;
     const uint32_t count = gta6rt_seh_frame_exports(&table);
     unsigned n = 0;
     for (uint32_t i = 0; i < count; ++i) {
-        if (table[i].kind != 0) continue;
         rt::shims::Found f;
         f.frame = table[i].fn;
-        rt::shims::register_entry("kernel32.dll", table[i].name, f);
-        rt::shims::register_entry("ntdll.dll", table[i].name, f);
+        for (const char* dll : {table[i].kind ? "vcruntime140.dll" : "kernel32.dll", table[i].kind ? "vcruntime140_1.dll" : "ntdll.dll"})
+            rt::shims::register_entry(dll, table[i].name, f);
         ++n;
     }
     return n;

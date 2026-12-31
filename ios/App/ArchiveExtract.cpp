@@ -438,6 +438,10 @@ std::string describe_error(const la::Api& api, archive* a, const std::string& wh
     const std::string lm = lower(msg);
     if (lm.find("encrypt") != std::string::npos || lm.find("password") != std::string::npos || lm.find("passphrase") != std::string::npos)
         return kEncryptedText;
+    // A RAR whose next header is all zeros, or data that ends too early.
+    for (const char* cut : {"too small block", "truncated", "unexpected end", "premature end"})
+        if (lm.find(cut) != std::string::npos)
+            return "The archive is not whole: it ends too early, or a part of it is empty or missing. A download or copy that was interrupted looks like that. Get the whole archive and try again.";
     std::string out = what;
     if (!msg.empty()) out += " (" + msg + ")";
     if (lm.find("multi-disk") != std::string::npos || lm.find("multi disk") != std::string::npos || lm.find("disk") != std::string::npos)

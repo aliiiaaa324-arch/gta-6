@@ -93,6 +93,9 @@ bool verbose();
 // Phase 1 + vectored handlers + policy. Returns true to continue execution with *ctx; never returns false
 // (unhandled exceptions are logged and abort the process).
 bool dispatch_exception(rec_t* rec, ctx_t* ctx);
+// The same for a fault of the processor, which comes back at once when a handler lets the title go on without having changed anything. A
+// great many of those in a row are reported as what they are: the title is stuck.
+bool dispatch_fault(rec_t* rec, ctx_t* ctx);
 [[noreturn]] void fatal_exception(const rec_t* rec, const ctx_t* ctx, const char* why, int throw_frame);
 [[noreturn]] void fatal(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 // RtlUnwindEx with the caller's context already captured in *start.

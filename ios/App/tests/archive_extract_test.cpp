@@ -678,6 +678,10 @@ static void test_bad_archives() {
         CHECK(!r.res.error.empty());
         CHECK(!exists(r.dest));
     }
+    {  // a RAR of which only the first bytes arrived: zeros where the rest should be
+        spit(g_tmp + "/zeros.rar", std::string("Rar!\x1A\x07\x01\x00", 8) + std::string(1 << 16, '\0'));
+        expect_refused(unpack({g_tmp + "/zeros.rar"}, "zeros", loose()), "The archive is not whole", "a RAR of zeros");
+    }
     {  // a missing archive
         const Run r = unpack({g_tmp + "/nothing.zip"}, "nothing");
         CHECK(!r.res.ok && !exists(r.dest));

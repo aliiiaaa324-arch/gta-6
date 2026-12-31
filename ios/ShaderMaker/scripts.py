@@ -57,7 +57,9 @@ def place(error):
 
 
 def tell(error):
-    """An exception in one line with its place, and below that the way there."""
+    """An exception in one line with its place, and below that the way there. One with `plain` is a sentence for the person already."""
+    if getattr(error, "plain", False):
+        return str(error)
     words = "%s: %s" % (type(error).__name__, error) if str(error) else type(error).__name__
     where = "" if isinstance(error, SyntaxError) else place(error)    # that one says it itself, in the same form
     return " ".join(words.split()) + where + "\n" + "".join(traceback.format_exception(error))

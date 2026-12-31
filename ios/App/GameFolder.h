@@ -4,7 +4,7 @@
 // package folder directly contains shaders.rpf, and the game's executable is a .exe file (any name), which can lie anywhere in what was
 // picked: the engine tells the title that it lies beside the .rpf files (host/src/main.cpp). A copy without shaders.rpf can be started too;
 // the person is warned. Pure C++20 so it
-// is tested on any host; the UIKit app only calls it. It never reads, copies or modifies game files beyond stat.
+// is tested on any host; the UIKit app only calls it. Of the game files only the .exe's list of libraries is read, and none is changed.
 
 #include <cstdint>
 #include <string>
@@ -47,7 +47,18 @@ Scan scan_game_folder(const std::string& dir, int package_depth = 1);
 // For the head of a run's log: "start files: shaders.rpf 12 bytes, appdata0.rpf missing, ...", the files the game stops itself without. An
 // empty one is as good as missing. run_end() (RunLog.h) reads it.
 inline constexpr const char* kStartFilesLine = "start files: ";
-std::string start_files_line(const std::string& package_dir);
+std::string start_files_line(const std::string& package_dir, const std::string& program);
+
+// The name of a file of the game without the number that a second download gave it: "shaders(2).rpf" and "shaders 2.rpf" are shaders.rpf.
+// Every other name stays as it is.
+std::string right_name(const std::string& file);
+
+// Gives the files that lie in `dir` their right names, unless one is there already under it. Only for the app's own storage. Returns what
+// was done, "old name -> new name".
+std::vector<std::string> put_names_right(const std::string& dir);
+
+// The libraries in the import table of a Windows program or library, as they are written there; none when it cannot be read.
+std::vector<std::string> imported_libraries(const std::string& program);
 
 // Below this the app says that storage is low. The translated shaders, the caches of a run, the title's saves and the log are written into
 // the app's own storage; the game folder is only read.

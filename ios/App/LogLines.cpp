@@ -186,7 +186,10 @@ constexpr std::string_view kFineAfterNo[] = {"copy", "copies", "change", "change
 constexpr std::string_view kFineAfterNot[] = {"ours", "needed", "yet", "wait", "stamp", "only", "charged", "touched"};
 
 // Lines that describe what will happen on a failure, not a failure.
-constexpr std::string_view kPlainText[] = {"print a backtrace", "never times out"};
+constexpr std::string_view kPlainText[] = {"print a backtrace", "never times out", "[gov] memory +", "sandbox_extension_issue_file"};
+
+// What iOS says to every app.
+constexpr std::string_view kUsualOfSystem[] = {"com.apple.launchservices: ", "com.apple.managedconfiguration: ", "com.apple.runtime-issues: `uiscene` life cycle"};
 
 bool has_prefix(std::string_view s, std::string_view p) { return s.substr(0, p.size()) == p; }
 
@@ -257,6 +260,11 @@ bool stated_level(std::string_view line, LogLevel* level) {
         if (last == "error" || last == "fatal") return *level = LogLevel::Error, true;
         if (last == "warn" || last == "warning") return *level = LogLevel::Warning, true;
         if (last == "info" || last == "debug") return *level = LogLevel::Info, true;
+        if (tag.size() > 2 && tag[1] == ' ') {  // gta6rt_log: "[W shims] ..."
+            if (tag[0] == 'e') return *level = LogLevel::Error, true;
+            if (tag[0] == 'w') return *level = LogLevel::Warning, true;
+            if (tag[0] == 'i' || tag[0] == 'd') return *level = LogLevel::Info, true;
+        }
         i = end + 1;
         skip_spaces();
     }
@@ -279,6 +287,7 @@ LogLevel classify_line(std::string_view line) {
     if (stated_level(low, &level)) return level;
     for (std::string_view plain : kPlainText)
         if (low.find(plain) != std::string_view::npos) return LogLevel::Info;
+    if (has_prefix(low, "[title] ") && low.ends_with(": done")) return LogLevel::Info;  // a change of the title's code, by its name
     Token t[kMaxTokens];
     const size_t n = tokens_of(low, t);
     const auto& table = words();
@@ -316,6 +325,14 @@ LogLevel classify_line(std::string_view line) {
         if (level == LogLevel::Error) break;
     }
     return level;
+}
+
+LogLevel classify_system(std::string_view text) {
+    char buffer[kExamined];
+    const std::string_view low(buffer, lowered(text, buffer));
+    for (std::string_view usual : kUsualOfSystem)
+        if (has_prefix(low, usual)) return LogLevel::Info;
+    return LogLevel::Warning;
 }
 
 std::string_view without_nslog_prefix(std::string_view line) {

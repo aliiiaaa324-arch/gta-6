@@ -49,7 +49,8 @@ constexpr size_t kScratchRegion = 1u << 14;
 constexpr uint32_t kCsDebugged = 0x10000000;
 constexpr uint32_t kSehTableOff = 0x4000;  // RUNTIME_FUNCTION array inside the blob region
 constexpr uint32_t kSehInfoOff = 0x4100;   // UNWIND_INFO records
-static_assert(kGuestOff_st_seh_end < kSehTableOff && sizeof kSelfTestGuest <= kSehTableOff, "the unwind records must not overlap the code");
+constexpr uint32_t kSehJumpOff = 0x3ff0;   // the jump to __C_specific_handler, as an image has it for each function it imports
+static_assert(kGuestOff_st_seh_end < kSehJumpOff && sizeof kSelfTestGuest <= kSehJumpOff, "the unwind records must not overlap the code");
 
 #if TARGET_OS_IPHONE && !TARGET_OS_SIMULATOR
 constexpr bool kDevice = true;
@@ -161,6 +162,11 @@ const FnName kFnNames[] = {
     {kGuestOff_st_seh_catch_land, "st_seh_catch_land"}, {kGuestOff_st_seh_mid, "st_seh_mid"},
     {kGuestOff_st_seh_fault, "st_seh_fault"},         {kGuestOff_st_seh_fault_land, "st_seh_fault_land"},
     {kGuestOff_st_seh_veh_call, "st_seh_veh_call"},   {kGuestOff_st_seh_loop, "st_seh_loop"},
+    {kGuestOff_st_seh_filter, "st_seh_filter"},       {kGuestOff_st_seh_leave, "st_seh_leave"},
+    {kGuestOff_st_seh_try, "st_seh_try"},             {kGuestOff_st_seh_try_begin, "st_seh_try_begin"},
+    {kGuestOff_st_seh_try_end, "st_seh_try_end"},     {kGuestOff_st_seh_try_land, "st_seh_try_land"},
+    {kGuestOff_st_seh_try_finally, "st_seh_try_finally"}, {kGuestOff_st_seh_try_finally_begin, "st_seh_try_finally_begin"},
+    {kGuestOff_st_seh_try_finally_end, "st_seh_try_finally_end"},
     {kGuestOff_st_seh_end, "st_seh_end"},
 };
 
@@ -227,20 +233,20 @@ public:
         const gta6rt_seh_frame_export* ex = nullptr;
         const uint32_t n = gta6rt_seh_frame_exports(&ex);
         for (uint32_t i = 0; i < n; ++i) {
-            const bool is_raise = std::strcmp(ex[i].name, "RaiseException") == 0;
-            const bool is_unwind = std::strcmp(ex[i].name, "RtlUnwindEx") == 0;
-            if (!is_raise && !is_unwind) continue;
+            gta6rt_gva* const to = std::strcmp(ex[i].name, "RaiseException") == 0 ? &raise_ : std::strcmp(ex[i].name, "RtlUnwindEx") == 0 ? &unwind_ex_
+                                 : std::strcmp(ex[i].name, "__C_specific_handler") == 0 ? &c_handler_ : nullptr;
+            if (!to) continue;
             gta6rt_thunk_desc d{};
             d.kind = GTA6RT_THUNK_FRAME;
             d.fn = reinterpret_cast<const void*>(ex[i].fn);
             d.debug_name = ex[i].name;
-            if (gta6rt_status st = gta6rt_isa_make_thunk(&d, is_raise ? &raise_ : &unwind_ex_); st != GTA6RT_OK) {
+            if (gta6rt_status st = gta6rt_isa_make_thunk(&d, to); st != GTA6RT_OK) {
                 *why = strf("gta6rt_isa_make_thunk(%s): %s", ex[i].name, gta6rt_status_name(st));
                 return false;
             }
         }
-        if (!raise_ || !unwind_ex_) {
-            *why = "seh offers no RaiseException / RtlUnwindEx frame export";
+        if (!raise_ || !unwind_ex_ || !c_handler_) {
+            *why = "seh offers no RaiseException / RtlUnwindEx / __C_specific_handler frame export";
             return false;
         }
         tbl_ = reinterpret_cast<uint64_t*>(scratch_ + 2048);
@@ -275,14 +281,25 @@ public:
         const uint32_t fault_info = info(1, 0x38, kGuestOff_st_seh_handler, {base + kGuestOff_st_seh_fault_land, unwind_ex_, tbl});
         const uint32_t veh_info = info(0, 0x28, 0, {});
         const uint32_t handler_info = info(0, 0x38, 0, {});
+        // The frames of __C_specific_handler: a count, then {begin, end, filter (1: always) or __finally, landing address (0: a __finally)}.
+        static constexpr uint8_t kJump[6] = {0xff, 0x25, 0, 0, 0, 0};  // jmp [rip]
+        std::memcpy(blob_ + kSehJumpOff, kJump, sizeof kJump);
+        std::memcpy(blob_ + kSehJumpOff + sizeof kJump, &c_handler_, 8);
+        const auto two = [](uint32_t low, uint32_t high) { return low | uint64_t{high} << 32; };
+        const uint32_t try_info = info(1, 0x38, kSehJumpOff, {two(1, kGuestOff_st_seh_try_begin), two(kGuestOff_st_seh_try_end, kGuestOff_st_seh_filter),
+                                                              kGuestOff_st_seh_try_land});
+        const uint32_t both_info = info(3, 0x38, kSehJumpOff, {two(2, kGuestOff_st_seh_try_finally_begin), two(kGuestOff_st_seh_try_finally_end, kGuestOff_st_seh_leave),
+                                                               two(0, kGuestOff_st_seh_try_finally_begin), two(kGuestOff_st_seh_try_finally_end, kGuestOff_st_seh_leave), 0});
         auto* table = reinterpret_cast<gta6rt_runtime_function*>(blob_ + kSehTableOff);
         // Sorted by address. st_seh_finally and st_seh_veh are leaves (no unwind data, like compiler-generated leaf functions).
         table[0] = {kGuestOff_st_seh_handler, kGuestOff_st_seh_finally, handler_info};
-        table[1] = {kGuestOff_st_seh_catch, kGuestOff_st_seh_mid, catch_info};
-        table[2] = {kGuestOff_st_seh_mid, kGuestOff_st_seh_fault, mid_info};
-        table[3] = {kGuestOff_st_seh_fault, kGuestOff_st_seh_veh_call, fault_info};
-        table[4] = {kGuestOff_st_seh_veh_call, kGuestOff_st_seh_loop, veh_info};
-        if (gta6rt_status st = gta6rt_seh_add_function_table(base, table, 5, kBlobRegion); st != GTA6RT_OK) {
+        table[1] = {kGuestOff_st_seh_try, kGuestOff_st_seh_try_finally, try_info};
+        table[2] = {kGuestOff_st_seh_try_finally, kGuestOff_st_seh_veh, both_info};
+        table[3] = {kGuestOff_st_seh_catch, kGuestOff_st_seh_mid, catch_info};
+        table[4] = {kGuestOff_st_seh_mid, kGuestOff_st_seh_fault, mid_info};
+        table[5] = {kGuestOff_st_seh_fault, kGuestOff_st_seh_veh_call, fault_info};
+        table[6] = {kGuestOff_st_seh_veh_call, kGuestOff_st_seh_loop, veh_info};
+        if (gta6rt_status st = gta6rt_seh_add_function_table(base, table, 7, kBlobRegion); st != GTA6RT_OK) {
             *why = strf("gta6rt_seh_add_function_table: %s", gta6rt_status_name(st));
             return false;
         }
@@ -295,7 +312,7 @@ public:
     }
 
     // The cases. Each starts from a zeroed table: +0 RaiseException thunk, +16 termination handler runs, +24 last exception code,
-    // +32 ExceptionInformation[1], +40 handler runs (see selftest_guest.S).
+    // +32 ExceptionInformation[1], +40 handler runs, +48 the answer of st_seh_filter (see selftest_guest.S).
     void run_seh_cases(Report& rep) {
         using detail::Ctx;
         auto finish = [&](const char* name, const Ctx& c) {
@@ -357,6 +374,36 @@ public:
             }
             finish("seh: access violation (hardware fault) is handled", c);
         }
+        // The same through the engine's own __C_specific_handler: mode 0 raises, mode 1 has two __finally in between, mode 2 writes to 0x10.
+        static constexpr struct {
+            const char* name;
+            uint64_t code, finals;
+        } kTries[] = {{"seh: __try and __except of a compiler", 0xE0000001, 0}, {"seh: __finally of a compiler, one in the other", 0xE0000002, 2}, {"seh: a fault in the __try of a compiler", 0xC0000005, 0}};
+        for (uint64_t mode = 0; mode < 3; ++mode) {
+            Ctx c(*this);
+            reset();
+            tbl_[6] = 1;  // EXCEPTION_EXECUTE_HANDLER
+            GuestRet a;
+            if (c.call(kGuestOff_st_seh_try, {tbl, mode}, &a)) {
+                c.expect("the exception's code in the __except block", a.rax, kTries[mode].code, true);
+                c.expect("exception code in the filter", tbl_[3], kTries[mode].code, true);
+                c.expect("filter runs", tbl_[5], 1);
+                c.expect("__finally runs", tbl_[2], kTries[mode].finals);
+            }
+            finish(kTries[mode].name, c);
+        }
+        {
+            Ctx c(*this);
+            reset();
+            tbl_[6] = 0xffffffff;  // EXCEPTION_CONTINUE_EXECUTION: RaiseException returns, and nothing is unwound
+            GuestRet a;
+            if (c.call(kGuestOff_st_seh_try, {tbl, 1}, &a)) {
+                c.expect("the function goes on to its end", a.rax, 1);
+                c.expect("filter runs", tbl_[5], 1);
+                c.expect("__finally runs", tbl_[2], 0);
+            }
+            finish("seh: a filter that continues the execution", c);
+        }
         {
             Ctx c(*this);
             reset();
@@ -405,7 +452,7 @@ private:
     uint8_t* blob_ = nullptr;
     uint8_t* scratch_ = nullptr;
     gta6rt_gva triple_ = 0, reenter_ = 0;
-    gta6rt_gva raise_ = 0, unwind_ex_ = 0;
+    gta6rt_gva raise_ = 0, unwind_ex_ = 0, c_handler_ = 0;
     uint64_t* tbl_ = nullptr;
     gta6rt_runtime_function* seh_table_ = nullptr;
 };

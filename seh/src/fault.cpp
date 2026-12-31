@@ -216,7 +216,7 @@ void register_isa_fault_handler() {
 extern "C" {
 
 [[noreturn]] void seh_fault_dispatch_c(seh::fault_frame* f) {
-    if (seh::dispatch_exception(&f->rec, &f->ctx)) {
+    if (seh::dispatch_fault(&f->rec, &f->ctx)) {
         if (f->has_ymmh && __builtin_cpu_supports("avx")) {
             const uint32_t mx = f->ctx.mxcsr & 0xffffu;
             memcpy(f->ctx.fp.flt_save + 24, &mx, 4);
@@ -287,7 +287,7 @@ gta6rt_fault_action isa_fault_handler(gta6rt_x64_exception_record* rec, gta6rt_x
         rec->n_params = 1;
         rec->params[0] = ctx->rcx;
     }
-    if (dispatch_exception(rec, ctx)) {
+    if (dispatch_fault(rec, ctx)) {
         if (rec->flags & kNonContinuable)
             fatal_exception(rec, ctx, "a noncontinuable exception was continued (STATUS_NONCONTINUABLE_EXCEPTION)", -2);
         return GTA6RT_FAULT_RESUME;

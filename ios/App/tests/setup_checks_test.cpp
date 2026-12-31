@@ -87,6 +87,17 @@ static void test_an_incomplete_copy() {
     f.shaders.state = OwnShaders::State::Listing;
     CHECK(play_step(setup_checks(f)).starts_game && has(play_step(setup_checks(f)).warning, "stays black") && state(f, "shaders") == State::Problem);
     CHECK(find_check(setup_checks(ready()), "missing") == nullptr);
+    f = ready();
+    f.game.missing = {"appdata0.rpf", "msvcp140.dll", "vcruntime140.dll"};
+    CHECK(has(play_step(setup_checks(f)).warning, "appdata0.rpf, msvcp140.dll and vcruntime140.dll are not in") && has(play_step(setup_checks(f)).warning, "The .dll files lie beside the .exe."));
+    // a shaders.rpf that cannot be used: said before Play too, and another try does not help
+    f.game.missing.clear();
+    f.game.shader_native_hashes = f.game.metal_texts = false;
+    f.shaders.state = OwnShaders::State::Failed;
+    f.shaders.error = "shaders.rpf (3.0 MB) has no shader in it: it is damaged, or it is another file.";
+    CHECK(find_check(setup_checks(f), "shaders")->fix == Fix::AddGame && has(play_step(setup_checks(f)).warning, "shaders.rpf (3.0 MB) has no shader in it") && play_step(setup_checks(f)).starts_game);
+    f.game.missing = {"appdata0.rpf"};
+    CHECK(has(play_step(setup_checks(f)).warning, "appdata0.rpf is not in") && has(play_step(setup_checks(f)).warning, "\n\nshaders.rpf (3.0 MB)"));
 }
 
 // The files that start the game are there: nothing about the rest of the copy keeps Play shut.

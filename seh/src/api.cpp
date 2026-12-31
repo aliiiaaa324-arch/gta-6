@@ -546,7 +546,7 @@ void x_unhandled_exception_filter(frame* f, void*) {
     f->rax = static_cast<uint32_t>(seh::unhandled_exception_filter(info ? info->rec : nullptr, info ? info->ctx : nullptr));
 }
 
-// Step-1 stand-ins for vcruntime140: language handlers that decline everything.
+// Step-1 stand-ins for vcruntime140: the C++ language handlers decline everything.
 std::atomic<uint32_t> g_fallback_logged{0};
 
 void fallback_handler(frame* f, uint32_t bit, const char* name) {
@@ -557,7 +557,55 @@ void fallback_handler(frame* f, uint32_t bit, const char* name) {
 }
 void x_fallback_fh3(frame* f, void*) { fallback_handler(f, 1, "__CxxFrameHandler3"); }
 void x_fallback_fh4(frame* f, void*) { fallback_handler(f, 2, "__CxxFrameHandler4"); }
-void x_fallback_c_specific(frame* f, void*) { fallback_handler(f, 4, "__C_specific_handler"); }
+
+// The language data of __try in C, as RVAs. target 0: a __finally, `handler` is its function. Otherwise `handler` is the filter, or 1 for
+// __except (EXCEPTION_EXECUTE_HANDLER).
+struct scope_record {
+    uint32_t begin, end, handler, target;
+};
+
+// __C_specific_handler. Nothing of it needs the packaged vcruntime: this one is complete.
+void x_c_specific_handler(frame* f, void*) {
+    auto* rec = reinterpret_cast<rec_t*>(f->rcx);
+    auto* raised = reinterpret_cast<ctx_t*>(f->r8);
+    auto* d = reinterpret_cast<seh::dispatcher_context*>(f->r9);
+    uint32_t count;
+    memcpy(&count, d->handler_data, sizeof count);
+    const auto* scopes = reinterpret_cast<const scope_record*>(static_cast<const uint8_t*>(d->handler_data) + sizeof count);
+    const uint64_t pc = d->control_pc - d->image_base, target = d->target_ip - d->image_base;
+    const auto covers = [](const scope_record& s, uint64_t at) { return at >= s.begin && at < s.end; };
+    f->rax = seh::kDispContinueSearch;
+    for (uint32_t i = d->scope_index; i < count; ++i) {
+        const scope_record& s = scopes[i];
+        if (!covers(s, pc)) continue;
+        if (!(rec->flags & seh::kUnwindMask)) {
+            if (!s.target) continue;
+            int32_t answer = 1;
+            if (s.handler != 1) {
+                exception_pointers_view info{rec, raised};
+                const uint64_t a[4] = {reinterpret_cast<uint64_t>(&info), d->establisher_frame, 0, 0};
+                answer = static_cast<int32_t>(seh::call_guest_handler(d->image_base + s.handler, a, seh::kCallException, raised, d));
+            }
+            if (answer < 0) {
+                f->rax = seh::kDispContinueExecution;
+                return;
+            }
+            if (answer > 0) seh::unwind(d->establisher_frame, d->image_base + s.target, rec, rec->code, d->context_record, d->history_table, raised);
+            continue;
+        }
+        if (rec->flags & seh::kTargetUnwind) {
+            // The unwind ends in this function: a scope that the target lies in is not left.
+            bool stays = s.target && target == s.target;
+            for (uint32_t k = 0; k < count && !stays; ++k)
+                stays = covers(scopes[k], target) && scopes[k].target == s.target && scopes[k].handler == s.handler;
+            if (stays) return;
+        }
+        if (s.target) continue;
+        d->scope_index = i + 1;  // an exception inside the __finally goes on behind it
+        const uint64_t a[4] = {1, d->establisher_frame, 0, 0};
+        seh::call_guest_handler(d->image_base + s.handler, a, seh::kCallUnwind, d->context_record, d);
+    }
+}
 
 const gta6rt_seh_frame_export kFrameExports[] = {
     {"RtlCaptureContext", &x_capture_context, 0},
@@ -582,7 +630,7 @@ const gta6rt_seh_frame_export kFrameExports[] = {
     {"_CxxThrowException", &x_cxx_throw_exception, 1},
     {"__CxxFrameHandler3", &x_fallback_fh3, 1},
     {"__CxxFrameHandler4", &x_fallback_fh4, 1},
-    {"__C_specific_handler", &x_fallback_c_specific, 1},
+    {"__C_specific_handler", &x_c_specific_handler, 1},
 };
 
 }  // namespace
