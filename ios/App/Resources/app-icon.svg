@@ -1,6 +1,24 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <!-- Pocket VI's icon: the button of the app's home page, with outlines of Hanken Grotesk Black (OFL, Fonts/HankenGrotesk-OFL.txt). -->
-  <rect width="1024" height="1024" fill="#FF4A1C"/>
-  <circle cx="512" cy="512" r="330" fill="#F7F3EC"/>
-  <path d="M428.3 662 307.3 362H381.8L464.4 578.9H442.5L523.4 362H598.3L477.8 662ZM625 662V362H692.6V662Z" fill="#0B0B0D"/>
+  <!-- Pocket VI's icon: a pocket with the sun and a palm in it, and VI in outlines of Hanken Grotesk Black (OFL, Fonts/HankenGrotesk-OFL.txt).
+       The PNGs beside it: rendered at 1024 px, then tools/ios/make_app_icons.py. -->
+  <defs>
+  <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3A0CA3"/><stop offset="0.45" stop-color="#C9187F"/><stop offset="1" stop-color="#FF5A1F"/></linearGradient>
+  <linearGradient id="sun" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFE84A"/><stop offset="1" stop-color="#FF8A00"/></linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#sky)"/>
+  <circle cx="512" cy="392" r="304" fill="url(#sun)"/>
+  <g fill="#12042B">
+  <path d="M566 420Q622 320 650 196L676 200Q658 322 612 420Z"/>
+  <path transform="translate(664 196) rotate(-172)" d="M0 -10Q84 -56 168 39 Q75 6 0 12Z"/>
+  <path transform="translate(664 196) rotate(-138)" d="M0 -10Q70 -50 140 35 Q63 6 0 12Z"/>
+  <path transform="translate(664 196) rotate(-96)" d="M0 -10Q61 -40 122 28 Q54 4 0 12Z"/>
+  <path transform="translate(664 196) rotate(-52)" d="M0 -10Q67 -46 134 32 Q60 5 0 12Z"/>
+  <path transform="translate(664 196) rotate(-12)" d="M0 -10Q80 -56 160 39 Q72 6 0 12Z"/>
+  <path transform="translate(664 196) rotate(26)" d="M0 -10Q69 -46 138 32 Q62 5 0 12Z"/>
+  <path transform="translate(664 196) rotate(158)" d="M0 -10Q64 -30 128 21 Q57 3 0 12Z"/>
+  </g>
+  <path d="M142 440Q142 408 174 408H850Q882 408 882 440V776Q882 808 852 822L554 958Q512 976 470 958L172 822Q142 808 142 776Z" fill="#12042B"/>
+  <path d="M142 440Q142 408 174 408H850Q882 408 882 440V484H142Z" fill="#3A1580"/>
+  <path d="M194 536V752Q194 776 216 786L488 906Q512 916 536 906L808 786Q830 776 830 752V536" fill="none" stroke="#FF8A2E" stroke-width="18" stroke-dasharray="50 38" stroke-linecap="round"/>
+  <path transform="translate(512.0 652.0) scale(0.9067) translate(-500 -512)" d="M428.3 662 307.3 362H381.8L464.4 578.9H442.5L523.4 362H598.3L477.8 662ZM625 662V362H692.6V662Z" fill="#FFF6E6"/>
 </svg>
