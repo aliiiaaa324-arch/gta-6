@@ -327,6 +327,10 @@ void test_settings(const std::string& kept) {
     CHECK(ask() == 35 && in<float>(g_image, kDetail) == 0.25f);
     gta6rt_scene_step_set(0);
     CHECK(ask() == 35 && in<float>(g_image, kDetail) == 1);
+    gta6rt_title_least_step(2);  // a hot phone
+    CHECK(ask() == 35 && in<float>(g_image, kDetail) == 0.25f);
+    gta6rt_title_least_step(0);
+    CHECK(ask() == 35 && in<float>(g_image, kDetail) == 1);
 }
 
 }  // namespace

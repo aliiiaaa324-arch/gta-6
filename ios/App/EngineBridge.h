@@ -63,6 +63,7 @@ int gta6rt_d3d12_metal_ask_refused_again(void) __attribute__((weak_import));
 // Settings a running game takes (include/gta6rt/os.h, host/src/title_fixes.h). Weak like the entry point.
 void gta6rt_frame_limit_set(int fps) __attribute__((weak_import));  // 0: no limit, 1: steady
 void gta6rt_title_graphics_set(const char* choice) __attribute__((weak_import));  // Options.h, title_graphics()
+void gta6rt_title_least_step(int step) __attribute__((weak_import));  // HeatRule.h
 // For the performance panel: the size the game draws its world in, and the bytes Metal holds for it, all and in parts.
 void gta6rt_title_drawn_size(int* width, int* height) __attribute__((weak_import));
 #define GTA6RT_METAL_MEMORY_PARTS 6

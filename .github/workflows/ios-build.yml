@@ -204,6 +204,7 @@ jobs:
           /tmp/setup_checks_test
           clang++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined ios/App/tests/game_parts_test.cpp ios/App/GameParts.cpp ios/App/GameFolder.cpp -o /tmp/game_parts_test
           /tmp/game_parts_test
+          clang++ -std=c++20 -Wall -Wextra -Werror ios/App/tests/heat_rule_test.cpp -o /tmp/heat_rule_test && /tmp/heat_rule_test
           clang++ -std=c++20 -Wall -Wextra -Werror -fsanitize=address,undefined ios/App/tests/options_test.cpp ios/App/Options.cpp host/src/title_graphics.cpp host/src/title_values.cpp -o /tmp/options_test
           /tmp/options_test
       - name: Memory probe test (the app's memory and JIT checks; logic, guarded call, marker file)

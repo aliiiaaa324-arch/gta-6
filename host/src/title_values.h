@@ -48,7 +48,7 @@ private:
         const Value* value;
         std::optional<std::uint32_t> asked, ours;
         std::uint32_t own = 0;
-        std::uint64_t phase = 0, manager = 0, list = 0;  // of a value in a drawing phase: where that was found
+        std::uint64_t phase = 0, manager = 0, list = 0;  // of a value in a drawing phase or an object: where that was found
         std::uint16_t index = 0;
         int wait = 0;                          // frames until it is looked for again
     };
@@ -59,6 +59,8 @@ private:
     bool shadow_maps_are_clear();
     void look(Place& p, std::optional<std::uint32_t> asked);
     bool find_phase(Place& p);
+    bool find_object(Place& p);
+    void hold_byte(Place& p);
 
     template <class T>
     T* at(std::uint32_t rva) const { return reinterpret_cast<T*>(image_ + rva); }

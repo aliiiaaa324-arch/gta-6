@@ -108,7 +108,7 @@ constexpr const char* kLightest =
     "lighting_quality=low;particle_quality=low;subsurface_scatter_quality=low;tessellation=low;alpha_transmission=low;bvh_quality=low;"
     "decal_quality=low;deepsurface_quality=low;fur_display_quality=low;hair_simulation_quality=low;pom_quality=low;tree_quality=low;"
     "imposter_quality=low;people_texture_limit=low;people_props_texture_limit=low;vehicle_texture_limit=low;weapon_texture_limit=low;"
-    "lamp_views=1;lamp_distance=0;decal_dist=0.3;far_faces=5;people_lod=0.5;vehicle_lod=0.5;queue_mask=0";
+    "lamp_views=1;lamp_distance=0;decal_dist=0.3;far_faces=5;people_lod=0.5;vehicle_lod=0.5;queue_mask=0;sun_half=1";
 
 // The choices of the app's menu, a word for a group of values. MetalFX enlarges a picture at most three times: 360 lines to 1080.
 struct Word {
@@ -133,7 +133,7 @@ constexpr Word kWords[] = {
     {"indirect_light=on", "indirect=title"},
     {"indirect_light=off", "indirect=0"},
     {"sun_shadows=off", "sun_min=1e9"},
-    {"sun_shadows=near", "sun_min=title;cascades=0xF1;cascade_dist=0.5"},
+    {"sun_shadows=near", "sun_min=title;cascades=0xF1;cascade_dist=0.5;sun_half=1"},
     {"sun_shadows=all", "sun_min=title;cascades=title;cascade_dist=title"},
     {"lamps=off", "lamp_views=1;lamp_distance=0"},
     {"lamps=near", "lamp_views=3;lamp_distance=0.6"},

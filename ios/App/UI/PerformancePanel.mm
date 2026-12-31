@@ -24,6 +24,8 @@ struct Part {
 };
 
 NSString* gigabytes(uint64_t bytes) { return [NSString stringWithFormat:@"%.1f", static_cast<double>(bytes) / 1e9]; }
+// Of a frame: "71%  88 ms".
+NSString* load(double part, double ms) { return part < 0 || ms <= 0 ? @"–" : [NSString stringWithFormat:@"%.0f%% %.0f ms", part * 100, part * ms]; }
 NSString* percent(double part) { return part < 0 ? @"–" : [NSString stringWithFormat:@"%.0f%%", part * 100]; }
 
 }  // namespace
@@ -232,10 +234,10 @@ NSString* percent(double part) { return part < 0 ? @"–" : [NSString stringWith
     [self text:ns_of(about) at:CGPointMake(9, 179.5) font:[VIaTheme font:8.2 * u weight:UIFontWeightRegular] color:VIaTheme.textSecondary right:NO];
 
     _y = 197;
-    [self row:@"GPU" value:percent(_now.gpu) part:_now.gpu];
+    [self row:@"GPU" value:load(_now.gpu, _now.ms) part:_now.gpu];
     [self row:@"CPU" value:percent(_now.cpu) part:_now.cpu];
     [self row:@"Whole iPhone" value:percent(_now.phone) part:_now.phone];
-    [self row:@"Busiest thread" value:percent(_now.thread) part:_now.thread];
+    [self row:@"Busiest thread" value:load(_now.thread, _now.ms) part:_now.thread];
     const uint64_t limitBytes = _memory + _memoryLeft;
     [self row:@"Memory" value:[NSString stringWithFormat:_memoryLeft ? @"%@ of %@" : @"%@ GB", gigabytes(_memory), gigabytes(limitBytes)]
          part:_memoryLeft ? static_cast<double>(_memory) / static_cast<double>(limitBytes) : -1];

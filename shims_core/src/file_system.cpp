@@ -620,6 +620,14 @@ HANDLE open_host_file(const std::string& path, DWORD access, DWORD disposition, 
     return h;
 }
 
+// What a copy of the game lacks is seen by what the title asks for: each name once, the first of them only.
+void note_not_there(const std::string& guest) {
+    static std::mutex mu;
+    static std::set<std::string> said;
+    std::lock_guard lock(mu);
+    if (said.size() < 64 && said.insert(guest).second) gta6rt_log(GTA6RT_LOG_WARN, "fs", "the title asked for a file that is not there: %s", guest.c_str());
+}
+
 HANDLE WINAPI create_file_w(const char16_t* name, DWORD access, DWORD share, void* attributes, DWORD disposition,
                             DWORD flags, HANDLE template_file) {
     (void)share; (void)attributes; (void)template_file;
@@ -631,12 +639,17 @@ HANDLE WINAPI create_file_w(const char16_t* name, DWORD access, DWORD share, voi
     const Target t = open_target(guest, access, disposition);
     if (t.error) {
         gta6rt_log(GTA6RT_LOG_DEBUG, "fs", "CreateFileW(%s) failed: %u", guest.c_str(), t.error);
+        if (t.error == 2 || t.error == 3) note_not_there(guest);
         gta6rt_last_error_set(t.error);
         return INVALID_HANDLE_VALUE;
     }
     HANDLE h = open_host_file(t.path, access, disposition, flags);
-    if (h == INVALID_HANDLE_VALUE)
-        gta6rt_log(GTA6RT_LOG_DEBUG, "fs", "CreateFileW(%s) failed: %u", guest.c_str(), gta6rt_last_error_get());
+    if (h == INVALID_HANDLE_VALUE) {
+        const DWORD error = gta6rt_last_error_get();
+        gta6rt_log(GTA6RT_LOG_DEBUG, "fs", "CreateFileW(%s) failed: %u", guest.c_str(), error);
+        if (error == 2 || error == 3) note_not_there(guest);
+        gta6rt_last_error_set(error);
+    }
     return h;
 }
 

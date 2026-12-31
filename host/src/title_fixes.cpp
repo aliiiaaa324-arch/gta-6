@@ -241,6 +241,7 @@ bool g_said = false;
 std::atomic<bool> g_changed{false};
 std::atomic<std::uint32_t> g_detail{0};  // the held distance's bits, 0: the title's
 int g_step = 0;                          // how many steps lighter than chosen the scene is drawn (gta6rt_scene_step)
+std::atomic<int> g_least_step{0};        // gta6rt_title_least_step
 std::atomic<double> g_scale{-1};         // what the title was last told to draw at, -1: it has not asked yet
 gta6rt_gva g_apply, g_asked, g_reset, g_drawn_size;
 
@@ -271,7 +272,7 @@ void on_apply(gta6rt_guest_frame* f, void*) {
 
 // Another step than in the last frame: the numbers of the title's data with it, before the frame that begins.
 void follow_the_step() {
-    const int step = gta6rt_scene_step();
+    const int step = std::max(gta6rt_scene_step(), g_least_step.load(std::memory_order_relaxed));
     if (step == g_step) return;
     std::lock_guard lk(g_mu);
     g_step = step;
@@ -594,6 +595,11 @@ void install_fixes(std::uint64_t exe_base, const std::string& state_dir) {
 }
 
 }  // namespace host::title
+
+extern "C" void gta6rt_title_least_step(int step) {
+    using namespace host::title;
+    g_least_step.store(std::clamp(step, 0, Graphics::kSteps), std::memory_order_relaxed);
+}
 
 extern "C" void gta6rt_title_graphics_set(const char* choice) {
     host::title::choose(choice);

@@ -15,6 +15,8 @@
 #import "Settings.h"
 #import "Theme.h"
 
+#include "HeatRule.h"
+
 @implementation VIaGameViewController {
     VIaMetalSurface* _surface;
     VIaTouchControlsView* _pad;
@@ -23,6 +25,7 @@
     VIaPerformancePanel* _performance;
     CADisplayLink* _demoFrames;
     NSTimer* _timer;
+    via::app::HeatRule _heat;
     BOOL _engineRunning;
     BOOL _onScreen;
 }
@@ -154,6 +157,7 @@ static void PushTouchState(const via::app::TouchState& t) {
 - (void)demoFrame { gta6rt_hud_note_present(); }
 
 - (void)tick {
+    if (_engineRunning && gta6rt_title_least_step) gta6rt_title_least_step(_heat.step(static_cast<int>(VIaDeviceInfo.thermalLevel), CACurrentMediaTime()));
     NSString* text = _engineRunning ? nil : @"No game is running";
     // Why the picture stands still, or what is missing in it.
     if (const int waiting = _engineRunning && gta6rt_d3d12_metal_shaders_waiting ? gta6rt_d3d12_metal_shaders_waiting() : 0)

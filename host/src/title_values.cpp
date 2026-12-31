@@ -1,5 +1,5 @@
 // The places, their ranges and the moment to write them: BareMetalVI-iOS (crates/baremetal-hle/src/modules/title_values, GPL-3.0), which
-// measured them on an iPhone 17 Pro Max.
+// measured them on an iPhone 17 Pro Max; sun_half: BareMetalVI (crates/baremetal-loader/src/sun_shadow.rs, GPL-3.0).
 #include "title_values.h"
 
 #include <algorithm>
@@ -28,6 +28,7 @@ struct Value {
     double least, most;
     Rule rule = Rule::Free;
     std::uint32_t phase = 0;  // the kind of the drawing phase it is in, `at` from that one's start; 0: `at` from the image's base
+    std::uint32_t behind = 0;  // where the image has the pointer to the object it is in, `at` from that one's start
 };
 
 namespace {
@@ -73,10 +74,26 @@ constexpr Value kValues[] = {
     {"queue_mask", 0x76B8FE0, Kind::Word, 0, 65535, Rule::Mask},
     // Sounds mixed at a time. Under 96 parts of them are missing.
     {"voices", 0x9CE1118, Kind::Word, 96, 255, Rule::Lower},
+    // The sun's shadow is worked out for one pixel of each pair, and for the other only where their depths differ. The title does so itself
+    // where little sun is left.
+    {"sun_half", 0x109, Kind::Byte, 0, 1, Rule::Free, 0, 0x8527AA0},
     // The passes of indirect light.
     {"indirect", 0x876A0D8, Kind::Byte, 0, 1, Rule::Targets},
     // The title's own byte that leaves a phase out: the one that looks for what goes into the ray tracing structures.
     {"rt_off", 0x751, Kind::Byte, 0, 1, Rule::Free, 0x13},
+};
+
+// Code that uses what `sun_half` names, so that a build that has it elsewhere is left alone: the pointer, the object's size, the byte.
+struct Code {
+    std::uint32_t at;
+    std::uint8_t length, bytes[7];
+};
+constexpr Code kSunHalfCode[] = {
+    {0xCC2468, 7, {0x48, 0x89, 0x0D, 0x31, 0x56, 0x86, 0x07}},
+    {0xCC244B, 5, {0xB9, 0x30, 0x01, 0x00, 0x00}},
+    {0x688C9D, 7, {0x80, 0xBE, 0x09, 0x01, 0x00, 0x00, 0x00}},
+    {0x688C3B, 6, {0x8A, 0x96, 0x0A, 0x01, 0x00, 0x00}},
+    {0x688C83, 4, {0x41, 0xC1, 0xE2, 0x08}},
 };
 
 constexpr std::uint32_t kPhases = 0x983C0E0;      // u64: the manager of its drawing phases, 0 while it has no renderer
@@ -186,24 +203,40 @@ void Values::frame(std::string* said) {
     const bool clear = shadow_maps_are_clear();
     place(kSunMin);
     for (Place& p : places_)
-        if (!p.value->phase) look(p, p.value == kSunMin && !clear ? bits_of(*kSunMin, 1e9) : p.asked);
-        else if (find_phase(p)) {
-            const auto byte = reinterpret_cast<std::uint8_t*>(p.phase + p.value->at);
-            const std::uint32_t now = *byte;
-            if (p.ours != now) p.own = now;
-            const std::uint32_t want = p.asked.value_or(p.own);
-            if (want != now) *byte = static_cast<std::uint8_t>(want);
-            p.ours = want == p.own ? std::nullopt : std::optional(want);
-        }
+        if (p.value->phase ? find_phase(p) : p.value->behind && find_object(p)) hold_byte(p);
+        else if (!p.value->phase && !p.value->behind) look(p, p.value == kSunMin && !clear ? bits_of(*kSunMin, 1e9) : p.asked);
     if (!changed || !said) return;
     said->clear();
     for (const Place& p : places_) {
-        if (!p.asked || (p.value->phase && !p.phase)) continue;
+        if (!p.asked || ((p.value->phase || p.value->behind) && !p.phase)) continue;
         const std::uint32_t now = p.ours.value_or(p.own);
         *said += (said->empty() ? "" : ", ") + text_of({p.value, now});
         if (now != p.own) *said += " (the title's " + text_of({p.value, p.own}).substr(std::strlen(p.value->key) + 1) + ")";
     }
     if (said->empty()) *said = "the title's own";
+}
+
+void Values::hold_byte(Place& p) {
+    const auto byte = reinterpret_cast<std::uint8_t*>(p.phase + p.value->at);
+    const std::uint32_t now = *byte;
+    if (p.ours != now) p.own = now;
+    const std::uint32_t want = p.asked.value_or(p.own);
+    if (want != now) *byte = static_cast<std::uint8_t>(want);
+    p.ours = want == p.own ? std::nullopt : std::optional(want);
+}
+
+// The object is there from the title's start to its end; another one has the title's own number in it.
+bool Values::find_object(Place& p) {
+    const std::uint64_t object = *at<const std::uint64_t>(p.value->behind);
+    if (object && object == p.phase) return true;
+    p.phase = 0, p.ours.reset();
+    if (!object || !p.asked || !peek_) return false;
+    for (const Code& c : kSunHalfCode)
+        if (std::memcmp(image_ + c.at, c.bytes, c.length)) return false;
+    std::uint8_t now = 0;
+    if (!peek_(object + p.value->at, &now, 1) || now > 1) return false;
+    p.phase = object;
+    return true;
 }
 
 // The title makes its phases over many frames of its first load and frees them only with their manager. Nothing of them is taken as mapped

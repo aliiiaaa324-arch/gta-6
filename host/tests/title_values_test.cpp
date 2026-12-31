@@ -293,6 +293,35 @@ void test_phase() {
     CHECK(without.left_out(7) == 0);
 }
 
+void test_object() {
+    Image i;
+    std::string said;
+    std::vector<std::uint8_t> one(0x130), two(0x130);
+    i.in<std::uint64_t>(0x8527AA0) = reinterpret_cast<std::uint64_t>(one.data());
+    Values v(i.base, &peek);
+    v.hold(held({{"sun_half", 1}}));
+    v.answer(kEnd, &said);
+    CHECK(one[0x109] == 0 && said == "the title's own");  // the code is not the one that has it there
+    const std::pair<std::uint32_t, std::vector<std::uint8_t>> code[] = {{0xCC2468, {0x48, 0x89, 0x0D, 0x31, 0x56, 0x86, 0x07}}, {0xCC244B, {0xB9, 0x30, 0x01, 0, 0}},
+        {0x688C9D, {0x80, 0xBE, 0x09, 0x01, 0, 0, 0}}, {0x688C3B, {0x8A, 0x96, 0x0A, 0x01, 0, 0}}, {0x688C83, {0x41, 0xC1, 0xE2, 0x08}}};
+    for (const auto& [at, bytes] : code) {
+        CHECK(one[0x109] == 0);
+        std::memcpy(i.base + at, bytes.data(), bytes.size());
+        v.answer(kEnd, &said);
+    }
+    CHECK(one[0x109] == 1);
+    i.in<std::uint64_t>(0x8527AA0) = reinterpret_cast<std::uint64_t>(two.data());  // made anew
+    v.answer(kEnd, &said);
+    CHECK(two[0x109] == 1);
+    v.hold({});
+    v.answer(kEnd, &said);
+    CHECK(two[0x109] == 0);
+    i.in<std::uint64_t>(0x8527AA0) = 0;
+    v.hold(held({{"sun_half", 1}}));
+    v.answer(kEnd, &said);
+    CHECK(two[0x109] == 0);
+}
+
 }  // namespace
 
 int main() {
@@ -303,6 +332,7 @@ int main() {
     test_targets();
     test_shadows();
     test_phase();
+    test_object();
     std::printf("title_values_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

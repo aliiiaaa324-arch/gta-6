@@ -38,7 +38,7 @@ const std::vector<Option>& options() {
         {.key = "pace", .group = "Performance", .title = "Real-time pace", .hint = "Under 15 frames a second the game goes into slow motion. This keeps its speed right.",
          .values = {{"150", "On"}, {"0", "Off"}}, .usual = "150", .variable = "GTA6RT_TITLE_STEP_MS"},
         {.key = "lighter", .group = "Performance", .title = "Lighter when it is slow",
-         .hint = "Under 30 frames a second far models get simpler first, then the farthest shadows go. They come back when there is room.",
+         .hint = "Under 30 frames a second far models get simpler first, then the farthest shadows go. They come back when there is room. A hot phone counts as slow.",
          .values = {{"on", "On"}, {"off", "Off"}}, .usual = "on", .live = true, .word = "lighter"},
         {.key = "size", .group = "Performance", .title = "Picture size", .hint = "What the game draws before it is made as large as the screen.",
          .values = {{"360p", "360p"}, {"480p", "480p"}, {"540p", "540p"}, {"720p", "720p"}}, .usual = "480p", .word = "size"},
