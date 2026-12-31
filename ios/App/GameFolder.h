@@ -44,6 +44,11 @@ struct Scan {
 // the app asks for more levels there. At most 3000 folders are looked at.
 Scan scan_game_folder(const std::string& dir, int package_depth = 1);
 
+// For the head of a run's log: "start files: shaders.rpf 12 bytes, appdata0.rpf missing, ...", the files the game stops itself without. An
+// empty one is as good as missing. run_end() (RunLog.h) reads it.
+inline constexpr const char* kStartFilesLine = "start files: ";
+std::string start_files_line(const std::string& package_dir);
+
 // Below this the app says that storage is low. The translated shaders, the caches of a run, the title's saves and the log are written into
 // the app's own storage; the game folder is only read.
 constexpr uint64_t kLowFreeBytes = 5ull << 30;

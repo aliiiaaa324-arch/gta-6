@@ -58,6 +58,9 @@ inline std::vector<std::pair<std::string, std::string>> metal_env(const std::str
         // The title hands a frame over in some 27 batches, each of which waited for a comparison and a copy of its memory (5 ms on the Mac).
         // They go to a thread of their own instead, where the ones that wait share one.
         {"GTA6RT_METAL_SUBMIT_AHEAD", "1"},
+        // How long a queue waits for a value that another one is about to write. After 3 s, the renderer's own, it went on without it, and
+        // after two such waits it never again waited for that value; a first run that compiles its shaders can take that long.
+        {"GTA6RT_METAL_WAIT_WRITER", "10000"},
         // Under 15 frames a second the title's world goes in slow motion: it keeps time down to 6.7 with this. Its sound is worked out 16 times
         // a second in place of up to 66.
         {"GTA6RT_TITLE_STEP_MS", "150"},

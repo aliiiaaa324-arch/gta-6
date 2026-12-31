@@ -34,8 +34,11 @@ uint64_t find_shaders_rpf(const fs::path& dir) {
     return 0;
 }
 
-// Whether `path` (with '/') is a file under `dir`, its names in any letter case.
-bool has_file(fs::path dir, const std::string& path) {
+// The files besides shaders.rpf that the game stops itself without.
+constexpr const char* kStartFiles[] = {"appdata0.rpf", "data/ttdb/graphics/ttdb_graphics.ttpf"};
+
+// The size of the file `path` (with '/') under `dir`, its names in any letter case; 0 when it is not there or empty.
+uint64_t size_of_file(fs::path dir, const std::string& path) {
     for (size_t from = 0; from <= path.size();) {
         const size_t to = std::min(path.find('/', from), path.size());
         const std::string name = path.substr(from, to - from);
@@ -43,12 +46,14 @@ bool has_file(fs::path dir, const std::string& path) {
         fs::path found;
         for (fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end && found.empty(); it.increment(ec))
             if (iequals(it->path().filename().string(), name)) found = it->path();
-        if (found.empty()) return false;
+        if (found.empty()) return 0;
         dir = found;
         from = to + 1;
     }
     std::error_code ec;
-    return fs::is_regular_file(dir, ec);
+    if (!fs::is_regular_file(dir, ec)) return 0;
+    const auto size = fs::file_size(dir, ec);
+    return ec ? 0 : static_cast<uint64_t>(size);
 }
 
 bool holds_rpf(const fs::path& dir) {
@@ -252,11 +257,20 @@ Scan scan_game_folder(const std::string& dir, int package_depth) {
         if (s.shaders_rpf_bytes) s.starts.push_back("shaders.rpf");
     }
     if (std::any_of(s.executables.begin(), s.executables.end(), [](const std::string& e) { return iequals(fs::path(e).filename().string(), kProgram); }))
-        for (const char* file : {"appdata0.rpf", "data/ttdb/graphics/ttdb_graphics.ttpf"}) {
-            if (has_file(s.package_dir, file)) s.starts.push_back(fs::path(file).filename().string());
+        for (const char* file : kStartFiles) {
+            if (size_of_file(s.package_dir, file)) s.starts.push_back(fs::path(file).filename().string());
             else s.missing.push_back(file);
         }
     return s;
+}
+
+std::string start_files_line(const std::string& package_dir) {
+    std::string line = kStartFilesLine;
+    const auto add = [&](const std::string& file, uint64_t size) { line += file + (size ? " " + std::to_string(size) + " bytes, " : " missing, "); };
+    add("shaders.rpf", find_shaders_rpf(package_dir));
+    for (const char* file : kStartFiles) add(file, size_of_file(package_dir, file));
+    line.resize(line.size() - 2);
+    return line + "\n";
 }
 
 }  // namespace via::app

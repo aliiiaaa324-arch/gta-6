@@ -1,5 +1,7 @@
 #include "RunLog.h"
 
+#include "GameFolder.h"
+
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -321,7 +323,7 @@ struct KnownStop {
 };
 using Cause = RunEnd::Cause;
 constexpr const char* kCannotOpen = "The game cannot open its files";
-constexpr const char* kPutRight = "appdata0.rpf is missing, renamed or damaged, or the .exe is not in the folder of the .rpf files. Put it right from your own copy of the game.";
+constexpr const char* kPutRight = "appdata0.rpf is missing, renamed or damaged. Put it right from your own copy of the game.";
 constexpr const char* kDamaged = "A file of the game is damaged";
 constexpr const char* kCutShort = "One of the .rpf files is cut short or partly empty, as after a copy that was interrupted. Add the game again from your own copy.";
 constexpr const char* kStoodStill = "The game stood still for 30 seconds and ended itself";
@@ -350,6 +352,19 @@ std::string last_line_from(const std::string& log, const char* key, size_t* afte
     return log.substr(at, end - at);
 }
 
+// Which it is of what kPutRight names, when the log still has its head with the files that were there at the start.
+RunEnd cannot_open(const std::string& log) {
+    constexpr const char* kFile = "appdata0.rpf ";
+    const std::string files = last_line_from(log, kStartFilesLine);
+    const size_t at = files.find(kFile);
+    if (at == std::string::npos) return {kCannotOpen, kPutRight, Cause::Files};
+    const uint64_t bytes = std::strtoull(files.c_str() + at + std::strlen(kFile), nullptr, 10);
+    if (!bytes) return {"A file of the game is missing", "appdata0.rpf was not in the game's folder. Add it from your own copy of the game.", Cause::Files};
+    char size[32];
+    std::snprintf(size, sizeof size, bytes < 1000000 ? "%.3f MB" : "%.1f MB", static_cast<double>(bytes) / 1e6);
+    return {kCannotOpen, std::string("appdata0.rpf is there (") + size + "), but the game cannot read it: it is damaged, or its copy was cut short. Copy it again from your own copy of the game.", Cause::Files};
+}
+
 }  // namespace
 
 RunEnd run_end(const std::string& log) {
@@ -362,7 +377,7 @@ RunEnd run_end(const std::string& log) {
         const uint64_t offset = std::strtoull(line.c_str() + plus + 1, nullptr, 16);
         if (module.size() > 4 && module.compare(module.size() - 4, 4, ".exe") == 0)
             for (const KnownStop& s : kStops)
-                if (s.at == offset) return {s.headline, s.detail, s.cause};
+                if (s.at == offset) return std::strcmp(s.headline, kCannotOpen) == 0 ? cannot_open(log) : RunEnd{s.headline, s.detail, s.cause};
         const uint64_t what = std::strtoull(line.c_str() + code + 10, nullptr, 16);
         return {what == 0x80000003 ? "The game stopped itself" : what == 0xc0000005 ? "The game used memory that is not there" : "The game stopped with an error",
                 "At " + place + ". The cause of this one is not known yet: share the log.", what == 0x80000003 ? Cause::Unknown : Cause::Crash};

@@ -36,6 +36,7 @@ int main(int argc, char** argv) {
     CHECK(value(env, "GTA6RT_XMEM_POOL_DIR") == std::string(home) + "/Library/Caches/PortBeta/title_memory");
     CHECK(value(env, "GTA6RT_METAL_ARENA_DIR") == value(env, "GTA6RT_XMEM_POOL_DIR"));
     CHECK(value(env, "GTA6RT_METAL_CB_ABORT_MS") == "45000");
+    CHECK(value(env, "GTA6RT_METAL_WAIT_WRITER") == "10000");  // two of them end before the title's own 30 s watchdog
     CHECK(value(env, "GTA6RT_TITLE_STEP_MS") == "150" && value(env, "GTA6RT_TITLE_SOUND_ROUND_MS") == "60");
     CHECK(value(env, "GTA6RT_TITLE_LINES") == "720" && value(env, "GTA6RT_TITLE_MENU_LINES") == "1080");
     CHECK(value(env, "GTA6RT_METAL_TEXTURE_TRIM") == "2");

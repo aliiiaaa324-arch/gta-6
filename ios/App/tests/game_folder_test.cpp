@@ -53,12 +53,16 @@ int main() {
         touch(d / "shaders.rpf", 8);
         touch(d / "Game_Scarlett_Master.exe");
         CHECK(scan_game_folder(d.string()).missing == (std::vector<std::string>{"appdata0.rpf", "data/ttdb/graphics/ttdb_graphics.ttpf"}));
-        touch(d / "APPDATA0.rpf");
-        touch(d / "Data" / "ttdb" / "ttdb_graphics.ttpf");  // not where it belongs
+        touch(d / "APPDATA0.rpf", 0);  // a copy that never got going
+        CHECK(scan_game_folder(d.string()).missing.size() == 2);
+        CHECK(start_files_line(d.string()) == "start files: shaders.rpf 8 bytes, appdata0.rpf missing, data/ttdb/graphics/ttdb_graphics.ttpf missing\n");
+        touch(d / "APPDATA0.rpf", 3);
+        CHECK(start_files_line(d.string()) == "start files: shaders.rpf 8 bytes, appdata0.rpf 3 bytes, data/ttdb/graphics/ttdb_graphics.ttpf missing\n");
+        touch(d / "Data" / "ttdb" / "ttdb_graphics.ttpf", 1);  // not where it belongs
         const Scan s = scan_game_folder(d.string());
         CHECK(s.ready() && s.missing == std::vector<std::string>{"data/ttdb/graphics/ttdb_graphics.ttpf"});
         CHECK(s.starts == (std::vector<std::string>{"Game_Scarlett_Master.exe", "shaders.rpf", "appdata0.rpf"}));
-        touch(d / "Data" / "ttdb" / "Graphics" / "ttdb_graphics.ttpf");
+        touch(d / "Data" / "ttdb" / "Graphics" / "ttdb_graphics.ttpf", 1);
         CHECK(scan_game_folder(d.string()).missing.empty());
         touch(d / "other" / "shaders.rpf", 8);
         touch(d / "other" / "Game.exe");
