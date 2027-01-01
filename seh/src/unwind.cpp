@@ -361,6 +361,12 @@ uint32_t backtrace(const ctx_t* ctx, uint64_t* pcs, uint32_t max) {
     ctx_t c;
     memcpy(&c, ctx, sizeof c);
     uint32_t n = 0;
+    if (uint64_t caller; !pc_in_guest_image(c.rip) && safe_read(c.rsp, &caller, 8) && pc_in_guest_image(caller)) {
+        // A call or a jump to what is none of the title's code: who made it is on top of the stack.
+        pcs[n++] = c.rip;
+        c.rip = caller;
+        c.rsp += 8;
+    }
     while (n < max && c.rip) {
         pcs[n++] = c.rip;
         const uint64_t sp = c.rsp;

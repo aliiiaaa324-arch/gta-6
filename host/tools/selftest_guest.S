@@ -213,7 +213,8 @@ st_seh_leave:
         add     qword ptr [r8 + 16], rcx
         ret
 
-// uint64 st_seh_try(tbl, mode): __try { mode 0: raise 0xE0000001, mode 1: st_seh_try_finally, mode 2: a write to address 0x10 }
+// uint64 st_seh_try(tbl, mode): __try { mode 0: raise 0xE0000001, mode 1: st_seh_try_finally, mode 2: a write to address 0x10,
+// mode 3: [tbl + 0x38] = [tbl + 0x38](tbl, 3, 5, 7), the function there called }
 // __except (st_seh_filter) { return the exception's code; }. 1 when nothing was caught.
         .p2align 4, 0xcc
         .globl st_seh_try
@@ -233,8 +234,15 @@ st_seh_try_begin:
         jmp     3f
 1:      call    .Ltry_finally
         jmp     3f
-2:      mov     eax, 0x10
+2:      cmp     edx, 3
+        je      4f
+        mov     eax, 0x10
         mov     qword ptr [rax], 1
+4:      mov     r8d, 5
+        mov     r9d, 7
+        call    qword ptr [rcx + 0x38]
+        mov     rcx, qword ptr [rsp + 0x30]
+        mov     qword ptr [rcx + 0x38], rax
 3:      nop
 st_seh_try_end:
         mov     eax, 1

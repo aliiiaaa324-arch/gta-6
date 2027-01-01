@@ -325,6 +325,12 @@ bool dispatch_step(uint32_t type, dispatcher_context* d, ctx_t* c) {
         d->establisher_frame = c->rsp;
         return true;
     }
+    if (uint64_t caller; outside_fault_caller(c, &caller)) {
+        d->establisher_frame = c->rsp;
+        c->rip = caller;
+        c->rsp += 8;
+        return true;
+    }
 #endif
     if (!c->rip) {
         d->establisher_frame = 0;

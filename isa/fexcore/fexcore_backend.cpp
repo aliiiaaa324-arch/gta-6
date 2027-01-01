@@ -28,6 +28,8 @@
 #include <TargetConditionals.h>
 #include <dlfcn.h>
 #include <libkern/OSCacheControl.h>
+#include <mach-o/getsect.h>
+#include <mach-o/loader.h>
 #include <mach/mach.h>
 #include <gta6rt/mach_vm_compat.h>
 #include <pthread.h>
@@ -207,6 +209,16 @@ bool region_of(uint64_t a, uint64_t* base, uint64_t* size, bool* writable) {
     return true;
 }
 
+// The title runs code from its images, from what the engine writes for it, and from memory it asked for as executable. Anything else at the
+// end of a jump is a wrong pointer. Refused here, the jump is an access violation at that address, as on Windows, and not whatever the
+// bytes there would do as instructions.
+bool holds_title_code(uint64_t a) {
+    if (guest_code_contains(a, true) || gta6rt_isa_is_stub(a)) return true;
+    if (!gta6rt_isa_is_guest_code(a) || a - FEXCore::Allocator::SplitJIT.RunBase < FEXCore::Allocator::SplitJIT.Size) return false;
+    gta6rt_vm_region r;
+    return gta6rt_vm_query(reinterpret_cast<const void*>(a), &r) == GTA6RT_OK && (r.is_image || (r.prot & GTA6RT_PROT_EXEC));
+}
+
 class Syscalls final : public FEXCore::HLE::SyscallHandler {
 public:
     void PreCompile() override {
@@ -222,11 +234,11 @@ public:
         s.rip += 2;
     }
 
-    // Guest code runs from any readable mapping: the images, the isa arenas (thunks, stubs), test blobs.
+    // Guest code runs from readable memory (holds_title_code), the host never executes it.
     FEXCore::HLE::ExecutableRangeInfo QueryGuestExecutableRange(FEXCore::Core::InternalThreadState*, uint64_t a) override {
         uint64_t b = 0, sz = 0;
         bool w = false;
-        if (!region_of(a, &b, &sz, &w)) return {0, 0, false};
+        if (!region_of(a, &b, &sz, &w) || !holds_title_code(a)) return {0, 0, false};
         return {b, sz, w};
     }
 
@@ -463,6 +475,15 @@ void on_signal(int sig, siginfo_t* si, void* ucv) {
             return;
         }
     }
+    // The title jumped to address 0: an empty entry of FEX's tables (blocks by address, and the pairs for returns) matches it, so the JIT
+    // went to host address 0. It goes on at the top of the dispatcher's loop, which finds no code at 0 and raises the access violation.
+    // At the end of a block, and in no host code that FEX calls, the stack pointer is the one the JIT was entered with.
+    if (pc == 0 && ft && CodeHandover::in_guest(ft->seat) && mc->__ss.__x[28] == reinterpret_cast<uint64_t>(ft->frame) &&
+        mc->__ss.__sp == ft->frame->ReturningStackLocation) {
+        ft->frame->State.rip = 0;
+        mc->__ss.__pc = g_cfg.AbsoluteLoopTopAddress;
+        return;
+    }
     // Host code called an address that holds x86 code: a method of an object made for the title, or a function of the title's. The
     // processor refuses to run it, and nothing of the call has happened yet: it is made again the way host code enters the title.
     if ((sig == SIGSEGV || sig == SIGBUS) && g_ctx && (mc->__es.__esr >> 26) == 0x20 /* instruction abort */ &&
@@ -600,6 +621,50 @@ void install_signals() {
         sigemptyset(&sa.sa_mask);
         sigaction(sig, &sa, &g_old[sig]);
     }
+}
+
+// "game.exe+0x1234" for a place in an image of the title, a function's name for host code, else what gta6rt_isa_describe_address has.
+void describe_place(uint64_t at, char* out, size_t size) {
+    Dl_info d{};
+    if (const gta6rt_module_desc* m = gta6rt_module_info(gta6rt_module_find_by_address(at)); m && m->name)
+        snprintf(out, size, "%s+0x%llx", m->name, (unsigned long long)(at - m->base));
+    else if (gta6rt_isa_describe_address(at, out, size)) return;
+    else if (at >= 0x10000 && dladdr(reinterpret_cast<void*>(at), &d) && d.dli_sname)
+        snprintf(out, size, "%s+0x%llx of the host", d.dli_sname, (unsigned long long)(at - reinterpret_cast<uint64_t>(d.dli_saddr)));
+    else
+        snprintf(out, size, "nothing the engine knows");
+}
+
+// The title calls a host function: it was handed one of ours without an entry for it (gta6rt_isa_make_thunk). The call is made for it, with
+// the arguments a call of integers and pointers has; floats are not carried over. Each place is a mistake of ours that the log names.
+// False when c->rip is not where a function begins, or the title's code is not what it returns to.
+bool answer_host_call(gta6rt_x64_context* c) {
+    static std::atomic<uint64_t> functions[64];
+    std::atomic<uint64_t>& known = functions[(c->rip >> 2) % 64];
+    uint64_t s[9];  // the return address, the home of the first four arguments, the next four
+    vm_size_t got = 0;
+    if (vm_read_overwrite(mach_task_self(), c->rsp, sizeof s, reinterpret_cast<vm_address_t>(s), &got) != KERN_SUCCESS || !holds_title_code(s[0])) return false;
+    if (known.load(std::memory_order_relaxed) != c->rip) {
+        Dl_info d{};
+        unsigned long size = 0;
+        if (!dladdr(reinterpret_cast<void*>(c->rip), &d) || reinterpret_cast<uint64_t>(d.dli_saddr) != c->rip) return false;
+        const uint8_t* text = getsectiondata(static_cast<const mach_header_64*>(d.dli_fbase), "__TEXT", "__text", &size);
+        if (!text || c->rip - reinterpret_cast<uint64_t>(text) >= size) return false;  // data of ours has names too
+        known.store(c->rip, std::memory_order_relaxed);
+    }
+    static std::atomic<uint32_t> calls{0};
+    const uint32_t n = calls.fetch_add(1, std::memory_order_relaxed);
+    if (n < 32 || (n & 0xffff) == 0) {
+        char what[200], from[160];
+        describe_place(c->rip, what, sizeof what);
+        describe_place(s[0], from, sizeof from);
+        log_line("the title called %s, from %s: the call was made for it (call %u of this kind)", what, from, n + 1);
+    }
+    using F = uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+    c->rax = reinterpret_cast<F>(c->rip)(c->rcx, c->rdx, c->r8, c->r9, s[5], s[6], s[7], s[8]);
+    c->rip = s[0];
+    c->rsp += 8;
+    return true;
 }
 
 bool is_host_code(gta6rt_gva fn) {
@@ -955,6 +1020,8 @@ Resume gta6rt_fex_exception_c(FEXCore::Core::CpuStateFrame* frame) {
         } else if (gta6rt_illegal_insn_hook h = g_ill_hook.load()) {
             handled = h(&ctx, ip, g_ill_user) == GTA6RT_FAULT_RESUME;
         }
+    } else if (rec.code == 0xC0000005 && rec.params[0] == 8 && rec.params[1] == ctx.rip && !gta6rt_isa_is_guest_code(ctx.rip)) {
+        handled = answer_host_call(&ctx);
     }
     if (!handled) {
         if (gta6rt_guest_fault_handler h = g_fault_handler.load()) {
@@ -965,13 +1032,13 @@ Resume gta6rt_fex_exception_c(FEXCore::Core::CpuStateFrame* frame) {
         }
     }
     if (!handled) {
-        // Mostly the title jumped out of its own code: name where it went, and the call that took it there.
-        char at[160] = "nothing the engine knows", from[160] = "nothing the engine knows";
+        // Where it stopped, and what is on top of the stack: after a jump out of its code, the call that took it there.
+        char at[160], from[160];
         uint64_t caller = 0;
         vm_size_t got = 0;
-        gta6rt_isa_describe_address(ctx.rip, at, sizeof at);
-        if (vm_read_overwrite(mach_task_self(), ctx.rsp, sizeof caller, reinterpret_cast<vm_address_t>(&caller), &got) == KERN_SUCCESS)
-            gta6rt_isa_describe_address(caller, from, sizeof from);
+        describe_place(ctx.rip, at, sizeof at);
+        vm_read_overwrite(mach_task_self(), ctx.rsp, sizeof caller, reinterpret_cast<vm_address_t>(&caller), &got);
+        describe_place(caller, from, sizeof from);
         log_line("FATAL: the title stopped with exception 0x%08x, access %llu of 0x%llx, at 0x%llx: %s; called from 0x%llx: %s", rec.code,
                  (unsigned long long)rec.params[0], (unsigned long long)rec.params[1], (unsigned long long)ctx.rip, at, (unsigned long long)caller, from);
         fflush(stderr);

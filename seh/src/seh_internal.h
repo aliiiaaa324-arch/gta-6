@@ -140,6 +140,14 @@ uint64_t call_guest_handler(uint64_t fn, const uint64_t a[4], call_kind kind, co
 // rsp = that call's boundary), replaces *c with the state the walk continues from and returns the boundary; otherwise
 // nullptr. A guest call the dispatcher did not make (a title callback) ends the walk: *c is left alone.
 const call_boundary* walk_boundary(ctx_t* c);
+// A call or a jump of the title to what is none of its code (a null pointer, mostly) faults at an address no function
+// table knows. Windows takes such a place for a leaf function: the caller is on top of the stack and the search goes on
+// there. A walk does the same only for a fault that is being dispatched, since it also ends in host code, where the top of
+// the stack says nothing. begin: *c faulted outside. below: the faults under rsp are over. caller: whether *c is the state
+// of one of them, and who made the call.
+void outside_fault_begin(const ctx_t* c);
+void outside_faults_below(uint64_t rsp);
+bool outside_fault_caller(const ctx_t* c, uint64_t* caller);
 // Continues the guest with *c (RtlRestoreContext): forgets the boundaries of the calls it leaves behind. Never returns.
 [[noreturn]] void resume_guest(const ctx_t* c);
 // Guest stack bounds from the TEB of the calling thread (the host frame address is not on the guest stack).

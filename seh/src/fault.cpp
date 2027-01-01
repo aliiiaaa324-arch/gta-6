@@ -276,7 +276,10 @@ gta6rt_fault_action isa_fault_handler(gta6rt_x64_exception_record* rec, gta6rt_x
     if (verbose())
         log("guest fault 0x%08x at 0x%llx rsp 0x%llx", rec->code, static_cast<unsigned long long>(ctx->rip),
             static_cast<unsigned long long>(ctx->rsp));
-    if (!pc_in_guest_image(ctx->rip)) return GTA6RT_FAULT_CONTINUE_SEARCH;
+    // The title called or jumped to an address outside its code (a null pointer, mostly). Windows dispatches that like any other fault.
+    const uint64_t rsp = ctx->rsp;
+    const bool outside = !pc_in_guest_image(ctx->rip);
+    if (outside) outside_fault_begin(ctx);
     uint8_t insn[2] = {0, 0};
     safe_read(ctx->rip, insn, 2);
     if (insn[0] == 0xcd && insn[1] == 0x29) {  // int 0x29: __fastfail
@@ -290,6 +293,7 @@ gta6rt_fault_action isa_fault_handler(gta6rt_x64_exception_record* rec, gta6rt_x
     if (dispatch_fault(rec, ctx)) {
         if (rec->flags & kNonContinuable)
             fatal_exception(rec, ctx, "a noncontinuable exception was continued (STATUS_NONCONTINUABLE_EXCEPTION)", -2);
+        if (outside) outside_faults_below(rsp + 1);
         return GTA6RT_FAULT_RESUME;
     }
     return GTA6RT_FAULT_CONTINUE_SEARCH;

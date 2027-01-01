@@ -12,8 +12,8 @@
 #include <vector>
 
 #include <mach/mach.h>
+#include <gta6rt/isa.h>
 #include <gta6rt/mach_vm_compat.h>
-#include <sys/mman.h>
 #include <unistd.h>
 
 namespace host::title {
@@ -124,20 +124,6 @@ std::string stage_of(uint64_t base, bool* loading_seen) {
 std::atomic<uint64_t> g_null_pso_skips{0};
 std::atomic<uint64_t> g_fsr_skips{0};
 
-#if defined(__x86_64__)
-constexpr int kCodeProt = PROT_READ | PROT_EXEC;
-#else
-constexpr int kCodeProt = PROT_READ;  // the title's code is translated here, never run by the processor (iOS refuses PROT_EXEC)
-#endif
-
-void* exec_page(const std::vector<uint8_t>& code) {
-    void* page = mmap(nullptr, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
-    if (page == MAP_FAILED) return nullptr;
-    std::memcpy(page, code.data(), code.size());
-    if (mprotect(page, 4096, kCodeProt) != 0) return nullptr;
-    return page;
-}
-
 void emit64(std::vector<uint8_t>& c, uint64_t v) {
     for (int i = 0; i < 8; ++i) c.push_back(static_cast<uint8_t>(v >> (8 * i)));
 }
@@ -180,11 +166,10 @@ bool patch_fsr_null_pipeline(uint64_t dll_base, uint8_t out_patch[13], uint32_t*
     c.insert(c.end(), {0x48, 0xb8});
     emit64(c, dll_base + 0x660c);
     c.insert(c.end(), {0xff, 0xe0});
-    void* page = exec_page(c);
-    if (!page) return false;
+    gta6rt_gva tramp = 0;
+    if (gta6rt_isa_put_code(dll_base, c.data(), c.size(), &tramp) != GTA6RT_OK) return false;
     out_patch[0] = 0x48;
     out_patch[1] = 0xb8;
-    const uint64_t tramp = reinterpret_cast<uint64_t>(page);
     std::memcpy(out_patch + 2, &tramp, 8);
     out_patch[10] = 0xff;
     out_patch[11] = 0xe0;
@@ -207,22 +192,19 @@ bool patch_null_pso_bind(uint64_t base, uint8_t out_patch[12], uint32_t* out_rva
         std::fprintf(stderr, "[host] null-PSO bind patch: bytes at RVA %#x differ from 1.0.2.1; not patched\n", kSiteRva);
         return false;
     }
-    void* page = mmap(nullptr, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
-    if (page == MAP_FAILED) return false;
-    uint8_t* t = static_cast<uint8_t*>(page);
-    size_t n = 0;
-    auto put = [&](std::initializer_list<uint8_t> b) { for (uint8_t x : b) t[n++] = x; };
-    auto put64 = [&](uint64_t v) { std::memcpy(t + n, &v, 8); n += 8; };
+    std::vector<uint8_t> c;
+    auto put = [&](std::initializer_list<uint8_t> b) { c.insert(c.end(), b); };
+    auto put64 = [&](uint64_t v) { emit64(c, v); };
     put({0x48, 0x85, 0xd2, 0x74, 0x18});
     put({0x48, 0x89, 0x96, 0x48, 0x21, 0x03, 0x00, 0xc5, 0xf8, 0x28, 0x42, 0x10});
     put({0x48, 0xb8}); put64(base + kResumeRva); put({0xff, 0xe0});
     put({0x48, 0xb8}); put64(reinterpret_cast<uint64_t>(&g_null_pso_skips));
     put({0xf0, 0x48, 0xff, 0x00});
     put({0x48, 0xb8}); put64(base + kSkipRva); put({0xff, 0xe0});
-    if (mprotect(page, 4096, kCodeProt) != 0) return false;
+    gta6rt_gva tramp = 0;
+    if (gta6rt_isa_put_code(base, c.data(), c.size(), &tramp) != GTA6RT_OK) return false;
     out_patch[0] = 0x48;
     out_patch[1] = 0xb8;
-    const uint64_t tramp = reinterpret_cast<uint64_t>(page);
     std::memcpy(out_patch + 2, &tramp, 8);
     out_patch[10] = 0xff;
     out_patch[11] = 0xe0;

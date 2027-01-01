@@ -18,6 +18,14 @@ constexpr uint32_t kMaxBoundaries = 64;
 thread_local call_boundary t_bound[kMaxBoundaries];
 thread_local uint32_t t_nbound;
 
+// The outside faults in flight on this thread (see outside_fault in seh_internal.h), the outermost first.
+struct outside {
+    uint64_t rip, rsp;
+};
+constexpr uint32_t kMaxOutside = 16;
+thread_local outside t_outside[kMaxOutside];
+thread_local uint32_t t_noutside;
+
 // The host->guest call level whose guest frames contain rsp (0: none, i.e. above every call).
 uint32_t level_for_rsp(uint64_t rsp) {
     for (uint32_t level = gta6rt_isa_call_depth(); level >= 1; --level)
@@ -61,7 +69,25 @@ const call_boundary* walk_boundary(ctx_t* c) {
     return nullptr;
 }
 
+void outside_fault_begin(const ctx_t* c) {
+    outside_faults_below(c->rsp + 1);  // what faulted at this depth or deeper before is over
+    if (t_noutside == kMaxOutside) memmove(t_outside, t_outside + 1, --t_noutside * sizeof t_outside[0]);
+    t_outside[t_noutside++] = outside{c->rip, c->rsp};
+}
+
+void outside_faults_below(uint64_t rsp) {
+    while (t_noutside && t_outside[t_noutside - 1].rsp < rsp) --t_noutside;
+}
+
+bool outside_fault_caller(const ctx_t* c, uint64_t* caller) {
+    for (uint32_t i = t_noutside; i-- > 0;)
+        if (t_outside[i].rip == c->rip && t_outside[i].rsp == c->rsp)
+            return safe_read(c->rsp, caller, 8) && (pc_in_guest_image(*caller) || *caller == gta6rt_isa_call_return_address());
+    return false;
+}
+
 [[noreturn]] void resume_guest(const ctx_t* c) {
+    outside_faults_below(c->rsp);
     const uint32_t target = level_for_rsp(c->rsp);
     while (t_nbound && t_bound[t_nbound - 1].level > target) --t_nbound;
     gta6rt_isa_resume_guest_context(c);

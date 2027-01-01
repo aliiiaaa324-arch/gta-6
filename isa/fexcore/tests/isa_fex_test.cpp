@@ -133,6 +133,18 @@ gta6rt_fault_action on_fault(gta6rt_x64_exception_record* rec, gta6rt_x64_contex
     return GTA6RT_FAULT_RESUME;
 }
 
+}  // namespace
+// Not static: the call that the backend makes for the title asks the symbol table whether a function begins at the address.
+extern "C" uint64_t host_sum(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h);
+__attribute__((noinline)) uint64_t host_sum(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h) {
+    return a + 10 * (b + 10 * (c + 10 * (d + 10 * (e + 10 * (f + 10 * (g + 10 * h))))));
+}
+extern "C" uint64_t host_calls_title(uint64_t n);
+__attribute__((noinline)) uint64_t host_calls_title(uint64_t n) {
+    return call(fn(kOff_add3), {n, n, n}).rax;
+}
+namespace {
+
 void h_fault_inside(gta6rt_guest_frame* f, void*) {
     t_fault = {};
     t_fault.resume_at = fn(kOff_fault_read_site) + 3;
@@ -682,6 +694,42 @@ void test_faults() {
     call(fn(kOff_fault_read), {16});
     CHECK(t_fault.p0 == 0 && t_fault.p1 == 16, "AV read: params {0, address}");
     munmap(ro, 16384);
+
+    // Jumps out of the title's code. Windows has each as an access violation of kind 8 (execute) at the address jumped to, with the state
+    // of a function just entered: the handler goes on at a `ret`, back to the caller (g_call1 adds 1000). Twice at 0: what the first one
+    // leaves in the tables of FEX is found by the second.
+    auto* data = static_cast<uint8_t*>(mmap(nullptr, 16384, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0));
+    const uint8_t returns_7[] = {0xB8, 7, 0, 0, 0, 0xC3};  // mov eax, 7; ret: nobody said that this is code
+    memcpy(data, returns_7, sizeof returns_7);
+    const struct {
+        const char* name;
+        uint64_t target;
+    } jumps[] = {{"call of address 0", 0},
+                 {"call of address 0 again", 0},
+                 {"call into plain memory", reinterpret_cast<uint64_t>(data)},
+                 {"call of an address without memory", 0x3ffff0000000},
+                 {"call into the middle of a host function", reinterpret_cast<uint64_t>(&host_sum) + 4}};
+    for (const auto& j : jumps) {
+        t_fault = {};
+        t_fault.resume_at = fn(kOff_fault_read_site) + 3;
+        std::printf("fault %s: running\n", j.name);
+        const gta6rt_guest_ret r = call(fn(kOff_call1), {j.target, 0});
+        CHECK(t_fault.n == 1 && t_fault.code == 0xC0000005 && t_fault.p0 == 8 && t_fault.p1 == j.target && t_fault.rip == j.target &&
+                  t_fault.address == j.target && r.rax == 0x600D + 1000,
+              "%s: %u faults, code 0x%08x, params 0x%llx 0x%llx, rip 0x%llx, rax 0x%llx", j.name, t_fault.n, t_fault.code,
+              (unsigned long long)t_fault.p0, (unsigned long long)t_fault.p1, (unsigned long long)t_fault.rip, (unsigned long long)r.rax);
+    }
+    munmap(data, 16384);
+
+    // A host function that was handed to the title as it is: the call is made for it, and a guest function that it calls in turn runs too.
+    Win64Call c;
+    for (unsigned i = 0; i < 4; ++i) c.reg(i, i + 1);
+    c.stack({5, 6, 7, 8});
+    t_fault = {};
+    c.run(reinterpret_cast<gta6rt_gva>(&host_sum));
+    CHECK(t_fault.n == 0 && c.out[0] == 87654321, "a host function called by the title itself: %u faults, result %llu", t_fault.n, (unsigned long long)c.out[0]);
+    CHECK(call(fn(kOff_call1), {reinterpret_cast<uint64_t>(&host_calls_title), 33}).rax == 5 * 33 + 1000 && t_fault.n == 0,
+          "a host function called by the title itself, which calls the title");
 
     gta6rt_thunk_desc d{};
     d.kind = GTA6RT_THUNK_FRAME;

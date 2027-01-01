@@ -62,6 +62,14 @@ static void test_run_end() {
     CHECK(e.headline == "The game used memory that is not there");
     e = run_end(seh("0xc0000005 EXCEPTION_ACCESS_VIOLATION", "helper.dll+0x3e42541"));  // the known places are the executable's
     CHECK(e.headline == "The game used memory that is not there" && has(e.detail, "At helper.dll+0x3e42541."));
+    const std::string nowhere = "[seh] FATAL: unhandled exception: exception 0xc0000005 EXCEPTION_ACCESS_VIOLATION flags 0x0 at 0x0 (not guest code), thread 77\n"
+                                "[seh]   param[0] = 0x8\n[seh]   param[1] = 0x0\n[seh]   execute (DEP) at address 0x0\n[seh]   stack (3 frames, .pdata walk):\n[seh]     #0  0x0 (not guest code)\n";
+    e = run_end(nowhere + "[seh]     #1  0x140001234 (game_scarlett_master.exe+0x1234)\n[seh]     #2  0x140005678 (game_scarlett_master.exe+0x5678)\n");
+    CHECK(e.headline == "The game called something that is not there" && e.detail.rfind("From game_scarlett_master.exe+0x1234 to 0x0. ", 0) == 0 && e.cause == RunEnd::Cause::Crash);
+    e = run_end(nowhere + "[host] fatal signal 6 (Abort trap: 6)\n");  // nobody on the stack
+    CHECK(e.headline == "The engine stopped itself" && has(e.detail, "at 0x0 (not guest code)"));
+    e = run_end("[seh] FATAL: it was continued (STATUS_NONCONTINUABLE_EXCEPTION): exception 0xe0000001 flags 0x1 at 0x140001234 (helper.dll+0x1234), thread 7\n");
+    CHECK(has(e.detail, "At helper.dll+0x1234."));
     e = run_end("[isa] FATAL: no room for 512 KiB of code memory after 900 ms\n");
     CHECK(e.headline == "The engine stopped itself" && e.detail == "no room for 512 KiB of code memory after 900 ms");
 

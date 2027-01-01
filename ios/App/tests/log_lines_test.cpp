@@ -29,6 +29,8 @@ static const Case kCases[] = {
     {"[isa] FATAL: the title stopped with exception 0xc0000005, access 8 of 0x0, at 0x0: nothing the engine knows; called from 0x1: x", E},
     {"[isa] FATAL: host SIGILL/SIGTRAP/SIGFPE inside FEX JIT code (FEX internal trap)", E},
     {"[rt] STOP: unimplemented import KERNEL32!CreateFiber called", W},
+    {"[isa] host code called exe+0x1234, from x+0x10: the call was made through the translator instead (call 1 of this kind)", W},
+    {"[isa] the title called f+0x0 of the host, from exe+0x1234: the call was made for it (call 1 of this kind)", W},
     {"[rt]   terminating", E},
     {"[mvk-error] VK_ERROR_INITIALIZATION_FAILED: Shader library compile failed", E},
     {"[rt] d3d12: vkCreateImage failed (-3): vk format 97 512x512 usage 0x7 flags 0x0", E},
@@ -240,6 +242,19 @@ int main() {
     }
 
     CHECK(clock_text(1766458862000).size() == 8 && clock_text(0)[2] == ':');
+
+    {  // the errors of an earlier run, and its report on a crash whole
+        LastErrors last;
+        for (const char* line : {"[rt] d3d12: ready", "[rt] error: one", "[isa] FATAL: two", "[seh]     #1  0x150001234 (game.exe+0x1234)", "[seh]   rip 0000000000000000"}) last.add(line);
+        CHECK((Lines(last.lines().begin(), last.lines().end()) == Lines{"[rt] error: one", "[isa] FATAL: two", "[seh]     #1  0x150001234 (game.exe+0x1234)", "[seh]   rip 0000000000000000"}));
+        for (size_t i = 0; i < LastErrors::kReport; ++i) last.add("an ordinary line");
+        CHECK(last.lines().size() == 1 + LastErrors::kReport && last.lines().back() == "an ordinary line");
+        last.add("an ordinary line");
+        last.add("2026-12-23 03:01:02.123 PortBeta[88:1] [portbeta] ERROR three");
+        CHECK(last.lines().size() == 2 + LastErrors::kReport);
+        for (size_t i = 0; i < LastErrors::kLines; ++i) last.add("error: " + std::to_string(i));
+        CHECK(last.lines().size() == LastErrors::kLines && last.lines().front() == "error: 0");
+    }
     std::printf("log_lines_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

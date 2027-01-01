@@ -389,17 +389,22 @@ std::string missing_files(const std::string& log) {
 
 RunEnd run_end(const std::string& log) {
     // seh/src/dispatch.cpp: "[seh] FATAL: WHY: exception 0xCODE NAME flags 0x0 at 0xPC (MODULE+0xOFFSET), thread N"
-    if (std::string line = last_line_from(log, "] FATAL: "); !line.empty()) {
-        line.erase(0, 9);
-        const size_t code = line.find("exception 0x"), open = line.find('('), plus = line.find("+0x", open), close = line.find(')', plus);
-        if (code == std::string::npos || close == std::string::npos) return {"The engine stopped itself", line};
-        const std::string module = line.substr(open + 1, plus - open - 1), place = line.substr(open + 1, close - open - 1);
-        const uint64_t offset = std::strtoull(line.c_str() + plus + 1, nullptr, 16);
+    if (const std::string line = last_line_from(log, "] FATAL: "); !line.empty()) {
+        const std::string report = log.substr(log.rfind("] FATAL: "));
+        // An address outside the game's code is "(not guest code)". Who went there is the next of the stack: "[seh]     #1  0xPC (MODULE+0xOFFSET)"
+        const std::string at = line.find("(not guest code)") == std::string::npos ? line : last_line_from(report, "]     #1 ");
+        const size_t code = line.find("exception 0x"), plus = at.find("+0x"), open = at.rfind('(', plus), close = at.find(')', plus);
+        if (code == std::string::npos || plus == std::string::npos || open == std::string::npos || close == std::string::npos) return {"The engine stopped itself", line.substr(9)};
+        const std::string module = at.substr(open + 1, plus - open - 1), place = at.substr(open + 1, close - open - 1);
+        const uint64_t offset = std::strtoull(at.c_str() + plus + 1, nullptr, 16);
         if (module.size() > 4 && module.compare(module.size() - 4, 4, ".exe") == 0)
             for (const KnownStop& s : kStops)
                 if (s.at == offset) return std::strcmp(s.headline, kCannotOpen) == 0 ? cannot_open(log) : RunEnd{s.headline, s.detail, s.cause};
         if (const std::string missing = missing_files(log); !missing.empty())
             return {"Files of the game are missing", "It stopped at " + place + ". These were not in its folder: " + missing + ". Add them from your own copy of the game.", Cause::Files};
+        constexpr const char* kCalled = "execute (DEP) at address ";
+        if (const std::string to = last_line_from(report, kCalled); !to.empty())
+            return {"The game called something that is not there", "From " + place + " to " + to.substr(std::strlen(kCalled)) + "." + not_found(log) + " The cause of this one is not known yet: share the log.", Cause::Crash};
         const uint64_t what = std::strtoull(line.c_str() + code + 10, nullptr, 16);
         return {what == 0x80000003 ? "The game stopped itself" : what == 0xc0000005 ? "The game used memory that is not there" : "The game stopped with an error",
                 "At " + place + "." + not_found(log) + " The cause of this one is not known yet: share the log.", what == 0x80000003 ? Cause::Unknown : Cause::Crash};

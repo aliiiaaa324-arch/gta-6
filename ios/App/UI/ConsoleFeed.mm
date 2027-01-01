@@ -41,16 +41,12 @@ void AddPrinted(const std::string& line) {
 
 // The last errors of a log an earlier launch left.
 void AddLastErrors(const std::string& log, NSString* from) {
-    std::vector<std::string> errors;
     LineSplitter splitter;
-    const auto keep = [&](const std::string& line) {
-        const std::string_view text = without_nslog_prefix(line);
-        if (classify_line(text) == LogLevel::Error || text.find("[portbeta] ERROR") != std::string_view::npos) errors.emplace_back(text);
-    };
+    LastErrors last;
+    const auto keep = [&](const std::string& line) { last.add(without_nslog_prefix(line)); };
     splitter.feed(log, keep);
     splitter.flush(keep);
-    const size_t first = errors.size() > 60 ? errors.size() - 60 : 0;  // a crash alone prints some twenty
-    for (size_t i = first; i < errors.size(); ++i) [VIaLog error:@"%@: %@", from, @(errors[i].c_str()) ?: @""];
+    for (const std::string& line : last.lines()) [VIaLog error:@"%@: %@", from, @(line.c_str()) ?: @""];
 }
 
 void ReportLastLaunch() {

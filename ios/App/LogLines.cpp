@@ -140,6 +140,8 @@ constexpr Phrase kPhrases[] = {
     {{"about", "to", "run", "out"}, LogLevel::Error},
     {{"not", "*"}, LogLevel::Warning},  // not supported, not written, not found, not a number ...
     {{"no", "*"}, LogLevel::Warning},   // no swapchain, no Metal device, no memory type ...
+    {{"host", "code", "called"}, LogLevel::Warning},  // answered by the translator, but a mistake of ours
+    {{"the", "title", "called"}, LogLevel::Warning},
     {{"never", "reached"}, LogLevel::Warning},
     {{"never", "submitted"}, LogLevel::Warning},
     {{"must", "be"}, LogLevel::Warning},
@@ -424,6 +426,16 @@ void LineSplitter::feed(std::string_view bytes, const std::function<void(const s
 
 void LineSplitter::flush(const std::function<void(const std::string&)>& line) {
     if (!partial_.empty()) emit(line);
+}
+
+// ---- the end of a run --------------------------------------------------------------------------------------------------------
+
+void LastErrors::add(std::string_view line) {
+    if (line.find("] FATAL: ") != std::string_view::npos) report_ = kReport;  // seh/src/dispatch.cpp, isa/fexcore
+    if (report_) --report_;
+    else if (classify_line(line) != LogLevel::Error && line.find("[portbeta] ERROR") == std::string_view::npos) return;
+    if (lines_.size() == kLines) lines_.pop_front();
+    lines_.emplace_back(line);
 }
 
 // ---- the store ---------------------------------------------------------------------------------------------------------------

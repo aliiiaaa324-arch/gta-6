@@ -40,6 +40,9 @@
 // Not in the public SDK headers; the call every JIT-enabling tool uses to read the code-signing status.
 extern "C" int csops(pid_t pid, unsigned int ops, void* useraddr, size_t usersize);
 
+// A function of ours that the title is handed as it is. Not static: the engine asks the symbol table whether a function begins there.
+extern "C" __attribute__((noinline, used)) uint64_t gta6rt_selftest_four(uint64_t, uint64_t b, uint64_t c, uint64_t d) { return b * 100 + c * 10 + d; }
+
 namespace {
 
 using namespace gta6rt::selftest;
@@ -408,6 +411,37 @@ public:
                 c.expect("__finally runs", tbl_[2], kTries[mode].finals);
             }
             finish(kTries[mode].name, c);
+        }
+        // The title calls what is none of its code. At 0 twice: the second one finds what the first one left in the translator's tables.
+        alignas(16) static uint8_t no_code[16] = {0xB8, 1, 0, 0, 0, 0xC3};  // mov eax, 1; ret, as data of ours
+        const struct {
+            const char* name;
+            uint64_t target;
+        } kJumps[] = {{"seh: a call through a null pointer", 0}, {"seh: a second call through a null pointer", 0}, {"seh: a call into data", reinterpret_cast<uint64_t>(no_code)}};
+        for (const auto& j : kJumps) {
+            Ctx c(*this);
+            reset();
+            tbl_[6] = 1;  // EXCEPTION_EXECUTE_HANDLER
+            tbl_[7] = j.target;
+            GuestRet a;
+            if (c.call(kGuestOff_st_seh_try, {tbl, 3}, &a)) {
+                c.expect("the exception's code in the __except block", a.rax, 0xC0000005, true);
+                c.expect("exception code in the filter", tbl_[3], 0xC0000005, true);
+                c.expect("fault address", tbl_[4], j.target, true);
+                c.expect("filter runs", tbl_[5], 1);
+            }
+            finish(j.name, c);
+        }
+        {
+            Ctx c(*this);
+            reset();
+            tbl_[7] = reinterpret_cast<uint64_t>(&gta6rt_selftest_four);
+            GuestRet a;
+            if (c.call(kGuestOff_st_seh_try, {tbl, 3}, &a)) {
+                c.expect("nothing was raised", a.rax, 1);
+                c.expect("the function's result", tbl_[7], 357);
+            }
+            finish("host call: the title calls a function of ours without an entry", c);
         }
         {
             Ctx c(*this);

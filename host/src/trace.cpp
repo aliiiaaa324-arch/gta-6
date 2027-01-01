@@ -234,6 +234,8 @@ gta6rt_gva wrap(gta6rt_gva target, const char* name, bool unimplemented) {
         void* p = mmap(nullptr, kStubArena, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON, -1, 0);
 #else
         void* p = mmap(nullptr, kStubArena, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+        // The title may run it: the translator refuses memory that nobody said holds code.
+        if (p != MAP_FAILED && gta6rt_isa_register_guest_code(reinterpret_cast<gta6rt_gva>(p), kStubArena) != GTA6RT_OK) return target;
 #endif
         if (p == MAP_FAILED) return target;
         g_arena = static_cast<uint8_t*>(p);

@@ -52,6 +52,19 @@ private:
     void emit(const std::function<void(const std::string&)>& line);
 };
 
+// What a log says about how its run ended: the last errors, and the engine's report on a fatal exception as it stands. Its stack and
+// registers are no errors by themselves, and they are what a crash is found by.
+class LastErrors {
+public:
+    static constexpr size_t kLines = 160, kReport = 80;  // in all; of one report (64 callers, the registers, what happened)
+    void add(std::string_view line);
+    const std::deque<std::string>& lines() const { return lines_; }  // oldest first
+
+private:
+    std::deque<std::string> lines_;
+    size_t report_ = 0;  // lines of the report still to come
+};
+
 struct LogEntry {
     uint64_t seq = 0;      // order of arrival; a repeated line moves to its newest place
     int64_t time_ms = 0;   // Unix time, of the newest repeat
