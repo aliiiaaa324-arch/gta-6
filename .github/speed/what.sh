@@ -1,16 +1,15 @@
-# The processor at rest: passes further apart, a limit of 20 pictures; and what the translator's memory order costs.
-export LEONIDA_COPY_THREADS=0
-W=120 play kfirst world 40
-for i in 1 2 3; do
-  W=150 play know_rhythm_$i rhythm 150
-  W=150 GTA6RT_METAL_PASS_REST=1 play krest_rhythm_$i rhythm 150
-  W=150 GTA6RT_FEX_TSO=0 play ktso0_rhythm_$i rhythm 150
-  W=150 play know_load_$i load 300
-  W=150 GTA6RT_METAL_PASS_REST=1 play krest_load_$i load 300
-  W=150 LEONIDA_PRESENT_UNCAP=0 PORTBETA_TARGET_FPS=20 GTA6RT_METAL_PASS_REST=1 play kcool_load_$i load 300
-  W=150 LEONIDA_PRESENT_UNCAP=0 PORTBETA_TARGET_FPS=15 GTA6RT_METAL_PASS_REST=1 play kcool15_load_$i load 300
-  W=150 play know_world_$i world 300
-  W=150 LEONIDA_PRESENT_UNCAP=0 PORTBETA_TARGET_FPS=20 GTA6RT_METAL_PASS_REST=1 play kcool_world_$i world 300
+# The frame rate limit: what a picture waits for, the turns as they were and as they are now.
+export LEONIDA_COPY_THREADS=0 GTA6RT_METAL_PASS_REST=1
+W=120 LEONIDA_PRESENT_UNCAP=1 play pfirst world 40
+for i in 1 2; do
+  W=150 LEONIDA_PRESENT_UNCAP=1 play pfree_load_$i load 200
+  for fps in 20 30; do
+    export LEONIDA_PRESENT_UNCAP=0 PORTBETA_TARGET_FPS=$fps
+    W=150 PROBE_OLD_TURNS=1 play pold${fps}_load_$i load 200
+    W=150 play pnew${fps}_load_$i load 200
+    W=150 PROBE_ONE_REFRESH=1 play pnew1r${fps}_load_$i load 200
+  done
+  PORTBETA_TARGET_FPS=steady W=150 play psteady_load_$i load 200
+  PORTBETA_TARGET_FPS=20 W=150 PROBE_OLD_TURNS=1 play pold20_world_$i world 200
+  PORTBETA_TARGET_FPS=20 W=150 play pnew20_world_$i world 200
 done
-W=150 GTA6RT_FEX_MULTIBLOCK=0 play kmb0_rhythm rhythm 150
-W=150 GTA6RT_METAL_PASS_REST=1 play kprofile rhythm 300 10

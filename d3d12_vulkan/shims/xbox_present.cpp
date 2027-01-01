@@ -192,12 +192,25 @@ UINT XboxPresentation::refreshes_a_frame() const {
 
 // The title waits for the flip before each present (and only asks for the origin), other titles for the origin before each frame, and a
 // present waits when the display has not given a picture back: all are waits for the frame's turn.
+static std::uint64_t probe_in_present_ = 0;
 void XboxPresentation::keep_steady() {
     const std::uint64_t display = presenter_->display_wait_us(), waited = waited_us_.exchange(0) + display - std::exchange(display_wait_us_, display);
     const std::uint64_t now = clock_.now_us();
     const std::uint64_t interval = last_present_us_ ? now - last_present_us_ : 0;
     last_present_us_ = now;
+    {
+        static std::uint64_t n = 0, all = 0, turn = 0, disp = 0, in = 0, from = 0;
+        ++n, all += interval, turn += waited, disp = display, in += probe_in_present_;
+        if (now > from + 5000000) {
+            static std::uint64_t disp0 = 0;
+            std::fprintf(stderr, "[rt] probe pace: %llu frames, %.1f ms apart, %.1f waiting for the turn or the display (%.1f of it the display), %.1f inside the present call, refresh %.1f Hz, period %u\n",
+                         (unsigned long long)n, all / 1e3 / n, turn / 1e3 / n, (disp - disp0) / 1e3 / n, in / 1e3 / n, presenter_->display_refresh_hz(), pacer_.period_us());
+            disp0 = disp, n = all = turn = in = 0, from = now;
+        }
+    }
     if (interval && scene_load_.frame(interval, waited)) gta6rt_scene_step_set(scene_load_.step());
+    static const bool old_way = std::getenv("PROBE_OLD_TURNS") != nullptr;
+    if (const double hz = presenter_->display_refresh_hz(); hz >= 1 && !old_way) pacer_.set_refresh_us(std::uint32_t(1e6 / hz + 0.5));
     if (steady_) {
         steady_rate_.set_refresh(presenter_->display_refresh_hz());
         if (interval) steady_rate_.frame(interval, waited);
@@ -460,7 +473,10 @@ HRESULT XboxPresentation::present_x(UINT plane_count, const XboxPresentPlanePara
         tear = leonida::decide_present_sync(timing.late_us, timing.period_us, threshold) == leonida::PresentSync::immediate;
     }
     presenter_->presenting(token);
-    const HRESULT result = presenter_->present(resource, sync_interval, rect, tear);
+    const std::uint64_t probe_at = clock_.now_us();
+    static const bool one = std::getenv("PROBE_ONE_REFRESH") != nullptr;
+    const HRESULT result = presenter_->present(resource, one && sync_interval ? 1 : sync_interval, rect, tear);
+    probe_in_present_ = clock_.now_us() - probe_at;
     if (FAILED(result)) return present_diag(282, pacer_.suspended() ? from_pacer(hr::invalid_state) : result);
     pacer_.commit_present_token(token, plane_count,
                                 tear && presenter_->last_present_tore() ? leonida::PresentSync::immediate
