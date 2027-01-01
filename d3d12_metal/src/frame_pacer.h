@@ -54,6 +54,9 @@
 // frame counts as shown at once. The frame rate is then the title's own; the error surface (nothing registered,
 // suspended) is unchanged.
 
+#include <mach/mach.h>
+#include <mach/thread_policy.h>
+#include <pthread/qos.h>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -116,7 +119,25 @@ public:
     }
     void wait(std::unique_lock<std::mutex>& lock, std::condition_variable& cv, std::uint64_t deadline_us) override {
         if (deadline_us == no_deadline) cv.wait(lock);
-        else cv.wait_until(lock, start_ + std::chrono::microseconds(deadline_us));
+        else {
+            static const char* way = std::getenv("PROBE_WAIT");
+            thread_local bool told = false;
+            if (way && *way == 't' && !std::exchange(told, true)) {
+                thread_latency_qos_policy_data_t tier = {LATENCY_QOS_TIER_0};
+                const kern_return_t k = thread_policy_set(mach_thread_self(), THREAD_LATENCY_QOS_POLICY, reinterpret_cast<thread_policy_t>(&tier), THREAD_LATENCY_QOS_POLICY_COUNT);
+                std::fprintf(stderr, "[rt] probe wait: tier 0 for this thread: %d\n", int(k));
+            }
+            const bool timed = cv.wait_until(lock, start_ + std::chrono::microseconds(deadline_us)) == std::cv_status::timeout;
+            if (timed) {
+                static std::uint64_t n = 0, sum = 0, most = 0, from = 0;
+                const std::uint64_t now = now_us(), late = now > deadline_us ? now - deadline_us : 0;
+                ++n, sum += late, most = std::max(most, late);
+                if (now > from + 5000000) {
+                    std::fprintf(stderr, "[rt] probe wait: %llu waits ended %.2f ms late, %.2f at most; qos %u\n", (unsigned long long)n, sum / 1e3 / n, most / 1e3, unsigned(qos_class_self()));
+                    n = sum = most = 0, from = now;
+                }
+            }
+        }
     }
 
 private:

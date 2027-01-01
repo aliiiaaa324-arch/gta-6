@@ -1,3 +1,9 @@
+#ifdef __APPLE__
+#include <mach/mach.h>
+#include <mach/task_policy.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
+#endif
 #include <atomic>
 #include "xbox_present.h"
 
@@ -104,6 +110,22 @@ XboxPresentation::XboxPresentation(std::unique_ptr<WindowPresenter> presenter, l
             std::free(value);
         }
     }
+#ifdef __APPLE__
+    if (const char* way = std::getenv("PROBE_WAIT")) {
+        if (*way == 'a') {
+            id info = reinterpret_cast<id (*)(Class, SEL)>(objc_msgSend)(objc_getClass("NSProcessInfo"), sel_registerName("processInfo"));
+            id why = reinterpret_cast<id (*)(Class, SEL, const char*)>(objc_msgSend)(objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), "a game");
+            id held = reinterpret_cast<id (*)(id, SEL, std::uint64_t, id)>(objc_msgSend)(info, sel_registerName("beginActivityWithOptions:reason:"), 0x00FFFFFFull | 0xFF00000000ull, why);
+            reinterpret_cast<id (*)(id, SEL)>(objc_msgSend)(held, sel_registerName("retain"));
+            std::fprintf(stderr, "[rt] probe wait: activity %p\n", reinterpret_cast<void*>(held));
+        }
+        if (*way == 'p') {
+            task_qos_policy q = {LATENCY_QOS_TIER_0, THROUGHPUT_QOS_TIER_0};
+            const kern_return_t k = task_policy_set(mach_task_self(), TASK_BASE_QOS_POLICY, reinterpret_cast<task_policy_t>(&q), TASK_QOS_POLICY_COUNT);
+            std::fprintf(stderr, "[rt] probe wait: tier 0 for the program: %d\n", int(k));
+        }
+    }
+#endif
     display_white_thread_ = std::thread([this] { display_white_worker(); });
 }
 
