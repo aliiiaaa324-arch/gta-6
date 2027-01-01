@@ -1,0 +1,263 @@
+[host] gta6rt: arch=arm64 isa=fexcore pid=9579 guest range reserved=0x8000000
+[host] JIT memory at the start: one mapping written where it runs
+[host] cpuid: advertised=0xff policy=0xff enforced=1 host_cpu.check_skipped=0
+[host] seh policy: dispatch
+[host] console profile series-s from the memory budget: budget 4.0 GiB (auto; physical 7 GiB less an OS reserve of 4.0 GiB, and at most own footprint + available now 5.0 GiB less 15% of physical); Series X needs 20.0 GiB (13.5 title + 6.5 host), Series S 14.1 GiB
+[I shims] shim registry: 858 rows
+[I shims] console profile series-s (selected): device type 6, title memory 7776 MiB, xmem pool 8 GiB
+[host] GTA6RT_GPU=metal: d3d12_xs.dll on gta6rt::gpu (port/metal), no Vulkan driver
+[rt] d3d12-metal: SIGABRT and std::terminate print a backtrace ([d3m-crash]; GTA6RT_METAL_CRASH_BACKTRACE=0 turns it off)
+[host] shims_gdk_register=ok d3d12_vulkan_register=ok media_register=unsupported
+[host] seh exports bound through the shim table: 23
+[gov] title hooks: not on arm64 (frame adapters); MEM_RESET/MEM_DECOMMIT not counted
+[gov] title hooks: 0 of 4 wrapped (VirtualAlloc, XMemVirtualAlloc, VirtualFree, XMemFreePhysicalPages): MEM_RESET, MEM_DECOMMIT and freed pool pages are counted (none: nothing is counted)
+[host] vulkan driver: (default search)
+[host] shaders: /Users/runner/work/gta-6/gta-6/tools/ios/test_title/package/shaders/apple/spirv
+[host] pipeline cache: /Users/runner/work/_temp/play/fixed-compute/pipeline_cache/default
+[host] exe /Users/runner/work/gta-6/gta-6/tools/ios/test_title/package/test_title.exe
+[host] package (read-only) /Users/runner/work/gta-6/gta-6/tools/ios/test_title/package
+[host] writable state /Users/runner/work/_temp/play/fixed-compute
+[I loader] package: /Users/runner/work/gta-6/gta-6/tools/ios/test_title/package, 0 DLLs
+[host] exe mapped at 0x150000000 (preferred 0x150000000) size 0x11000 entry 0x150001250 stack reserve 0x100000
+[gov] malloc medium zone off (MallocMediumZone=0 from process start: freed 32 KiB-8 MiB blocks go back to the OS; GTA6RT_MALLOC_MEDIUM=on keeps it)
+[gov] on: poll 500 ms, report every 30 s, actions abcde; budget 4.0 GiB (auto; physical 7 GiB less an OS reserve of 4.0 GiB, and at most own footprint + available now 5.0 GiB less 15% of physical); Series X needs 20.0 GiB (13.5 title + 6.5 host), Series S 14.1 GiB
+[host] exe imports: 26 total, 26 bound, 0 trapped, 0 data (0 zero storage), 0 bound to unimplemented stubs
+[host] exe fixups (0x11): ok known=0 chkstk=0 sse4a=0 vshift=0 cpuid=0 xgetbv=0 mismatched=143 vshift_safe=0 zen_nop=0 clzero_loops=0 zen_wait=0 vshift_checked=0
+[host] exe tls index: not_found 0
+[host] main thread 0x100 teb=0x103e10000
+[host] title watchdog: trap bytes at RVA 0x2215c35 differ from 1.0.2.1; left armed
+[host] package DllMain/TLS initialisation: ok (0 import calls so far)
+[host] exe TLS callbacks: ok
+[host] running entry 0x150001250 (exe+0x1250) on a 8 MiB guest thread
+[host] stage t=0.0s: no title state (threads 5)
+[I debug] test title: scene 9
+[I window] RegisterClassExA("VIaTestTitle") -> atom 0xc000, wndproc 0x103d3c230
+[I window] CreateWindowExA("Leonida frame test", 3840x2160, style 0xcf0000, ex 0) -> hwnd 0x10443c600 (layer only, client 3840x2160)
+[I os] memory: stage no title state: resident 24 MiB, footprint 10 MiB, compressed 0 MiB, anonymous 9 MiB, virtual 415.2 GiB; vm table: 2 regions, 0.0 GiB reserved, 0 MiB committed, 0 MiB resident and 0 MiB compressed in them (aliased views counted per view), 24 MiB resident elsewhere, 0 MiB held in released pages (4 kernel entries); report took 0.0 ms; machine: pressure normal, swap 0 of 0 MiB, free+speculative 2843 MiB, wired 1269 MiB, file cache 2087 MiB, compressor 772 MiB holding 2296 MiB, load 21.9
+[gov] memory +0s (stage no title state): footprint 9 MiB (budget 4096, 0%), resident 24, compressed 0, swapped in 0 MiB since last; pool 0 committed, 0 touched (0 resident + 0 compressed), 0 MiB live pages, 0 reserved; gpu metal 0 of 4779 working set, graphics ledger 0 (+0 compressed, 0 not charged), all processes 99 allocated 20 in use; layer vk 0 in 0 (title copies 0, render targets 0, staging 0, shadows 0, descriptors 0, buffers 0, textures 0, present 0, other 0; imported 0, evictable 0, failed allocations 0); malloc 2 in use of 24; released but held 0; title gave back: MEM_RESET 0 MiB in 0 (advised 0), decommit 0 MiB in 0, 0 pool pages freed (0 alloc, 0 free calls seen); machine: pressur
+[gov] table +0s at stage no title state: footprint 9 MiB, resident 24, compressed 0; budget 4096; machine pressure normal, swap 0 of 0 MiB, free+speculative 2843, wired 1269, load 21.9
+[gov] table   category (MiB)                       reserved  committed   resident compressed
+[gov] table   title pool (xmem physical pages)            -          -          0          0
+[gov] table   title windows (aliases of the pool)          -          -          0          0
+[I window] ShowWindow(0x10443c600, 1) (layer only: no AppKit window to change)
+[I debug] test title: window made
+[gov] table   title + host vm table, other                0          0          0          0
+[gov] table   images (exe, package DLLs)                  -          0          0          0
+[gov] table   file views                                  -          -          0          0
+[gov] table   GPU charged (graphics ledger)               -          -          0          0
+[gov] table   GPU Metal allocated (all kinds)             -          0          -          -
+[gov] table   layer: no GPU memory report yet (no device)
+[gov] table   malloc (in use / allocated)                 -         24          2          -
+[gov] table   footprint not attributed above              -          -          9          -
+[gov] table   pool: 0 live pages (0 MiB), 0 slots used, 0 on the free list (decommitted); released but held 0 MiB
+[rt] d3d12_xs: package splash off (none declared, LEONIDA_PACKAGE_SPLASH=0, or a hidden window) (package /Users/runner/work/gta-6/gta-6/tools/ios/test_title/package)
+[rt] d3d12_xs: D3D12XboxCreateDevice on arm64, Metal layer: the device is the guest-callable proxy
+[rt] d3d12_xs: D3D12XboxCreateDevice adapter=0x0 params=0x0 riid=189819f1-1db6-4b57
+[rt] d3d12_xs: D3D12XboxCreateDevice params = null
+[rt] d3d12_xs: D3D12XboxCreateDevice: wrapping the PC ID3D12Device in the Xbox-ABI proxy (slot 62 -> CreateComputePipelineState, slot 76 -> CreateCommittedResource).
+[metal] this GPU has no residency sets (no reason given): every encoder names all resources
+[rt] d3d12-metal G-buffer check: at world+10 s (GTA6RT_METAL_GBUFFER_CHECK=0: off)
+[rt] d3d12-metal: Apple Paravirtual device (arm64 process): argument buffers tier 2, residency sets 0, threadgroup memory 32768 B, max buffer 3584 MiB, working set 4778 MiB
+[rt] d3d12-metal: GPU address arena 384 MiB (in a file), heap_base 0x1500200000
+[rt] d3d12-metal: descriptor hash table: fnv1a_fmix32 (/Users/runner/work/gta-6/gta-6/tools/ios/test_title/package/shaders/apple/metal/runs/main/manifest.tsv)
+[rt] d3d12-metal: bindless 1D and 2D storage bindings widened to 65536 entries (GTA6RT_METAL_BINDLESS_WIDE)
+[metal] residency set: (null)
+[metal] residency set: (null)
+[metal] residency set: (null)
+[metal] residency set: (null)
+[metal] residency set: (null)
+[metal] residency set: (null)
+[metal] residency set: (null)
+[metal] residency set: (null)
+[metal] residency set: (null)
+[metal] residency set: (null)
+[metal] residency set: (null)
+[metal] residency set: (null)
+[metal] residency set: (null)
+[metal] residency set: (null)
+[metal] residency set: (null)
+[metal] residency set: (null)
+[metal] residency set: (null)
+[metal] residency set: (null)
+[metal] residency set: (null)
+[metal] residency set: (null)
+[metal] residency set: (null)
+[metal] residency set: (null)
+[metal] residency set: (null)
+[metal] residency set: (null)
+[metal] residency set: (null)
+[metal] residency set: (null)
+[metal] residency set: (null)
+[metal] residency set: (null)
+[rt] d3d12-metal: default shader overlays from off (0 listed)
+[rt] d3d12-metal: shader store: 7 libraries from /Users/runner/work/gta-6/gta-6/tools/ios/test_title/package/shaders/apple/metal/runs/main/manifest.tsv
+[rt] d3d12-metal: pipeline archive /Users/runner/work/_temp/play/fixed-compute/archive/gta6rt-ccc0f92c5c4a97b0-*: ok, new (0 shards, 0 bytes, 0.000 s, 1 threads)
+[rt] pcache: prebuild auto: all (no pcache-cold.txt in this directory yet)
+[rt] pcache: world set check: 0 recorded world pipelines; 0 in no tier manifest, 0 compiled (no archive hit) in an earlier run; 0 of those recorded in the world's first 20 s; names in /Users/runner/work/_temp/play/fixed-compute/archive/pcache-world-missing.txt
+[rt] pcache: manifest /Users/runner/work/_temp/play/fixed-compute/archive/pcache-manifest.txt: 0 pipelines; prebuilding in phase order, 4 at a time, holding up to 4096, 10 s ahead of recorded first use, released 30 s after it unused
+[gov] reclaimer registered for action 1: pcache prebuild
+[upscale] amd_fidelityfx_loader_xbox.dll is not loaded at device creation; the title's upscaler is NOT replaced (the FSR4 DLL will run)
+[rt] d3d12: QueryInterface: unknown IID {5f6e592d-d895-44c2-8e4a-88ad4926d323}
+[rt] d3d12: QueryInterface: unknown IID {14eecffc-4df8-40f7-a118-5c816f45695e}
+[rt] d3d12: QueryInterface: unknown IID {5af5c532-4c91-4cd0-b541-15a405395fc5}
+[rt] d3d12_xs: device slot 0 (QueryInterface) first call
+[rt] d3d12_xs: device slot 1 (AddRef) first call
+[rt] d3d12_xs: device proxy 0xc5cc8e200 wraps PC device 0xc5d4b4000 (80 PC vtable slots)
+[rt] d3d12_xs: device slot 2 (Release) first call
+[rt] d3d12_xs: D3D12XboxCreateDevice -> proxy 0xc5cc8e200 (Vulkan device 0xc5d4b4000)
+[I debug] test title: device made
+[rt] d3d12_xs: device slot 8 (CreateCommandQueue -> queue proxy) first call
+[rt] win32_host: vectored exception handlers of the D3D12 layer are off (LEONIDA_HOST_VEH=1 routes host write faults to them); the write guards behind them stay off
+[rt] d3d12_xs: AddVectoredExceptionHandler failed (error 50); a slot past a queue or fence proxy table faults without being named
+[rt] d3d12_xs: queue slot 0 (QueryInterface) first call
+[rt] d3d12_xs: queue slot 1 (AddRef) first call
+[rt] d3d12_xs: queue proxy 0xc5cd04900 wraps 0x10446fec0 (device proxy 0xc5cc8e200, 19 public slots)
+[rt] fault_guard: SIGSEGV/SIGBUS handler chained in front of the runtime's (fault-safe copies of title memory)
+[rt] d3d12_xs: device slot 36 (CreateFence -> fence proxy) first call
+[rt] d3d12_xs: fence slot 0 (QueryInterface) first call
+[rt] d3d12_xs: fence slot 1 (AddRef) first call
+[rt] d3d12_xs: fence proxy 0xc5cd04840 wraps 0xc5cc75300 (device proxy 0xc5cc8e200, 12 public slots)
+[rt] d3d12_xs: device slot 9 (CreateCommandAllocator (PC slot 9)) first call
+[rt] d3d12_xs: allocator slot 0 (QueryInterface) first call
+[rt] d3d12_xs: allocator slot 1 (AddRef) first call
+[rt] d3d12_xs: allocator proxy 0xc5cd049c0 wraps 0xc5d028680 (device proxy 0xc5cc8e200, 9 public slots)
+[rt] d3d12_xs: device slot 12 (forwarded) first call
+[rt] d3d12_xs: console list slots forwarded: 129 (DispatchMesh/DispatchX)
+[rt] d3d12_xs: list slot 0 first call (args 0x15000b0f0 0x15000e030 0x0 0x0)
+[rt] d3d12_xs: list proxy 0xc5d064000 wraps 0xc5d1a8000 (82 PC vtable slots)
+[rt] d3d12_xs: list slot 9 first call (args 0x6 0x15000cf9d 0x0 0x0)
+[rt] d3d12_xs: device slot 14 (CreateDescriptorHeap) first call
+[rt] d3d12_xs: heap slot 0 (QueryInterface) first call
+[rt] d3d12_xs: heap slot 1 (AddRef) first call
+[rt] d3d12_xs: heap proxy 0xc5cc32da0 wraps PC heap 0xc5cf80000 (device proxy 0xc5cc8e200)
+[rt] d3d12_xs: heap slot 2 (Release) first call
+[rt] d3d12_xs: heap slot 9 (GetCPUDescriptorHandleForHeapStart) first call
+[rt] d3d12_xs: device slot 15 (forwarded) first call
+[rt] d3d12_xs: device slot 127 (Xbox CreateCommittedResource3) first call
+[rt] d3d12_xs: slot 127 resource: dimension=3 xbox layout=0x101 -> PC layout=0x0, xbox flags 0x200001 -> PC flags 0x1
+[rt] d3d12_xs: device slot 20 (CreateRenderTargetView (CPU handle translated)) first call
+[I debug] test title: render targets made
+[rt] d3d12_xs: host d3d12.dll has no D3D12SerializeRootSignature
+[rt] d3d12_xs: root signatures are serialized by the layer's RTS0 writer (no host d3d12.dll)
+[rt] d3d12_xs: device slot 16 (CreateRootSignature) first call
+[rt] d3d12_xs: device slot 10 (CreateGraphicsPipelineState (PC slot 10)) first call
+[rt] d3d12: 7 translated shaders (0 fspx, 0 fspx_compute, 0 fspx_gfx, 0 bvh, 0 exe) from /Users/runner/work/gta-6/gta-6/tools/ios/test_title/package/shaders/apple/spirv
+[I debug] test title: pipelines made
+[rt] d3d12_xs: heap proxy 0xc5cc32f30 wraps PC heap 0xc5cf800e0 (device proxy 0xc5cc8e200)
+[rt] d3d12_xs: heap slot 10 (GetGPUDescriptorHandleForHeapStart) first call
+[rt] d3d12_xs: device slot 18 (CreateShaderResourceView (CPU handle translated)) first call
+[rt] d3d12_xs: device slot 19 (CreateUnorderedAccessView (CPU handle translated)) first call
+[rt] d3d12_xs: device slot 62 (Xbox CreateComputePipelineState) first call
+[I debug] test title: compute pipeline made
+[rt] d3d12_xs: device slot 78 (Xbox SetFrameIntervalX) first call
+[rt] d3d12_xs: device slot 78 routed to SetFrameIntervalX (args 0x0 0x411b 0x1 0x100000000 0x15000e188)
+[rt] d3d12_xs: device slot 79 (Xbox ScheduleFrameEventX) first call
+[rt] d3d12_xs: device slot 79 routed to ScheduleFrameEventX (args 0x0 0x0 0x0 0x100000000 0x15000e188)
+[rt] d3d12_xs: device slot 80 (Xbox WaitFrameEventX) first call
+[rt] d3d12_xs: device slot 80 routed to WaitFrameEventX (args 0x0 0xffffffff 0x0 0x100000000 0x16e493cf0)
+[rt] d3d12_xs: allocator slot 8 (Reset) first call
+[rt] d3d12_xs: list slot 139 first call (args 0xc5cd049c0 0x0 0x0 0x100000000)
+[rt] d3d12_xs: list slot 32 first call (args 0x1 0x15000e128 0x0 0x100000000)
+[rt] d3d12_xs: list slot 146 first call (args 0x1 0x16e493b10 0x0 0x100000000)
+[rt] d3d12_xs: list slot 33 first call (args 0xc5cd4a3a0 0x16e493b10 0x0 0x100000000)
+[rt] d3d12_xs: list slot 25 first call (args 0xc5cd4a490 0x16e493b10 0x0 0x100000000)
+[rt] d3d12-metal: 1 pipelines started while the title recorded the lists that use them
+[rt] d3d12_xs: list slot 35 first call (args 0x2 0x70040 0x0 0x100000000)
+[rt] d3d12_xs: list slot 39 first call (args 0x0 0x8 0x16e493c30 0x100000000)
+[rt] d3d12_xs: list slot 14 first call (args 0x20 0x20 0x1 0x100000000)
+[rt] d3d12_xs: list slot 50 first call (args 0x1 0x16e493ca0 0x0 0x0)
+[rt] d3d12_xs: list slot 21 first call (args 0x1 0x16e493b60 0x0 0x0)
+[rt] d3d12_xs: list slot 22 first call (args 0x1 0x16e493b10 0x0 0x0)
+[rt] d3d12_xs: list slot 20 first call (args 0x4 0x16e493b10 0x0 0x0)
+[rt] d3d12_xs: list slot 34 first call (args 0xc5cd4a3a0 0x16e493b10 0x0 0x0)
+[rt] d3d12_xs: list slot 52 first call (args 0xc5cca6280 0x16e493ca0 0x0 0x0)
+[rt] d3d12-metal: 2 pipelines started while the title recorded the lists that use them
+[rt] d3d12_xs: list slot 40 first call (args 0x0 0x8 0x16e493c30 0x0)
+[rt] d3d12_xs: list slot 12 first call (args 0x3 0x1 0x0 0x0)
+[rt] d3d12_xs: list slot 36 first call (args 0x1 0x70000 0x0 0x0)
+[rt] d3d12_xs: queue slot 10 (ExecuteCommandLists) first call
+[rt] d3d12_xs: queue slot 16 (GetTimestampFrequency) first call
+[rt] d3d12_xs: queue slot 32 (past the public chain) first call
+[rt] d3d12: title textures (refresh): 0 slot-70 texture views (0 kinds), 0 of slot-133 textures, 0 of images made for them (0 made, 0 over memory not readable yet, 0 retired), 0 null views; registry 0 images (0 made, 0 slot 133 of 0 registered, 0 mapped, 0 filled); 0 fills 0.0 MiB, 0 failed
+[rt] d3d12: title textures census (format/Layout/dimension/mips:views): 
+[rt] d3d12-metal: title textures streamed in part: 0 made, 0 grown, 0 with fewer levels now (0 of 0 levels), 0 resident but not made; Metal textures 0.0 MiB of 512 (GTA6RT_METAL_TITLE_BACK_MB), 0 refused past it (0.0 MiB); 0 made without their largest levels (GTA6RT_METAL_TEXTURE_TRIM, 0.0 MiB less); T#-made textures 0 (swizzle mode:count ; BC layouts by content: 4KB_S kept 0, 64KB_D 0, linear 0, no answer 0; 0.0 MiB of title bytes, 0 replaced by another shape), not made: 
+[rt] d3d12: title texture refresh: 1 passes, 0 XG-written ranges, 0 textures checked (0.0 MiB read for hashes), 0 changed, 0 deferred, 0.0 MiB filled (0.00 MiB a pass on average, 0.00 MiB at most)
+[rt] title texture hash time 0.000 ms/pass; refresh total 0.035 ms/pass
+[rt] title texture rechecks: 0.0 probes a pass (0.000 ms/pass), 0.0 of waiting textures a pass (0 found readable now); 0 textures wait for readable memory (0 stale, 0 mapped), 0 stale in all; max pass 0.035 ms; outside passes 0 probes (0.000 ms), 0 of waiting textures, 0 found readable
+[rt] title texture pass split: written ranges and map changes 0.034 ms/pass (0.0 map ranges a pass, 1 passes probed all), mapped and stale textures 0.001 ms/pass (0.0 visited a pass), fills 0.000 ms/pass
+[rt] title texture wanted retry (every 500 ms, 10 s): 1 triggers, 0 textures retried, 0 found readable after it, 0 filled after it, max 0.033 ms a trigger
+[rt] d3d12-metal: bindless: 9 images live, 0 refused (an index array was full)
+[rt] d3d12-metal: depth-stencil views: stencil 0 made, 0 refused, 0 stencil T#s viewed as depth (GTA6RT_METAL_STENCIL_VIEW on); depth plane 0 made; UAVs asked of depth-stencil textures: depth plane 0, stencil plane 0
+[metal] residency set: (null)
+[rt] d3d12-metal: swapchain 1920x1080 on the window's CAMetalLayer
+[rt] present: LEONIDA_PRESENT_UNCAP is set: frame events return at once and presents do not wait for vblank
+[rt] d3d12_xs: frame interval 16667 us replayed (0x00000000), origin event (0x00000000)
+[rt] d3d12_xs: PresentX ready (window 0xc5ce350b0: the runtime's window, hidden, client area 1920x1080)
+[rt] present: plane 0 is 1280x720 DXGI 28, source rect (none) 0,0-0,0, placement whole output
+[I debug] test title: first frame presented
+[rt] d3d12_xs: fence slot 8 (GetCompletedValue) first call
+[rt] d3d12_xs: fence slot 9 (SetEventOnCompletion) first call
+[rt] d3d12-metal: descriptor hash table: 0 flushes in place, 1 to a generation (0 rekeyed, 0 refills too soon), 1 live generations (0 MiB), 0 slots emptied in flight; tombstones 0 live, 0 made, 0 released, 0 misplaced; 2 keys in 16 slots
+[rt] pcache: archive pages: dropped 0 MiB from the page cache in 0 files (0 MiB in 1 passes), 0 ms
+[rt] present: dumped frame 1 to /Users/runner/work/_temp/dump-fixed-compute/present_000001.png
+[rt] present: dumped frame 11 to /Users/runner/work/_temp/dump-fixed-compute/present_000011.png
+[rt] present: dumped frame 21 to /Users/runner/work/_temp/dump-fixed-compute/present_000021.png
+[rt] present: dumped frame 31 to /Users/runner/work/_temp/dump-fixed-compute/present_000031.png
+[rt] present: dumped frame 41 to /Users/runner/work/_temp/dump-fixed-compute/present_000041.png
+[rt] present: dumped frame 51 to /Users/runner/work/_temp/dump-fixed-compute/present_000051.png
+[rt] present: dumped frame 61 to /Users/runner/work/_temp/dump-fixed-compute/present_000061.png
+[rt] present: dumped frame 71 to /Users/runner/work/_temp/dump-fixed-compute/present_000071.png
+[rt] present: dumped frame 81 to /Users/runner/work/_temp/dump-fixed-compute/present_000081.png
+[I debug] test title: milliseconds 888
+[I debug] test title: PASSED, frames 91
+[host] title exited with code 0 (0) after 1.16 s
+=== import trace (title exit) ===
+trace disabled (--trace); unimplemented calls are listed by the shim report
+=== shim report: imports called but not served ===
+=== 0 call(s) reached unimplemented imports; 0 isa traps (SSE4a, CLWB/CLZERO/MONITORX, cpuid) ===
+[host] JIT memory at the end of the run: one mapping written where it runs
+[I os] memory: title exit: resident 80 MiB, footprint 116 MiB, compressed 0 MiB, anonymous 56 MiB, virtual 415.7 GiB; vm table: 5 regions, 0.0 GiB reserved, 0 MiB committed, 0 MiB resident and 0 MiB compressed in them (aliased views counted per view), 80 MiB resident elsewhere, 0 MiB held in released pages (10 kernel entries); report took 0.0 ms; machine: pressure normal, swap 0 of 0 MiB, free+speculative 2413 MiB, wired 1725 MiB, file cache 2165 MiB, compressor 771 MiB holding 2290 MiB, load 21.9
+[gov] memory +1s (title exit): footprint 115 MiB (budget 4096, 3%), resident 80, compressed 0, swapped in 0 MiB since last; pool 0 committed, 0 touched (0 resident + 0 compressed), 0 MiB live pages, 0 reserved; gpu metal 454 of 4779 working set, graphics ledger 42 (+0 compressed, 0 not charged), all processes 525 allocated 475 in use; layer vk 0 in 0 (title copies 0, render targets 0, staging 0, shadows 0, descriptors 0, buffers 0, textures 0, present 0, other 0; imported 0, evictable 0, failed allocations 0); malloc 24 in use of 48; released but held 0; title gave back: MEM_RESET 0 MiB in 0 (advised 0), decommit 0 MiB in 0, 0 pool pages freed (0 alloc, 0 free calls seen); machine: pressure 
+[gov] table +1s at title exit: footprint 115 MiB, resident 80, compressed 0; budget 4096; machine pressure normal, swap 0 of 0 MiB, free+speculative 2413, wired 1725, load 21.9
+[gov] table   category (MiB)                       reserved  committed   resident compressed
+[gov] table   title pool (xmem physical pages)            -          -          0          0
+[gov] table   title windows (aliases of the pool)          -          -          0          0
+[gov] table   title + host vm table, other                0          0          0          0
+[gov] table   images (exe, package DLLs)                  -          0          0          0
+[gov] table   file views                                  -          -          0          0
+[gov] table   GPU charged (graphics ledger)               -          -         42          0
+[gov] table   GPU Metal allocated (all kinds)             -        454          -          -
+[gov] table   layer: no GPU memory report yet (no device)
+[gov] table   malloc (in use / allocated)                 -         48         24          -
+[gov] table   footprint not attributed above              -          -         73          -
+[gov] table   pool: 0 live pages (0 MiB), 0 slots used, 0 on the free list (decommitted); released but held 0 MiB
+[gov] overhead over 1 s: poll thread 9 ms cpu (2 polls, mean 79 us, max 0.1 ms), report thread 0 ms cpu (2 walks, mean 0 ms, max 0 ms); together 0.766% of one core
+[rt] d3d12-metal: blocks outside the arena: 0, 0.0 MiB, 0.0 MiB live, 0 ranges placed in an older block
+[rt] d3d12: GPU address arena: peak end 0.4 of 384.0 MiB (0.1%), peak live 0.0 MiB (buffers 0.0, descriptor heaps 0.0, shaders 0.0, heaps 0.0), 2 allocations, 0 refused; 2 free blocks (largest 383.6 MiB, 383.6 MiB free)
+[rt] d3d12: title memory: 0 windows (0 KiB of a 64 MiB budget, 0 refused), 0 stream-pool extents (one mapping each, 0 KiB; 0 by geometry copy), 0 addresses given a zero-size view
+[rt] d3d12-metal at exit: 91 executes, 91 lists, 728 commands; draws 182 (0 skipped), dispatches 91 (0 skipped), copies 0, clears 91, barriers 364, presents 90 (0 of two planes), rect-list pipeline variants 0; replay 36.9 ms, execute 11.8 ms, before-execute 0.9 ms in all
+[rt] d3d12-metal at exit: before submissions: the title's descriptor heaps refreshed 47 times (44 submissions shared a refresh), its memory copied 0 times (0 shared a copy)
+[rt] d3d12-metal at exit: shader store hits 5, libraries loaded 5 (0.00 s), on-demand builds 0 queued, 0 built, 0 failed (0.0 s)
+[rt] d3d12-metal at exit: mesh PSOs by manifest route: none; results: none; Metal mesh pipelines built 0 (split64 0), refused 0
+[rt] d3d12-metal at exit: Metal pipelines created 3, compiled 3; render encoders 184, blit encoders 90
+[rt] d3d12-metal at exit: Metal memory: device allocated 453.6 MiB, footprint 115.5 MiB; buffer 0.1 MiB/1, texture 7.7 MiB/31, heap 0.0 MiB/0, descriptor_table 5.0 MiB/29, host_window 384.0 MiB/1, internal 0.0 MiB/0, swapchain 15.8 MiB/2
+[rt] d3d12-metal at exit: pipeline archive /Users/runner/work/_temp/play/fixed-compute/archive/gta6rt-ccc0f92c5c4a97b0: new, 0 bytes at load, 0 hits, 3 misses, 3 added
+[rt] pcache: archive shard written at t=1s: 3 pipelines, 61779 bytes in 0.00 s with no compile lock held; 1 shards, 61779 bytes on disk
+[rt] pcache: t=1s phase=boot: first uses 3 (adopted ready 0, adopted compiling 0, created at use 3: 0 from the archive, 3 compiled, 0 failed); prebuild: 0 known, 0 built (0 archive hits, 0.0 s), 0 failed, 0 queued, 0 waiting for a shader, 0 holding, 0 dropped after build, 0 released unused, 0 tier entries, 0 at first use only, 0 bootstrap matches; first-use waits 3 (sum 145 ms, longest 49 ms: WavesCs); manifest 0 earlier + 3 this run; archive new: 1 shards, 0 hits, 3 misses, 3 added (0 not written yet), 61779 bytes on disk, longest shard write 0.00 s, 0 write failures; build time: lookups 0.0 s, compiles 0.0 s, archive adds 0.0 s; compile queue: 0 running (0 background, limits 3/2), queued 0
+[host] d3d12_vulkan_at_exit: ok after 3 ms
+        1.20 real         0.58 user         0.23 sys
+            84738048  maximum resident set size
+                   0  average shared memory size
+                   0  average unshared data size
+                   0  average unshared stack size
+                5160  page reclaims
+                 416  page faults
+                   0  swaps
+                   0  block input operations
+                   0  block output operations
+                   0  messages sent
+                   0  messages received
+                   0  signals received
+                  12  voluntary context switches
+                4132  involuntary context switches
+           122046656  peak memory footprint

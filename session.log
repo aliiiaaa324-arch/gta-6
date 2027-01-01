@@ -1,0 +1,239 @@
+Xcode 26.6
+Build version 17F113
+ProductName:		macOS
+ProductVersion:		26.7.3
+BuildVersion:		25G342
+Apple M1 (Virtual)
+7516192768
+3
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/cephes/libcephes_128bit.a[11](tanll.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+/Users/runner/work/gta-6/gta-6/build/mac/gta6rt: replacing existing signature
+fixed-threads: exit 0 21.43 ms of processor a picture, 33.19 ms on the clock | replay 246.3 ms, execute 78.1 ms |  | 
+   1 [I debug] test title: PASSED, frames 91
+   1 [rt] d3d12_xs: device slot 73 (Xbox CreateCommandListX -> console list proxy) first call
+   1 [rt] d3d12_xs: device slot 73 routed to CreateCommandListX (args 0x16bbfba70 0x718e34e40 0x0 0x15000c6c0 0x16bbfba68)
+   1 [rt] d3d12_xs: slot 73 asks for a list IID the PC does not know; answered with the console list proxy
+   1 [rt] d3d12_xs: slot 73 CreateCommandListX desc words 0x00000002 0x00000000 -> node mask 0, type 2
+   1 [rt] fault_guard: SIGSEGV/SIGBUS handler chained in front of the runtime's (fault-safe copies of title memory)
+ok     threads: the background: violet above, dark blue below
+ok     threads: the picture the compute pass wrote, with its white edge
+ok     threads: the tiles of the eight jobs, as frame 80 has them
+threads: 9 frames kept, the last one 1920x1080, 0 checks failed
+fixed-compute: exit 0 8.90 ms of processor a picture, 13.19 ms on the clock | replay 36.9 ms, execute 11.8 ms |  | 
+   1 [I debug] test title: PASSED, frames 91
+   1 [rt] fault_guard: SIGSEGV/SIGBUS handler chained in front of the runtime's (fault-safe copies of title memory)
+ok     compute: the background: violet above, dark blue below
+ok     compute: the picture the compute pass wrote, with its white edge
+compute: 9 frames kept, the last one 1920x1080, 0 checks failed
+fixed-all: exit 0 19.34 ms of processor a picture, 25.49 ms on the clock | replay 155.4 ms, execute 76.5 ms |  | 
+   1 [I debug] test title: PASSED, frames 91
+   1 [rt] d3d12_xs: device slot 73 (Xbox CreateCommandListX -> console list proxy) first call
+   1 [rt] d3d12_xs: device slot 73 routed to CreateCommandListX (args 0x16b8aba70 0x8aad04f00 0x0 0x15000c6c0 0x16b8aba68)
+   1 [rt] d3d12_xs: slot 73 asks for a list IID the PC does not know; answered with the console list proxy
+   1 [rt] d3d12_xs: slot 73 CreateCommandListX desc words 0x00000002 0x00000000 -> node mask 0, type 2
+   1 [rt] fault_guard: SIGSEGV/SIGBUS handler chained in front of the runtime's (fault-safe copies of title memory)
+ok     all: the background: violet above, dark blue below
+ok     all: the triangle of the native pipeline: a red, a green and a blue corner
+ok     all: the text of the uploaded texture, upright and in place (100 % of the letter pixels)
+ok     all: the picture the compute pass wrote, with its white edge
+ok     all: the tiles of the eight jobs, as frame 90 has them
+all: 10 frames kept, the last one 1920x1080, 0 checks failed
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/cephes/libcephes_128bit.a[11](tanll.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+/Users/runner/work/gta-6/gta-6/build/mac/gta6rt: replacing existing signature
+answered-threads: exit 0 20.44 ms of processor a picture, 23.52 ms on the clock | replay 59.8 ms, execute 83.0 ms |  | 
+   1 [I debug] test title: PASSED, frames 91
+   1 [isa] host code called the title's entry of d3d12_xs list slot 0, which host code cannot call, from _ZN2rt8d3d12_xs12_GLOBAL__N_127proxy_create_command_list_xEPNS1_11DeviceProxyEyyyPK5_GUIDPPv+0x128: the call was made through the translator instead (call 1 of this kind)
+   1 [isa] host code called the title's entry of d3d12_xs list slot 0, which host code cannot call, from _ZN2rt8d3d12_xs12_GLOBAL__N_127proxy_create_command_list_xEPNS1_11DeviceProxyEyyyPK5_GUIDPPv+0x128: the call was made through the translator instead (call 10 of this kind)
+   1 [isa] host code called the title's entry of d3d12_xs list slot 0, which host code cannot call, from _ZN2rt8d3d12_xs12_GLOBAL__N_127proxy_create_command_list_xEPNS1_11DeviceProxyEyyyPK5_GUIDPPv+0x128: the call was made through the translator instead (call 11 of this kind)
+   1 [isa] host code called the title's entry of d3d12_xs list slot 0, which host code cannot call, from _ZN2rt8d3d12_xs12_GLOBAL__N_127proxy_create_command_list_xEPNS1_11DeviceProxyEyyyPK5_GUIDPPv+0x128: the call was made through the translator instead (call 3 of this kind)
+   1 [isa] host code called the title's entry of d3d12_xs list slot 0, which host code cannot call, from _ZN2rt8d3d12_xs12_GLOBAL__N_127proxy_create_command_list_xEPNS1_11DeviceProxyEyyyPK5_GUIDPPv+0x128: the call was made through the translator instead (call 4 of this kind)
+   1 [isa] host code called the title's entry of d3d12_xs list slot 0, which host code cannot call, from _ZN2rt8d3d12_xs12_GLOBAL__N_127proxy_create_command_list_xEPNS1_11DeviceProxyEyyyPK5_GUIDPPv+0x128: the call was made through the translator instead (call 5 of this kind)
+   1 [isa] host code called the title's entry of d3d12_xs list slot 0, which host code cannot call, from _ZN2rt8d3d12_xs12_GLOBAL__N_127proxy_create_command_list_xEPNS1_11DeviceProxyEyyyPK5_GUIDPPv+0x128: the call was made through the translator instead (call 6 of this kind)
+   1 [isa] host code called the title's entry of d3d12_xs list slot 0, which host code cannot call, from _ZN2rt8d3d12_xs12_GLOBAL__N_127proxy_create_command_list_xEPNS1_11DeviceProxyEyyyPK5_GUIDPPv+0x128: the call was made through the translator instead (call 7 of this kind)
+   1 [isa] host code called the title's entry of d3d12_xs list slot 0, which host code cannot call, from _ZN2rt8d3d12_xs12_GLOBAL__N_127proxy_create_command_list_xEPNS1_11DeviceProxyEyyyPK5_GUIDPPv+0x128: the call was made through the translator instead (call 8 of this kind)
+   1 [isa] host code called the title's entry of d3d12_xs list slot 0, which host code cannot call, from _ZN2rt8d3d12_xs12_GLOBAL__N_127proxy_create_command_list_xEPNS1_11DeviceProxyEyyyPK5_GUIDPPv+0x128: the call was made through the translator instead (call 9 of this kind)
+   1 [isa] host code called the title's entry of d3d12_xs list slot 2, which host code cannot call, from _ZN2rt8d3d12_xs12_GLOBAL__N_127proxy_create_command_list_xEPNS1_11DeviceProxyEyyyPK5_GUIDPPv+0x144: the call was made through the translator instead (call 2 of this kind)
+   1 [rt] d3d12_xs: device slot 73 (Xbox CreateCommandListX -> console list proxy) first call
+   1 [rt] d3d12_xs: device slot 73 routed to CreateCommandListX (args 0x16f87ba70 0x7b4d70fc0 0x0 0x15000c6c0 0x16f87ba68)
+   1 [rt] d3d12_xs: slot 73 asks for a list IID the PC does not know; answered with the console list proxy
+   1 [rt] d3d12_xs: slot 73 CreateCommandListX desc words 0x00000002 0x00000000 -> node mask 0, type 2
+   1 [rt] fault_guard: SIGSEGV/SIGBUS handler chained in front of the runtime's (fault-safe copies of title memory)
+ok     threads: the background: violet above, dark blue below
+ok     threads: the picture the compute pass wrote, with its white edge
+ok     threads: the tiles of the eight jobs, as frame 80 has them
+threads: 9 frames kept, the last one 1920x1080, 0 checks failed
+answered-compute: exit 0 10.99 ms of processor a picture, 17.80 ms on the clock | replay 37.0 ms, execute 19.5 ms |  | 
+   1 [I debug] test title: PASSED, frames 91
+   1 [rt] fault_guard: SIGSEGV/SIGBUS handler chained in front of the runtime's (fault-safe copies of title memory)
+ok     compute: the background: violet above, dark blue below
+ok     compute: the picture the compute pass wrote, with its white edge
+compute: 9 frames kept, the last one 1920x1080, 0 checks failed
+answered-all: exit 0 19.89 ms of processor a picture, 37.91 ms on the clock | replay 746.5 ms, execute 89.6 ms |  | 
+   1 [I debug] test title: PASSED, frames 91
+   1 [isa] host code called the title's entry of d3d12_xs list slot 0, which host code cannot call, from _ZN2rt8d3d12_xs12_GLOBAL__N_127proxy_create_command_list_xEPNS1_11DeviceProxyEyyyPK5_GUIDPPv+0x128: the call was made through the translator instead (call 1 of this kind)
+   1 [isa] host code called the title's entry of d3d12_xs list slot 0, which host code cannot call, from _ZN2rt8d3d12_xs12_GLOBAL__N_127proxy_create_command_list_xEPNS1_11DeviceProxyEyyyPK5_GUIDPPv+0x128: the call was made through the translator instead (call 10 of this kind)
+   1 [isa] host code called the title's entry of d3d12_xs list slot 0, which host code cannot call, from _ZN2rt8d3d12_xs12_GLOBAL__N_127proxy_create_command_list_xEPNS1_11DeviceProxyEyyyPK5_GUIDPPv+0x128: the call was made through the translator instead (call 11 of this kind)
+   1 [isa] host code called the title's entry of d3d12_xs list slot 0, which host code cannot call, from _ZN2rt8d3d12_xs12_GLOBAL__N_127proxy_create_command_list_xEPNS1_11DeviceProxyEyyyPK5_GUIDPPv+0x128: the call was made through the translator instead (call 3 of this kind)
+   1 [isa] host code called the title's entry of d3d12_xs list slot 0, which host code cannot call, from _ZN2rt8d3d12_xs12_GLOBAL__N_127proxy_create_command_list_xEPNS1_11DeviceProxyEyyyPK5_GUIDPPv+0x128: the call was made through the translator instead (call 4 of this kind)
+   1 [isa] host code called the title's entry of d3d12_xs list slot 0, which host code cannot call, from _ZN2rt8d3d12_xs12_GLOBAL__N_127proxy_create_command_list_xEPNS1_11DeviceProxyEyyyPK5_GUIDPPv+0x128: the call was made through the translator instead (call 5 of this kind)
+   1 [isa] host code called the title's entry of d3d12_xs list slot 0, which host code cannot call, from _ZN2rt8d3d12_xs12_GLOBAL__N_127proxy_create_command_list_xEPNS1_11DeviceProxyEyyyPK5_GUIDPPv+0x128: the call was made through the translator instead (call 6 of this kind)
+   1 [isa] host code called the title's entry of d3d12_xs list slot 0, which host code cannot call, from _ZN2rt8d3d12_xs12_GLOBAL__N_127proxy_create_command_list_xEPNS1_11DeviceProxyEyyyPK5_GUIDPPv+0x128: the call was made through the translator instead (call 7 of this kind)
+   1 [isa] host code called the title's entry of d3d12_xs list slot 0, which host code cannot call, from _ZN2rt8d3d12_xs12_GLOBAL__N_127proxy_create_command_list_xEPNS1_11DeviceProxyEyyyPK5_GUIDPPv+0x128: the call was made through the translator instead (call 8 of this kind)
+   1 [isa] host code called the title's entry of d3d12_xs list slot 0, which host code cannot call, from _ZN2rt8d3d12_xs12_GLOBAL__N_127proxy_create_command_list_xEPNS1_11DeviceProxyEyyyPK5_GUIDPPv+0x128: the call was made through the translator instead (call 9 of this kind)
+   1 [isa] host code called the title's entry of d3d12_xs list slot 2, which host code cannot call, from _ZN2rt8d3d12_xs12_GLOBAL__N_127proxy_create_command_list_xEPNS1_11DeviceProxyEyyyPK5_GUIDPPv+0x144: the call was made through the translator instead (call 2 of this kind)
+   1 [rt] d3d12_xs: device slot 73 (Xbox CreateCommandListX -> console list proxy) first call
+   1 [rt] d3d12_xs: device slot 73 routed to CreateCommandListX (args 0x16c61fa70 0xabacfcd80 0x0 0x15000c6c0 0x16c61fa68)
+   1 [rt] d3d12_xs: slot 73 asks for a list IID the PC does not know; answered with the console list proxy
+   1 [rt] d3d12_xs: slot 73 CreateCommandListX desc words 0x00000002 0x00000000 -> node mask 0, type 2
+   1 [rt] fault_guard: SIGSEGV/SIGBUS handler chained in front of the runtime's (fault-safe copies of title memory)
+ok     all: the background: violet above, dark blue below
+ok     all: the triangle of the native pipeline: a red, a green and a blue corner
+ok     all: the text of the uploaded texture, upright and in place (100 % of the letter pixels)
+ok     all: the picture the compute pass wrote, with its white edge
+ok     all: the tiles of the eight jobs, as frame 90 has them
+all: 10 frames kept, the last one 1920x1080, 0 checks failed
+BUILD FAILED
+FAILED: [code=1] gta6rt 
+: && /usr/bin/c++ -O3 -DNDEBUG -arch arm64 -mmacosx-version-min=15.0 -Wl,-search_paths_first -Wl,-headerpad_max_install_names -Xlinker -no_warn_duplicate_libraries -Xlinker -force_load -Xlinker /Users/runner/work/gta-6/gta-6/build/mac/shims_core/libgta6rt_shims_core.a -Xlinker -force_load -Xlinker /Users/runner/work/gta-6/gta-6/build/mac/shims_gdk/libgta6rt_shims_gdk.a -Xlinker -force_load -Xlinker /Users/runner/work/gta-6/gta-6/build/mac/d3d12_vulkan/libgta6rt_d3d12_vulkan.a -Xlinker -stack_size -Xlinker 0x800000 host/CMakeFiles/gta6rt.dir/__/d3d12_metal/host_main_patched.cpp.o host/CMakeFile
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[2](JitSymbols.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[3](Context.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[4](LookupCache.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[5](DiskCache.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[6](CodeCache.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[7](Core.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[8](CPUBackend.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[9](Addressing.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[10](CPUID.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[11](Frontend.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[12](SharedCodeBufferManager.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[13](AVX_128.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[14](Crypto.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[15](Flags.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[16](Vector.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[17](X87.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[18](X87F64.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[19](OpcodeDispatcher.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[20](Arm64Emitter.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[21](Dispatcher.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[22](InterpreterFallbacks.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[23](StringCompareFallbacks.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[24](JIT.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[25](ALUOps.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[26](AtomicOps.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[27](BranchOps.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[28](ConversionOps.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[29](EncryptionOps.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[30](MemoryOps.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[31](MiscOps.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[32](MoveOps.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[33](VectorOps.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[34](Arm64Relocations.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[35](BaseTables.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[36](DDDTables.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[37](H0F38Tables.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[38](H0F3ATables.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[39](PrimaryGroupTables.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[40](SecondaryGroupTables.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[41](SecondaryModRMTables.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[42](SecondaryTables.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[43](VEXTables.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[44](X87Tables.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[45](GDBJIT.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[46](IRDumper.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[47](IREmitter.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[48](PassManager.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[49](IRDumperPass.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[51](RedundantFlagCalculationElimination.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[52](RegisterAllocationPass.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[53](x87StackOptimizationPass.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[54](LongJump.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[56](Threads.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[57](WorkQueueThread.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore.a[59](Arm64.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore_Base.a[2](Config.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore_Base.a[3](Allocator.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore_Base.a[4](FileLoading.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore_Base.a[5](FileUtils.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore_Base.a[6](ForcedAssert.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore_Base.a[7](LogManager.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore_Base.a[8](SpinWaitLock.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libFEXCore_Base.a[10](fex_darwin_compat.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/FEXCore/Source/libJemallocDummy.a[2](AllocatorHooks.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/fmt/libfmt.a[2](format.cc.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/xxhash/cmake_unofficial/libxxhash.a[2](xxhash.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[2](extF80_add.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[3](extF80_div.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[4](extF80_sub.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[5](extF80_mul.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[6](extF80_rem.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[7](extF80_sqrt.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[8](extF80_le.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[9](extF80_to_i32.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[10](extF80_to_i64.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[12](extF80_to_f32.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[13](extF80_to_f64.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[14](i32_to_extF80.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[15](ui64_to_extF80.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[16](extF80_to_f128.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[17](f128_to_extF80.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[18](f128_add.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[19](f128_div.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[20](f128_eq.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[23](f128_le.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[25](f128_lt.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[28](f128_mul.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[31](f128_sub.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[35](f128_to_i32.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[39](s_addMagsF128.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[40](s_subMagsF128.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[41](s_normRoundPackToF128.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[42](s_roundPackToF128.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[43](s_propagateNaNF128UI.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[45](i32_to_f128.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[47](s_f128UIToCommonNaN.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[48](s_commonNaNToF128UI.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[49](s_normSubnormalF128Sig.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[50](s_roundToI32.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[51](s_roundToI64.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[52](s_roundPackToF32.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[53](s_addMagsExtF80.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[54](s_extF80UIToCommonNaN.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[55](s_commonNaNToF32UI.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[56](s_commonNaNToF64UI.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[57](s_roundPackToF64.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[58](s_propagateNaNExtF80UI.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[59](s_roundPackToExtF80.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[60](s_normSubnormalExtF80Sig.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[61](s_subMagsExtF80.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[62](s_shiftRightJam128.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[63](s_shiftRightJam128Extra.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[64](s_normRoundPackToExtF80.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[66](s_approxRecipSqrt32_1.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[67](s_approxRecipSqrt_1Ks.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[68](softfloat_raiseFlags.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[69](f64_to_extF80.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[70](s_commonNaNToExtF80UI.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[71](s_normSubnormalF64Sig.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[72](s_f64UIToCommonNaN.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[73](extF80_roundToInt.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[74](extF80_eq.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[75](extF80_lt.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[76](f32_to_extF80.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[77](s_normSubnormalF32Sig.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/SoftFloat-3e/libsoftfloat_3e.a[78](s_f32UIToCommonNaN.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/cephes/libcephes_128bit.a[2](Impl.cpp.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/cephes/libcephes_128bit.a[3](atanll.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/cephes/libcephes_128bit.a[4](constll.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/cephes/libcephes_128bit.a[5](exp2ll.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/cephes/libcephes_128bit.a[6](floorll.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/cephes/libcephes_128bit.a[7](log2ll.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/cephes/libcephes_128bit.a[8](mtherr.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/cephes/libcephes_128bit.a[9](polevll.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/cephes/libcephes_128bit.a[10](sinll.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+ld: warning: object file (/Users/runner/work/gta-6/gta-6/build/mac/third_party/fex-build/External/cephes/libcephes_128bit.a[11](tanll.c.o)) was built for newer 'macOS' version (26.0) than being linked (15.0)
+Undefined symbols for architecture arm64:
+  "_gta6rt_fex_host_called_title_c", referenced from:
+      _gta6rt_fex_exception_entry in libgta6rt_isa.a[4](fexcore_asm.S.o)
+ld: symbol(s) not found for architecture arm64
+clang++: error: linker command failed with exit code 1 (use -v to see invocation)
+ninja: build stopped: cannot make progress due to previous errors.
