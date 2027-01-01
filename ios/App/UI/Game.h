@@ -25,12 +25,12 @@ extern NSNotificationName const VIaGameDidChange;  // another game or none, anot
 - (void)checkFilesThen:(dispatch_block_t)done;  // looks through them now
 - (void)lookAgain;  // files may have been added in the Files app
 
-// Asks for a folder, a ZIP or the parts of a RAR, or data files, over `page`. `done` gets YES when a game was added. A data file picked as an
-// archive is put in as a data file, and the other way round.
+// Asks for the game's files over `page`, whatever they are: a folder, ZIP or RAR files, data files, or several of these at once, an archive
+// in an archive too. `done` gets YES when something was added.
 - (void)addFrom:(UIViewController*)page done:(void (^)(BOOL added))done;
-- (void)addArchiveFrom:(UIViewController*)page done:(void (^)(BOOL added))done;
-// Any files and folders, into the game that lies in the app's storage, or as the beginning of one there.
-- (void)addFilesFrom:(UIViewController*)page done:(void (^)(BOOL added))done;
+- (void)finishUnpackingFrom:(UIViewController*)page done:(void (^)(BOOL added))done;
+// Files that were put into the app's own folder with the Files app: asks over `page` whether to take them in. Says nothing when none are there.
+- (void)lookForDroppedFrom:(UIViewController*)page;
 - (void)removeFrom:(UIViewController*)page;
 // Unpacks the app did not live to finish, other than one into this game: {folder, archive}. They take up room.
 - (NSArray<NSDictionary<NSString*, NSString*>*>*)unfinishedUnpacks;

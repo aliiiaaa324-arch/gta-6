@@ -610,12 +610,12 @@ static void test_zip_requirements() {
     {
         const Run r = unpack({zipf("noshaders.zip")}, "nosh");
         expect_refused(r, "shaders.rpf", "noshaders.zip");
-        CHECK(r.scan.not_a_game && r.scan.has_game_files);
+        CHECK(r.scan.not_a_game && r.scan.has_game_files && !r.scan.has_archives);
         CHECK_MSG(contains(r.scan.error, "It holds 2 files: ") && contains(r.scan.error, "game.exe") && contains(r.scan.error, "readme.txt."), r.scan.error);
     }
     {
         const Run r = unpack({zipf("archive_in_archive.zip")}, "archive_in_archive");
-        CHECK(r.scan.not_a_game && !r.scan.has_game_files);
+        CHECK(r.scan.not_a_game && !r.scan.has_game_files && r.scan.has_archives);
         CHECK_MSG(contains(r.scan.error, "Part.RAR") && contains(r.scan.error, "is an archive too"), r.scan.error);
         const Run r2 = unpack({zipf("sealed.zip")}, "sealed");
         CHECK(r2.scan.not_a_game);

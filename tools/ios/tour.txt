@@ -8,7 +8,7 @@ tab Settings
 tap Game files
 say files
 wait 3.4
-tap Select
+tap Add game files
 wait 1.9
 touch In files (ZIP, RAR, .rpf, .exe)
 wait 0.2

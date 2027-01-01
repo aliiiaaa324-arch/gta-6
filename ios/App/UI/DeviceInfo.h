@@ -33,6 +33,8 @@ NS_ASSUME_NONNULL_BEGIN
 // ---- Signing: two readings of each named entitlement, YES/NO per key (a key is missing when that reading could not be made).
 // `signature` is asked of this running process (its code signature, which is what iOS enforces); `profile` is what the embedded
 // provisioning profile lists. Both are nil in the Simulator, where an install carries neither.
+// The application identifier in the app's signature, without the team before it; nil in the Simulator or when it cannot be read.
++ (nullable NSString*)signedIdentifier;
 + (void)readEntitlements:(NSArray<NSString*>*)keys
                signature:(NSDictionary<NSString*, NSNumber*>* _Nullable* _Nonnull)signature
                  profile:(NSDictionary<NSString*, NSNumber*>* _Nullable* _Nonnull)profile;

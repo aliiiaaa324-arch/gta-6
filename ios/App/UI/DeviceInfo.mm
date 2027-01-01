@@ -94,6 +94,21 @@ static BOOL EntitlementIsOn(id value) {
     NSString* p = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"libMoltenVK.dylib"];
     return [NSFileManager.defaultManager fileExistsAtPath:p] ? p : nil;
 }
++ (NSString*)signedIdentifier {
+#if !TARGET_OS_SIMULATOR
+    SecTaskCreateFromSelfFn create = (SecTaskCreateFromSelfFn)dlsym(RTLD_DEFAULT, "SecTaskCreateFromSelf");
+    SecTaskCopyValueForEntitlementFn copyValue = (SecTaskCopyValueForEntitlementFn)dlsym(RTLD_DEFAULT, "SecTaskCopyValueForEntitlement");
+    const void* task = create && copyValue ? create(kCFAllocatorDefault) : NULL;
+    if (!task) return nil;
+    id value = CFBridgingRelease(copyValue(task, CFSTR("application-identifier"), NULL));
+    CFRelease(task);
+    if (![value isKindOfClass:NSString.class]) return nil;
+    const NSRange dot = [value rangeOfString:@"."];
+    return dot.length ? [value substringFromIndex:NSMaxRange(dot)] : value;
+#else
+    return nil;
+#endif
+}
 + (void)readEntitlements:(NSArray<NSString*>*)keys
                signature:(NSDictionary<NSString*, NSNumber*>**)signature
                  profile:(NSDictionary<NSString*, NSNumber*>**)profile {

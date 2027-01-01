@@ -212,6 +212,7 @@ uint64_t FreeBytes(NSString* path) {
 + (void)importURLs:(NSArray<NSURL*>*)urls
               from:(UIViewController*)presenter
        existingRel:(NSString*)existingRel
+             merge:(BOOL)merge
        autoConfirm:(BOOL)autoConfirm
         completion:(void (^)(NSString*))completion {
     VIaArchiveImporter* imp = [VIaArchiveImporter new];
@@ -219,6 +220,7 @@ uint64_t FreeBytes(NSString* path) {
     imp->_urls = [urls copy];
     imp->_existingRel = existingRel.length ? [existingRel copy] : nil;
     imp->_autoConfirm = autoConfirm;
+    imp->_merge = merge && imp->_existingRel;
     imp->_completion = [completion copy];
     imp->_keepAlive = imp;  // alive until finish
     imp->_bg = UIBackgroundTaskInvalid;
@@ -247,7 +249,7 @@ uint64_t FreeBytes(NSString* path) {
     _volumes = vs.paths;
     [VIaLog add:@"archive import: %@ with %zu file%@ (%@)", Str(via::app::archive_kind_name(vs.kind)), vs.paths.size(),
                 vs.paths.size() == 1 ? @"" : @"s", Str(detail)];
-    if (_existingRel.length && [NSFileManager.defaultManager fileExistsAtPath:[VIaArchiveImporter absolutePathForRelative:_existingRel]])
+    if (!_merge && _existingRel.length && [NSFileManager.defaultManager fileExistsAtPath:[VIaArchiveImporter absolutePathForRelative:_existingRel]])
         [self askAddOrReplace];
     else
         [self startScan];
@@ -362,6 +364,11 @@ uint64_t FreeBytes(NSString* path) {
     if (scan->cancelled) {
         [VIaLog add:@"archive import cancelled while checking"];
         [self finishWithRel:nil];
+        return;
+    }
+    if (scan->not_a_game && scan->has_archives) {  // packed twice: the game comes out in the next step (VIaGame, unpackInnerFrom:)
+        _inPart = YES;
+        [self startScan];
         return;
     }
     if (scan->not_a_game) {

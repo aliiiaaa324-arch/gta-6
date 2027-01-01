@@ -16,12 +16,13 @@ NS_ASSUME_NONNULL_BEGIN
 
 // Starts the whole flow for the picked files (security-scoped URLs from the document picker; access is opened here and closed at the
 // end). `existingRel` is the folder (relative to Documents) of a game unpacked earlier, or nil: the user is then asked whether to add
-// the archive's files to that game or to replace it. `autoConfirm` skips the confirmation question (the Simulator screenshot run).
+// the archive's files to that game or to replace it, unless `merge` says to add them. `autoConfirm` skips the confirmation question (the Simulator screenshot run).
 // `completion` runs once on the main queue with the Documents-relative folder of the game, or nil when nothing was unpacked
 // (cancelled, refused or failed; the user has been told why).
 + (void)importURLs:(NSArray<NSURL*>*)urls
               from:(UIViewController*)presenter
        existingRel:(nullable NSString*)existingRel
+             merge:(BOOL)merge
        autoConfirm:(BOOL)autoConfirm
         completion:(void (^)(NSString* _Nullable rel))completion;
 

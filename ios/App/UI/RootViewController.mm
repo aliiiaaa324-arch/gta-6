@@ -170,8 +170,11 @@ static const VIaPage kOrder[] = {VIaPagePlay, VIaPageSettings, VIaPageControls, 
 - (BOOL)prefersStatusBarHidden { return YES; }
 - (BOOL)prefersHomeIndicatorAutoHidden { return YES; }
 
+- (void)lookForDropped { [VIaGame.shared lookForDroppedFrom:self]; }
+
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
+    [self lookForDropped];
 #if TARGET_OS_SIMULATOR
     static dispatch_once_t once;
     dispatch_once(&once, ^{ [self followLaunchArguments]; });

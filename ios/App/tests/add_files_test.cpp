@@ -99,6 +99,40 @@ int main() {
 
     CHECK(is_archive_name("/a/Game.ZIP") && is_archive_name("g.part1.rar") && is_archive_name("g.r00") && is_archive_name("g.7z"));
     CHECK(!is_archive_name("shaders.rpf") && !is_archive_name("a.exe") && !is_archive_name("a.raw") && !is_archive_name("zip"));
+    // several archives at once: the parts of a RAR belong together, every ZIP is one of its own
+    using Sets = std::vector<std::vector<std::string>>;
+    CHECK((archive_sets({"/d/b.part2.rar", "/d/a.zip", "/d/B.part1.rar", "/d/c.zip", "/d/a.zip", "/d/old.r00", "/d/old.rar", "/d/old.r01"}) ==
+           Sets{{"/d/a.zip"}, {"/d/B.part1.rar", "/d/b.part2.rar"}, {"/d/c.zip"}, {"/d/old.r00", "/d/old.r01", "/d/old.rar"}}));
+    CHECK((archive_sets({"/d/1.rar", "/d/2.rar", "/e/1.rar"}) == Sets{{"/d/1.rar"}, {"/d/2.rar"}, {"/e/1.rar"}}) && archive_sets({}).empty());
+    CHECK((archive_sets({"part1.rar", "x.part1.rar", "x.rar"}).size() == 3));
+
+    // what was put into the app's own folder
+    const fs::path documents = root / "Documents";
+    put(documents / "Saves" / "one.txt", "a save");
+    put(documents / "notes.txt", "no game");
+    put(documents / ".hidden.zip", "x");
+    CHECK(!find_dropped(documents.string()).any() && find_dropped(documents.string()).key.empty() && !find_dropped((root / "nothing").string()).any());
+    put(documents / "GTA" / "Release" / "Title.exe", "program");
+    put(documents / "GTA" / "Release" / "data" / "shaders.rpf", "shaders");
+    put(documents / "Packed" / "part" / "Game.part1.rar", "x");
+    put(documents / "Game.zip", "zipped");
+    put(documents / "common(1).rpf", "one");
+    put(documents / "Games" / "audio.rpf", "sound");
+    Dropped d = find_dropped(documents.string());
+    CHECK((d.items == std::vector<std::string>{(documents / "GTA").string(), (documents / "Packed").string(), (documents / "common(1).rpf").string(), (documents / "Games" / "audio.rpf").string()}));
+    CHECK(d.archives == std::vector<std::string>{(documents / "Game.zip").string()} && d.stored.empty() && d.bytes == 7 + 7 + 1 + 6 + 3 + 5);
+    CHECK(d.key == find_dropped(documents.string()).key);
+    put(documents / "GTA" / "Release" / "data" / "shaders.rpf", "shaders, more");  // the copy still goes on
+    CHECK(d.key != find_dropped(documents.string()).key);
+    put(documents / "Games" / "Kept" / "Title.exe", "program");
+    put(documents / "Games" / "Kept" / "shaders.rpf", "s");
+    put(documents / "Games" / "Half" / "Title.exe", "program");
+    put(documents / "Games" / "Half" / "shaders.rpf", "s");
+    put(documents / "Games" / "Half" / ".via-import-incomplete", "x");
+    CHECK(find_dropped(documents.string()).stored == std::vector<std::string>{(documents / "Games" / "Kept").string()});
+    CHECK((archives_in(documents.string(), 3) == std::vector<std::string>{(documents / "Game.zip").string(), (documents / "Packed" / "part" / "Game.part1.rar").string()}));
+    CHECK(archives_in(documents.string(), 0).size() == 1);
+
     fs::remove_all(root);
     std::printf("add_files_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

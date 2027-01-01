@@ -11,6 +11,7 @@
 #include <cerrno>
 #include <cstring>
 #include <filesystem>
+#include <map>
 #include <system_error>
 
 #if defined(__APPLE__)
@@ -89,6 +90,37 @@ private:
     int fd_;
 };
 
+bool is_game_file(const fs::path& p) {
+    const std::string ext = lower(fs::path(right_name(p.filename().string())).extension().string());
+    return ext == ".rpf" || ext == ".exe" || ext == ".ttpf" || ext == ".dll";
+}
+
+// Every entry under `dir` that is no link, down to `depth` levels below it, folders by folders and in the order of their names. What `see`
+// gets a false for ends the walk.
+void walk(const fs::path& dir, int depth, const std::function<bool(const fs::path&, bool folder)>& see) {
+    std::vector<fs::path> level{dir};
+    size_t looked = 0;
+    for (int d = 0; d <= depth && !level.empty(); ++d) {
+        std::vector<fs::path> next;
+        for (const fs::path& folder : level) {
+            if (++looked > 3000) return;
+            std::error_code ec;
+            std::vector<fs::path> entries;
+            for (fs::directory_iterator it(folder, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) entries.push_back(it->path());
+            std::sort(entries.begin(), entries.end());
+            for (const fs::path& e : entries) {
+                std::error_code e2;
+                if (e.filename().string().starts_with('.') || fs::is_symlink(e, e2)) continue;
+                const bool is_folder = fs::is_directory(e, e2);
+                if (!is_folder && !fs::is_regular_file(e, e2)) continue;
+                if (!see(e, is_folder)) return;
+                if (is_folder) next.push_back(e);
+            }
+        }
+        level = std::move(next);
+    }
+}
+
 std::string reason(const fs::path& name) {
     return errno == ENOSPC ? "The phone ran out of storage space at " + quoted(name) + "." : quoted(name) + " could not be copied: " + std::strerror(errno) + ".";
 }
@@ -98,6 +130,82 @@ std::string reason(const fs::path& name) {
 bool is_archive_name(const std::string& path) {
     const std::string ext = lower(fs::path(path).extension().string());
     return ext == ".zip" || ext == ".rar" || ext == ".7z" || (ext.size() == 4 && ext[1] == 'r' && std::isdigit(static_cast<unsigned char>(ext[2])) && std::isdigit(static_cast<unsigned char>(ext[3])));
+}
+
+std::vector<std::vector<std::string>> archive_sets(const std::vector<std::string>& files) {
+    std::map<std::string, std::vector<std::string>> sets;
+    for (const std::string& f : files) {
+        const fs::path path(f);
+        const std::string ext = lower(path.extension().string());
+        std::string name = lower(path.stem().string());
+        if (ext != ".zip" && ext != ".7z") {  // name.part01.rar, or name.rar with name.r00
+            size_t at = name.size();
+            while (at && std::isdigit(static_cast<unsigned char>(name[at - 1]))) --at;
+            if (ext == ".rar" && at < name.size() && at >= 5 && name.compare(at - 5, 5, ".part") == 0) name.resize(at - 5), name += ".part";
+            name += ".rar";
+        } else {
+            name += ext;
+        }
+        std::vector<std::string>& set = sets[lower(path.parent_path().string()) + "/" + name];
+        if (std::find(set.begin(), set.end(), f) == set.end()) set.push_back(f);
+    }
+    std::vector<std::vector<std::string>> out;
+    for (auto& [name, set] : sets) {
+        std::sort(set.begin(), set.end());
+        out.push_back(std::move(set));
+    }
+    return out;
+}
+
+std::vector<std::string> archives_in(const std::string& dir, int depth) {
+    std::vector<std::string> out;
+    walk(dir, depth, [&](const fs::path& p, bool folder) {
+        if (!folder && is_archive_name(p.string()) && lower(p.extension().string()) != ".7z") out.push_back(p.string());
+        return true;
+    });
+    return out;
+}
+
+Dropped find_dropped(const std::string& documents) {
+    Dropped out;
+    std::error_code ec;
+    const fs::path top(documents), games = top / "Games";
+    std::uint64_t files = 0;
+    std::string newest;
+    const auto count = [&](const fs::path& p) {
+        std::error_code e2;
+        const std::uint64_t size = fs::file_size(p, e2);
+        if (!e2) out.bytes += size;
+        ++files;
+        newest += p.filename().string() + "|" + std::to_string(size) + "\n";
+    };
+    for (const fs::path& place : {top, games})
+        walk(place, 0, [&](const fs::path& p, bool folder) {
+            if (!folder) {
+                if (is_archive_name(p.string())) out.archives.push_back(p.string()), count(p);
+                else if (is_game_file(p)) out.items.push_back(p.string()), count(p);
+                return true;
+            }
+            if (place == games) {
+                if (!fs::exists(p / ".via-import-incomplete", ec) && scan_game_folder(p.string(), 4).ready()) out.stored.push_back(p.string());
+                return true;
+            }
+            if (p == games || p.filename() == "Inbox") return true;
+            bool holds = false;
+            walk(p, 4, [&](const fs::path& q, bool inner) {
+                holds = !inner && (is_game_file(q) || is_archive_name(q.string()));
+                return !holds;
+            });
+            if (!holds) return true;
+            out.items.push_back(p.string());
+            walk(p, 8, [&](const fs::path& q, bool inner) {
+                if (!inner) count(q);
+                return true;
+            });
+            return true;
+        });
+    if (out.any()) out.key = std::to_string(files) + "|" + std::to_string(out.bytes) + "|" + std::to_string(std::hash<std::string>{}(newest));
+    return out;
 }
 
 Added add_files(const std::vector<std::string>& from, const std::string& into, const AddProgress& progress) {

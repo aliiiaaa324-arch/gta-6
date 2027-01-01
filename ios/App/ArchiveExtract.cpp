@@ -694,6 +694,7 @@ ArchiveScan scan_archive(const std::vector<std::string>& volumes, const ArchiveO
                 const std::string last = lower(slash == std::string::npos ? en.rel : en.rel.substr(slash + 1));
                 if (inside.size() < 3) inside.push_back(base_name(en.rel));
                 if (inner_archive.empty() && (ends_with(last, ".zip") || ends_with(last, ".rar") || ends_with(last, ".7z"))) inner_archive = base_name(en.rel);
+                if (ends_with(last, ".zip") || ends_with(last, ".rar")) s.has_archives = true;
                 if (sealed.empty() && (ends_with(last, ".xvc") || ends_with(last, ".msixvc") || ends_with(last, ".xvs"))) sealed = base_name(en.rel);
                 if (ends_with(last, ".rpf") || ends_with(last, ".exe")) s.has_game_files = true;
                 if (last == "shaders.rpf") {

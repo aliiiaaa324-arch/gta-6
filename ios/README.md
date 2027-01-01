@@ -33,9 +33,13 @@ on a phone, and the title itself.
 
 The app has the page layout of [Vodka](https://github.com/skuza-oss/vodka)'s launcher, arranged for a phone.
 
-* **Play**: one button for the next step: add your game, prepare the shaders and the JIT, start. The game is a folder, or a ZIP or RAR archive of one,
-  from the Files picker. A folder is used in place and only read; an archive is unpacked into the app's own storage, and an interrupted
-  unpack continues when the same archive is imported again. Nothing is downloaded, decrypted or unlocked, and a password-protected
+* **Play**: one button for the next step: add your game, prepare the shaders and the JIT, start. There is one way to add a game, whatever it
+  comes as: a folder, ZIP or RAR archives (an archive in an archive too), or its files, one or many at once; the app finds `shaders.rpf` and
+  the `.exe` in it, up to six folders deep, and makes the shaders by itself. A folder is used in place and only read; everything else goes into
+  the app's own storage, and an interrupted unpack continues when the same archive is imported again. Without the picker: what is put into
+  On My iPhone, Leonida with the Files app is found and taken in when the app is opened. The Open button of iOS's file window does nothing
+  in an app signed under another name than its bundle identifier; `App/UI/PickerFix.h` tells the window the signed one (not run on a phone
+  yet). Nothing is downloaded, decrypted or unlocked, and a password-protected
   archive is refused.
 * **Setup**: every check with its state and the button that fixes it, and the details page with the facts measured on the phone (memory
   limit, JIT, GPU layers, signing of this install, the last engine run). The engine's memory budget comes from the measured limit

@@ -102,6 +102,7 @@ struct ArchiveScan {
     bool repeated_names = false;  // a big file is in the archive twice: which one a folder holds cannot be told, so nothing is kept
     bool has_shaders_rpf = false;
     bool has_game_files = false;  // an .exe or .rpf files: a part of a game, which can be unpacked as the beginning of one
+    bool has_archives = false;    // a ZIP or RAR lies in it: the game may be packed twice
     bool not_a_game = false;      // !ok only because shaders.rpf was asked for and is not there: it can still be added to a game
     std::string package_dir;      // folder (relative to the unpack folder, "" = the folder itself) that holds shaders.rpf
     std::vector<std::string> notes;  // short remarks for the user ("2 links skipped")

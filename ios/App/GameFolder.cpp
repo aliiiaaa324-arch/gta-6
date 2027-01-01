@@ -233,40 +233,37 @@ Scan scan_game_folder(const std::string& dir, int package_depth) {
         return s;
     }
 
-    // The folder itself, then its sub-folders level by level (each level sorted by name), down to package_depth levels.
-    std::vector<fs::path> candidates{root};
-    {
-        std::vector<fs::path> level{root};
-        for (int depth = 0; depth < package_depth && !level.empty() && candidates.size() < 3000; ++depth) {
-            std::vector<fs::path> next;
-            for (const auto& parent : level) {
-                std::vector<fs::path> kids;
-                for (fs::directory_iterator it(parent, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
-                    std::error_code e2;
-                    if (it->is_directory(e2) && !e2 && !it->is_symlink(e2)) kids.push_back(it->path());
-                }
-                std::sort(kids.begin(), kids.end());
-                for (auto& k : kids) {
-                    if (candidates.size() >= 3000) break;
-                    candidates.push_back(k);
-                    next.push_back(std::move(k));
-                }
-            }
-            level = std::move(next);
+    // The folder itself, then its sub-folders level by level (each level sorted by name), down to package_depth levels. The first with
+    // shaders.rpf counts, or the first that has an .exe with it: a copy can hold a second, partial package. That one ends the search.
+    std::vector<fs::path> candidates;
+    std::vector<fs::path> level{root};
+    for (int depth = 0; !level.empty(); ++depth) {
+        bool whole = false;
+        for (const fs::path& c : level) {
+            candidates.push_back(c);
+            const uint64_t size = find_shaders_rpf(c);
+            if (!size) continue;
+            std::vector<std::string> with;
+            collect_exes(c, &with);
+            if (s.layout == Layout::XboxPackage && with.empty()) continue;
+            s.layout = Layout::XboxPackage;
+            s.package_dir = c.string();
+            s.shaders_rpf_bytes = size;
+            if ((whole = !with.empty())) break;
         }
-    }
-
-    // The first with shaders.rpf, or the first that has an .exe with it: a copy can hold a second, partial package.
-    for (const auto& c : candidates) {
-        const uint64_t size = find_shaders_rpf(c);
-        if (!size) continue;
-        std::vector<std::string> with;
-        collect_exes(c, &with);
-        if (s.layout == Layout::XboxPackage && with.empty()) continue;
-        s.layout = Layout::XboxPackage;
-        s.package_dir = c.string();
-        s.shaders_rpf_bytes = size;
-        if (!with.empty()) break;
+        if (whole || depth >= package_depth) break;
+        std::vector<fs::path> next;
+        for (const auto& parent : level) {
+            std::vector<fs::path> kids;
+            for (fs::directory_iterator it(parent, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
+                std::error_code e2;
+                if (it->is_directory(e2) && !e2 && !it->is_symlink(e2)) kids.push_back(it->path());
+            }
+            std::sort(kids.begin(), kids.end());
+            for (auto& k : kids)
+                if (candidates.size() + next.size() < 3000) next.push_back(std::move(k));
+        }
+        level = std::move(next);
     }
     if (s.layout != Layout::XboxPackage) {  // the .exe's folder when .rpf files lie in it or under it, or else theirs
         const auto with_rpf = std::find_if(candidates.begin(), candidates.end(), holds_rpf);
@@ -305,7 +302,7 @@ Scan scan_game_folder(const std::string& dir, int package_depth) {
     if (s.executables.empty()) {
         const std::string name = stray.filename().string(), where = "\u201c" + stray.lexically_relative(root).string() + "\u201d";
         if (stray.empty())
-            s.problems.push_back("The game's .exe file is missing, and it is the game itself. Add it with \u201cAdd data\u201d.");
+            s.problems.push_back("The game's .exe file is missing, and it is the game itself. Add it with \u201cAdd game files\u201d.");
         else if (name.ends_with(".icloud"))
             s.problems.push_back("The game's .exe file is still in iCloud: " + where + ". Download it in the Files app first.");
         else

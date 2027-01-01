@@ -104,7 +104,7 @@ VIaStatus VIaStatusOf(Check::State state) {
     switch (fix) {
         case Check::Fix::None: return done(NO);
         case Check::Fix::AddGame: return [VIaGame.shared addFrom:page done:done];
-        case Check::Fix::FinishUnpacking: return [VIaGame.shared addArchiveFrom:page done:done];
+        case Check::Fix::FinishUnpacking: return [VIaGame.shared finishUnpackingFrom:page done:done];
         case Check::Fix::PrepareShaders: return [VIaShaders.shared prepareThen:done];
         case Check::Fix::EnableJit: return [self enableJitThen:done];
         case Check::Fix::TestEngine: return [self testEngineThen:done];
@@ -221,8 +221,8 @@ VIaStatus VIaStatusOf(Check::State state) {
         if (light) [NSUserDefaults.standardUserDefaults setObject:text forKey:kKnownWithout];
         [VIaGame.shared playFrom:page];
     }]];
-    [a addAction:[UIAlertAction actionWithTitle:@"Add data" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
-        [VIaGame.shared addFilesFrom:page done:^(BOOL) { [self changed]; }];
+    [a addAction:[UIAlertAction actionWithTitle:@"Add game files" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+        [VIaGame.shared addFrom:page done:^(BOOL) { [self changed]; }];
     }]];
     [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
     [page presentViewController:a animated:YES completion:nil];

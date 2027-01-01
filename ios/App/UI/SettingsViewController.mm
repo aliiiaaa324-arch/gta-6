@@ -236,23 +236,13 @@ UIView* VIaProgrammingMenuChoice(BOOL hint) {
             if (weak) [VIaSetup.shared fix:Check::Fix::AddGame from:weak];
         }];
     };
-    UIView* (^data)(void) = ^UIView* {
-        return [VIaRows button:@"Add data" tapped:^(UIView*) {
-            if (weak) [VIaGame.shared addFilesFrom:weak done:^(BOOL) { [weak rebuild]; }];
-        }];
-    };
-    UIView* archive = [VIaRows button:@"Add ZIP" tapped:^(UIView*) {
-        if (weak) [VIaGame.shared addArchiveFrom:weak done:^(BOOL) { [weak rebuild]; }];
-    }];
     if (game.name) {
         NSString* place = !game.unpacked ? @"Read where it is, in the Files app."
                           : game.storedBytes ? [NSString stringWithFormat:@"Unpacked into this app, %@.", [VIaTheme formatBytes:game.storedBytes]] : @"Unpacked into this app.";
-        [rows addObject:[VIaRows row:game.name detail:found ? [ns_of(found->detail) stringByAppendingFormat:@"\n%@", place] : place end:add(@"Change")]];
-        if (const Check* missing = via::app::find_check(checks, "missing")) [rows addObject:[VIaRows row:ns_of(missing->title) detail:ns_of(missing->detail) end:data()]];
-        if (const Check* files = via::app::find_check(checks, "files")) [rows addObject:[VIaRows row:ns_of(files->title) detail:ns_of(via::app::faults_text(game.files, 12)) end:data()]];
+        [rows addObject:[VIaRows row:game.name detail:found ? [ns_of(found->detail) stringByAppendingFormat:@"\n%@", place] : place end:add(@"Add game files")]];
+        if (const Check* missing = via::app::find_check(checks, "missing")) [rows addObject:[VIaRows row:ns_of(missing->title) detail:ns_of(missing->detail) end:add(@"Add")]];
+        if (const Check* files = via::app::find_check(checks, "files")) [rows addObject:[VIaRows row:ns_of(files->title) detail:ns_of(via::app::faults_text(game.files, 12)) end:add(@"Add")]];
         else if (game.files.whole()) [rows addObject:[VIaRows row:@"All files are right" detail:[NSString stringWithFormat:@"The %d data files are there, in their full size and in their places.", game.files.files] end:nil]];
-        [rows addObject:[VIaRows row:@"Data files" detail:@"An .rpf, the .exe or a folder of them. Now one, later the next." end:data()]];
-        [rows addObject:[VIaRows row:@"ZIP or RAR" detail:@"Unpacked into this game, or as another one." end:archive]];
         if (const Check* unpack = via::app::find_check(checks, "unpack"))
             [rows addObject:[VIaRows row:ns_of(unpack->title) detail:ns_of(unpack->detail) end:[VIaRows button:@"Continue" tapped:^(UIView*) {
                 if (weak) [VIaSetup.shared fix:Check::Fix::FinishUnpacking from:weak];
@@ -267,18 +257,17 @@ UIView* VIaProgrammingMenuChoice(BOOL hint) {
                 }];
                 [rows addObject:[VIaRows row:ns_of(c->title) detail:ns_of(c->detail) end:end]];
             }
-        [rows addObject:[VIaRows row:@"Look again" detail:@"After files were added in the Files app." end:[VIaRows button:@"Check" tapped:^(UIView*) {
+        [rows addObject:[VIaRows row:@"Look again" detail:@"After files were put into the app's folder, or yours, in the Files app." end:[VIaRows button:@"Check" tapped:^(UIView*) {
             [VIaSetup.shared readAgain];
             [weak rebuild];
+            if (weak) [VIaGame.shared lookForDroppedFrom:weak];
         }]]];
         [rows addObject:[VIaRows row:@"Take it out of the app" detail:game.unpacked ? @"Deletes what was unpacked. Your archive stays." : @"Your folder stays as it is." end:
             [VIaButton buttonWithTitle:@"Remove" symbol:nil style:VIaButtonStyleDestructive tapped:^(UIView*) {
                 if (weak) [VIaGame.shared removeFrom:weak];
             }]]];
     } else {
-        [rows addObject:[VIaRows row:@"No game yet" detail:@"Choose the folder of your own copy, or add it below." end:add(@"Select")]];
-        [rows addObject:[VIaRows row:@"Data files" detail:@"An .rpf, the .exe or a folder of them. Begin with the ones you have, the rest can follow." end:data()]];
-        [rows addObject:[VIaRows row:@"ZIP or RAR" detail:@"Unpacked into this app." end:archive]];
+        [rows addObject:[VIaRows row:@"No game yet" detail:@"The folder of your own copy, a ZIP or RAR, or its files, all at once or one after the other. The app does the rest." end:add(@"Add game files")]];
     }
     NSArray<NSDictionary<NSString*, NSString*>*>* unfinished = [game unfinishedUnpacks];
     for (NSDictionary<NSString*, NSString*>* u in unfinished)

@@ -38,7 +38,7 @@ Check game_check(const SetupFacts& f) {
     Check c{"game", "Game files", "", State::Fine, true, Fix::None, ""};
     if (!f.have_game) {
         c.state = State::ToDo;
-        c.detail = "Add the folder of your own copy, a ZIP or RAR of it, or its data files (.rpf, .exe).";
+        c.detail = "Add the files of your own copy: its folder, a ZIP or RAR, or the files themselves. The app finds out the rest.";
         c.fix = Fix::AddGame;
         c.button = "Add your game";
     } else if (f.game.ready()) {
@@ -60,7 +60,7 @@ Check missing_check(const Scan& game) {
     const bool libraries = game.missing.back().ends_with(".dll");
     return {"missing", "Incomplete copy", list_of(game.missing) + (game.missing.size() > 1 ? " are" : " is") + " not in the game's folder. " +
             (dark ? "Without shaders.rpf nothing can be drawn, so the screen stays black. " : std::string("The game stops itself without ") + (game.missing.size() > 1 ? "them. " : "it. ")) +
-            (libraries ? "The .dll files lie beside the .exe. " : "") + "Add what is missing from your own copy.", State::Problem, false, Fix::AddGame, "Add it"};
+            (libraries ? "The .dll files lie beside the .exe. " : "") + "Add what is missing from your own copy.", State::Problem, false, Fix::AddGame, "Add game files"};
 }
 
 // The rest of the copy, looked at file by file.
@@ -92,11 +92,11 @@ Check shader_check(const Scan& game, const OwnShaders& own) {
             break;
         case OwnShaders::State::NotListed:
             c.state = State::ToDo;
-            c.detail = "The app has to translate the game's shaders for this phone.";
+            c.detail = "The app makes them from the game's files for this phone. There is nothing to add.";
             break;
         case OwnShaders::State::Listing:
             c.state = State::Working;
-            c.detail = "Reading them from the game's files, " + std::to_string(static_cast<int>(own.part * 100)) + "% done.";
+            c.detail = "The app reads them from the game's files by itself, " + std::to_string(static_cast<int>(own.part * 100)) + "% done.";
             c.button = "Preparing shaders";
             break;
         case OwnShaders::State::Failed:
@@ -208,7 +208,7 @@ std::vector<Check> setup_checks(const SetupFacts& f) {
             if (Check c; files_check(f, &c)) out.push_back(std::move(c));
         }
         if (f.game.shaders_rpf_bytes || f.game.brings_shaders()) out.push_back(shader_check(f.game, f.shaders));
-        else out.push_back({"shaders", "Shaders", "They are in shaders.rpf, which is missing.", State::Problem, false, Fix::AddGame, "Add it"});
+        else out.push_back({"shaders", "Shaders", "They come with the game's files, once those are all there.", State::Problem, false, Fix::AddGame, "Add game files"});
         if (!f.game.texture_profile && f.textures.state != OwnTextures::State::None) out.push_back(texture_check(f.textures));
     }
     if (f.jit.engine_linked) {
