@@ -397,7 +397,7 @@ private:
     std::array<std::atomic<gpu::DescriptorHeap*>, bindless::binding_count> tables_{};
     std::function<void(std::uint64_t)> before_execute_;
     RefreshClock refresh_clock_;
-    PassPace pass_pace_;
+    PassPace pass_pace_{passes_rested()};
     std::atomic<int> pictures_waiting_{0};
     std::function<bool(std::uint64_t)> passes_cover_;
     TableScanner table_scanner_;

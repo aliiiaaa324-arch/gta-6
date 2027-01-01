@@ -48,6 +48,8 @@ int main() {
 
     const auto chosen = environment({{"fps", "30"}, {"sound", "off"}, {"vibration", "off"}, {"name", "Ali 1"}, {"hud", "off"}, {"arguments", "-one -two"}, {"unready", "all"}});
     CHECK(chosen.at("LEONIDA_PRESENT_UNCAP") == "0" && chosen.at("PORTBETA_TARGET_FPS") == "30");
+    CHECK(environment({{"fps", "20"}}).at("PORTBETA_TARGET_FPS") == "20" && environment({{"fps", "20"}}).at("LEONIDA_PRESENT_UNCAP") == "0");
+    CHECK(fresh.at("GTA6RT_METAL_PASS_REST") == "0" && environment({{"rest", "1"}}).at("GTA6RT_METAL_PASS_REST") == "1");
     CHECK(environment({{"fps", "max"}}).at("LEONIDA_PRESENT_UNCAP") == "1" && environment({{"fps", "max"}}).at("PORTBETA_TARGET_FPS").empty());
     CHECK(chosen.at("GTA6RT_AUDIO") == "off" && chosen.at("GTA6RT_RUMBLE") == "0");
     CHECK(chosen.at("LEONIDA_GAMERTAG") == "Ali 1" && chosen.at("PORTBETA_TITLE_ARGS") == "-one -two" && chosen.at("GTA6RT_METAL_SHADER_WAIT") == "all" && chosen.at("GTA6RT_METAL_DRAW_WAIT") == "1");
@@ -90,6 +92,7 @@ int main() {
         CHECK(environment({{"boost", "on"}, {"size", own_size}}).at("GTA6RT_TITLE_GRAPHICS").find(size) != std::string::npos);
     CHECK(fast.at("GTA6RT_TITLE_LINES") == "720" && slow.at("GTA6RT_TITLE_LINES") == "1080");
     CHECK(fast.at("GTA6RT_METAL_TEXTURE_TRIM") == "2" && slow.at("GTA6RT_METAL_TEXTURE_TRIM") == "0");
+    CHECK(environment({{"rest", "1"}, {"boost", "on"}}).at("GTA6RT_METAL_PASS_REST") == "0");  // the fewest milliseconds, not the coolest
     CHECK(slow.at("PORTBETA_TARGET_FPS") == "30" && slow.at("GTA6RT_TITLE_GRAPHICS").find("people=all") != std::string::npos);
 
     CHECK(label_of(option("fps"), "max") == "Max" && label_of(option("sound"), "off") == "Off" && label_of(option("name"), "Ali") == "Ali");

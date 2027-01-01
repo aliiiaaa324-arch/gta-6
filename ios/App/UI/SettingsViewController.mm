@@ -76,7 +76,7 @@ UIView* VIaProgrammingMenuChoice(BOOL hint) {
     return s;
 }
 
-// The three presets, and beside them what the one in use means.
+// The presets, and beside them what the one in use means.
 - (UIView*)presets {
     NSMutableArray<NSString*>* names = [NSMutableArray new];
     for (const Preset& p : via::app::presets()) [names addObject:ns_of(p.name)];

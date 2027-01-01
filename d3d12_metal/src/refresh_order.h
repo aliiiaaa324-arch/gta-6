@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <cstdlib>
 
 // Which batches can share one pass over the title's memory.
 //
@@ -72,6 +73,11 @@ public:
     static constexpr std::int64_t kLeast = 4'000'000;  // an average pass counts for no less: short ones would only come more often
     static constexpr std::int64_t kMost = 6'000'000;   // and for no more
     static constexpr std::uint64_t kBatches = 3;       // so the longest anyone waits is this many times as much
+    // For a processor that is to have less to do (GTA6RT_METAL_PASS_REST): passes further apart, and a moment between them for an idle chip too. Every
+    // batch still has the pass it needs, a few milliseconds later.
+    static constexpr std::int64_t kRestedLeast = 8'000'000, kRestedMost = 10'000'000, kRestedIdle = 4'000'000;
+
+    explicit PassPace(bool rested = false) : rested_(rested) {}
 
     void began() { running_.fetch_add(1, std::memory_order_relaxed); }
     void ended(std::int64_t began, std::int64_t now) {
@@ -82,16 +88,25 @@ public:
     }
     // When the next one may begin, as things are `now` (a pass that runs now ends at a time of its own: to be asked again).
     std::int64_t due(std::int64_t now, std::uint64_t in_flight) const {
-        if (!in_flight) return now;
-        const std::int64_t rest = std::clamp(average_.load(std::memory_order_relaxed), kLeast, kMost) * std::int64_t(std::min(in_flight, kBatches));
+        if (!in_flight && !rested_) return now;
+        const std::int64_t rest = in_flight ? std::clamp(average_.load(std::memory_order_relaxed), rested_ ? kRestedLeast : kLeast, rested_ ? kRestedMost : kMost) *
+                                                  std::int64_t(std::min(in_flight, kBatches))
+                                            : kRestedIdle;
         return (running_.load(std::memory_order_relaxed) > 0 ? now : ended_.load(std::memory_order_relaxed)) + rest;
     }
     std::int64_t average() const { return average_.load(std::memory_order_relaxed); }
 
 private:
+    const bool rested_;
     std::atomic<std::int64_t> average_{0}, ended_{0};
     std::atomic<int> running_{0};
 };
+
+// GTA6RT_METAL_PASS_REST=1 (off; in the app: Rest the processor).
+inline bool passes_rested() {
+    const char* v = std::getenv("GTA6RT_METAL_PASS_REST");
+    return v && *v == '1';
+}
 
 // Work that is wanted about twice a picture, asked for more often than that. One thread at a time; times in nanoseconds.
 class PicturePace {

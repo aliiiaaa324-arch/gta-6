@@ -33,8 +33,8 @@ const std::vector<Option>& options() {
         {.key = "boost", .group = "Performance", .title = "FPS Boost",
          .hint = "Everything that costs frames at its least, over your own choices below for as long as it is on.", .kind = Kind::Switch, .usual = "off", .live = true},
         {.key = "fps", .group = "Performance", .title = "Frame rate",
-         .hint = "Steady finds the highest rate the phone keeps up with and shows every frame equally long. Max has no limit: more frames, less even.",
-         .values = {{"steady", "Steady"}, {"30", "30"}, {"max", "Max"}}, .usual = "steady", .live = true},
+         .hint = "Steady finds the highest rate the phone keeps up with and shows every frame equally long. Max has no limit: more frames, less even. 20 and 15 give the processor time to rest.",
+         .values = {{"steady", "Steady"}, {"15", "15"}, {"20", "20"}, {"30", "30"}, {"max", "Max"}}, .usual = "steady", .live = true},
         {.key = "pace", .group = "Performance", .title = "Real-time pace", .hint = "Under 15 frames a second the game goes into slow motion. This keeps its speed right.",
          .values = {{"150", "On"}, {"0", "Off"}}, .usual = "150", .variable = "GTA6RT_TITLE_STEP_MS"},
         {.key = "lighter", .group = "Performance", .title = "Lighter when it is slow",
@@ -44,6 +44,9 @@ const std::vector<Option>& options() {
          .hint = "Holds the game from making pictures ahead of the graphics chip, so what you press shows sooner. Quickest waits for each picture "
                  "before the next is begun and can cost frames.",
          .values = {{"0", "Normal"}, {"2", "Quicker"}, {"1", "Quickest"}}, .usual = "0", .live = true, .variable = "GTA6RT_PRESENT_AHEAD"},
+        {.key = "rest", .group = "Performance", .title = "Rest the processor",
+         .hint = "The engine looks through the game's memory less often, so the processor has less to do. What you press shows a few milliseconds later. Applies at the next start.",
+         .values = {{"0", "Off"}, {"1", "On"}}, .usual = "0", .variable = "GTA6RT_METAL_PASS_REST"},
         {.key = "code_cache", .group = "Performance", .title = "Keep translated code",
          .hint = "Keeps the game's code as the phone translated it, so that later starts stutter less. Takes storage, 768 MB at most. "
                  "Experimental: switch it off if the game starts to close.",
@@ -189,6 +192,9 @@ const std::vector<Preset>& presets() {
         {"Fastest", "As many frames as the phone can make: 360p, no limit, no shadows, no indirect light, the simplest models, details only from very near.",
          {{"fps", "max"}, {"size", "360p"}, {"sun_shadows", "off"}, {"lamps", "off"}, {"far_models", "least"}, {"detail", "0.25"}, {"rays", "off"}, {"cuts", "on"},
           {"indirect", "off"}}},
+        {"Coolest", "The least work for the processor and the least heat: 20 frames a second and no more, 360p, no shadows, no indirect light, the simplest models.",
+         {{"fps", "20"}, {"rest", "1"}, {"size", "360p"}, {"sun_shadows", "off"}, {"lamps", "off"}, {"far_models", "least"}, {"detail", "0.25"}, {"rays", "off"}, {"cuts", "on"},
+          {"indirect", "off"}}},
         {"Balanced", "A 540p picture that MetalFX enlarges, a few more people and cars, far models as the game has them.",
          {{"size", "540p"}, {"people", "few"}, {"cars", "few"}, {"far_models", "all"}}},
         {"Best quality", "The game as it was made: full streets, all shadows, its own graphics. Far fewer frames.",
@@ -198,7 +204,7 @@ const std::vector<Preset>& presets() {
 }
 
 std::vector<std::pair<std::string, std::string>> all_values(const Preset& p) {
-    static constexpr std::string_view kPicture[] = {"fps", "graphics", "upscaler", "enlarged", "menus", "textures"};  // besides the words
+    static constexpr std::string_view kPicture[] = {"fps", "rest", "graphics", "upscaler", "enlarged", "menus", "textures"};  // besides the words
     std::vector<std::pair<std::string, std::string>> out;
     for (const Option& o : options()) {
         if (o.word.empty() && std::find(std::begin(kPicture), std::end(kPicture), o.key) == std::end(kPicture)) continue;

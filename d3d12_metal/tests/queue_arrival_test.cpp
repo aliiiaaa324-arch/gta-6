@@ -338,6 +338,12 @@ void pace() {
     check(p.due(0, 9) == 90'000 * kUs + 3 * PassPace::kMost, "no rest is longer than that of three batches");
     for (int i = 0; i < 200; ++i) p.began(), p.ended(89'900 * kUs, 90'000 * kUs);
     check(p.average() < 1000 * kUs && p.due(0, 1) == 90'000 * kUs + PassPace::kLeast, "short passes do not come closer for it");
+
+    PassPace r(true);
+    check(r.due(50'000 * kUs, 5) <= 50'000 * kUs + 3 * PassPace::kRestedLeast, "a rested start waits no longer than a rest");
+    r.began(), r.ended(50'000 * kUs, 51'000 * kUs);
+    check(r.due(51'000 * kUs, 0) == 51'000 * kUs + PassPace::kRestedIdle, "rested, an idle chip waits a moment too");
+    check(r.due(51'000 * kUs, 1) == 51'000 * kUs + PassPace::kRestedLeast && r.due(51'000 * kUs, 9) == 51'000 * kUs + 3 * PassPace::kRestedLeast, "rested, the rest is longer");
 }
 
 }  // namespace
