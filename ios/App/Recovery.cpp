@@ -2,8 +2,6 @@
 
 #include <algorithm>
 
-#include "Options.h"
-
 namespace via::app {
 
 namespace {
@@ -35,6 +33,15 @@ struct Way {
 };
 const Way kWays[] = {{'m', &Steps::memory, kMemory}, {'g', &Steps::gpu, kGpu}, {'s', &Steps::stood_still, kStoodStill}, {'c', &Steps::crash, kCrash}};
 
+// Whether `own` does what `value` is for: it is the same, or costs less still. The lists of these two go from the least to the most.
+bool does_it(const std::string& key, const std::string& value, const std::string& own) {
+    if (own == value) return true;
+    if (key != "size" && key != "far_models") return false;
+    for (const Option::Value& v : option(key).values)
+        if (v.value == own || v.value == value) return v.value == own;
+    return false;
+}
+
 }  // namespace
 
 Steps steps_of(const std::string& text) {
@@ -52,19 +59,23 @@ std::string text_of(const Steps& s) {
     return out;
 }
 
-Steps after(Steps s, RunEnd::Cause cause) {
+Steps after(Steps s, RunEnd::Cause cause, const ValueOf& own) {
     const char letter = cause == RunEnd::Cause::Memory ? 'm' : cause == RunEnd::Cause::Gpu ? 'g' : cause == RunEnd::Cause::StoodStill ? 's' : cause == RunEnd::Cause::Crash ? 'c' : 0;
+    const size_t before = changes_of(s, own).size();
     for (const Way& w : kWays)
-        if (w.letter == letter) s.*w.step = std::min(s.*w.step + 1, static_cast<int>(w.all.size()));
+        while (w.letter == letter && s.*w.step < static_cast<int>(w.all.size())) {
+            ++(s.*w.step);
+            if (changes_of(s, own).size() > before) break;
+        }
     return s;
 }
 
-Changes changes_of(const Steps& s) {
+Changes changes_of(const Steps& s, const ValueOf& own) {
     Changes out;
     for (const Way& w : kWays)
         for (int i = 0; i < s.*w.step; ++i)
             for (const auto& c : w.all[static_cast<size_t>(i)])
-                if (std::none_of(out.begin(), out.end(), [&](const auto& o) { return o.first == c.first; })) out.push_back(c);
+                if (!does_it(c.first, c.second, own(c.first)) && std::none_of(out.begin(), out.end(), [&](const auto& o) { return o.first == c.first; })) out.push_back(c);
     return out;
 }
 

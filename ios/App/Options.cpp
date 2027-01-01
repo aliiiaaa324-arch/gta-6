@@ -187,7 +187,7 @@ const std::vector<Preset>& presets() {
     static const std::vector<Preset> all = {
         {"Recommended", "An even picture of 480p that MetalFX enlarges, quiet streets, the shadows of the sun and of the lamps.", {}},
         {"Fastest", "As many frames as the phone can make: 360p, no limit, no shadows, no indirect light, the simplest models, details only from very near.",
-         {{"fps", "max"}, {"size", "360p"}, {"sun_shadows", "off"}, {"lamps", "off"}, {"far_models", "simplest"}, {"detail", "0.25"}, {"rays", "off"}, {"cuts", "on"},
+         {{"fps", "max"}, {"size", "360p"}, {"sun_shadows", "off"}, {"lamps", "off"}, {"far_models", "least"}, {"detail", "0.25"}, {"rays", "off"}, {"cuts", "on"},
           {"indirect", "off"}}},
         {"Balanced", "A 540p picture that MetalFX enlarges, a few more people and cars, far models as the game has them.",
          {{"size", "540p"}, {"people", "few"}, {"cars", "few"}, {"far_models", "all"}}},

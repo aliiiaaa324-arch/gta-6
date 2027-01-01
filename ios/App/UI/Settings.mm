@@ -84,8 +84,12 @@ static NSString* Build() { return [NSBundle.mainBundle objectForInfoDictionaryKe
     return [steps isKindOfClass:NSString.class] ? via::app::steps_of(via::app::std_of(steps)) : via::app::Steps{};
 }
 
+- (via::app::ValueOf)ownInForce {
+    return [self](const std::string& key) { return via::app::in_force(key, [self](const std::string& k) { return [self valueOf:k]; }); };
+}
+
 - (via::app::Changes)changesAfterBadEnd {
-    return [self valueOf:"recover"] == "on" ? via::app::changes_of([self steps]) : via::app::Changes{};
+    return [self valueOf:"recover"] == "on" ? via::app::changes_of([self steps], [self ownInForce]) : via::app::Changes{};
 }
 
 - (void)learnFromLastRun {
@@ -93,10 +97,11 @@ static NSString* Build() { return [NSBundle.mainBundle objectForInfoDictionaryKe
     const via::app::RunLogState run = via::app::run_log_state(folder, static_cast<uint32_t>(getpid()), 0);
     if (!via::app::ended_badly(run) || run.frame_test || run.started.empty() || [via::app::ns_of(run.started) isEqual:[_d stringForKey:kLearned]]) return;
     [_d setObject:via::app::ns_of(run.started) forKey:kLearned];
-    const std::string before = text_of([self steps]), now = text_of(via::app::after([self steps], via::app::run_end(via::app::run_log_read_tail(folder, 1 << 20)).cause));
+    const std::string before = text_of([self steps]), now = text_of(via::app::after([self steps], via::app::run_end(via::app::run_log_read_tail(folder, 1 << 20)).cause, [self ownInForce]));
     if (now == before) return;
     [_d setObject:@{@"of" : Build(), @"steps" : via::app::ns_of(now)} forKey:kSteps];
-    [VIaLog add:@"The last game ended badly. The next one starts with: %@", via::app::ns_of(via::app::words_of(via::app::changes_of([self steps])))];
+    if (const via::app::Changes changes = [self changesAfterBadEnd]; !changes.empty())
+        [VIaLog add:@"The last game ended badly. The next one starts with: %@", via::app::ns_of(via::app::words_of(changes))];
     [self changed:NO];
 }
 

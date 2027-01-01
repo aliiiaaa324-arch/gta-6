@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "Options.h"
 #include "RunLog.h"
 
 namespace via::app {
@@ -22,10 +23,12 @@ struct Steps {
 Steps steps_of(const std::string& text);
 std::string text_of(const Steps& s);  // "" for none
 
-// The steps after a run that ended for `cause`. The same as before when nothing is known to help, or no step is left.
-Steps after(Steps s, RunEnd::Cause cause);
+// The steps after a run that ended for `cause`: one more, and past those that change nothing for who has the values `own` (in_force of
+// Options.h). The same as before when nothing is known to help, or no step is left.
+Steps after(Steps s, RunEnd::Cause cause, const ValueOf& own);
 
-Changes changes_of(const Steps& s);
+// What they change for that person. Nothing that costs less already is made to cost more.
+Changes changes_of(const Steps& s, const ValueOf& own);
 // The same in words: "Streaming memory 1.75 GiB, Processor memory order Full".
 std::string words_of(const Changes& c);
 

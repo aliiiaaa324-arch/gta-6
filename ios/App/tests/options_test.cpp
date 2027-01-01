@@ -85,7 +85,7 @@ int main() {
     boosted["boost"] = "on";
     const auto fast = environment(boosted), slow = environment(own);
     CHECK(fast.at("LEONIDA_PRESENT_UNCAP") == "1" && fast.at("PORTBETA_TARGET_FPS").empty() && fast.at("GTA6RT_UPSCALER") == "bilinear");
-    CHECK(fast.at("GTA6RT_TITLE_GRAPHICS") == "lightest;lighter=on;size=360p;people=fewest;cars=fewest;sun_shadows=off;lamps=off;far_models=simplest;object_detail_distance=0.25;rays=off;cuts=on;indirect_light=off");
+    CHECK(fast.at("GTA6RT_TITLE_GRAPHICS") == "lightest;lighter=on;size=360p;people=fewest;cars=fewest;sun_shadows=off;lamps=off;far_models=least;object_detail_distance=0.25;rays=off;cuts=on;indirect_light=off");
     for (const auto& [own_size, size] : {std::pair("720p", "size=360p;"), std::pair("270p", "size=270p;"), std::pair("240p", "size=240p;")})  // no boost draws more than chosen
         CHECK(environment({{"boost", "on"}, {"size", own_size}}).at("GTA6RT_TITLE_GRAPHICS").find(size) != std::string::npos);
     CHECK(fast.at("GTA6RT_TITLE_LINES") == "720" && slow.at("GTA6RT_TITLE_LINES") == "1080");
