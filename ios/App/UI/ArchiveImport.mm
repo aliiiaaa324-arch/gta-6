@@ -344,9 +344,11 @@ uint64_t FreeBytes(NSString* path) {
             if (now - last >= 0.15) {
                 last = now;
                 const uint64_t n = p.files_done;
+                __weak VIaArchiveImporter* importer = weak;  // copies: this runs after the scan is over and its variables are gone
+                const auto stop = cancel;
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    VIaArchiveImporter* me = weak;
-                    if (me && !me->_finished && !cancel->load())
+                    VIaArchiveImporter* me = importer;
+                    if (me && !me->_finished && !stop->load())
                         [me->_sheet showTitle:@"Checking the archive" subtitle:[me archiveName]
                                        detail:[NSString stringWithFormat:@"%llu entries read", n] fraction:-1];
                 });
@@ -462,9 +464,11 @@ uint64_t FreeBytes(NSString* path) {
                 last = now;
                 const uint64_t done = p.files_done, total = p.files_total, bytes = p.bytes_done, btotal = p.bytes_total;
                 NSString* current = p.current ? Str(*p.current) : @"";
+                __weak VIaArchiveImporter* importer = weak;  // copies, as above: a block in a lambda takes [&] variables by reference
+                const auto stop = cancel;
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    VIaArchiveImporter* me = weak;
-                    if (!me || me->_finished || cancel->load()) return;
+                    VIaArchiveImporter* me = importer;
+                    if (!me || me->_finished || stop->load()) return;
                     const float frac = btotal ? static_cast<float>(static_cast<double>(bytes) / static_cast<double>(btotal)) : -1.f;
                     [me->_sheet showTitle:@"Unpacking the game" subtitle:[me archiveName]
                                    detail:[NSString stringWithFormat:@"%llu of %llu files  ·  %@ of %@\n%@", done, total, [VIaTheme formatBytes:bytes],
