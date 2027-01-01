@@ -16,7 +16,7 @@ jobs:
       matrix:
         mac: [macos-15-intel, macos-26-intel, macos-26, macos-15]  # each kind of Mac has a queue of its own: whichever is free first has the pictures first
     runs-on: ${{ matrix.mac }}
-    timeout-minutes: 50
+    timeout-minutes: 70
     permissions:
       contents: write
     steps:
@@ -70,7 +70,7 @@ jobs:
           source shots.sh
           SHOT_WAIT=15 shot 01-home
           SHOT_WAIT=25 shot 02-home-with-files $FOLDER
-          shot 03-performance -via-tab 2 -via-section Performance
+          SHOT_WAIT=12 shot 03-performance -via-tab 2 -via-section Performance
           shot 08-graphics -via-tab 2 -via-section Graphics
           shot 19-buttons -via-page game
           SHOT_WAIT=20 shot 19-performance-panel -via-page game -via-demo-frames 1 -via.hud full
