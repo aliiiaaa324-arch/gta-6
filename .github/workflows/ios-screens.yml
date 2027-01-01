@@ -101,6 +101,13 @@ jobs:
           check "a ZIP in a ZIP" game; check "its inner ZIP makes room" none '*.zip'
           fresh; SHOT_WAIT=18 shot 32-add-two-zips -via-import-archive "$MADE/parts/A.zip|$MADE/parts/B.zip" -via-sure 1
           check "two ZIPs of one game" game
+          # The app ended by itself here once, and not the next time: as often as two and a half minutes allow.
+          until=$((SECONDS + 150)); rounds=0
+          while [ $SECONDS -lt $until ]; do
+            fresh; pid=$(xcrun simctl launch "$UDID" "$BID" -via-import-archive "$MADE/parts/A.zip|$MADE/parts/B.zip" -via-sure 1 | sed 's/.*: //') || true
+            for i in $(seq 1 60); do game && break; kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done; sleep 1; rounds=$((rounds + 1))
+            kill -0 "$pid" 2>/dev/null || { echo "two ZIPs, round $rounds: the app ended by itself" | tee -a wrong.txt ended_by_itself.txt; break; }
+          done; echo "two ZIPs: $rounds rounds"
           fresh; SHOT_WAIT=14 shot 33-add-folder -via-import-archive "$PWD/fixture" -via-sure 1
           check "a folder is not copied" none shaders.rpf; check "the Files app has a folder to show from the first launch on" [ -d "$DOCUMENTS/Games" ]
           fresh; cp -R fixture/ExamplePackage "$DOCUMENTS/My game"
@@ -151,10 +158,11 @@ jobs:
           publish
 
       - name: The app stayed open for every picture
+        if: always()
         run: |
           [ -s ended_by_itself.txt ] || exit 0
-          cat ended_by_itself.txt
-          for report in $(ls -t ~/Library/Logs/DiagnosticReports/PortBeta*.ips 2>/dev/null | head -2); do echo "== $report"; head -c 9000 "$report"; done
+          cat ended_by_itself.txt; sleep 15; ls -lt ~/Library/Logs/DiagnosticReports | head  # macOS writes the report a little later
+          for report in $(ls -t ~/Library/Logs/DiagnosticReports/PortBeta*.ips 2>/dev/null | head -2); do echo "== $report"; head -c 14000 "$report"; done
           exit 1
 
   file-window:
