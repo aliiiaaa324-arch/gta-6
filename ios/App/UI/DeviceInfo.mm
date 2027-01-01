@@ -109,6 +109,19 @@ static BOOL EntitlementIsOn(id value) {
     return nil;
 #endif
 }
++ (NSString*)profileIdentifier {
+    NSString* path = [NSBundle.mainBundle pathForResource:@"embedded" ofType:@"mobileprovision"];
+    NSData* data = path ? [NSData dataWithContentsOfFile:path] : nil;
+    if (!data.length) return nil;
+    const std::string xml = via::app::extract_plist_xml(std::string(static_cast<const char*>(data.bytes), data.length));
+    if (xml.empty()) return nil;
+    NSDictionary* plist = [NSPropertyListSerialization propertyListWithData:[NSData dataWithBytes:xml.data() length:xml.size()] options:NSPropertyListImmutable format:nil error:nil];
+    NSDictionary* rights = [plist isKindOfClass:NSDictionary.class] ? plist[@"Entitlements"] : nil;
+    NSString* value = [rights isKindOfClass:NSDictionary.class] ? rights[@"application-identifier"] : nil;
+    if (![value isKindOfClass:NSString.class]) return nil;
+    const NSRange dot = [value rangeOfString:@"."];
+    return dot.length ? [value substringFromIndex:NSMaxRange(dot)] : value;
+}
 + (void)readEntitlements:(NSArray<NSString*>*)keys
                signature:(NSDictionary<NSString*, NSNumber*>**)signature
                  profile:(NSDictionary<NSString*, NSNumber*>**)profile {

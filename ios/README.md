@@ -38,7 +38,7 @@ The app has the page layout of [Vodka](https://github.com/skuza-oss/vodka)'s lau
   the `.exe` in it, up to six folders deep, and makes the shaders by itself. A folder is used in place and only read; everything else goes into
   the app's own storage, and an interrupted unpack continues when the same archive is imported again. Without the picker: what is put into
   On My iPhone, Leonida with the Files app is found and taken in when the app is opened. The Open button of iOS's file window does nothing
-  in an app signed under another name than its bundle identifier; `App/UI/PickerFix.h` tells the window the signed one (not run on a phone
+  in an app signed under another name than its bundle identifier; `App/UI/PickerFix.h` has three ways to ask for the files (the signed name, copies, both) and goes on to the next when one does not answer; Share, then Leonida, in the Files app needs no window (not run on a phone
   yet). Nothing is downloaded, decrypted or unlocked, and a password-protected
   archive is refused.
 * **Setup**: every check with its state and the button that fixes it, and the details page with the facts measured on the phone (memory

@@ -20,8 +20,8 @@
     <!-- The two builds of the app are one binary: this key tells them apart (ios/App/UI/DeveloperMode.h). false here, the normal build;
          tools/ios/make_variants.py writes true into the copy that becomes the developer IPA. -->
     <key>VIADeveloperBuild</key><false/>
-    <key>CFBundleShortVersionString</key><string>0.7.7</string>
-    <key>CFBundleVersion</key><string>14</string>
+    <key>CFBundleShortVersionString</key><string>0.7.8</string>
+    <key>CFBundleVersion</key><string>15</string>
     <key>LSRequiresIPhoneOS</key><true/>
     <!-- Xcode adds this from the deployment target (the same 18.0); a Ninja build does not, and signing tools (ESign and others) read it.
          CFBundleSupportedPlatforms is left to Xcode: it differs between the device and the Simulator. -->
@@ -58,6 +58,17 @@
     <key>CADisableMinimumFrameDurationOnPhone</key><true/>
     <key>UIUserInterfaceStyle</key><string>Dark</string>
     <key>UILaunchScreen</key><dict/>
+    <!-- The Files app then names the app under Share for a ZIP or RAR: a way in that needs no file window. -->
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key><string>Packed game</string>
+            <key>CFBundleTypeRole</key><string>Viewer</string>
+            <key>LSHandlerRank</key><string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array><string>public.archive</string><string>public.zip-archive</string><string>com.rarlab.rar-archive</string></array>
+        </dict>
+    </array>
     <key>UIFileSharingEnabled</key><true/>
     <key>LSSupportsOpeningDocumentsInPlace</key><true/>
     <!-- The app asks whether StikDebug is installed (canOpenURL) before it offers to open it. -->

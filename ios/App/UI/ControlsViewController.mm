@@ -10,6 +10,7 @@
 #import "DeviceFacts.h"
 #import "PadHub.h"
 #import "LogBuffer.h"
+#import "PickerFix.h"
 #include "PadLayout.h"
 #include "PadProfile.h"
 #import "PadTestView.h"
@@ -119,7 +120,7 @@ static VIaButton* SmallButton(NSString* title, NSString* symbol) {
 }
 
 - (void)chooseLayout {
-    UIDocumentPickerViewController* picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[ UTTypeJSON ] asCopy:YES];
+    UIDocumentPickerViewController* picker = VIaFilePicker(VIaPickingFiles, @[ UTTypeJSON ]);
     picker.delegate = self;
     [self presentViewController:picker animated:YES completion:nil];
 }

@@ -35,6 +35,7 @@ NS_ASSUME_NONNULL_BEGIN
 // provisioning profile lists. Both are nil in the Simulator, where an install carries neither.
 // The application identifier in the app's signature, without the team before it; nil in the Simulator or when it cannot be read.
 + (nullable NSString*)signedIdentifier;
++ (nullable NSString*)profileIdentifier;  // the one its provisioning profile names
 + (void)readEntitlements:(NSArray<NSString*>*)keys
                signature:(NSDictionary<NSString*, NSNumber*>* _Nullable* _Nonnull)signature
                  profile:(NSDictionary<NSString*, NSNumber*>* _Nullable* _Nonnull)profile;

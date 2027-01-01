@@ -30,11 +30,15 @@ static NSString* const kBookmarkKey = @"via.gameFolderBookmark";
 // signed again.
 static NSString* const kUnpackedKey = @"via.extractedGameRel";
 static NSString* const kPassedOverKey = @"via.droppedPassedOver";  // the key of what lies in the app's folder and was not wanted
+static NSString* const kPickedKey = @"via.pickerAnswered";          // the file window has handed over something once
 static NSString* const kLeftKey = @"via.gamesLeft";                 // unpacked games that were removed from the app with their files kept
 // The package can lie deeper than the folder that was picked or unpacked (Release/Game/...).
 static const int kScanDepth = 6;
 #if TARGET_OS_SIMULATOR
 static NSString* const kSureKey = @"via-sure";  // a launch argument of the tests: nobody is there to answer
+static BOOL Sure(void) { return [NSUserDefaults.standardUserDefaults boolForKey:kSureKey]; }
+#else
+static BOOL Sure(void) { return NO; }
 #endif
 // Tenths of a second to wait for the person to close what an import told them, before the next step asks for the screen.
 static const int kUntilRead = 6000;
@@ -85,7 +89,9 @@ static NSArray<NSURL*>* UrlsOf(NSArray<NSString*>* paths) {
     NSMutableArray<dispatch_block_t>* _whenChecked;
     VIaGameViewController* _screen;                 // of the game that runs, also while it is not shown
     BOOL _away;
-    __weak UIDocumentPickerViewController* _filesPicker;
+    VIaPicking _picking;              // what the file window is open for
+    CFTimeInterval _pickerOpened;
+    NSMutableArray<NSURL*>* _copies;  // what iOS copied for the app: its own, and gone at the end of the adding
     std::vector<std::string> _taken;  // of the last adding: what came in whole
     NSString* _dropped;  // the key of what lay in the app's folder a moment ago
     BOOL _lookingForDropped;
@@ -98,6 +104,7 @@ static NSArray<NSURL*>* UrlsOf(NSArray<NSString*>* paths) {
     if (!game) {
         game = [VIaGame new];
         game->_open = [NSMutableArray new];
+        game->_copies = [NSMutableArray new];
         [NSNotificationCenter.defaultCenter addObserver:game selector:@selector(lookAgain) name:UIApplicationDidBecomeActiveNotification object:nil];
         [game openLast];  // last: whoever hears of the opened game comes back here for it
     }
@@ -238,14 +245,13 @@ static NSArray<NSURL*>* UrlsOf(NSArray<NSString*>* paths) {
 
 - (void)addFrom:(UIViewController*)page done:(void (^)(BOOL))done {
     UIAlertController* a = [UIAlertController alertControllerWithTitle:@"Add game files"
-                                                               message:@"Give the app your game as it is. It finds the files in it, puts them where they belong and makes the shaders by itself. A folder is only read where it is; files, a ZIP or a RAR go into this app's storage."
+                                                               message:@"Give the app your game as it is. It finds the files in it, puts them where they belong and makes the shaders by itself. Files, a ZIP or a RAR go into this app's storage."
                                                         preferredStyle:UIAlertControllerStyleActionSheet];
     [a addAction:[UIAlertAction actionWithTitle:@"In a folder" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
-        [self pick:@[ UTTypeFolder ] from:page done:done];
+        [self pick:VIaPickingFolder from:page done:done];
     }]];
     [a addAction:[UIAlertAction actionWithTitle:@"In files (ZIP, RAR, .rpf, .exe)" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
-        self->_filesPicker = [self pick:@[ UTTypeData, UTTypeFolder ] from:page done:done];
-        self->_filesPicker.allowsMultipleSelection = YES;
+        [self pick:VIaPickingFiles from:page done:done];
     }]];
     [a addAction:[UIAlertAction actionWithTitle:@"With the Files app" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
         [self whenFree:page tries:30 then:^{ [self tellOfFilesAppFrom:page done:done]; }];
@@ -257,7 +263,7 @@ static NSArray<NSURL*>* UrlsOf(NSArray<NSString*>* paths) {
 - (void)tellOfFilesAppFrom:(UIViewController*)page done:(void (^)(BOOL))done {
     [VIaArchiveImporter gamesRootPath];  // the Files app shows no folder of an app that is empty
     UIAlertController* a = [UIAlertController alertControllerWithTitle:@"With the Files app"
-                                                               message:@"Move your game into On My iPhone, " VIA_APP_NAME ": its folder, its files, or the ZIP or RAR as it is. Then come back here, and the app takes it from there. This also works when the Open button of the file window does not answer."
+                                                               message:@"Move your game into On My iPhone, " VIA_APP_NAME ": its folder, its files, or the ZIP or RAR as it is. Then come back here, and the app takes it from there. Or hold your finger on the ZIP or RAR, then Share, then " VIA_APP_NAME "."
                                                         preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"Open Files" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
         [NSUserDefaults.standardUserDefaults removeObjectForKey:kPassedOverKey];
@@ -287,25 +293,107 @@ static NSArray<NSURL*>* UrlsOf(NSArray<NSString*>* paths) {
     then(YES);
 }
 
-- (UIDocumentPickerViewController*)pick:(NSArray<UTType*>*)types from:(UIViewController*)page done:(void (^)(BOOL))done {
-    VIaFixFilePicker();
-    // Opened in place, so an archive of 100 GB is not copied to be looked at.
-    UIDocumentPickerViewController* picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:NO];
-    picker.delegate = self;
-    picker.shouldShowFileExtensions = YES;
+- (void)pick:(VIaPicking)what from:(UIViewController*)page done:(void (^)(BOOL))done {
     _page = page;
     _done = [done copy];
-    [page presentViewController:picker animated:YES completion:nil];
-    return picker;
+    _picking = what;
+    // A folder is entered and opened in the one window, and ticked in the other.
+    if (what == VIaPickingFolder && VIaPickerCopies(what)) {
+        UIAlertController* a = [UIAlertController alertControllerWithTitle:@"Tick your game's folder"
+                                                                   message:@"Do not go into the folder. Touch the ••• button at the top, then Select, tick the folder and touch Open. The app gets a copy of it in its storage."
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+        [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) { [self whenFree:page tries:30 then:^{ [self showPicker]; }]; }]];
+        return [self whenFree:page tries:30 then:^{ [page presentViewController:a animated:YES completion:nil]; }];
+    }
+    [self whenFree:page tries:30 then:^{ [self showPicker]; }];
 }
 
-- (void)documentPickerWasCancelled:(UIDocumentPickerViewController*)picker { [self end:NO]; }
+- (void)showPicker {
+    UIViewController* page = _page;
+    if (!page) return [self end:NO];
+    UIDocumentPickerViewController* picker = VIaFilePicker(_picking, _picking == VIaPickingFolder ? @[ UTTypeFolder ] : @[ UTTypeData, UTTypeFolder ]);
+    picker.delegate = self;
+    _pickerOpened = CACurrentMediaTime();
+    [page presentViewController:picker animated:YES completion:nil];
+}
+
+// Until the window has answered once, closing it may mean that its Open button did nothing: iOS does not tell the app.
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController*)picker {
+    UIViewController* page = _page;
+    [VIaLog add:@"File window: closed after %.0f seconds with nothing chosen", CACurrentMediaTime() - _pickerOpened];
+    if (!page || [NSUserDefaults.standardUserDefaults boolForKey:kPickedKey]) return [self end:NO];
+    void (^const done)(BOOL) = _done;
+    const VIaPicking what = _picking;
+    UIAlertController* a = [UIAlertController alertControllerWithTitle:@"Did Open not answer?"
+                                                               message:@"Some signing tools leave an app whose Open button does nothing. There are other ways to ask iOS for your files, and the app remembers the one that works."
+                                                        preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Try another way" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+        VIaNextPickerWay(what);
+        [self pick:what from:page done:done];
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Without that button" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+        self->_done = nil;
+        [self whenFree:page tries:30 then:^{ [self tellOfFilesAppFrom:page done:done]; }];
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"I closed it myself" style:UIAlertActionStyleCancel handler:^(UIAlertAction*) { [self end:NO]; }]];
+    [self whenFree:page tries:30 then:^{ [page presentViewController:a animated:YES completion:nil]; }];
+}
 
 - (void)documentPicker:(UIDocumentPickerViewController*)picker didPickDocumentsAtURLs:(NSArray<NSURL*>*)urls {
     UIViewController* page = _page;
+    [VIaLog add:@"File window: %lu chosen", (unsigned long)urls.count];
     if (!urls.count || !page) return [self end:NO];
+    [NSUserDefaults.standardUserDefaults setBool:YES forKey:kPickedKey];
+    [self noteCopies:urls];
     // UIKit drops what is presented while the picker still slides away.
-    [self whenFree:page tries:30 then:^{ [self take:urls from:page sure:NO]; }];
+    [self whenFree:page tries:30 then:^{ [self take:urls from:page sure:Sure()]; }];
+}
+
+// iOS puts its copies for the app into the app's own folders, and never takes them away again.
+- (void)noteCopies:(NSArray<NSURL*>*)urls {
+    for (NSURL* u in urls)
+        if ([self isCopy:u]) [_copies addObject:u];
+}
+
+- (BOOL)isCopy:(NSURL*)url {
+    NSString* const path = url.path.stringByResolvingSymlinksInPath;
+    for (NSString* place in @[ NSTemporaryDirectory(), [[VIaArchiveImporter documentsPath] stringByAppendingPathComponent:@"Inbox"], [NSHomeDirectory() stringByAppendingPathComponent:@"Library"] ])
+        if ([path hasPrefix:[place.stringByResolvingSymlinksInPath.stringByStandardizingPath stringByAppendingString:@"/"]]) return YES;
+    return NO;
+}
+
+- (void)takeHanded:(NSArray<NSURL*>*)urls from:(UIViewController*)page {
+    [VIaLog add:@"%lu file%@ handed over by another app", (unsigned long)urls.count, urls.count == 1 ? @"" : @"s"];
+    [self noteCopies:urls];
+    [self whenFree:page tries:30 then:^{
+        if (self->_playing || self->_done || [VIaArchiveImporter isRunning]) return [VIaLog warn:@"The app is busy with a game; the files were not taken"];
+        self->_done = ^(BOOL) {};
+        [self take:urls from:page sure:NO];
+    }];
+}
+
+// A folder that iOS copied for the app becomes the game as it is: moved, not copied once more.
+- (void)keepCopy:(NSURL*)url from:(UIViewController*)page {
+    NSString* const from = url.path;
+    __block NSArray<NSString*>* archives = nil;
+    __block BOOL ready = NO;
+    [self wait:@"Looking for the game" from:page work:^{
+        ready = via::app::scan_game_folder(from.fileSystemRepresentation, kScanDepth).ready();
+        if (!ready) archives = ArchivesIn(from);
+    } then:^{
+        if (!ready && archives.count) return [self importArchives:UrlsOf(archives) with:@[] from:page sure:NO];
+        if (!ready || self->_rel) return [self askToBeginFrom:page then:^(BOOL yes) {
+            if (yes) [self addPicked:@[ url ] from:page];
+            else [self end:NO];
+        }];
+        [VIaArchiveImporter gamesRootPath];
+        NSString* const rel = [@"Games" stringByAppendingPathComponent:[VIaArchiveImporter uniqueFolderNamed:url.lastPathComponent]];
+        NSError* error = nil;
+        if (![NSFileManager.defaultManager moveItemAtPath:from toPath:[VIaArchiveImporter absolutePathForRelative:rel] error:&error])
+            return [self tell:@"Not added" text:error.localizedDescription from:page then:^{ [self end:NO]; }];
+        [self useStored:rel];
+        [self end:YES];
+    }];
 }
 
 // A folder of the person's own: read where it is.
@@ -351,6 +439,12 @@ static NSArray<NSURL*>* UrlsOf(NSArray<NSString*>* paths) {
 - (void)end:(BOOL)added {
     for (NSURL* u in _open) [u stopAccessingSecurityScopedResource];
     [_open removeAllObjects];
+    if (NSArray<NSURL*>* const copies = [_copies copy]; copies.count) {
+        [_copies removeAllObjects];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            for (NSURL* u in copies) [NSFileManager.defaultManager removeItemAtURL:u error:nil];
+        });
+    }
     void (^done)(BOOL) = _done;
     _done = nil;
     if (done) done(added);
@@ -451,7 +545,10 @@ static NSArray<NSURL*>* UrlsOf(NSArray<NSString*>* paths) {
             if (scoped) [u stopAccessingSecurityScopedResource];
         }
     } then:^{
-        if (urls.count == 1 && folders.count) return [self takeFolder:urls.firstObject from:page];
+        if (urls.count == 1 && folders.count) {
+            if ([self isCopy:urls.firstObject]) return [self keepCopy:urls.firstObject from:page];
+            return [self takeFolder:urls.firstObject from:page];
+        }
         if (archives.count) return [self importArchives:archives with:others from:page sure:sure];
         [self askToBeginFrom:page then:^(BOOL yes) {
             if (yes) [self addPicked:urls from:page];
@@ -554,7 +651,11 @@ static NSArray<NSURL*>* UrlsOf(NSArray<NSString*>* paths) {
 
 #if TARGET_OS_SIMULATOR
 - (void)useFolderAtPath:(NSString*)path { [self use:[NSURL fileURLWithPath:path isDirectory:YES] unpacked:nil]; }
-- (void)pickPaths:(NSArray<NSString*>*)paths from:(UIViewController*)page { [self take:UrlsOf(paths) from:page sure:YES]; }
+- (void)pickPaths:(NSArray<NSString*>*)paths from:(UIViewController*)page {
+    [self noteCopies:UrlsOf(paths)];
+    [self take:UrlsOf(paths) from:page sure:YES];
+}
+- (void)openPickerFor:(NSString*)what from:(UIViewController*)page { [self pick:[what isEqualToString:@"folder"] ? VIaPickingFolder : VIaPickingFiles from:page done:^(BOOL) {}]; }
 #endif
 
 #pragma mark - put into the app's folder
@@ -613,7 +714,7 @@ static NSArray<NSURL*>* UrlsOf(NSArray<NSString*>* paths) {
             if (added) [weak clearDropped:items archives:archives from:page];
         };
         [self whenFree:page tries:30 then:^{
-            if (archives.count) [self importArchives:UrlsOf(archives) with:UrlsOf(items) from:page sure:NO];
+            if (archives.count) [self importArchives:UrlsOf(archives) with:UrlsOf(items) from:page sure:Sure()];
             else [self addPicked:UrlsOf(items) from:page];
         }];
     };

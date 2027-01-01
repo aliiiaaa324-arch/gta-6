@@ -4,6 +4,7 @@
 #import "UI/Console.h"
 #import "UI/ConsoleFeed.h"
 #import "UI/DeveloperMode.h"
+#import "UI/Game.h"
 #import "Reports.h"
 #import "RootViewController.h"
 #import "Settings.h"
@@ -21,6 +22,14 @@
     [self.window makeKeyAndVisible];
     [VIaSettings.shared learnFromLastRun];
     [VIaReports startOver:self.window.rootViewController];
+    [self scene:scene openURLContexts:options.URLContexts];
+}
+// Share, then Leonida, in the Files app.
+- (void)scene:(UIScene*)scene openURLContexts:(NSSet<UIOpenURLContext*>*)contexts {
+    NSMutableArray<NSURL*>* files = [NSMutableArray new];
+    for (UIOpenURLContext* c in contexts)
+        if (c.URL.isFileURL) [files addObject:c.URL];
+    if (files.count) [VIaGame.shared takeHanded:files from:self.window.rootViewController];
 }
 @end
 

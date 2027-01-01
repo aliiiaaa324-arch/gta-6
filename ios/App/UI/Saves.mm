@@ -3,6 +3,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #import "LogBuffer.h"
+#import "PickerFix.h"
 
 NSNotificationName const VIaSavesDidChange = @"VIaSavesDidChange";
 static NSString* const kInUse = @"via.saves";
@@ -118,7 +119,7 @@ static NSString* const kFirst = @"saves";  // host/src/main.cpp has it as the us
 + (void)bringFrom:(UIViewController*)page {
     static VIaSaves* taker;  // the picker does not hold it
     taker = [VIaSaves new];
-    UIDocumentPickerViewController* p = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[ UTTypeFolder ]];
+    UIDocumentPickerViewController* p = VIaFilePicker(VIaPickingFolder, @[ UTTypeFolder ]);
     p.delegate = taker;
     [page presentViewController:p animated:YES completion:nil];
 }

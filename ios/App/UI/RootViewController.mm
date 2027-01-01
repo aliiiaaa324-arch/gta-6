@@ -186,6 +186,7 @@ static const VIaPage kOrder[] = {VIaPagePlay, VIaPageSettings, VIaPageControls, 
 // For the screenshot run:
 //   -via-fixture PATH          a game folder opened as if it had been picked
 //   -via-import-archive PATH   what was picked, taken through the real import: archives, files or a folder, with a | between several
+//   -via-open-picker WHAT      the file window for a folder, or for files
 //   -via-sure 1                what is asked and told while a game is added is answered with yes
 //   -via-tab N                 the page: 0 Play, 1 Support, 2 Settings, 3 Controls, 4 Code
 //   -via-section NAME          its section
@@ -209,6 +210,7 @@ static const VIaPage kOrder[] = {VIaPagePlay, VIaPageSettings, VIaPageControls, 
     NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
     if (NSString* folder = [d stringForKey:@"via-fixture"]; folder.length) [VIaGame.shared useFolderAtPath:folder];
     if (NSString* archive = [d stringForKey:@"via-import-archive"]; archive.length) [VIaGame.shared pickPaths:[archive componentsSeparatedByString:@"|"] from:_play];
+    if (NSString* what = [d stringForKey:@"via-open-picker"]; what.length) [VIaGame.shared openPickerFor:what from:_play];
     if ([d objectForKey:@"via-tab"]) self.page = static_cast<VIaPage>([d integerForKey:@"via-tab"]);
     if (NSString* section = [d stringForKey:@"via-section"]; section.length) [(VIaPageViewController*)_shown openSection:section];
     if (NSString* button = [d stringForKey:@"via-edit"]; button.length)

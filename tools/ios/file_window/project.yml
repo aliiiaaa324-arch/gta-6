@@ -1,0 +1,14 @@
+# A test that touches iOS's own file window over the app: xcodegen makes the project, .github/workflows/ios-screens.yml runs it. The app is
+# installed already and called by its identifier.
+name: FileWindow
+options: {deploymentTarget: {iOS: "18.0"}, createIntermediateGroups: true}
+targets:
+  FileWindowTests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [FileWindowTests.m]
+    settings: {GENERATE_INFOPLIST_FILE: YES, PRODUCT_BUNDLE_IDENTIFIER: com.portbeta.filewindow, CODE_SIGNING_ALLOWED: NO}
+schemes:
+  FileWindow:
+    build: {targets: {FileWindowTests: [test]}}
+    test: {targets: [FileWindowTests]}

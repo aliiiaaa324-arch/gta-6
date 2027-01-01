@@ -31,6 +31,8 @@ extern NSNotificationName const VIaGameDidChange;  // another game or none, anot
 - (void)finishUnpackingFrom:(UIViewController*)page done:(void (^)(BOOL added))done;
 // Files that were put into the app's own folder with the Files app: asks over `page` whether to take them in. Says nothing when none are there.
 - (void)lookForDroppedFrom:(UIViewController*)page;
+// Files another app handed over, as the Files app does with Share, then Leonida. No file window takes part in that.
+- (void)takeHanded:(NSArray<NSURL*>*)urls from:(UIViewController*)page;
 - (void)removeFrom:(UIViewController*)page;
 // Unpacks the app did not live to finish, other than one into this game: {folder, archive}. They take up room.
 - (NSArray<NSDictionary<NSString*, NSString*>*>*)unfinishedUnpacks;
@@ -47,6 +49,7 @@ extern NSNotificationName const VIaGameDidChange;  // another game or none, anot
 // For the screenshot run, which has no Files picker.
 - (void)useFolderAtPath:(NSString*)path;
 - (void)pickPaths:(NSArray<NSString*>*)paths from:(UIViewController*)page;
+- (void)openPickerFor:(NSString*)what from:(UIViewController*)page;  // folder or files
 #endif
 @end
 

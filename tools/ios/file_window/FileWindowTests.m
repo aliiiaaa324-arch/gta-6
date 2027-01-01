@@ -1,0 +1,88 @@
+// Chooses a game in iOS's file window the way a person does, in each way VIaFilePicker (ios/App/UI/PickerFix.h) opens it.
+#import <XCTest/XCTest.h>
+
+@interface FileWindowTests : XCTestCase
+@end
+
+@implementation FileWindowTests {
+    XCUIApplication* _app;
+}
+
+- (void)setUp { self.continueAfterFailure = NO; }
+
+- (XCUIElement*)named:(NSString*)name {
+    return [[_app descendantsMatchingType:XCUIElementTypeAny] matchingPredicate:[NSPredicate predicateWithFormat:@"label == %@ OR identifier == %@ OR label BEGINSWITH %@", name, name, [name stringByAppendingString:@","]]].firstMatch;
+}
+
+- (void)show:(NSString*)what {
+    NSLog(@"== %@\n%@", what, _app.debugDescription);
+    [[XCUIScreen mainScreen].screenshot.PNGRepresentation writeToFile:[NSString stringWithFormat:@"%@/%@.png", NSProcessInfo.processInfo.environment[@"SHOTS"] ?: @"/tmp", what] atomically:YES];
+}
+
+- (void)open:(NSString*)what way:(int)way {
+    _app = [[XCUIApplication alloc] initWithBundleIdentifier:@"com.portbeta.app"];
+    _app.launchArguments = @[ @"-via-open-picker", what, @"-via.pickerWayFolder", @(way).stringValue, @"-via.pickerWayFiles", @(way).stringValue, @"-via-sure", @"1" ];
+    [_app launch];
+    XCUIElement* ok = _app.alerts.buttons[@"OK"];
+    if ([ok waitForExistenceWithTimeout:5]) [ok tap];
+}
+
+// To the folder "On My iPhone", wherever the window opened.
+- (void)goToPhone {
+    sleep(4);
+    for (NSString* name in @[ @"Browse", @"Browse", @"On My iPhone" ]) {
+        if ([self named:@"Pick me"].exists && [self named:@"Whole"].exists) return;
+        XCUIElement* e = [self named:name];
+        if (e.exists && e.hittable) [e tap];
+        sleep(2);
+    }
+}
+
+- (void)pressOpen:(NSString*)shot {
+    [self show:shot];
+    XCUIElement* open = _app.buttons[@"Open"].firstMatch;
+    XCTAssertTrue([open waitForExistenceWithTimeout:5], @"no Open button");
+    XCTAssertTrue(open.enabled, @"Open cannot be pressed");
+    [open tap];
+    sleep(14);
+    [self show:[shot stringByAppendingString:@"-after"]];
+    XCTAssertFalse(_app.buttons[@"Open"].firstMatch.exists, @"the window is still there");
+    XCTAssertEqual(_app.state, XCUIApplicationStateRunningForeground);
+}
+
+- (void)file:(int)way {
+    [self open:@"files" way:way];
+    [self goToPhone];
+    XCUIElement* zip = [self named:@"Whole"].exists ? [self named:@"Whole"] : [self named:@"Whole.zip"];
+    if (!zip.exists) [self show:@"no-zip"];
+    [zip tap];
+    sleep(1);
+    [self pressOpen:[NSString stringWithFormat:@"40-window-files-way-%d", way + 1]];
+}
+- (void)testFilesInPlace { [self file:0]; }
+- (void)testFilesCopied { [self file:1]; }
+
+- (void)testFolderInPlace {
+    [self open:@"folder" way:0];
+    [self goToPhone];
+    [[self named:@"Pick me"] tap];
+    sleep(2);
+    [self pressOpen:@"41-window-folder-way-1"];
+}
+
+- (void)testFolderCopied {
+    [self open:@"folder" way:1];
+    [self goToPhone];
+    [self show:@"42-window-folder-copied-start"];
+    for (NSString* name in @[ @"More", @"Select" ]) {
+        XCUIElement* e = [self named:name];
+        if (!e.exists) continue;
+        [e tap];
+        sleep(2);
+        [self show:[@"42-window-folder-copied-" stringByAppendingString:name]];
+    }
+    [[self named:@"Pick me"] tap];
+    sleep(1);
+    [self pressOpen:@"42-window-folder-way-2"];
+}
+@end
