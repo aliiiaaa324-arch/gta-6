@@ -1,6 +1,7 @@
 #include "metal_bindless.h"
 #include "metal_ledger.h"
 
+#include <TargetConditionals.h>
 #include <gta6rt_shaderc_msl/catalog.h>
 
 #include <algorithm>
@@ -191,7 +192,11 @@ MetalBindless::MetalBindless(gpu::Device& device, MetalContext& context)
     for (std::uint32_t c = 0; c < 3; ++c) {
         const std::uint32_t fmt = c == 0 ? f::r8g8b8a8_unorm : classes[c];
         fallback_[bindless::first_ms_binding + 2 * c] = make_fallback(TD::tex2d, fmt, 4, false);
+#if TARGET_OS_SIMULATOR  // its Metal has no such textures in memory; no scene that runs there reads one
+        fallback_[bindless::first_ms_binding + 2 * c + 1] = fallback_[bindless::first_ms_binding + 2 * c];
+#else
         fallback_[bindless::first_ms_binding + 2 * c + 1] = make_fallback(TD::tex2d_array, fmt, 4, false);
+#endif
         fallback_[bindless::first_1d_array_storage_binding + c] = make_fallback(TD::tex1d, classes[c], 1, true);
     }
     gpu::SamplerDesc sd;
