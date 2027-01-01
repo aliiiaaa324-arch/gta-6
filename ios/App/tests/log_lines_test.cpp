@@ -26,6 +26,7 @@ static const Case kCases[] = {
     // ---- the engine says that something failed
     {"FATAL: 0x140012345: exception 0xc0000005 EXCEPTION_ACCESS_VIOLATION flags 0x0 at 0x140012345, thread 7", E},
     {"[fex] FATAL: Unhandled signal", E},
+    {"[isa] FATAL: the title stopped with exception 0xc0000005, access 8 of 0x0, at 0x0: nothing the engine knows; called from 0x1: x", E},
     {"[isa] FATAL: host SIGILL/SIGTRAP/SIGFPE inside FEX JIT code (FEX internal trap)", E},
     {"[rt] STOP: unimplemented import KERNEL32!CreateFiber called", W},
     {"[rt]   terminating", E},

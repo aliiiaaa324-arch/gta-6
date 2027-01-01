@@ -965,6 +965,15 @@ Resume gta6rt_fex_exception_c(FEXCore::Core::CpuStateFrame* frame) {
         }
     }
     if (!handled) {
+        // Mostly the title jumped out of its own code: name where it went, and the call that took it there.
+        char at[160] = "nothing the engine knows", from[160] = "nothing the engine knows";
+        uint64_t caller = 0;
+        vm_size_t got = 0;
+        gta6rt_isa_describe_address(ctx.rip, at, sizeof at);
+        if (vm_read_overwrite(mach_task_self(), ctx.rsp, sizeof caller, reinterpret_cast<vm_address_t>(&caller), &got) == KERN_SUCCESS)
+            gta6rt_isa_describe_address(caller, from, sizeof from);
+        log_line("FATAL: the title stopped with exception 0x%08x, access %llu of 0x%llx, at 0x%llx: %s; called from 0x%llx: %s", rec.code,
+                 (unsigned long long)rec.params[0], (unsigned long long)rec.params[1], (unsigned long long)ctx.rip, at, (unsigned long long)caller, from);
         fflush(stderr);
         abort();
     }
