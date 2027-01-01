@@ -43,6 +43,9 @@
 // presents are shown one per 33,333 us at most. It limits the rate; it does not make a slow frame quicker, and a title that asks
 // for a longer period keeps it.
 //
+// A frame that misses its turn under a target rate (set_refresh_us, the display's own refresh) does not lose a whole turn of it: it is
+// shown at the next refresh, and the turns go on from there. At 20 fps a frame that needs 60 ms would otherwise come every 100 ms.
+//
 // Chosen period (set_chosen_period_us; the steady rate of steady_rate.h): it is the period, shorter or longer than the one the title
 // asked for, until it is taken back.
 //
@@ -291,6 +294,11 @@ public:
         chosen_period_us_ = period_us;
         if (interval_set_ && wanted_period_locked() != period_us_) rebase_locked(wanted_period_locked());
     }
+    // The time between two refreshes of the display, for frames that miss their turn under a target rate (see the top); 0: a whole turn.
+    void set_refresh_us(std::uint32_t refresh_us) {
+        std::lock_guard guard(mutex_);
+        refresh_us_ = refresh_us;
+    }
     std::uint32_t min_period_us() const { std::lock_guard guard(mutex_); return min_period_us_; }
 
     // ScheduleFrameEventX(event, offset, ..., flags). Supports origin (0), vblank (1), and flip (2).
@@ -447,6 +455,13 @@ public:
             percent = scan_percent(late_us, period_us_);
             ++immediate_presents_;
         }
+        if (sync == PresentSync::vblank && pending_.empty() && limited_locked())
+            for (const Record& r : records_)
+                if (r.token == token && !r.presented && now > r.due_us) {
+                    flip = std::min(flip, r.due_us + ((now - r.due_us) / refresh_us_ + 1) * refresh_us_);
+                    turn_from_locked(flip);
+                    break;
+                }
         const std::uint32_t queued = std::uint32_t(pending_.size());
         pending_.push_back(Pending{token, flip, percent});
         for (Record& r : records_)
@@ -725,6 +740,20 @@ private:
         cv_.notify_all();
     }
 
+    // Whether a target rate holds the title and the display could show a late frame sooner than a turn later.
+    bool limited_locked() const {
+        return min_period_us_ != 0 && chosen_period_us_ == 0 && refresh_us_ != 0 && refresh_us_ < period_us_;
+    }
+
+    // The turns go on from `flip_us`, when a late frame is shown. None comes sooner than a period after the last that was handed out.
+    void turn_from_locked(std::uint64_t flip_us) {
+        for (std::uint32_t k = 0; k < frame_event_count; ++k) {
+            const std::uint64_t soonest = epoch_us_ + std::uint64_t(last_event_tick_[k] + 1) * period_us_;
+            last_event_tick_[k] = soonest > flip_us ? std::int64_t((soonest - flip_us + period_us_ - 1) / period_us_) - 1 : -1;
+        }
+        epoch_us_ = flip_us;
+    }
+
     // Frames whose vblank has come are shown.
     void retire_locked(std::uint64_t now) {
         while (!pending_.empty() && pending_.front().flip_us <= now) {
@@ -839,6 +868,7 @@ private:
     std::uint32_t period_us_ = 0;
     std::uint32_t asked_period_us_ = 0;  // the title's own interval
     std::uint32_t min_period_us_ = 0;    // the floor of period_us_ (the target frame rate); 0: none
+    std::uint32_t refresh_us_ = 0;       // of the display; 0: not known
     std::uint32_t chosen_period_us_ = 0; // counts instead of both; 0: none
     std::uint32_t latency_ = 1;
     std::uint32_t event_offset_us_[frame_event_count] = {0, 0, 0};

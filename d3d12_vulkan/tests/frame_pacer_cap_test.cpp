@@ -6,8 +6,10 @@
 // asks for a longer interval keeps it; a period that is chosen for the title (steady_rate.h) replaces its own. What it does not: that a slow frame gets faster (it cannot), or what a phone's display does.
 #include "frame_pacer.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <initializer_list>
 
 using namespace leonida;
 
@@ -278,6 +280,53 @@ void a_chosen_period() {
     check_equal(before.tokens_in(kSecond), 40, "chosen before the title asks: 40 frames in a second");
 }
 
+// A title that waits for its turn, needs `need_us` and presents: the pictures the display shows in ten seconds, and the shortest time
+// between two of them. The needs are taken in turn.
+struct Shown {
+    unsigned pictures = 0;
+    std::uint64_t shortest = ~0ull;
+};
+Shown shown(std::uint32_t limit_us, std::uint32_t refresh_us, std::uint32_t latency, std::initializer_list<std::uint64_t> needs) {
+    Rig r;
+    r.pacer.set_min_period_us(limit_us);
+    r.pacer.set_refresh_us(refresh_us);
+    r.title_asks(16666, latency);
+    Shown out;
+    std::uint64_t token = 0, ready = 0, last = 0;
+    std::size_t frame = 0;
+    unsigned waiting = 0;
+    for (std::uint64_t now = kStep; now <= 10 * kSecond; now += kStep) {
+        r.clock.advance_us(kStep);
+        const unsigned left = r.pacer.frames_in_flight();
+        for (; waiting > left; --waiting, ++out.pictures) {
+            if (out.pictures) out.shortest = std::min(out.shortest, now - last);
+            last = now;
+        }
+        if (!token && r.pacer.wait_frame_event(frame_event_origin, 0, 0, &token) == pacer_hr::ok) ready = now + needs.begin()[frame++ % needs.size()];
+        else if (token && now >= ready) {
+            r.pacer.commit_present_token(token, 1);
+            waiting = r.pacer.frames_in_flight();
+            token = 0;
+        }
+    }
+    return out;
+}
+
+void a_late_frame_loses_a_refresh_and_not_a_turn() {
+    const auto about = [](unsigned got, unsigned want, const char* what) { check_equal(got + 2 >= want && got <= want + 2 ? want : got, want, what); };
+    about(shown(50000, 0, 1, {60000}).pictures, 100, "limit 20, 60 ms a frame, display not known: two turns each, 10 a second");
+    about(shown(50000, 16667, 1, {60000}).pictures, 150, "limit 20, 60 ms a frame: four refreshes of 60 Hz each, 15 a second");
+    about(shown(50000, 8333, 1, {60000}).pictures, 149, "limit 20, 60 ms a frame at 120 Hz: 15 a second");
+    about(shown(33333, 8333, 1, {40000}).pictures, 240, "limit 30, 40 ms a frame at 120 Hz: 24 a second and not 15");
+    about(shown(66666, 16667, 1, {70000}).pictures, 120, "limit 15, 70 ms a frame: 12 a second and not 7.5");
+    for (const std::uint32_t latency : {1u, 2u}) {
+        about(shown(50000, 16667, latency, {30000}).pictures, 199, "limit 20, 30 ms a frame: 20 a second, no more");
+        const Shown mixed = shown(50000, 16667, latency, {20000, 20000, 65000, 30000, 55000});
+        check_equal(mixed.shortest + 2 * kStep >= 50000, 1, "pictures never come faster than the limit, late ones between them or not");
+        check_equal(mixed.pictures >= 165 && mixed.pictures <= 200, 1, "one late now and then costs its refreshes only");
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -296,6 +345,7 @@ int main() {
     the_setting_as_the_shim_applies_it();
     uncapped_still_wins();
     a_chosen_period();
+    a_late_frame_loses_a_refresh_and_not_a_turn();
     std::printf("frame_pacer_cap_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }
