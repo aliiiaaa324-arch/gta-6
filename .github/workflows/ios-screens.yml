@@ -102,7 +102,7 @@ jobs:
           fresh; SHOT_WAIT=18 shot 32-add-two-zips -via-import-archive "$MADE/parts/A.zip|$MADE/parts/B.zip" -via-sure 1
           check "two ZIPs of one game" game
           fresh; SHOT_WAIT=14 shot 33-add-folder -via-import-archive "$PWD/fixture" -via-sure 1
-          check "a folder is not copied" none shaders.rpf
+          check "a folder is not copied" none shaders.rpf; check "the Files app has a folder to show from the first launch on" [ -d "$DOCUMENTS/Games" ]
           fresh; cp -R fixture/ExamplePackage "$DOCUMENTS/My game"
           SHOT_WAIT=12 shot 34-dropped-asks
           SHOT_WAIT=16 shot 35-dropped-folder -via-sure 1

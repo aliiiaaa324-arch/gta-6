@@ -4,6 +4,7 @@
 #import "UI/Console.h"
 #import "UI/ConsoleFeed.h"
 #import "UI/DeveloperMode.h"
+#import "UI/ArchiveImport.h"
 #import "UI/Game.h"
 #import "Reports.h"
 #import "RootViewController.h"
@@ -37,6 +38,7 @@
 - (BOOL)application:(UIApplication*)application didFinishLaunchingWithOptions:(NSDictionary*)launchOptions {
     if ([VIaDeveloperMode isDeveloperBuild]) [VIaConsoleFeed start];  // before everything else, so that it misses nothing
     [VIaJit startup];  // early: it finds out whether the last launch ended inside the first run of the prepared JIT pages
+    [VIaArchiveImporter gamesRootPath];  // the Files app shows no folder of an app that is empty, and games are moved into it there
     return YES;
 }
 // The app is made for landscape. The code editor may stand upright too, which Info.plist leaves out so that the app starts in landscape.
