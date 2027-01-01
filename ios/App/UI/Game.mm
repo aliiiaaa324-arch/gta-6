@@ -245,12 +245,12 @@ static NSArray<NSURL*>* UrlsOf(NSArray<NSString*>* paths) {
 
 - (void)addFrom:(UIViewController*)page done:(void (^)(BOOL))done {
     UIAlertController* a = [UIAlertController alertControllerWithTitle:@"Add game files"
-                                                               message:@"Give the app your game as it is. It finds the files in it, puts them where they belong and makes the shaders by itself. Files, a ZIP or a RAR go into this app's storage."
+                                                               message:@"For the whole folder: tap your game's folder, then Open at the top. Tick nothing in it, the app finds every file by itself and makes the shaders. The folder stays where it is. A ZIP, a RAR or single files go into this app's storage."
                                                         preferredStyle:UIAlertControllerStyleActionSheet];
-    [a addAction:[UIAlertAction actionWithTitle:@"In a folder" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+    [a addAction:[UIAlertAction actionWithTitle:@"The whole game folder" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
         [self pick:VIaPickingFolder from:page done:done];
     }]];
-    [a addAction:[UIAlertAction actionWithTitle:@"In files (ZIP, RAR, .rpf, .exe)" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+    [a addAction:[UIAlertAction actionWithTitle:@"A ZIP, a RAR or single files" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
         [self pick:VIaPickingFiles from:page done:done];
     }]];
     [a addAction:[UIAlertAction actionWithTitle:@"With the Files app" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
@@ -647,7 +647,10 @@ static NSArray<NSURL*>* UrlsOf(NSArray<NSString*>* paths) {
     [self noteCopies:UrlsOf(paths)];
     [self take:UrlsOf(paths) from:page sure:YES];
 }
-- (void)openPickerFor:(NSString*)what from:(UIViewController*)page { [self pick:[what isEqualToString:@"folder"] ? VIaPickingFolder : VIaPickingFiles from:page done:^(BOOL) {}]; }
+- (void)openPickerFor:(NSString*)what from:(UIViewController*)page {
+    if ([what isEqualToString:@"menu"]) return [self addFrom:page done:^(BOOL) {}];
+    [self pick:[what isEqualToString:@"folder"] ? VIaPickingFolder : VIaPickingFiles from:page done:^(BOOL) {}];
+}
 #endif
 
 #pragma mark - put into the app's folder

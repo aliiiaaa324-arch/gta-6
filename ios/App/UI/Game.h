@@ -49,7 +49,7 @@ extern NSNotificationName const VIaGameDidChange;  // another game or none, anot
 // For the screenshot run, which has no Files picker.
 - (void)useFolderAtPath:(NSString*)path;
 - (void)pickPaths:(NSArray<NSString*>*)paths from:(UIViewController*)page;
-- (void)openPickerFor:(NSString*)what from:(UIViewController*)page;  // folder or files
+- (void)openPickerFor:(NSString*)what from:(UIViewController*)page;  // folder, files, or menu: the question before them
 #endif
 @end
 

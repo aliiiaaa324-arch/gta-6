@@ -186,7 +186,7 @@ static const VIaPage kOrder[] = {VIaPagePlay, VIaPageSettings, VIaPageControls, 
 // For the screenshot run:
 //   -via-fixture PATH          a game folder opened as if it had been picked
 //   -via-import-archive PATH   what was picked, taken through the real import: archives, files or a folder, with a | between several
-//   -via-open-picker WHAT      the file window for a folder, or for files
+//   -via-open-picker WHAT      the file window for a folder, or for files; menu: the question before it
 //   -via-sure 1                what is asked and told while a game is added is answered with yes
 //   -via-tab N                 the page: 0 Play, 1 Support, 2 Settings, 3 Controls, 4 Code
 //   -via-section NAME          its section

@@ -778,7 +778,7 @@ static void test_resume() {
     CHECK(scan.unpacked_bytes == total && scan.kept_files == 1 && scan.kept_bytes == shaders.size() && scan.needed_bytes() == o.free_bytes);
     --o.free_bytes;
     const ArchiveScan tight = scan_archive({zip}, o);
-    CHECK(!tight.ok && contains(tight.error, "Not enough free space") && contains(tight.error, "there already") && contains(tight.error, "In a folder"));
+    CHECK(!tight.ok && contains(tight.error, "Not enough free space") && contains(tight.error, "there already") && contains(tight.error, "The whole game folder"));
     ArchiveOptions fresh = o;
     fresh.resume_dir.clear();
     fresh.free_bytes = total - 1;

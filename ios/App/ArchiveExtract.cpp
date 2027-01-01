@@ -741,7 +741,7 @@ ArchiveScan scan_archive(const std::vector<std::string>& volumes, const ArchiveO
                   (s.kept_bytes ? " (" + fmt_bytes(s.kept_bytes) + " of it is there already)" : std::string()) + " and the phone has " +
                   fmt_bytes(opt.free_bytes) + " free; about " + fmt_bytes(need - opt.free_bytes) +
                   " more is needed (a small reserve is kept). A folder needs no second copy: one that is unpacked already, on the phone or on a "
-                  "USB-C drive, can be chosen with \u201cIn a folder\u201d.";
+                  "USB-C drive, can be chosen with \u201cThe whole game folder\u201d.";
         return s;
     }
     s.ok = true;

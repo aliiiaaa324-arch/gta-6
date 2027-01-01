@@ -65,13 +65,27 @@
 // The window opens where it was closed the last time, which may be the folder itself. With nothing ticked, Open takes the folder one is in.
 - (void)folder:(int)way {
     [self open:@"folder" way:way];
+    [self openFolderAs:[NSString stringWithFormat:@"41-window-folder-way-%d", way + 1]];
+}
+
+- (void)openFolderAs:(NSString*)shot {
     sleep(3);
     if (![self named:@"shaders.rpf"].exists) {
         [self goToPhone];
         [[self named:@"Pick me"] tap];
         sleep(2);
     }
-    [self pressOpen:[NSString stringWithFormat:@"41-window-folder-way-%d", way + 1]];
+    [self pressOpen:shot];
+}
+// All of it, from the question on: the folder's line, the folder, Open. Nothing is ticked.
+- (void)testFolderFromTheMenu {
+    [self open:@"menu" way:0];
+    XCUIElement* line = _app.buttons[@"The whole game folder"].firstMatch;
+    XCTAssertTrue([line waitForExistenceWithTimeout:8], @"the question did not come");
+    [self show:@"42-menu"];
+    [line tap];
+    [self openFolderAs:@"42-menu-folder"];
+    XCTAssertTrue([self named:@"Game files: Found"].exists, @"the game was not found in the folder");
 }
 - (void)testFolderInPlace { [self folder:0]; }
 - (void)testFolderCopied { [self folder:1]; }
