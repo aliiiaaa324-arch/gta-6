@@ -66,7 +66,7 @@
 - (void)folder:(int)way {
     [self open:@"folder" way:way];
     sleep(3);
-    if (![self named:@"test_title"].exists) {
+    if (![self named:@"shaders.rpf"].exists) {
         [self goToPhone];
         [[self named:@"Pick me"] tap];
         sleep(2);
