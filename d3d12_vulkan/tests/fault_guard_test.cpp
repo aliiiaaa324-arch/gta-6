@@ -4,8 +4,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <set>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -41,6 +43,53 @@ int main() {
         b[at] ^= 0x40;
         check(fg::compare(a.data(), b.data(), a.size()) == 1, "compare differs");
     }
+    std::memcpy(b.data(), a.data(), a.size());
+    for (std::size_t n = 0; n <= 200; ++n) {
+        b[n] ^= 1;  // just past the end
+        check(fg::compare(a.data(), b.data(), n) == 0, "compare stops at the end");
+        b[n] ^= 1;
+        bool found = true;
+        for (std::size_t at = 0; at < n; ++at) {
+            b[at] ^= 0x80;
+            found = found && fg::compare(a.data(), b.data(), n) == 1;
+            b[at] ^= 0x80;
+        }
+        check(found, "compare finds one byte at every place");
+    }
+    if (fg::digests()) {
+        const auto of = [](const unsigned char* page) {
+            fg::PageDigest d;
+            check(fg::digest(page, 1, &d), "digest");
+            return std::pair(d.low, d.high);
+        };
+        std::vector<unsigned char> pages(3 * 4096), elsewhere(4096 + 48);
+        for (std::size_t i = 0; i < pages.size(); ++i) pages[i] = static_cast<unsigned char>((i * 2654435761u) >> 13);
+        std::memcpy(elsewhere.data() + 48, pages.data(), 4096);
+        fg::PageDigest three[3];
+        check(fg::digest(pages.data(), 3, three), "digest of three pages");
+        bool alike = of(elsewhere.data() + 48) == of(pages.data());
+        for (int i = 0; i < 3; ++i) alike = alike && of(pages.data() + i * 4096) == std::pair(three[i].low, three[i].high);
+        check(alike, "a page's digest is that of its bytes, not of its place");
+        for (int kind = 0; kind < 3; ++kind) {  // zeros, one descriptor of 32 bytes over and over, noise
+            for (std::size_t i = 0; i < 4096; ++i)
+                pages[i] = kind == 0 ? 0 : static_cast<unsigned char>(kind == 1 ? (i % 32) * 37 : (i * 2654435761u) >> 11);
+            std::set<std::pair<std::uint64_t, std::uint64_t>> seen{of(pages.data())};
+            bool own = true;
+            for (std::size_t bit = 0; bit < 4096 * 8; ++bit) {
+                pages[bit / 8] ^= static_cast<unsigned char>(1u << (bit % 8));
+                own = own && seen.insert(of(pages.data())).second;
+                pages[bit / 8] ^= static_cast<unsigned char>(1u << (bit % 8));
+            }
+            check(own, "every bit of a page changes its digest");
+            for (int x = 0; x < 128; ++x)
+                for (int y = x + 1; y < 128; ++y) {
+                    pages[x * 32 + 5] ^= 0x10, pages[y * 32 + 5] ^= 0x10;
+                    own = own && seen.insert(of(pages.data())).second;
+                    pages[x * 32 + 5] ^= 0x10, pages[y * 32 + 5] ^= 0x10;
+                }
+            check(own, "the same change in two descriptors changes it too");
+        }
+    }
 
     {
         std::vector<unsigned char> packed(5 * 64);
@@ -63,13 +112,20 @@ int main() {
     check(munmap(region + page, size_t(page)) == 0, "munmap");
     check(!fg::copy(to.data(), region, size_t(page) * 3), "copy across an unmapped page returns false");
     check(fg::recovered() == 4, "four faults recovered");
+    if (fg::digests()) {
+        std::vector<fg::PageDigest> digests(std::size_t(page) / 4096 * 3);
+        check(!fg::digest(region, digests.size(), digests.data()), "digest across it returns false");
+        check(fg::digest(region, std::size_t(page) / 4096, digests.data()), "digest before it still works");
+        check(fg::recovered() == 5, "its fault recovered too");
+    }
     munmap(region, size_t(page));
     munmap(region + 2 * page, size_t(page));
 
     constexpr std::size_t kBytes = 64u << 20;
     std::vector<unsigned char> src(kBytes, 1), dst(kBytes, 2);
     for (std::size_t i = 0; i < kBytes; i += 4096) src[i] = static_cast<unsigned char>(i >> 12);
-    double best_memcpy = 1e9, best_guarded = 1e9, best_memcmp = 1e9, best_compare = 1e9;
+    double best_memcpy = 1e9, best_guarded = 1e9, best_memcmp = 1e9, best_compare = 1e9, best_digest = 1e9;
+    std::vector<fg::PageDigest> digests(kBytes / 4096);
     for (int round = 0; round < 5; ++round) {
         auto t = std::chrono::steady_clock::now();
         std::memcpy(dst.data(), src.data(), kBytes);
@@ -85,10 +141,12 @@ int main() {
         volatile int r2 = fg::compare(dst.data(), src.data(), kBytes);
         (void)r2;
         best_compare = std::min(best_compare, ms_since(t));
+        t = std::chrono::steady_clock::now();
+        if (fg::digest(src.data(), digests.size(), digests.data())) best_digest = std::min(best_digest, ms_since(t));
     }
     check(fg::compare(dst.data(), src.data(), kBytes) == 0, "64 MiB copy is exact");
-    std::printf("64 MiB, best of 5: memcpy %.2f ms, guarded copy %.2f ms, memcmp %.2f ms, guarded compare %.2f ms\n",
-                best_memcpy, best_guarded, best_memcmp, best_compare);
+    std::printf("64 MiB, best of 5: memcpy %.2f ms, guarded copy %.2f ms, memcmp %.2f ms, guarded compare %.2f ms, digest %.2f ms\n",
+                best_memcpy, best_guarded, best_memcmp, best_compare, fg::digests() ? best_digest : 0.0);
     std::printf("fault_guard_test: %d checks, %d failed: %s\n", g_checks, g_failed, g_failed ? "FAIL" : "PASS");
     return g_failed ? 1 : 0;
 }

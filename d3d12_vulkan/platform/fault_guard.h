@@ -28,7 +28,17 @@ int compare(const void* a, const void* b, std::size_t bytes);
 // `count` 64-byte samples from `from`, `stride` bytes apart, packed into `to`; false when a read faulted.
 bool gather(void* to, const void* from, std::size_t count, std::size_t stride);
 
-// Recovered faults so far (copies and compares that returned a fault).
+// What tells whether a page changed without a second copy of it to read: 16 bytes for each of `pages` pages of 4 KiB from `from` on. The same
+// bytes give the same ones wherever they are; that others give them too is a matter of 2^-100 or so (rounds of AES, as in the hashes made
+// of them). False when a read faulted, or where this is not made for the processor (digests()); `out` may be partly written then.
+struct PageDigest {
+    std::uint64_t low = 0, high = 0;
+    bool operator==(const PageDigest&) const = default;
+};
+bool digests();
+bool digest(const void* from, std::size_t pages, PageDigest* out);
+
+// Recovered faults so far (reads that returned a fault).
 std::uint64_t recovered();
 
 using VectoredHandler = long (*)(void* exception_pointers);

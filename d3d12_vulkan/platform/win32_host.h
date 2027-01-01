@@ -22,6 +22,8 @@
 #include <process.h>
 #include <io.h>
 
+#include "fault_guard.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <cwchar>
@@ -302,6 +304,9 @@ bool guarded_copy(void* to, const void* from, std::size_t bytes);
 int guarded_compare(const void* a, const void* b, std::size_t bytes);
 std::uint64_t fault_guard_recovered();
 bool guarded_gather(void* to, const void* from, std::size_t count, std::size_t stride);
+using fault_guard::PageDigest;
+bool guarded_digests();
+bool guarded_digest(const void* from, std::size_t pages, PageDigest* out);
 std::string to_utf8(const wchar_t* text, int count = -1);
 std::string to_utf8(const char16_t* text, int count = -1);
 std::wstring to_wide(const char* utf8);

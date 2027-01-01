@@ -584,6 +584,8 @@ std::uint64_t fault_guard_recovered() { return fault_guard::recovered(); }
 bool guarded_gather(void* to, const void* from, std::size_t count, std::size_t stride) {
     return fault_guard::gather(to, from, count, stride);
 }
+bool guarded_digests() { return fault_guard::digests(); }
+bool guarded_digest(const void* from, std::size_t pages, PageDigest* out) { return fault_guard::digest(from, pages, out); }
 
 }  // namespace rthost
 

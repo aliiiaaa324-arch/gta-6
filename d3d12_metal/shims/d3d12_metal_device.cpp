@@ -6013,6 +6013,9 @@ struct DeviceState {
             std::size_t offset, bytes;
             bool readable;
         };
+        // By page: what `previous` holds there, where that is known (heap_digest_mode).
+        std::vector<rthost::PageDigest> scan_digests;
+        std::vector<std::uint8_t> scan_digested;
         std::vector<ScanRun> scan_runs;                       // the striped scan's chunks, in address order
         std::vector<std::vector<std::uint64_t>> scan_events;  // per stripe: page offset << 1 | to zero
         std::uint64_t scan_queries = 0, scan_zeroed = 0;
@@ -6644,19 +6647,53 @@ struct DeviceState {
         return stripes;
     }
 
+    // GTA6RT_METAL_HEAP_DIGEST (1 by default where the processor can; 0: off; verify: both ways, and a difference is counted): whether a page of
+    // the title's descriptors changed is told by 16 bytes kept of it (platform/fault_guard.h), not by a comparison with `previous`, so that a
+    // refresh reads the title's 38 MiB and not the copy's as well. The comparison was two thirds of a refresh where one core does it all.
+    static int heap_digest_mode() {
+        static const int mode = [] {
+            if (!rthost::guarded_digests()) return 0;
+            const char* v = std::getenv("GTA6RT_METAL_HEAP_DIGEST");
+            return v && std::strcmp(v, "verify") == 0 ? 2 : gta6rt::shortcut("GTA6RT_METAL_HEAP_DIGEST") ? 1 : 0;
+        }();
+        return mode;
+    }
+    std::atomic<std::uint64_t> digest_checked{0}, digest_differ{0};
+    // verify: whether the page at `p` is another than `previous` has, after its digest said that it is the same.
+    bool digest_missed(const ConsoleHeap& heap, const std::uint8_t* title, std::size_t p) {
+        alignas(64) std::uint8_t page[4096];
+        digest_checked.fetch_add(1, std::memory_order_relaxed);
+        if (!rthost::guarded_copy(page, title + p, sizeof page)) return true;
+        if (!std::memcmp(page, heap.previous + p, sizeof page)) return false;
+        rthost::PageDigest now;  // the title may have written it since
+        if (rthost::guarded_digest(page, 1, &now) && now == heap.scan_digests[p / sizeof page])
+            digest_differ.fetch_add(1, std::memory_order_relaxed);
+        return true;
+    }
+
     void scan_console_chunks(ConsoleHeap& heap, const std::uint8_t* title, std::size_t stripes) {
-        constexpr std::size_t kPage = 4096;
+        constexpr std::size_t kPage = 4096, kChunkPages = 16;
         const std::size_t chunks = heap.scan_runs.size();
         stripes = std::max<std::size_t>(1, std::min(stripes, chunks));
         heap.scan_events.resize(stripes);
+        const int digest = heap_digest_mode();
+        if (digest && heap.scan_digested.size() != heap.scan_zero.size()) {
+            heap.scan_digested.assign(heap.scan_zero.size(), 0);
+            heap.scan_digests.assign(heap.scan_zero.size(), {});
+        }
         leonida::CopyPool::get().run_jobs(stripes, [&](std::size_t s) {
             auto& events = heap.scan_events[s];
             events.clear();
             const auto zero_page = [&](std::size_t p) {
+                if (digest) heap.scan_digested[p / kPage] = 0;
                 std::uint8_t& z = heap.scan_zero[p / kPage];
                 if (z) return;
                 z = 1;
                 events.push_back(std::uint64_t(p) << 1 | 1);
+            };
+            // `previous` has at `p`, or will have when this refresh is over, the `n` bytes at `from`, which are the host's own.
+            const auto known = [&](std::size_t p, const std::uint8_t* from, std::size_t n) {
+                if (digest) heap.scan_digested[p / kPage] = n == kPage && rthost::guarded_digest(from, 1, &heap.scan_digests[p / kPage]);
             };
             for (std::size_t c = chunks * s / stripes, end = chunks * (s + 1) / stripes; c < end; ++c) {
                 const auto& run = heap.scan_runs[c];
@@ -6665,15 +6702,24 @@ struct DeviceState {
                     for (std::size_t p = chunk; p < chunk + n; p += kPage) zero_page(p);
                     continue;
                 }
-                if (rthost::guarded_compare(title + chunk, heap.previous + chunk, n) == 0) {
+                rthost::PageDigest now[kChunkPages];
+                const bool digested = digest && !(chunk % kPage) && !(n % kPage) && n <= kChunkPages * kPage &&
+                                      rthost::guarded_digest(title + chunk, n / kPage, now);
+                if (!digested && rthost::guarded_compare(title + chunk, heap.previous + chunk, n) == 0) {
                     for (std::size_t p = chunk; p < chunk + n; p += kPage) heap.scan_zero[p / kPage] = 0;
                     continue;
                 }
                 for (std::size_t p = chunk; p < chunk + n; p += kPage) {
+                    if (digested && heap.scan_digested[p / kPage] && now[(p - chunk) / kPage] == heap.scan_digests[p / kPage] &&
+                        !(digest == 2 && digest_missed(heap, title, p))) {
+                        heap.scan_zero[p / kPage] = 0;
+                        continue;
+                    }
                     const std::size_t pn = std::min(kPage, chunk + n - p);
                     const int r = rthost::guarded_compare(title + p, heap.previous + p, pn);
                     if (r == 0) {
                         heap.scan_zero[p / kPage] = 0;
+                        known(p, heap.previous + p, pn);
                         continue;
                     }
                     if (r < 0 || !rthost::guarded_copy(heap.input + p, title + p, pn)) {
@@ -6681,6 +6727,7 @@ struct DeviceState {
                         continue;
                     }
                     heap.scan_zero[p / kPage] = 0;
+                    known(p, heap.input + p, pn);
                     events.push_back(std::uint64_t(p) << 1);
                 }
             }
@@ -7092,10 +7139,14 @@ struct DeviceState {
             if (heap->resource_heap && console_heap_scan())
                 std::fprintf(stderr,
                              "[rt] d3d12: console descriptor heap 0x%llx scan: %.1f VirtualQuery a submission, %llu pages "
-                             "zeroed (not readable), %llu faults recovered by guarded reads so far\n",
+                             "zeroed (not readable), %llu faults recovered by guarded reads so far; changed pages found by %s, %llu "
+                             "verified, %llu differ\n",
                              static_cast<unsigned long long>(heap->console_va), double(heap->scan_queries) / count,
                              static_cast<unsigned long long>(heap->scan_zeroed),
-                             static_cast<unsigned long long>(rthost::fault_guard_recovered()));
+                             static_cast<unsigned long long>(rthost::fault_guard_recovered()),
+                             heap->scan_digested.empty() ? "comparison" : "digest",
+                             static_cast<unsigned long long>(digest_checked.load(std::memory_order_relaxed)),
+                             static_cast<unsigned long long>(digest_differ.load(std::memory_order_relaxed)));
             heap->scan_queries = heap->scan_zeroed = 0;
             std::string refused_breakdown;
             for (const auto& [reason, count] : heap->refused_reasons)

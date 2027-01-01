@@ -72,6 +72,7 @@ if(GTA6RT_METAL_TESTS)
   add_executable(metal_test_vertex_format tests/test_vertex_format.mm)
   set_source_files_properties(tests/test_vertex_format.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
   target_link_libraries(metal_test_vertex_format PRIVATE gta6rt_metal)
+  target_include_directories(metal_test_vertex_format PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../include")
   add_test(NAME metal_vertex_format COMMAND metal_test_vertex_format)
 
   add_executable(metal_test_between tests/test_between.mm)

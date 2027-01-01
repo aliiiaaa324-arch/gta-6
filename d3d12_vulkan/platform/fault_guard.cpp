@@ -19,6 +19,10 @@ int d3d12vk_guarded_gather_asm(void* to, const void* from, std::size_t count, st
 extern const char d3d12vk_guarded_copy_begin[], d3d12vk_guarded_copy_fault[];
 extern const char d3d12vk_guarded_compare_begin[], d3d12vk_guarded_compare_fault[];
 extern const char d3d12vk_guarded_gather_begin[], d3d12vk_guarded_gather_fault[];
+#if defined(__aarch64__)
+int d3d12vk_guarded_digest_asm(const void* from, std::size_t pages, void* out);
+extern const char d3d12vk_guarded_digest_begin[], d3d12vk_guarded_digest_fault[];
+#endif
 }
 
 #if defined(__x86_64__)
@@ -176,20 +180,39 @@ _d3d12vk_guarded_copy_fault:
     .globl _d3d12vk_guarded_compare_fault
 _d3d12vk_guarded_compare_asm:
 _d3d12vk_guarded_compare_begin:
+    cmp x2, #64
+    b.lo 2f
+1:
+    ldp q0, q1, [x0]
+    ldp q2, q3, [x0, #32]
+    ldp q4, q5, [x1]
+    ldp q6, q7, [x1, #32]
+    eor v0.16b, v0.16b, v4.16b
+    eor v1.16b, v1.16b, v5.16b
+    eor v2.16b, v2.16b, v6.16b
+    eor v3.16b, v3.16b, v7.16b
+    orr v0.16b, v0.16b, v1.16b
+    orr v2.16b, v2.16b, v3.16b
+    orr v0.16b, v0.16b, v2.16b
+    umaxp v0.4s, v0.4s, v0.4s
+    fmov x3, d0
+    cbnz x3, 4f
+    add x0, x0, #64
+    add x1, x1, #64
+    sub x2, x2, #64
+    cmp x2, #64
+    b.hs 1b
+2:
     cmp x2, #16
     b.lo 3f
-1:
-    ldp x3, x4, [x0]
-    ldp x5, x6, [x1]
+    ldp x3, x4, [x0], #16
+    ldp x5, x6, [x1], #16
     eor x3, x3, x5
     eor x4, x4, x6
     orr x3, x3, x4
     cbnz x3, 4f
-    add x0, x0, #16
-    add x1, x1, #16
     sub x2, x2, #16
-    cmp x2, #16
-    b.hs 1b
+    b 2b
 3:
     cbz x2, 5f
     ldrb w3, [x0], #1
@@ -228,6 +251,86 @@ _d3d12vk_guarded_gather_begin:
     mov w0, #0
     ret
 _d3d12vk_guarded_gather_fault:
+    mov w0, #1
+    ret
+
+// Sixteen lanes of 16 bytes, each mixed by two rounds of AES for every 256 bytes: the first takes a block of the page in, the second the
+// block beside it, so that every block goes into two lanes. At the end of a page the lanes are folded into one.
+    .macro D3D12VK_MIX lane, one, two
+    aese \lane\().16b, \one\().16b
+    aesmc \lane\().16b, \lane\().16b
+    aese \lane\().16b, \two\().16b
+    aesmc \lane\().16b, \lane\().16b
+    .endm
+    .p2align 4
+    .globl _d3d12vk_guarded_digest_asm
+    .globl _d3d12vk_guarded_digest_begin
+    .globl _d3d12vk_guarded_digest_fault
+_d3d12vk_guarded_digest_asm:
+_d3d12vk_guarded_digest_begin:
+    cbz x1, 3f
+1:
+    movi v16.16b, #1
+    movi v17.16b, #2
+    movi v18.16b, #3
+    movi v19.16b, #4
+    movi v20.16b, #5
+    movi v21.16b, #6
+    movi v22.16b, #7
+    movi v23.16b, #8
+    movi v24.16b, #9
+    movi v25.16b, #10
+    movi v26.16b, #11
+    movi v27.16b, #12
+    movi v28.16b, #13
+    movi v29.16b, #14
+    movi v30.16b, #15
+    movi v31.16b, #16
+    mov x3, #16
+2:
+    ldp q0, q1, [x0]
+    ldp q2, q3, [x0, #32]
+    ldp q4, q5, [x0, #64]
+    ldp q6, q7, [x0, #96]
+    D3D12VK_MIX v16, v0, v1
+    D3D12VK_MIX v17, v1, v0
+    D3D12VK_MIX v18, v2, v3
+    D3D12VK_MIX v19, v3, v2
+    D3D12VK_MIX v20, v4, v5
+    D3D12VK_MIX v21, v5, v4
+    D3D12VK_MIX v22, v6, v7
+    D3D12VK_MIX v23, v7, v6
+    ldp q0, q1, [x0, #128]
+    ldp q2, q3, [x0, #160]
+    ldp q4, q5, [x0, #192]
+    ldp q6, q7, [x0, #224]
+    D3D12VK_MIX v24, v0, v1
+    D3D12VK_MIX v25, v1, v0
+    D3D12VK_MIX v26, v2, v3
+    D3D12VK_MIX v27, v3, v2
+    D3D12VK_MIX v28, v4, v5
+    D3D12VK_MIX v29, v5, v4
+    D3D12VK_MIX v30, v6, v7
+    D3D12VK_MIX v31, v7, v6
+    add x0, x0, #256
+    subs x3, x3, #1
+    b.ne 2b
+    D3D12VK_MIX v16, v17, v18
+    D3D12VK_MIX v19, v20, v21
+    D3D12VK_MIX v22, v23, v24
+    D3D12VK_MIX v25, v26, v27
+    D3D12VK_MIX v28, v29, v30
+    D3D12VK_MIX v16, v19, v22
+    D3D12VK_MIX v25, v28, v31
+    aese v16.16b, v25.16b
+    aesmc v16.16b, v16.16b
+    str q16, [x2], #16
+    subs x1, x1, #1
+    b.ne 1b
+3:
+    mov w0, #0
+    ret
+_d3d12vk_guarded_digest_fault:
     mov w0, #1
     ret
 )");
@@ -333,6 +436,13 @@ void on_fault(int sig, siginfo_t* info, void* ucv) {
         set_pc(uc, d3d12vk_guarded_gather_fault);
         return;
     }
+#if defined(__aarch64__)
+    if (in(pc, d3d12vk_guarded_digest_begin, d3d12vk_guarded_digest_fault)) {
+        g_recovered.fetch_add(1, std::memory_order_relaxed);
+        set_pc(uc, d3d12vk_guarded_digest_fault);
+        return;
+    }
+#endif
     const unsigned count = g_handler_count.load(std::memory_order_acquire);
     if (count && info && write_fault(uc)) {
         ExceptionRecord record{};
@@ -402,6 +512,37 @@ bool gather(void* to, const void* from, std::size_t count, std::size_t stride) {
         if (!copy(static_cast<char*>(to) + i * 64, reinterpret_cast<const void*>(at + i * stride), 64)) return false;
     return true;
 }
+
+#if defined(__aarch64__)
+bool digests() { return true; }
+
+bool digest(const void* from, std::size_t pages, PageDigest* out) {
+    constexpr std::size_t kPage = 4096;
+    if (!pages) return true;
+    if (!install()) return false;
+    const auto at = reinterpret_cast<std::uintptr_t>(from);
+    if (!gta6rt_vm_outside_overlaps(at, at + pages * kPage)) return d3d12vk_guarded_digest_asm(from, pages, out) == 0;
+    for (std::size_t p = 0; p < pages;) {
+        auto* page = reinterpret_cast<void*>(at + p * kPage);
+        std::uint64_t run = (pages - p) * kPage;
+        const void* host = gta6rt_vm_outside_host(page, &run);
+        if (!host) return false;
+        const std::size_t whole = std::size_t(run / kPage) < pages - p ? std::size_t(run / kPage) : pages - p;
+        if (whole) {
+            if (d3d12vk_guarded_digest_asm(host, whole, out + p) != 0) return false;
+            p += whole;
+            continue;
+        }
+        alignas(16) unsigned char joined[kPage];  // the host has the page in pieces
+        if (!copy(joined, page, kPage) || d3d12vk_guarded_digest_asm(joined, 1, out + p) != 0) return false;
+        ++p;
+    }
+    return true;
+}
+#else
+bool digests() { return false; }
+bool digest(const void*, std::size_t, PageDigest*) { return false; }
+#endif
 
 std::uint64_t recovered() { return g_recovered.load(std::memory_order_relaxed); }
 
