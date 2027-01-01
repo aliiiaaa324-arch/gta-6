@@ -106,6 +106,18 @@ jobs:
         run: |
           clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror -pthread -fsanitize=thread -Id3d12_metal/src d3d12_metal/tests/refresh_order_test.cpp -o /tmp/refresh_order_test
           /tmp/refresh_order_test
+      - name: Shared passes test (a submission that waited for another queue arrived when that one's Signal was handed over, and never goes without the title's last write)
+        run: |
+          for kind in address,undefined thread; do
+            clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror -pthread -fsanitize=$kind -Id3d12_metal/src -Id3d12_vulkan/src d3d12_metal/tests/queue_arrival_test.cpp -o /tmp/queue_arrival_test
+            /tmp/queue_arrival_test
+          done
+      - name: Address stretches test (what is said of a descriptor without a look in the tables is what the tables say)
+        run: |
+          for kind in address,undefined thread; do
+            clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror -pthread -fsanitize=$kind -Id3d12_metal/src -Id3d12_vulkan/src d3d12_metal/tests/address_stretches_test.cpp -o /tmp/address_stretches_test
+            /tmp/address_stretches_test
+          done
       - name: Left-out draws test (what the renderer leaves out is said once, with the reason, and said again when it is back)
         run: |
           clang++ -std=c++20 -Wall -Wextra -Werror -pthread -fsanitize=address,undefined -Id3d12_metal/src d3d12_metal/tests/left_out_test.cpp -o /tmp/left_out_test

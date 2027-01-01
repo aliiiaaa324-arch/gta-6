@@ -140,6 +140,9 @@ constexpr Word kWords[] = {
     {"lamps=off", "lamp_views=1;lamp_distance=0"},
     {"lamps=near", "lamp_views=3;lamp_distance=0.6"},
     {"lamps=all", "lamp_views=title;lamp_distance=title"},
+    // Less than BareMetalVI-iOS ran with. Not seen on a phone yet.
+    {"far_models=least",
+     "lod0=0.45;lod1=0.45;lod2=0.45;lod3=0.45;lod4=0.45;lod5=0.45;lod6=0.45;people_lod=0.4;vehicle_lod=0.4;object_detail_distance=0.25"},
     {"far_models=simplest", "lod0=0.6;lod1=0.6;lod2=0.6;lod3=0.6;lod4=0.6;lod5=0.6;lod6=0.6;object_detail_distance=0.25"},
     {"far_models=simple", "lod0=title;lod1=title;lod2=title;lod3=title;lod4=title;lod5=title;lod6=title;object_detail_distance=0.4"},
     {"far_models=all",

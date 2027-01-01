@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-ENGINE = ["host", "metal", "d3d12_metal", "d3d12_vulkan", "os", "shims_core", "shims_gdk", "isa", "portable"]
+ENGINE = ["include", "host", "metal", "d3d12_metal", "d3d12_vulkan", "os", "shims_core", "shims_gdk", "isa", "portable"]
 
 
 def sources(folders):

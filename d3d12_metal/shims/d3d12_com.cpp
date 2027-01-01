@@ -2213,8 +2213,9 @@ public:
         if (!claim_locked(value, false)) return S_OK;
         const UINT64 queued = queued_;
         if (held_->load() == 0 && fence_->completed_value() >= queued) {
+            const UINT64 arrived = context_.refresh_clock().tick();
             fence_->signal_cpu(value);
-            context_.holds().signaled(fence_.get(), value);
+            context_.holds().signaled(fence_.get(), value, arrived);
             context_.holds().pump_ready();
             return S_OK;
         }
@@ -2224,7 +2225,7 @@ public:
         fence_->on_completion(queued, [context, f, value, held = held_] {
             if (f->completed_value() < value) f->signal_cpu(value);
             held->fetch_sub(1);
-            context->holds().signaled(f, value);
+            context->holds().signaled(f, value, context->refresh_clock().tick());
             context->holds().pump_ready();
         });
         return S_OK;

@@ -6,6 +6,7 @@
 #include "title_texture_memory.h"
 #include "title_va_alias.h"
 
+#include <gta6rt/shortcut.hpp>
 #include <gta6rt/thread_rank.h>
 #include <gta6rt_metal/metal_backend.h>
 
@@ -594,6 +595,21 @@ bool submit_ahead_on() {
     return on;
 }
 
+// GTA6RT_METAL_ARRIVE_EARLY (1 by default): a batch that waited for a Signal arrived when that Signal was handed over
+// (refresh_order.h). 0: when it was released, as before, so that it needs a pass that began after that.
+bool arrive_early_on() {
+    static const bool on = gta6rt::shortcut("GTA6RT_METAL_ARRIVE_EARLY");
+    return on;
+}
+
+// GTA6RT_METAL_PASS_PACE (1 by default, where GTA6RT_METAL_SUBMIT_AHEAD is on): a queue's worker leaves a batch that needs a
+// pass over the title's memory for a moment when the last pass is only just over (PassPace), so that batches which come one
+// by one share passes too. 0: it takes each as soon as it can.
+bool pass_pace_on() {
+    static const bool on = submit_ahead_on() && gta6rt::shortcut("GTA6RT_METAL_PASS_PACE");
+    return on;
+}
+
 // GTA6RT_METAL_SUBMIT_THREADS=1 (diagnostic, off): every 5 s, the wall time each thread spent in MetalQueue::execute
 // (callers) and in released work (workers).
 class SubmitThreads {
@@ -792,6 +808,8 @@ void MetalQueue::drain_pins(std::vector<std::shared_ptr<void>>& out) {
 
 void MetalQueue::hold(Deferred&& op) {
     op.seq = context_.holds().next_seq();
+    op.arrived = context_.refresh_clock().tick();
+    if (op.kind == Deferred::Kind::call) op.picture = Counted(context_.pictures_waiting());
     if (op.kind != Deferred::Kind::marker) {
         op.waits = std::move(waits_);
         op.wait_values = std::move(wait_values_);
@@ -850,14 +868,15 @@ std::uint64_t MetalQueue::mark_progress() {
     return submitted_;
 }
 
-bool MetalQueue::submit_signal(gpu::Fence* fence, std::uint64_t value, Waits& waits, std::uint64_t* ticket) {
+bool MetalQueue::submit_signal(gpu::Fence* fence, std::uint64_t value, Waits& waits, std::uint64_t* ticket,
+                               std::uint64_t arrived) {
     if (!context_.holds().would_signal(fence, value)) return true;
     consume_waits(waits);
     *ticket = submitted_ + 1;
     const gpu::Status s = queue_->signal(fence, value);
     if (s != gpu::Status::ok) return false;
     *ticket = mark_progress();
-    context_.holds().signaled(fence, value);
+    context_.holds().signaled(fence, value, arrived);
     return true;
 }
 
@@ -977,7 +996,7 @@ ReplayResult MetalQueue::execute(std::span<const CommandList* const> lists, cons
     if (context_.is_device_lost()) {
         result = ReplayResult::unsupported;
     } else if (!(submit_ahead_on() && use_worker_) && !must_hold()) {
-        const std::uint64_t arrived = context_.refresh_clock().tick();
+        const std::uint64_t arrived = arrived_ = context_.refresh_clock().tick();
         Waits waits = take_waits();
         ++running_;
         state.unlock();
@@ -1024,13 +1043,14 @@ bool MetalQueue::signal(gpu::Fence* fence, std::uint64_t value, const PinFn& pin
         if (pin) op.pins.push_back(pin());
         hold(std::move(op));
     } else {
+        const std::uint64_t arrived = arrived_ = context_.refresh_clock().tick();
         Waits waits = take_waits();
         ++running_;
         state.unlock();
         std::uint64_t ticket = 0;
         {
             std::lock_guard exec(exec_mutex_);
-            ok = submit_signal(fence, value, waits, &ticket);
+            ok = submit_signal(fence, value, waits, &ticket, arrived);
         }
         state.lock();
         settle_waits(waits, ticket);
@@ -1152,7 +1172,7 @@ std::uint64_t MetalQueue::run(Deferred& op, Waits& waits) {
         break;
     }
     case Deferred::Kind::signal:
-        if (!submit_signal(op.fence, op.value, waits, &ticket))
+        if (!submit_signal(op.fence, op.value, waits, &ticket, op.arrived))
             std::fprintf(stderr, "[rt] d3d12-metal: a held Signal failed when it was released\n");
         break;
     case Deferred::Kind::call:
@@ -1161,7 +1181,21 @@ std::uint64_t MetalQueue::run(Deferred& op, Waits& waits) {
     case Deferred::Kind::marker:
         break;
     }
-    return std::max(ticket, submitted_);
+    return std::max<std::uint64_t>(ticket, submitted_);
+}
+
+// Whether the batch at the front had better wait a moment, until `until` at most (state_mutex_ held; only the worker
+// takes from the front): it needs a pass over the title's memory and the last one is only just over. Never while a
+// picture is on its way to the screen.
+bool MetalQueue::better_wait(std::int64_t& until) const {
+    const Deferred& op = ready_.front();
+    if (!pass_pace_on() || op.kind != Deferred::Kind::batch || stop_worker_ || context_.is_device_lost() ||
+        context_.pictures_waiting().load(std::memory_order_relaxed) > 0 || context_.passes_cover(op.arrived))
+        return false;
+    const std::uint64_t submitted = submitted_.load(std::memory_order_relaxed), done = completed();
+    const std::int64_t now = submit_phases::now_ns();
+    until = context_.pass_pace().due(now, submitted > done ? submitted - done : 0);
+    return now < until;
 }
 
 // Runs what release_ready handed over, in order. An operation counts as held (QueueHolds' count, oldest_held_seq for
@@ -1175,6 +1209,15 @@ void MetalQueue::worker_main() {
             std::unique_lock state(state_mutex_);
             work_cv_.wait(state, [this] { return stop_worker_ || !ready_.empty(); });
             if (ready_.empty()) return;
+            if (std::int64_t until = 0; better_wait(until)) {
+                const std::int64_t start = submit_phases::now_ns();
+                do {  // another queue's pass or picture is not announced here: look again every millisecond
+                    const std::int64_t left = until - submit_phases::now_ns();
+                    work_cv_.wait_for(state, std::chrono::nanoseconds(std::clamp<std::int64_t>(left, 1, 1'000'000)));
+                } while (better_wait(until));
+                context_.stats().paced.fetch_add(1, std::memory_order_relaxed);
+                context_.stats().paced_us.fetch_add(std::uint64_t(submit_phases::now_ns() - start) / 1000, std::memory_order_relaxed);
+            }
             op = std::move(ready_.front());
             ready_.pop_front();
             ++running_;
@@ -1219,7 +1262,8 @@ bool MetalQueue::release_ready() {
                (context_.is_device_lost() || !waits_pending(held_.front().waits, held_.front().wait_values))) {
             Deferred op = std::move(held_.front());
             held_.pop_front();
-            op.arrived = context_.refresh_clock().tick();
+            op.arrived = arrived_ = arrive_early_on() ? arrival(context_.refresh_clock(), context_.holds(), op.waits, arrived_, op.arrived)
+                                                      : context_.refresh_clock().tick();
             released = true;
             if (use_worker_) {
                 ready_.push_back(std::move(op));

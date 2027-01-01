@@ -35,6 +35,7 @@
 #include <shared_mutex>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace leonida {
@@ -211,6 +212,13 @@ public:
         if (before_execute_) before_execute_(arrived);
     }
     RefreshClock& refresh_clock() { return refresh_clock_; }
+    // Whether a batch that arrived then would go without a pass over the title's memory of its own, and how close passes may follow each
+    // other (refresh_order.h). Without the hook every batch is taken at once.
+    void set_passes_cover(std::function<bool(std::uint64_t)> fn) { passes_cover_ = std::move(fn); }
+    bool passes_cover(std::uint64_t arrived) const { return !passes_cover_ || passes_cover_(arrived); }
+    PassPace& pass_pace() { return pass_pace_; }
+    // Pictures handed over that their queue has not come to yet.
+    std::atomic<int>& pictures_waiting() { return pictures_waiting_; }
     using TableScanner = std::function<bool(std::uint64_t, std::uint32_t)>;
     void set_table_scanner(TableScanner scan) { table_scanner_ = std::move(scan); }
     bool scan_table(std::uint64_t va, std::uint32_t descriptors) const {
@@ -247,7 +255,8 @@ public:
     struct Stats {
         std::atomic<std::uint64_t> executes{0}, lists{0}, commands{0}, draws{0}, draws_skipped{0}, dispatches{0},
             dispatches_skipped{0}, copies{0}, clears{0}, barriers{0}, unsupported{0}, replay_us{0}, execute_us{0},
-            before_us{0}, holds{0}, presents{0}, composed_presents{0}, deferred_backed{0}, format_copies{0};
+            before_us{0}, holds{0}, presents{0}, composed_presents{0}, deferred_backed{0}, format_copies{0},
+            paced{0}, paced_us{0};  // batches that waited for others to share a pass with, and for how long
     };
     Stats& stats() { return stats_; }
     void note_unsupported(const char* what);
@@ -388,6 +397,9 @@ private:
     std::array<std::atomic<gpu::DescriptorHeap*>, bindless::binding_count> tables_{};
     std::function<void(std::uint64_t)> before_execute_;
     RefreshClock refresh_clock_;
+    PassPace pass_pace_;
+    std::atomic<int> pictures_waiting_{0};
+    std::function<bool(std::uint64_t)> passes_cover_;
     TableScanner table_scanner_;
     std::function<bool(std::uint64_t, std::uint32_t)> sample_table_;
     std::function<bool()> cpu_texture_publisher_;
@@ -733,10 +745,28 @@ public:
     std::uint64_t completed() const;
 
 private:
+    // Counts one more for as long as it lives.
+    class Counted {
+    public:
+        Counted() = default;
+        explicit Counted(std::atomic<int>& count) : count_(&count) { count.fetch_add(1, std::memory_order_relaxed); }
+        Counted(Counted&& other) noexcept : count_(std::exchange(other.count_, nullptr)) {}
+        Counted& operator=(Counted&& other) noexcept {
+            std::swap(count_, other.count_);
+            return *this;
+        }
+        ~Counted() {
+            if (count_) count_->fetch_sub(1, std::memory_order_relaxed);
+        }
+
+    private:
+        std::atomic<int>* count_ = nullptr;
+    };
     struct Deferred {
         enum class Kind : std::uint8_t { batch, signal, marker, call } kind = Kind::batch;
         std::uint64_t seq = 0;
-        std::uint64_t arrived = 0;  // when its waits were over (MetalContext::refresh_clock)
+        std::uint64_t arrived = 0;  // on MetalContext::refresh_clock: when it was handed over; once released, what arrival() says
+        Counted picture;            // of MetalContext::pictures_waiting
         std::vector<CommandList> lists;
         gpu::Fence* fence = nullptr;
         std::uint64_t value = 0;
@@ -759,7 +789,8 @@ private:
     };
 
     ReplayResult execute_now(std::span<const CommandList* const> lists, Waits& waits, std::uint64_t* ticket, std::uint64_t arrived);
-    bool submit_signal(gpu::Fence* fence, std::uint64_t value, Waits& waits, std::uint64_t* ticket);
+    bool submit_signal(gpu::Fence* fence, std::uint64_t value, Waits& waits, std::uint64_t* ticket, std::uint64_t arrived);
+    bool better_wait(std::int64_t& until) const;
     void consume_waits(Waits& waits);
     std::uint64_t arrive(Waits& waits);
     bool must_hold() const;
@@ -782,7 +813,9 @@ private:
     gpu::QueueType type_;
     std::unique_ptr<gpu::Queue> queue_;
     std::unique_ptr<gpu::Fence> progress_;
-    std::uint64_t submitted_ = 0, zeroed_seen_ = 0;
+    std::atomic<std::uint64_t> submitted_{0};
+    std::uint64_t zeroed_seen_ = 0;
+    std::uint64_t arrived_ = 0;  // state_mutex_: arrival() of the last operation that left held_
     // exec_mutex_: replay and submission to queue_ (lists_, submitted_), one at a time in queue order. state_mutex_:
     // everything below; never held while replaying when the release worker runs, so a Signal that releases held work
     // returns without waiting for it.

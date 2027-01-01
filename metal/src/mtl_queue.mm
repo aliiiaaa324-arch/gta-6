@@ -5,6 +5,7 @@
 #import <QuartzCore/QuartzCore.h>
 #include <mach/mach.h>
 #include <gta6rt/mach_vm_compat.h>
+#include <gta6rt/shortcut.hpp>
 #include <gta6rt/thread_rank.h>
 #include <pthread.h>
 #include <sys/stat.h>
@@ -2041,10 +2042,7 @@ private:
     // What the open encoder holds (bound_state.h): the pipeline, the fixed state, buffers and push data go to it only when they differ from
     // what is there. GTA6RT_METAL_STATE_CACHE=0 sets everything for every draw, as before.
     static bool state_cache_on() {
-        static const bool on = [] {
-            const char* v = std::getenv("GTA6RT_METAL_STATE_CACHE");
-            return !v || std::strcmp(v, "0") != 0;
-        }();
+        static const bool on = gta6rt::shortcut("GTA6RT_METAL_STATE_CACHE");
         return on;
     }
     BoundState held_{state_cache_on()};

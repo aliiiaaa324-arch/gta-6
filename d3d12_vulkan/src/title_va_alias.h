@@ -101,6 +101,19 @@ public:
         return true;
     }
 
+    // The range that holds `va`, [lo, hi), and where shaders reach `va`. False when none does: then the gap between two ranges (gap()).
+    bool way(std::uint64_t va, std::uint64_t& lo, std::uint64_t& hi, std::uint64_t& to) const {
+        Held range;
+        if (!held(va, range)) {
+            gap(va, lo, hi);
+            return false;
+        }
+        lo = range.start;
+        hi = range.end;
+        to = range.shader_va + (va - range.start);
+        return true;
+    }
+
     // Every range, in title-VA order (they never overlap): what a GPU pass that finds title addresses in memory
     // (the BLAS address of a TLAS build's instance descs) translates them with.
     struct Mapping {
@@ -320,7 +333,7 @@ public:
 
     std::size_t size() const { return count_.load(std::memory_order_acquire); }
     std::uint64_t invalidations() const { return invalidations_.load(std::memory_order_acquire); }
-    void note_translation(Kind kind) { translated_[kind].add(); }
+    void note_translation(Kind kind, std::uint64_t times = 1) { translated_[kind].add(times); }
     std::uint64_t translated(Kind kind) const { return translated_[kind].load(); }
     std::uint64_t untranslated(Kind kind) const { return untranslated_[kind].load(); }
 

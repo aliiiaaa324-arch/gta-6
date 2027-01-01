@@ -76,7 +76,7 @@ int main() {
         for (const char* size : {"240p", "270p", "360p", "480p", "540p", "720p"})
             for (const char* many : {"fewest", "few", "half", "all"})
                 for (const char* shadows : {"off", "near", "all"})
-                    for (const char* far : {"simplest", "simple", "all"})
+                    for (const char* far : {"least", "simplest", "simple", "all"})
                         CHECK(g.choose(std::string("lightest;size=") + size + ";people=" + many + ";cars=" + many + ";sun_shadows=" + shadows + ";far_models=" + far).empty());
         CHECK(g.choose("size=360p") == "" && drawn_size(g.drawn_scale(), 1920, 1080) == std::pair(640, 368));  // at most three times enlarged
         CHECK(drawn_size(g.drawn_scale(), 1280, 720) == std::pair(640, 368) && g.summary() == "render_lines 360");
@@ -98,6 +98,8 @@ int main() {
         CHECK(g.choose("lamps=off;lamps=near") == "" && held(g) == "lamp_views 3, lamp_distance 0.6");
         CHECK(g.choose("lightest;far_models=all;lamps=all") == "" && held(g) == "decal_dist 0.3, far_faces 5, queue_mask 0, sun_half 1");
         CHECK(g.choose("lightest;far_models=all") == "" && held(g) == "lamp_views 1, lamp_distance 0, decal_dist 0.3, far_faces 5, queue_mask 0, sun_half 1" && !g.detail_distance());
+        CHECK(g.choose("far_models=least") == "" && *g.detail_distance() == 0.25f &&
+              held(g) == "lod0 0.45, lod1 0.45, lod2 0.45, lod3 0.45, lod4 0.45, lod5 0.45, lod6 0.45, people_lod 0.4, vehicle_lod 0.4");
         CHECK(g.choose("game") == "" && held(g).empty());
         // Too heavy a scene: only what is asked to get lighter does, and nothing gets heavier than chosen by it.
         const auto lighter = [](const Graphics& g, int step) {
@@ -112,6 +114,8 @@ int main() {
         CHECK(g.choose("lightest;lighter=on;far_models=simplest;lamps=off;sun_shadows=near") == "" && *g.detail_distance(1) == 0.25f);
         CHECK(lighter(g, 1).find("lod3 0.6") != std::string::npos && lighter(g, 1).find("people_lod 0.5") != std::string::npos);
         CHECK(lighter(g, 3).find("lod3 0.5") != std::string::npos && lighter(g, 3).find("lamp_views 1, lamp_distance 0,") != std::string::npos && lighter(g, 3).find("cascades 241") != std::string::npos);
+        CHECK(g.choose("lightest;lighter=on;far_models=least;lamps=off;sun_shadows=near") == "" && lighter(g, 3).find("lod3 0.45") != std::string::npos &&
+              lighter(g, 3).find("vehicle_lod 0.4") != std::string::npos);
         CHECK(g.choose("lighter=on;lighter=off") == "" && lighter(g, 2).empty() && g.choose("lighter=2") == "lighter=2");
         CHECK(g.choose("lightest;cuts=off") == "" && g.summary().find("water_reflection_ssr") == std::string::npos);
         CHECK(g.choose("lightest;cuts=on") == "" && g.summary().find("water_reflection_ssr 0") != std::string::npos &&

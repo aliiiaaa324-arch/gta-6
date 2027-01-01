@@ -16,15 +16,15 @@ const std::vector<Changes> kMemory = {
 };
 const std::vector<Changes> kGpu = {
     {{"graphics", "lightest"}, {"size", "360p"}, {"enlarged", "720"}, {"sun_shadows", "off"}, {"lamps", "off"}, {"rays", "off"}, {"indirect", "off"}, {"far_models", "simplest"}},
-    {{"GTA6RT_METAL_SUBMIT_AHEAD", "0"}, {"GTA6RT_METAL_STAGE_ORDER", "0"}, {"upscaler", "metalfx-spatial"}},
+    {{"GTA6RT_METAL_SUBMIT_AHEAD", "0"}, {"LEONIDA_SHORTCUTS", "0"}, {"GTA6RT_METAL_STAGE_ORDER", "0"}, {"upscaler", "metalfx-spatial"}},
 };
 const std::vector<Changes> kStoodStill = {
     {{"GTA6RT_METAL_COMPILE_THREADS", "4"}, {"people", "fewest"}, {"cars", "fewest"}, {"detail", "0.25"}},
-    {{"GTA6RT_METAL_SUBMIT_AHEAD", "0"}},
+    {{"GTA6RT_METAL_SUBMIT_AHEAD", "0"}, {"LEONIDA_SHORTCUTS", "0"}},
 };
 const std::vector<Changes> kCrash = {
     {{"GTA6RT_FEX_TSO", "full"}},
-    {{"GTA6RT_METAL_SUBMIT_AHEAD", "0"}},
+    {{"GTA6RT_METAL_SUBMIT_AHEAD", "0"}, {"LEONIDA_SHORTCUTS", "0"}},
     {{"GTA6RT_METAL_PCACHE", "0"}, {"GTA6RT_METAL_START_AT_RECORD", "0"}},
 };
 

@@ -1,10 +1,11 @@
 # Leonida (iPhone)
 
 An iPhone app (arm64, Metal) that imports the game files you already own and starts an engine meant to run the Xbox Series
-build of the title: its x86-64 code goes through FEXCore, Direct3D 12 goes to Vulkan through MoltenVK, and the app draws on
-a Metal layer. Target phones: iPhone 17 Pro Max and iPhone 18 Pro Max. The MacBook route is in the [root README](../README.md).
+build of the title: its x86-64 code goes through FEXCore, Direct3D 12 goes to Metal (or, as a fallback, to Vulkan through MoltenVK),
+and the app draws on a Metal layer. Target phones: iPhone 17 Pro Max and iPhone 18 Pro Max. The MacBook route is in the [root README](../README.md).
 
-**The game does not run yet.** Nothing has run on a phone, no game frame has been drawn, and there is no frame-rate figure.
+**The game does not run yet.** On the one iPhone it was tried on (0.7.1) its code started and the screen stayed black: no game
+frame has been drawn on a phone, and there is no frame-rate figure from one.
 CI covers what a Mac runner and the iOS Simulator can: the app and the engine build for iOS arm64, FEXCore runs x86-64 test
 code, the engine's test programs pass, and `d3d12_vulkan/tests/xs_wall_test.cpp` calls the console's D3D12 objects as guest
 code over fake host objects. Not covered: `D3D12XboxCreateDevice` on a real Vulkan device (no test enters it), the first JIT setup

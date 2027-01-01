@@ -15,8 +15,8 @@ publisher.
 
 An app for the iPhone 17 Pro Max and the iPhone 18 Pro Max (arm64, Metal): [`ios/README.md`](ios/README.md) covers installing,
 signing, JIT and development. The app imports the game folder and starts an engine meant to run the executable through FEXCore and
-draw through MoltenVK. **The game does not run on it yet**: nothing has run on a phone and no game frame has been drawn. CI builds
-the unsigned IPAs and runs the engine's tests in the iOS Simulator.
+draw through Metal. **The game has not drawn a picture on a phone yet**: on the one iPhone it was tried on (0.7.1) its code started
+and the screen stayed black. CI builds the unsigned IPAs and runs the engine's tests in the iOS Simulator.
 
 ## MacBook (VIa)
 

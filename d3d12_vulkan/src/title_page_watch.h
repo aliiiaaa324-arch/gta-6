@@ -403,6 +403,14 @@ inline void note(const void* begin, std::size_t bytes) {
     s.pending.store(true, std::memory_order_release);
 }
 
+// Whether so many wait that they had better be taken before some are dropped.
+inline bool many() {
+    State& s = state();
+    if (!s.pending.load(std::memory_order_acquire)) return false;
+    std::lock_guard lock(s.mutex);
+    return s.overflow || s.ranges.size() >= 1024;
+}
+
 // The ranges noted since the last call; `overflow` says some were dropped.
 inline std::vector<std::pair<std::uintptr_t, std::uintptr_t>> take(bool& overflow) {
     State& s = state();

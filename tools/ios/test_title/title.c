@@ -72,7 +72,7 @@ static const Guid kFence = {0x0a753dcf, 0xc4d8, 0x4b91, {0xad, 0xf6, 0xbe, 0x5a,
 #define CALL0(ret, object, slot) (((ret(*)(void*))(*(void***)(object))[slot])(object))
 enum {
     kBlobPointer = 3, kBlobSize = 4, kResourceMap = 8, kHeapCpuStart = 9, kHeapGpuStart = 10, kAllocatorReset = 8,
-    kRelease = 2, kFenceValue = 8, kFenceEvent = 9, kQueueExecute = 10, kQueueSignal = 16, kQueuePresent = 32,
+    kRelease = 2, kFenceValue = 8, kFenceEvent = 9, kQueueExecute = 10, kQueueSignal = 16, kQueueWait = 17, kQueuePresent = 32,
     kDevQueue = 8, kDevAllocator = 9, kDevPipeline = 10, kDevList = 12, kDevHeap = 14, kDevIncrement = 15, kDevRoot = 16, kDevSrv = 18,
     kDevUav = 19, kDevRtv = 20, kDevCommitted = 27, kDevFence = 36, kDevQueueX = 48, kDevNative = 57, kDevCompute = 62, kDevListX = 73,
     kDevPlacedView = 70, kDevInterval = 78,
@@ -121,12 +121,13 @@ enum Step {
     kStepTexture, kStepCompute, kStepInterval, kStepFrame, kStepPresent, kStepWait, kStepThreads, kStepOrder, kStepLevels,
 };
 enum { kWidth = 1280, kHeight = 720, kTextW = 256, kTextH = 64, kPitch = 1024, kFrames = 2, kRgba8 = 28 };
-enum { kClear = 0, kDraw = 1, kNative = 2, kTexture = 4, kCompute = 8, kMemory = 16, kThreads = 32, kAll = 63, kLevels = 64, kBurst = 128, kLoad = 256, kWorld = 512 };
+enum { kClear = 0, kDraw = 1, kNative = 2, kTexture = 4, kCompute = 8, kMemory = 16, kThreads = 32, kAll = 63, kLevels = 64, kBurst = 128, kLoad = 256, kWorld = 512, kRhythm = 1024 };
 enum { kWorkers = 4, kJobs = 8, kTile = 32, kTurns = 2 * kFrames };
 enum { kSide = 1024, kPiece = 256, kBc1 = 71, kNextAt = 10, kLargestAt = 20, kCopyAt = 30 };  // pictures with levels, and what comes when
 enum { kSrvText = 0, kSrvWaves = 1, kUavWaves = 2, kSrvTiles = 3, kSrvLevels = kSrvTiles + kFrames * kJobs, kSrvTurns = kSrvLevels + 7 };
 enum { kFields = 24, kRowsOfField = 2, kColumns = 96, kDots = 8, kSrvDots = kSrvTurns + kTurns * kJobs };  // of the scene load
-enum { kViews = kSrvDots + kDots, kViewBytes = 32 };
+enum { kHops = 4, kUavHops = kSrvDots + kDots };  // of the scene rhythm
+enum { kViews = kUavHops + kHops, kViewBytes = 32 };
 enum { kWorldHeap = 38 << 20, kWorldViews = 11 << 20, kOfAList = 224 << 10, kViewsOfAList = 512, kApart = 4, kPagesApart = 256 };  // of the scene world
 
 int _fltused = 0;
@@ -700,10 +701,56 @@ static void change_world(u32 id) {
     for (u32 i = 0; i < 64; ++i) g_apart[id % kApart][(turn * 4099 + i * 65536) % (kPagesApart * kTilePage)] = (u8)turn;
 }
 
+// ---- rhythm: world, handed over as the retail title does it: a list at a time over the whole of a frame, between work of the thread that
+// hands them over, and what a list reads is written right before. Four times a frame the second queue does something after the first one's
+// work so far, and the first goes on after that.
+static struct { void *list, *allocator[kFrames], *texture; } g_hop[kHops];
+static void *g_there, *g_back;  // fences: the first queue's, the second's
+static volatile f32 g_thought;
+
+static void make_rhythm(void) {
+    i32 hr = CALL(i32, g_device, kDevFence, u64, u32, const Guid*, void**)(g_device, 0, 0, &kFence, &g_there);
+    need(hr >= 0 && g_there, kStepFence, "CreateFence", hr);
+    hr = CALL(i32, g_device, kDevFence, u64, u32, const Guid*, void**)(g_device, 0, 0, &kFence, &g_back);
+    need(hr >= 0 && g_back, kStepFence, "CreateFence", hr);
+    const UavDesc uav = {kRgba8, 4, {{0, 0}}};
+    for (u32 i = 0; i < kHops; ++i) {
+        g_hop[i].list = make_list(2, g_hop[i].allocator);
+        g_hop[i].texture = make_texture(kRgba8, 256, 256, 4, 0, kStepCompute);
+        CALL(void, g_device, kDevUav, void*, void*, const UavDesc*, u64)(g_device, g_hop[i].texture, 0, &uav, g_view_cpu + (kUavHops + i) * g_view_step);
+    }
+}
+static void think(void) {  // the same amount every time: how long it takes says what the processor had to spare
+    f32 sum = g_thought;
+    for (u32 i = 0; i < 120000; ++i) sum += wave((f32)i * 0.37f + sum * 0.001f);
+    g_thought = sum;
+}
+static void hop(u32 i) {
+    const u64 value = g_now.frame * kHops + i + 1;
+    begin(g_hop[i].list, g_hop[i].allocator[g_now.slot]);
+    barrier(g_hop[i].list, g_hop[i].texture, kSyncNone, kNoAccess, (u32)kAnyLayout, kSyncCompute, kUnorderedAccess, kUnordered);
+    CALL(void, g_hop[i].list, kListComputeRoot, void*)(g_hop[i].list, g_root);
+    CALL(void, g_hop[i].list, kListPipeline, void*)(g_hop[i].list, g_waves_pipeline);
+    CALL(void, g_hop[i].list, kListComputeTable, u32, u64)(g_hop[i].list, 2, g_view_gpu + (kUavHops + i) * g_view_step);
+    const Constants c = {g_now.seconds, 1, {0, 0, 0, 0}, 0, (u32)g_now.frame};
+    CALL(void, g_hop[i].list, kListComputeConstants, u32, u32, const void*, u32)(g_hop[i].list, 0, 8, &c, 0);
+    CALL(void, g_hop[i].list, kListDispatch, u32, u32, u32)(g_hop[i].list, 32, 32, 1);
+    end(g_hop[i].list);
+    i32 hr = CALL(i32, g_queue, kQueueSignal, void*, u64)(g_queue, g_there, value);
+    need(hr >= 0, kStepThreads, "Signal (queue slot 16)", hr);
+    hr = CALL(i32, g_waves_queue, kQueueWait, void*, u64)(g_waves_queue, g_there, value);
+    need(hr >= 0, kStepThreads, "Wait (queue slot 17)", hr);
+    CALL(void, g_waves_queue, kQueueExecute, u32, void* const*)(g_waves_queue, 1, &g_hop[i].list);
+    hr = CALL(i32, g_waves_queue, kQueueSignal, void*, u64)(g_waves_queue, g_back, value);
+    need(hr >= 0, kStepThreads, "Signal (queue slot 16)", hr);
+    hr = CALL(i32, g_queue, kQueueWait, void*, u64)(g_queue, g_back, value);
+    need(hr >= 0, kStepThreads, "Wait (queue slot 17)", hr);
+}
+
 // Two rows of the sea, the farthest first. Row and column stand on a plane under the eye; the height of the waves gives the colour.
 static void record_field(u32 id) {
     void* const list = g_field[id].list;
-    if (g_constants) change_world(id);
+    if (g_constants && !g_there) change_world(id);
     begin(list, g_field[id].allocator[g_now.slot]);
     draw_on(list, g_rtv_start + g_now.slot * g_rtv_step);
     Constants c = {g_now.seconds, (f32)kWidth / kHeight, {0, 0, 0, 0}, 0, (u32)g_now.frame};
@@ -808,7 +855,14 @@ static void submit_threads(u64 frame, u32 slot, f32 seconds) {
     end(g_end_list);
     if (g_dot_pipeline) {  // each list in a submission of its own
         CALL(void, g_queue, kQueueExecute, u32, void* const*)(g_queue, 1, &g_list);
-        for (u32 id = 0; id < kFields; ++id) CALL(void, g_queue, kQueueExecute, u32, void* const*)(g_queue, 1, &g_field[id].list);
+        for (u32 id = 0; id < kFields; ++id) {
+            if (g_there) {
+                think();
+                change_world(id);
+            }
+            CALL(void, g_queue, kQueueExecute, u32, void* const*)(g_queue, 1, &g_field[id].list);
+            if (g_there && id % (kFields / kHops) == kFields / kHops - 1) hop(id / (kFields / kHops));
+        }
         CALL(void, g_queue, kQueueExecute, u32, void* const*)(g_queue, 1, &g_end_list);
         return;
     }
@@ -962,7 +1016,7 @@ void start(void) {
                       : is(name, "texture") ? kDraw | kTexture : is(name, "memory") ? kDraw | kTexture | kMemory
                       : is(name, "compute") ? kDraw | kCompute : is(name, "threads") ? kDraw | kCompute | kThreads
                       : is(name, "levels") ? kDraw | kLevels : is(name, "burst") ? kDraw | kBurst : is(name, "load") ? kAll | kLoad
-                      : is(name, "world") ? kAll | kLoad | kWorld : kAll;
+                      : is(name, "world") ? kAll | kLoad | kWorld : is(name, "rhythm") ? kAll | kLoad | kWorld | kRhythm : kAll;
     const u64 frames = number_of(line, "frames="), milliseconds = number_of(line, "seconds=") * 1000;
     say("scene ", scene, 10);
     make_device();
@@ -970,6 +1024,7 @@ void start(void) {
     if (scene & kThreads) make_threads();
     if (scene & kLoad) make_dots();
     if (scene & kWorld) make_world();
+    if (scene & kRhythm) make_rhythm();
     if (scene & kBurst) make_burst();
 
     i32 hr = CALL(i32, g_device, kDevInterval, void*, u32, u32, u32)(g_device, 0, 16667, 1, 0);

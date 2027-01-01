@@ -29,6 +29,7 @@
 #include <gta6rt/frame_adapter.hpp>  // arm64: the thunks that make the tables below callable by a translated title
 #include <gta6rt/isa.h>
 #include <gta6rt/range_memo.hpp>
+#include <gta6rt/shortcut.hpp>
 #ifdef __APPLE__
 #include <dlfcn.h>  // dladdr: the slot census tells this layer's objects from the title's
 #include <os/os_sync_wait_on_address.h>
@@ -4517,7 +4518,7 @@ void note_bundle_value_op(ConsoleValueOp op) {
 #if !defined(__x86_64__)
 // arm64: GTA6RT_XS_FAST_LISTS=0 sends every list call through the COM layer's typed handler, as all of them went before.
 bool fast_lists() {
-    static const bool on = [] { const char* v = std::getenv("GTA6RT_XS_FAST_LISTS"); return !(v && *v == '0'); }();
+    static const bool on = gta6rt::shortcut("GTA6RT_XS_FAST_LISTS");
     return on;
 }
 

@@ -54,6 +54,7 @@
 #include "../src/quad_index_expand.h"
 #include "../src/rect_list_geometry.h"
 #include "../src/buffer_va_index.h"
+#include "../src/address_stretches.h"
 #include "../src/depth24.h"
 #include "../src/local_diagnostics.h"
 #include "../src/fsdraw_probe.h"  // LOCAL DIAGNOSTIC
@@ -119,6 +120,7 @@
 #include <malloc/malloc.h>
 #include <gta6rt/os.h>
 #include <gta6rt/shader_maker.h>
+#include <gta6rt/shortcut.hpp>
 
 namespace d3m {
 std::uint64_t early_arena_reservation(std::uint64_t* end);  // platform/register_metal.cpp
@@ -5282,6 +5284,119 @@ struct DeviceState {
         return false;
     }
 
+    // GTA6RT_METAL_SLOT_QUICK (1 by default; 0: off; verify: the long way is gone all the same and its words are used, a difference is
+    // counted): a changed slot of a resource heap is settled without a lock where that is known already (address_stretches.h): a T# whose
+    // view is there, a V# half into a stretch of addresses that another one of this refresh was found to be in, or into one that names
+    // nothing. What was found of addresses holds as long as refresh_free_ranges do, and for the reason given there: a V# the scan read names
+    // memory, a window or a buffer that was there before the scan, and a stretch is looked up after it. One whose window or buffer went
+    // since is found by the live re-fix, like any other slot.
+    static int slot_quick_mode() {
+        static const int mode = [] {
+            const char* v = std::getenv("GTA6RT_METAL_SLOT_QUICK");
+            return v && std::strcmp(v, "verify") == 0 ? 2 : gta6rt::shortcut("GTA6RT_METAL_SLOT_QUICK") ? 1 : 0;
+        }();
+        return mode;
+    }
+    leonida::AddressStretches refresh_ways;  // console_heap_mutex, as the rest of these
+    leonida::KnownViews known_views;         // of image_entries; erased under descriptor_mutex
+    bool refresh_quick = false;
+    std::uint64_t refresh_quick_halves = 0, refresh_notes = 0;  // in this refresh: V# halves the quick way settled, and looks for a stretch
+    struct QuickStats {
+        std::uint64_t views = 0, buffers = 0, translated = 0, slow = 0, kept = 0;
+    } quick_stats;  // since the last log line
+    std::uint64_t quick_checked = 0, quick_differ = 0;
+    std::chrono::steady_clock::time_point quick_log{};
+    static std::uint64_t vsharp_base(const std::uint32_t* half) {
+        return std::uint64_t(half[0]) | (std::uint64_t(half[1] & 0xffff) << 32);
+    }
+    static std::uint64_t vsharp_bytes(const std::uint32_t* half) {
+        const std::uint32_t stride = (half[1] >> 16) & 0x3fffu;
+        return std::uint64_t(half[2]) * (stride ? stride : 1);
+    }
+    // What fix_vsharp would make of `half`, where a stretch says it.
+    bool quick_half(std::uint32_t* half, VsharpResult& result) {
+        if ((half[3] >> 30) || !half[2]) {
+            result = VsharpResult::unchanged;
+            return true;
+        }
+        const std::uint64_t base = vsharp_base(half);
+        if (base && !refresh_ways.nothing(base)) {
+            const leonida::AddressStretch* const way = refresh_ways.find(base, vsharp_bytes(half));
+            if (!way) return false;
+            if (!way->nothing) {
+                const std::uint64_t to = base + way->add;
+                quick_stats.translated += way->add != 0;
+                if ((to & leonida::stretch::kBits) == base) {
+                    result = VsharpResult::unchanged;
+                    return true;
+                }
+                half[0] = std::uint32_t(to);
+                half[1] = (half[1] & 0xffff0000u) | std::uint32_t((to >> 32) & 0xffff);
+                result = VsharpResult::rebased;
+                return true;
+            }
+        }
+        half[0] = half[1] = half[2] = 0;
+        result = VsharpResult::empty;
+        return true;
+    }
+    // fix_vsharp made `out` of `in`: how far on either side of its address that is so. Not where such answers are of no use.
+    void note_way(const std::uint32_t* in, const std::uint32_t* out, VsharpResult result) {
+        const std::uint64_t base = vsharp_base(in);
+        if ((in[3] >> 30) || !in[2] || !base || (refresh_notes >= 256 && refresh_quick_halves < refresh_notes)) return;
+        ++refresh_notes;
+        auto& aliases = leonida::title_va_aliases();
+        leonida::AddressSpan ways;
+        std::uint64_t to = 0;
+        const bool aliased = aliases.way(base, ways.lo, ways.hi, to);
+        if (result == VsharpResult::empty) {
+            if (aliased) return;
+            for (const auto& [from, end] : refresh_free_ranges) {
+                if (base - from >= end - from) continue;
+                refresh_ways.keep(base, leonida::nothing_around(base, {from, end}, ways, arena.address,
+                                                                [&](std::uint64_t at, std::uint64_t& lo, std::uint64_t& hi) {
+                                                                    std::lock_guard lock(backing_mutex);
+                                                                    return gpu_backings.gap(at, lo, hi);
+                                                                }));
+                ++quick_stats.kept;
+                return;
+            }
+            return;
+        }
+        const std::uint64_t bytes = vsharp_bytes(in);
+        leonida::BufferVaIndex<std::uint64_t>::Hit buffer{};
+        {
+            std::lock_guard lock(backing_mutex);
+            const auto covered = [&](std::uint64_t offset) {
+                return gpu_backings.find(arena.address + offset, buffer, bytes) && bytes <= buffer.size - (arena.address + offset - buffer.start);
+            };
+            if (!aliased) {
+                const bool sign = base & leonida::stretch::kSign;
+                to = sign && signed_vsharp_offsets() ? base | ~leonida::stretch::kBits : base;
+                if (!covered(to) && !(sign && covered(to = base | ~leonida::stretch::kBits))) return;
+            } else if (!covered(to)) {
+                return;
+            }
+        }
+        if (((to ^ vsharp_base(out)) & leonida::stretch::kBits) != 0) return;  // the tables changed since
+        refresh_ways.keep(base, leonida::way_around(base, to, ways, arena.address, {buffer.start, buffer.start + buffer.size},
+                                                    signed_vsharp_offsets() ? leonida::stretch::kBits / 2 : leonida::stretch::kBits));
+        ++quick_stats.kept;
+    }
+    void quick_report() {
+        const auto now = std::chrono::steady_clock::now();
+        if (quick_log == std::chrono::steady_clock::time_point{}) quick_log = now;
+        if (now - quick_log < std::chrono::seconds(10)) return;
+        quick_log = now;
+        leonida::title_va_aliases().note_translation(leonida::TitleVaAliases::table_view, quick_stats.translated);
+        std::fprintf(stderr, "[rt] d3d12-metal: changed heap slots (last 10 s): %llu views and %llu slots of buffers settled the quick way, %llu the "
+                             "long way; %llu stretches of addresses looked up; so far %llu verified, %llu differ\n",
+                     static_cast<unsigned long long>(quick_stats.views), static_cast<unsigned long long>(quick_stats.buffers),
+                     static_cast<unsigned long long>(quick_stats.slow), static_cast<unsigned long long>(quick_stats.kept),
+                     static_cast<unsigned long long>(quick_checked), static_cast<unsigned long long>(quick_differ));
+        quick_stats = {};
+    }
+
     uint64_t vsharp_address(uint64_t base, uint64_t bytes, leonida::TitleVaAliases::Kind kind = leonida::TitleVaAliases::created_view,
                             bool make_window = true, bool try_geometry = false, bool title_first = false,
                             bool soft = vsharp_title_soft()) {
@@ -5869,6 +5984,7 @@ struct DeviceState {
             }
             bool empty() const { return !count; }
             std::size_t size() const { return count; }
+            bool test(std::uint32_t slot) const { return slot / 64 < words.size() && ((words[slot / 64] >> (slot & 63)) & 1); }
             // The first member at or after `slot`, or SIZE_MAX.
             std::size_t next_from(std::size_t slot) const {
                 std::size_t w = slot / 64;
@@ -5962,18 +6078,78 @@ struct DeviceState {
         return true;
     }
 
+    // Writes a slot's fixed words where shaders read them, and what the heap keeps of it. `changed`: the title just wrote it, so that what was
+    // filed of it before says nothing.
+    void store_console_slot(ConsoleHeap& heap, std::size_t slot, const std::uint32_t* w, bool main_empty, bool counter_empty, bool changed) {
+        if (main_empty || counter_empty) {
+            ++heap.unbacked;
+            if (changed || !heap.empty_slots.test(std::uint32_t(slot)))
+                wake_note(heap, std::uint32_t(slot),
+                          reinterpret_cast<const std::uint32_t*>(heap.previous + slot * kDescriptorSize), main_empty,
+                          counter_empty);
+            heap.empty_slots.insert(std::uint32_t(slot));
+        } else if (!heap.empty_slots.empty()) {
+            heap.empty_slots.erase(std::uint32_t(slot));
+        }
+        std::memcpy(heap.copy + slot * kDescriptorSize, w, kDescriptorSize);
+        const bool live = leonida::ConsoleHeapVsharpSlots::is_live_vsharp(w);
+        heap.live_vsharps.set(slot, live);
+        if (live && heap.resource_heap) heap.refix_touched.insert(std::uint32_t(slot));
+    }
+
+    // The slot settled the quick way (slot_quick_mode); false, with nothing done, when that takes more.
+    bool quick_console_slot(ConsoleHeap& heap, std::size_t slot, bool changed) {
+        leonida::KnownViews::Words w;
+        std::memcpy(w.data(), heap.previous + slot * kDescriptorSize, kDescriptorSize);
+        if (w[3] >> 30) {
+            if (!known_views.holds(w)) return false;
+            ++quick_stats.views;
+            ++heap.images[unsigned(TitleImage::known)];
+            store_console_slot(heap, slot, w.data(), false, false, changed);
+            return true;
+        }
+        VsharpResult result, counter;
+        if (!quick_half(w.data(), result) || !quick_half(w.data() + 4, counter)) return false;
+        ++quick_stats.buffers;
+        refresh_quick_halves += 2;
+        heap.vsharps += result == VsharpResult::rebased;
+        store_console_slot(heap, slot, w.data(), result == VsharpResult::empty, counter == VsharpResult::empty, changed);
+        return true;
+    }
+    // GTA6RT_METAL_SLOT_QUICK=verify: what the quick way would have made of `in` is what the long way made of it, `out`.
+    void check_quick_slot(std::size_t slot, const std::uint32_t* in, const std::uint32_t* out, VsharpResult result, VsharpResult counter) {
+        std::uint32_t w[kDescriptorSize / 4];
+        std::memcpy(w, in, kDescriptorSize);
+        VsharpResult quick_result, quick_counter;
+        if (!quick_half(w, quick_result) || !quick_half(w + 4, quick_counter)) return;
+        refresh_quick_halves += 2;
+        ++quick_checked;
+        if (!std::memcmp(w, out, kDescriptorSize) && quick_result == result && quick_counter == counter) return;
+        if (quick_differ++ < 8)
+            std::fprintf(stderr, "[rt] d3d12-metal: heap slot %zu, %08x %08x %08x %08x %08x %08x %08x %08x: the quick way makes %08x %08x %08x and "
+                                 "%08x %08x %08x of it (%d, %d), the long way %08x %08x %08x and %08x %08x %08x (%d, %d)\n",
+                         slot, in[0], in[1], in[2], in[3], in[4], in[5], in[6], in[7], w[0], w[1], w[2], w[4], w[5], w[6], int(quick_result),
+                         int(quick_counter), out[0], out[1], out[2], out[4], out[5], out[6], int(result), int(counter));
+    }
+
     // Slot `slot` of a heap copy, as the title wrote it, fixed up as described above. True when it is settled: not a
     // T# whose texture is still to come, nor a V# into the title's memory that got no copy.
     bool fix_console_slot(ConsoleHeap& heap, std::size_t slot) {
+        if (refresh_quick && slot_quick_mode() == 1 && !heap.vsharp_memo_bypass && quick_console_slot(heap, slot, false)) return true;
+        return fix_console_slot_fully(heap, slot, false);
+    }
+    bool fix_console_slot_fully(ConsoleHeap& heap, std::size_t slot, bool changed) {
         std::uint32_t w[kDescriptorSize / 4];
         std::memcpy(w, heap.previous + slot * kDescriptorSize, kDescriptorSize);
-        bool settled = true, empty = false, main_empty = false, counter_empty = false;
+        bool settled = true, main_empty = false, counter_empty = false;
+        ++quick_stats.slow;
         if (!(w[3] >> 30)) {
             const auto path = heap.scratch ? VsharpPath::scratch : VsharpPath::shadow;
             VsharpResult result, counter;
+            const bool quick = refresh_quick && !heap.vsharp_memo_bypass;
+            std::uint32_t in[kDescriptorSize / 4];
+            std::memcpy(in, w, kDescriptorSize);
             if (!vsharp_memo_find(heap, w, result, counter)) {
-                std::uint32_t in[kDescriptorSize / 4];
-                std::memcpy(in, w, kDescriptorSize);
                 const int xmemo = vsharp_xmemo_mode();
                 std::uint64_t env[5];
                 const bool reused = xmemo && heap.resource_heap && !heap.vsharp_memo_bypass &&
@@ -5998,22 +6174,26 @@ struct DeviceState {
                         vsharp_xmemo_keep(heap, in, w, result, counter, env);
                     }
                 }
+                if (quick) {
+                    if (slot_quick_mode() == 2) check_quick_slot(slot, in, w, result, counter);
+                    note_way(in, w, result);
+                    note_way(in + 4, w + 4, counter);
+                }
                 vsharp_memo_keep(heap, in, w, result, counter);
             }
             if (result == VsharpResult::rebased) ++heap.vsharps;
             main_empty = result == VsharpResult::empty;
             counter_empty = counter == VsharpResult::empty;
-            if (main_empty || counter_empty) {
-                ++heap.unbacked;
-                empty = true;
-            }
         } else {
             leonida::gfx10::ImageWords words;
             std::memcpy(words.data(), w, sizeof(words));
             if (leonida::gfx10::is_image(words)) {
                 const char* why = nullptr;
+                const std::uint32_t erased = known_views.before(words);
                 const TitleImage result = bind_title_image(*this, words, &why);
-                if (result == TitleImage::unknown || result == TitleImage::refused) {
+                if (result == TitleImage::known) {
+                    known_views.keep(words, erased);
+                } else if (result == TitleImage::unknown || result == TitleImage::refused) {
                     note_refused_tsharp(heap, slot * kDescriptorSize, words, why);
                     if (result == TitleImage::refused)
                         ++heap.refused_reasons[why ? why : "?"];
@@ -6026,19 +6206,7 @@ struct DeviceState {
                 std::memset(w, 0, 16);
             }
         }
-        if (empty) {
-            if (heap.empty_slots.next_from(slot) != slot)
-                wake_note(heap, std::uint32_t(slot),
-                          reinterpret_cast<const std::uint32_t*>(heap.previous + slot * kDescriptorSize), main_empty,
-                          counter_empty);
-            heap.empty_slots.insert(std::uint32_t(slot));
-        } else if (!heap.empty_slots.empty()) {
-            heap.empty_slots.erase(std::uint32_t(slot));
-        }
-        std::memcpy(heap.copy + slot * kDescriptorSize, w, kDescriptorSize);
-        const bool live = leonida::ConsoleHeapVsharpSlots::is_live_vsharp(w);
-        heap.live_vsharps.set(slot, live);
-        if (live && heap.resource_heap) heap.refix_touched.insert(std::uint32_t(slot));
+        store_console_slot(heap, slot, w, main_empty, counter_empty, changed);
         return settled;
     }
 
@@ -6221,6 +6389,7 @@ struct DeviceState {
             std::memcpy(heap.copy + offset, heap.input + offset, end - offset);
             return;
         }
+        const bool quick = refresh_quick && slot_quick_mode() == 1;
         for (std::size_t at = offset & ~std::size_t(kDescriptorSize - 1); at + kDescriptorSize <= end;
              at += kDescriptorSize) {
             const std::size_t slot = at / kDescriptorSize;
@@ -6239,8 +6408,7 @@ struct DeviceState {
                 }
                 continue;
             }
-            heap.empty_slots.erase(std::uint32_t(slot));
-            if (fix_console_slot(heap, slot)) {
+            if (quick ? quick_console_slot(heap, slot, true) || fix_console_slot_fully(heap, slot, true) : fix_console_slot_fully(heap, slot, true)) {
                 heap.retry[slot] = 0;
             } else if (!heap.retry[slot]) {
                 heap.retry[slot] = 1;
@@ -6563,6 +6731,9 @@ struct DeviceState {
         }
         vsharp_memo_clear(heap);
         refresh_free_ranges.clear();
+        refresh_ways.clear();
+        refresh_quick = slot_quick_mode() && heap.resource_heap && !vsharp_title_first() && !vsharp_title_soft() && !geometry.cap();
+        refresh_quick_halves = refresh_notes = 0;
         console_refresh_thread = true;
         struct RefreshThread {
             ~RefreshThread() { console_refresh_thread = false; }
@@ -6590,6 +6761,8 @@ struct DeviceState {
             if (mode != Refix::none) {
                 const bool partial = mode == Refix::limited;
                 refresh_free_ranges.clear();
+                refresh_ways.clear();
+                refresh_quick_halves = refresh_notes = 0;
                 vsharp_memo_clear(heap);
                 // Even an unchanged title slot may name a buffer released since the last submission.
                 // Walk the host-RAM V# bitset instead of reading every slot of `heap.copy` (which may be uncached WC VRAM).
@@ -6708,6 +6881,7 @@ struct DeviceState {
         if (!heap.retries.empty()) retry_console_slots(heap);
         wake_report(heap);
         retire_census_report();
+        quick_report();
         const auto t3 = clock::now();
         heap.pages_ms += ms(t0, t1);
         heap.fix_ms += ms(t1, t2);
@@ -6740,6 +6914,7 @@ struct DeviceState {
     }
     leonida::RefreshPasses heap_passes;
     std::uint64_t heap_shared_logged = 0, heap_shared_seen = 0;  // heap_passes.shared() at the last log line and refresh
+    std::uint64_t paced_logged = 0, paced_us_logged = 0;         // MetalContext::Stats::paced and paced_us at the last log line
     std::uint64_t heap_served = 1;  // submissions the refresh now running stands for, itself among them
     struct CombineStats {
         std::uint64_t refreshes = 0;
@@ -6830,6 +7005,10 @@ struct DeviceState {
             if (now - cs.log_time < std::chrono::seconds(10)) return;
             const std::uint64_t shared = heap_passes.shared(), covered = shared - heap_shared_logged;
             heap_shared_logged = shared;
+            const std::uint64_t paced = context->stats().paced.load(std::memory_order_relaxed),
+                                paced_us = context->stats().paced_us.load(std::memory_order_relaxed);
+            const std::uint64_t paced_now = paced - paced_logged, paced_us_now = paced_us - paced_us_logged;
+            paced_logged = paced, paced_us_logged = paced_us;
             const std::uint64_t arrivals = cs.refreshes + covered;
             const double n = double(std::max<std::uint64_t>(1, arrivals));
             std::uint64_t live_runs = 0, live_slots = 0;
@@ -6845,11 +7024,14 @@ struct DeviceState {
                          live_ms / double(std::max<std::uint64_t>(1, cs.refreshes)));
             std::fprintf(stderr,
                          "[rt] d3d12: console heap refreshes (%s): %llu submissions, %llu refreshes, %llu covered by a "
-                         "refresh that started after them; lock wait %.3f ms a submission (%.1f max), refresh %.3f ms; "
+                         "refresh that started after them, %llu waited %.3f ms each for others to share it with; lock wait %.3f ms "
+                         "a submission (%.1f max), refresh %.3f ms; "
                          "verify: %llu covered %llu stale slots, %llu control %llu stale, %llu slots compared, %llu pages "
                          "unreadable\n",
                          combine ? "combined" : "one a submission", static_cast<unsigned long long>(arrivals),
                          static_cast<unsigned long long>(cs.refreshes), static_cast<unsigned long long>(covered),
+                         static_cast<unsigned long long>(paced_now),
+                         double(paced_us_now) / 1000.0 / double(std::max<std::uint64_t>(1, paced_now)),
                          cs.wait_ms / n, cs.wait_max_ms, cs.refresh_ms / double(std::max<std::uint64_t>(1, cs.refreshes)),
                          static_cast<unsigned long long>(cs.verify_covered),
                          static_cast<unsigned long long>(cs.verify_covered_stale),
@@ -7956,6 +8138,7 @@ struct DeviceState {
             if (miss_feed_enabled()) note_fed_erasure(it->second, address, site, why);
             bindless->erase_key(it->second);
             release(entry->second);
+            known_views.erase(it->second);
             image_entries.erase(entry);
         }
         image_keys.erase(first, last);
@@ -13679,7 +13862,11 @@ public:
                 const std::uint64_t serial = phases::totals().present_serial.load(std::memory_order_relaxed);
                 full = refreshed_present_.exchange(serial, std::memory_order_relaxed) != serial;
             }
+            const bool own_pass = !state_.heap_passes.covers(arrived);
+            const std::int64_t began = own_pass ? phases::now_ns() : 0;
+            if (own_pass) state_.context->pass_pace().began();
             state_.refresh_shadows(arrived, full || per_frame < 2, full);
+            if (own_pass) state_.context->pass_pace().ended(began, phases::now_ns());
             // LEONIDA_GEOMETRY_ASYNC=1 (for runs that only need the title to go on): the geometry copies are brought
             // up to date on a worker of ours, started here and not waited for, instead of on the title's GPU submit
             // thread (speed-27: 230-330 ms a refresh after the load, a VirtualQuery and VirtualProtect per written
@@ -13707,6 +13894,8 @@ public:
             if (getenv_s(&length, text, "LEONIDA_TITLE_WINDOWS_MB") == 0 && length > 1)
                 state_.title_window_cap = std::strtoull(text, nullptr, 10) << 20;
         }
+        if (DeviceState::console_heap_combine())
+            state_.context->set_passes_cover([this](std::uint64_t arrived) { return state_.heap_passes.covers(arrived); });
         leonida::title_va_aliases().set_buffer_maker(this, [](void* device, std::uint64_t va, std::uint64_t bytes) {
             static_cast<std::remove_reference_t<decltype(*this)>*>(device)->make_title_buffer(va, bytes);
         });
@@ -16360,9 +16549,16 @@ public:
             stats.fill_ns += fill_ns;
             fill_pass_ns += fill_ns;
         };
+        // What was written and mapped since is held against every texture there is, 30,000 in a loaded world: twice a picture is enough for
+        // that where pictures take longer than two passes, and until then it waits where it was noted. The textures that ask for a visit
+        // and the sweep's share of the others get theirs in every pass. GTA6RT_METAL_TEXTURE_MATCH_PACE=0: every pass does all of it.
+        static const bool match_pace = gta6rt::shortcut("GTA6RT_METAL_TEXTURE_MATCH_PACE");
+        const bool match = title_match_pace_.due(std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count(),
+                                                 leonida::submit_phases::totals().present_serial.load(std::memory_order_relaxed)) ||
+                           !match_pace || leonida::title_texel_writes::many();
         bool overflow = false;
-        auto written = leonida::title_texel_writes::take(overflow);
-        const bool hooks_on = rt::d3d12_metal::title_hooks::enabled();
+        auto written = match ? leonida::title_texel_writes::take(overflow) : leonida::TitleWriteRanges{};
+        const bool hooks_on = match && rt::d3d12_metal::title_hooks::enabled();
         rt::d3d12_metal::title_hooks::Taken hooked;
         if (hooks_on) {
             stats.hook_ranges[rt::d3d12_metal::title_hooks::kTitle] += written.size();
@@ -16391,11 +16587,14 @@ public:
         // journal lost some changes, all are probed again, for whatever no change reports.
         constexpr auto kRetryAll = std::chrono::seconds(30);
         title_map_changes_.clear();
-        std::uint64_t map_now = 0;
-        bool map_all = !leonida::title_memory_map::changes_since(
-            title_map_generation_, map_now, 0, UINTPTR_MAX,
-            [&](std::uintptr_t from, std::uintptr_t to) { title_map_changes_.emplace_back(from, to); });
-        title_map_generation_ = map_now;
+        bool map_all = false;
+        if (match) {
+            std::uint64_t map_now = 0;
+            map_all = !leonida::title_memory_map::changes_since(
+                title_map_generation_, map_now, 0, UINTPTR_MAX,
+                [&](std::uintptr_t from, std::uintptr_t to) { title_map_changes_.emplace_back(from, to); });
+            title_map_generation_ = map_now;
+        }
         if (now - title_retry_all_ >= kRetryAll) map_all = true;
         if (map_all) title_retry_all_ = now;
         if (const std::uint64_t ms = wanted_retry_ms(); ms && now - title_wanted_retry_ >= std::chrono::milliseconds(ms)) {
@@ -16847,6 +17046,7 @@ private:
     TitleTextureStats title_stats_;                                 // under title_texture_mutex
     bool title_pass_ = false;                                      // in refresh_title_textures, likewise
     std::atomic<std::int64_t> title_refreshed_{0};                 // steady_clock ticks of the last pass
+    leonida::PicturePace title_match_pace_;                         // under title_texture_mutex
     std::atomic<std::uint64_t> mapped_checks_{0}, mapped_fills_{0}, mapped_passes_{0}, mapped_lock_missed_{0};
     std::int64_t mapped_logged_ = 0;                                // under title_texture_mutex
     std::atomic<std::uint64_t> refreshed_present_{~std::uint64_t(0)};  // LEONIDA_REFRESH_PER_FRAME: present of the last full refresh

@@ -15,6 +15,7 @@
 // `longest_` is the longest range indexed now, not the longest ever: a large buffer that is freed stops lengthening
 // later misses. A miss still walks every start within the longest live range below the VA.
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -87,6 +88,24 @@ public:
     bool covers(std::uint64_t va, std::uint64_t bytes) const {
         Hit hit{};
         return find(va, hit, bytes) && bytes <= hit.size - (va - hit.start);
+    }
+
+    // The addresses around `va`, [lo, hi), that no range holds (not always all of them below it). False when one holds `va`.
+    bool gap(std::uint64_t va, std::uint64_t& lo, std::uint64_t& hi) const {
+        auto it = ranges_.upper_bound({va, max_id()});
+        hi = it == ranges_.end() ? UINT64_MAX : it->first.first;
+        lo = 0;
+        while (it != ranges_.begin()) {
+            --it;
+            const std::uint64_t start = it->first.first, offset = va - start;
+            if (offset >= longest_) {  // this one and all that start lower end before va
+                lo = std::max(lo, start + longest_);
+                break;
+            }
+            if (offset < it->second) return false;
+            lo = std::max(lo, start + it->second);
+        }
+        return true;
     }
 
     std::size_t size() const { return ranges_.size(); }

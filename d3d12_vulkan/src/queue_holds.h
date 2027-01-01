@@ -51,7 +51,7 @@ public:
 
     void add_fence(Semaphore semaphore, std::uint64_t initial) {
         std::lock_guard lock(mutex_);
-        fences_[semaphore] = initial;
+        fences_[semaphore] = {initial, 0};
     }
 
     // The fence is gone. Operations that still reference it are dropped and reported (the COM layer keeps a fence
@@ -74,11 +74,23 @@ public:
     }
 
     // A Signal of `value` was submitted to the GPU (or the CPU set the fence). Call after the submission, with no
-    // queue lock held; then pump_ready() to release what it satisfied.
-    void signaled(Semaphore semaphore, std::uint64_t value) {
+    // queue lock held; then pump_ready() to release what it satisfied. `arrived`, where the owner counts such moments on a clock of its
+    // own: when everything had been written that comes before this Signal.
+    void signaled(Semaphore semaphore, std::uint64_t value, std::uint64_t arrived = 0) {
         std::lock_guard lock(mutex_);
         const auto it = fences_.find(semaphore);
-        if (it != fences_.end() && it->second < value) it->second = value;
+        if (it == fences_.end()) return;
+        if (it->second.value < value) it->second.value = value;
+        if (it->second.arrived < arrived) it->second.arrived = arrived;
+    }
+
+    // The latest `arrived` of this fence's Signals, 0 before the first. False for a semaphore it was never told about.
+    bool arrival(Semaphore semaphore, std::uint64_t& arrived) const {
+        std::lock_guard lock(mutex_);
+        const auto it = fences_.find(semaphore);
+        if (it == fences_.end()) return false;
+        arrived = it->second.arrived;
+        return true;
     }
 
     // A queue is about to submit a Signal of `value`; call inside the device submit lock, and record the value with
@@ -90,14 +102,14 @@ public:
     bool would_signal(Semaphore semaphore, std::uint64_t value) const {
         std::lock_guard lock(mutex_);
         const auto it = fences_.find(semaphore);
-        return it == fences_.end() || it->second < value;
+        return it == fences_.end() || it->second.value < value;
     }
 
     // true when no submitted Signal reaches `value` yet. Unknown semaphores are satisfied.
     bool pending(Semaphore semaphore, std::uint64_t value) const {
         std::lock_guard lock(mutex_);
         const auto it = fences_.find(semaphore);
-        return it != fences_.end() && it->second < value;
+        return it != fences_.end() && it->second.value < value;
     }
 
     void attach(Holder* holder) {
@@ -223,7 +235,10 @@ private:
 
     mutable std::mutex mutex_;  // leaf: fences_, holders_ and barriers_
     std::mutex pump_mutex_;     // one releasing thread; held across release_ready(), so detach() waits for it
-    std::unordered_map<Semaphore, std::uint64_t> fences_;
+    struct Reached {
+        std::uint64_t value = 0, arrived = 0;
+    };
+    std::unordered_map<Semaphore, Reached> fences_;
     std::vector<Holder*> holders_;
     std::deque<Barrier> barriers_;
     std::atomic<std::int64_t> held_{0};
