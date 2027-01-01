@@ -16,6 +16,9 @@
 // that makes a GPU copy for an address in the title's memory that has none yet, and a scanner that rewrites the
 // buffer V#s of a bound descriptor table before a submission. Without hooks the table only translates what was
 // added to it, so it is tested without a GPU (title_va_alias_test).
+//
+// The title's recording threads ask it for every root view, vertex and index buffer they bind, and what they ask rarely changes: the
+// threads remember their last answers (gta6rt/range_memo.hpp), and the hooks are read from a copy that is replaced, not from under a lock.
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -23,10 +26,14 @@
 #include <cstdint>
 #include <iterator>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <shared_mutex>
+#include <string>
 #include <utility>
 #include <vector>
+
+#include <gta6rt/range_memo.hpp>
 
 namespace leonida {
 
@@ -51,6 +58,7 @@ public:
         erase_overlapping(title_va, title_va + bytes);
         ranges_[title_va] = {title_va + bytes, shader_va};
         count_.store(ranges_.size(), std::memory_order_release);
+        range_versions_.changed(title_va, title_va + bytes);
         return true;
     }
 
@@ -67,36 +75,29 @@ public:
     void remove(std::uint64_t title_va, std::uint64_t shader_va) {
         std::unique_lock lock(mutex_);
         const auto it = ranges_.find(title_va);
-        if (it != ranges_.end() && it->second.shader_va == shader_va) {
-            ranges_.erase(it);
-            invalidations_.fetch_add(1, std::memory_order_release);
-        }
+        if (it == ranges_.end() || it->second.shader_va != shader_va) return;
+        const std::uint64_t end = it->second.end;
+        ranges_.erase(it);
+        invalidations_.fetch_add(1, std::memory_order_release);
         count_.store(ranges_.size(), std::memory_order_release);
+        range_versions_.changed(title_va, end);
     }
 
     // The address a shader must be given for `va` from the ranges added so far: translated inside one, unchanged
     // elsewhere. No copy is made here.
     std::uint64_t shader_va(std::uint64_t va, std::uint64_t bytes = 1) const {
-        if (!count_.load(std::memory_order_acquire)) return va;  // the common case: no title range at all
-        std::shared_lock lock(mutex_);
-        auto it = ranges_.upper_bound(va);
-        if (it == ranges_.begin()) return va;
-        --it;
-        if (va >= it->second.end || bytes > it->second.end - va) return va;
-        return it->second.shader_va + (va - it->first);
+        Held range;
+        if (!held(va, range) || bytes > range.end - va) return va;
+        return range.shader_va + (va - range.start);
     }
 
     // The range that holds `va`: true with `shader_va` what `va` becomes and `available` the bytes from `va` to the
     // range's end, all reached through the one copy. False when no range holds `va`.
     bool range_of(std::uint64_t va, std::uint64_t& shader_va, std::uint64_t& available) const {
-        if (!count_.load(std::memory_order_acquire)) return false;
-        std::shared_lock lock(mutex_);
-        auto it = ranges_.upper_bound(va);
-        if (it == ranges_.begin()) return false;
-        --it;
-        if (va >= it->second.end) return false;
-        shader_va = it->second.shader_va + (va - it->first);
-        available = it->second.end - va;
+        Held range;
+        if (!held(va, range)) return false;
+        shader_va = range.shader_va + (va - range.start);
+        available = range.end - va;
         return true;
     }
 
@@ -146,38 +147,26 @@ public:
         if (!va) return va;
         std::uint64_t to = shader_va(va);
         if (to != va) {
-            translated_[kind].fetch_add(1, std::memory_order_relaxed);
+            translated_[kind].add();
             return to;
         }
-        Resolver resolver;
-        void* context;
-        {
-            std::lock_guard lock(hook_mutex_);
-            resolver = resolver_;
-            context = hook_context_;
-        }
-        if (!resolver || !resolver(context, va, bytes, to)) return va;
-        (to != va ? translated_ : untranslated_)[kind].fetch_add(1, std::memory_order_relaxed);
+        const Hooks* hooks = hooks_.load(std::memory_order_acquire);
+        if (!hooks->resolver || !hooks->resolver(hooks->context, va, bytes, to)) return va;
+        (to != va ? translated_ : untranslated_)[kind].add();
         return to;
     }
 
     // Counts an address that the layer resolves through its buffer index instead (vertex and index views): only
     // whether it is in a title range.
     void note(std::uint64_t va, Kind kind) {
-        if (va && shader_va(va) != va) untranslated_[kind].fetch_add(1, std::memory_order_relaxed);
+        if (va && shader_va(va) != va) untranslated_[kind].add();
     }
 
     // Before a submission: the device rewrites the buffer V#s of the `descriptors` slots the root signature declares
     // for the table at `table_va` (a console VA in one of its shader-visible CBV/SRV/UAV heaps).
     void scan_table(std::uint64_t table_va, std::uint32_t descriptors) {
-        TableScanner scanner;
-        void* context;
-        {
-            std::lock_guard lock(hook_mutex_);
-            scanner = scanner_;
-            context = hook_context_;
-        }
-        if (scanner) scanner(context, table_va, descriptors);
+        const Hooks* hooks = hooks_.load(std::memory_order_acquire);
+        if (hooks->scanner) hooks->scanner(hooks->context, table_va, descriptors);
     }
 
     // The scan's cost, per ExecuteCommandLists that had tables to scan.
@@ -217,10 +206,15 @@ public:
             it = memory_.erase(it);
         }
         memory_[begin] = end;
+        memory_versions_.changed(begin, end);
     }
     void remove_title_memory(std::uint64_t base) {
         std::unique_lock lock(memory_mutex_);
-        memory_.erase(base);
+        const auto it = memory_.find(base);
+        if (it == memory_.end()) return;
+        const std::uint64_t end = it->second;
+        memory_.erase(it);
+        memory_versions_.changed(base, end);
     }
     // LOCAL DIAGNOSTIC (mem probe): every title range, [begin, end), in address order.
     std::vector<std::pair<std::uint64_t, std::uint64_t>> title_memory_ranges() const {
@@ -250,19 +244,15 @@ public:
     // ([real, real + bytes) is the layer heap's CPU memory). Returns how many slots it copied.
     using DescriptorSource = std::uint64_t (*)(void* context, std::uint8_t* real, std::size_t bytes);
     void set_descriptor_source(void* context, DescriptorSource source) {
-        std::lock_guard lock(hook_mutex_);
-        source_context_ = context;
-        source_ = source;
+        change_hooks([&](Hooks& h) {
+            h.source_context = context;
+            h.source = source;
+            return true;
+        });
     }
     void pull_descriptors(std::uint8_t* real, std::size_t bytes) {
-        DescriptorSource source;
-        void* context;
-        {
-            std::lock_guard lock(hook_mutex_);
-            source = source_;
-            context = source_context_;
-        }
-        if (source) pulled_.fetch_add(source(context, real, bytes), std::memory_order_relaxed);
+        const Hooks* hooks = hooks_.load(std::memory_order_acquire);
+        if (hooks->source) pulled_.fetch_add(hooks->source(hooks->source_context, real, bytes), std::memory_order_relaxed);
     }
     std::uint64_t pulled() const { return pulled_.load(std::memory_order_relaxed); }
 
@@ -283,44 +273,46 @@ public:
     // docs/re/answers.md).
     using BufferMaker = void (*)(void* context, std::uint64_t va, std::uint64_t bytes);
     void set_buffer_maker(void* context, BufferMaker maker) {
-        std::lock_guard lock(hook_mutex_);
-        maker_context_ = context;
-        maker_ = maker;
+        change_hooks([&](Hooks& h) {
+            h.maker_context = context;
+            h.maker = maker;
+            return true;
+        });
     }
     void clear_buffer_maker(void* context) {
-        std::lock_guard lock(hook_mutex_);
-        if (maker_context_ != context) return;
-        maker_context_ = nullptr;
-        maker_ = nullptr;
+        change_hooks([&](Hooks& h) {
+            if (h.maker_context != context) return false;
+            h.maker_context = nullptr;
+            h.maker = nullptr;
+            return true;
+        });
     }
     void want_buffer(std::uint64_t va, std::uint64_t bytes) {
         if (!va) return;
         std::uint64_t lo = 0, hi = 0;
         if (!title_memory(va, lo, hi)) return;
-        BufferMaker maker;
-        void* context;
-        {
-            std::lock_guard lock(hook_mutex_);
-            maker = maker_;
-            context = maker_context_;
-        }
-        if (maker) maker(context, va, bytes);
+        const Hooks* hooks = hooks_.load(std::memory_order_acquire);
+        if (hooks->maker) hooks->maker(hooks->maker_context, va, bytes);
     }
 
     // The first device to register keeps the hooks until it clears them.
     void set_hooks(void* context, Resolver resolver, TableScanner scanner) {
-        std::lock_guard lock(hook_mutex_);
-        if (hook_context_) return;
-        hook_context_ = context;
-        resolver_ = resolver;
-        scanner_ = scanner;
+        change_hooks([&](Hooks& h) {
+            if (h.context) return false;
+            h.context = context;
+            h.resolver = resolver;
+            h.scanner = scanner;
+            return true;
+        });
     }
     void clear_hooks(void* context) {
-        std::lock_guard lock(hook_mutex_);
-        if (hook_context_ != context) return;
-        hook_context_ = nullptr;
-        resolver_ = nullptr;
-        scanner_ = nullptr;
+        change_hooks([&](Hooks& h) {
+            if (h.context != context) return false;
+            h.context = nullptr;
+            h.resolver = nullptr;
+            h.scanner = nullptr;
+            return true;
+        });
     }
     // The resolver alone, for a device that scans its descriptor tables itself.
     void set_resolver(void* context, Resolver resolver) { set_hooks(context, resolver, nullptr); }
@@ -328,15 +320,64 @@ public:
 
     std::size_t size() const { return count_.load(std::memory_order_acquire); }
     std::uint64_t invalidations() const { return invalidations_.load(std::memory_order_acquire); }
-    void note_translation(Kind kind) { translated_[kind].fetch_add(1, std::memory_order_relaxed); }
-    std::uint64_t translated(Kind kind) const { return translated_[kind].load(std::memory_order_relaxed); }
-    std::uint64_t untranslated(Kind kind) const { return untranslated_[kind].load(std::memory_order_relaxed); }
+    void note_translation(Kind kind) { translated_[kind].add(); }
+    std::uint64_t translated(Kind kind) const { return translated_[kind].load(); }
+    std::uint64_t untranslated(Kind kind) const { return untranslated_[kind].load(); }
 
 private:
     struct Range {
         std::uint64_t end;        // exclusive
         std::uint64_t shader_va;  // what the range's first byte becomes
     };
+
+    // One range of the table as a thread keeps it; end 0: none there.
+    struct Held {
+        std::uint64_t start = 0, end = 0, shader_va = 0;
+    };
+    // The range that holds `va`. False when none does.
+    bool held(std::uint64_t va, Held& out) const {
+        if (!count_.load(std::memory_order_acquire)) return false;  // the common case: no title range at all
+        static thread_local gta6rt::RangeMemo<Held> memo;
+        if (const Held* known = memo.find(range_versions_, va)) {
+            out = *known;
+            return out.end != 0;
+        }
+        std::shared_lock lock(mutex_);
+        const auto next = ranges_.upper_bound(va);
+        const std::uint64_t after = next == ranges_.end() ? UINT64_MAX : next->first;
+        out = {};
+        std::uint64_t before = 0;
+        if (next != ranges_.begin()) {
+            const auto it = std::prev(next);
+            if (va < it->second.end) {
+                out = {it->first, it->second.end, it->second.shader_va};
+                memo.keep(range_versions_, va, out.start, out.end, out);
+                return true;
+            }
+            before = it->second.end;
+        }
+        if (after > va) memo.keep(range_versions_, va, before, after, out);
+        return false;
+    }
+
+    struct Hooks {
+        void* context = nullptr;
+        Resolver resolver = nullptr;
+        TableScanner scanner = nullptr;
+        void* maker_context = nullptr;
+        BufferMaker maker = nullptr;
+        void* source_context = nullptr;
+        DescriptorSource source = nullptr;
+    };
+    // `change` gets the hooks as they are and answers whether it changed them. Every copy stays until the table goes: a thread may still
+    // read an earlier one (a device sets and clears its hooks once).
+    template<class Change> void change_hooks(Change&& change) {
+        std::lock_guard lock(hook_mutex_);
+        auto next = std::make_unique<Hooks>(*hooks_.load(std::memory_order_relaxed));
+        if (!change(*next)) return;
+        hooks_.store(next.get(), std::memory_order_release);
+        hook_copies_.push_back(std::move(next));
+    }
 
     void erase_overlapping(std::uint64_t begin, std::uint64_t end) {
         auto it = ranges_.lower_bound(begin);
@@ -345,37 +386,56 @@ private:
             if (previous->second.end > begin) it = previous;
         }
         if (it != ranges_.end() && it->first < end) invalidations_.fetch_add(1, std::memory_order_release);
-        while (it != ranges_.end() && it->first < end) it = ranges_.erase(it);
+        while (it != ranges_.end() && it->first < end) {
+            range_versions_.changed(it->first, it->second.end);
+            it = ranges_.erase(it);
+        }
     }
 
     mutable std::shared_mutex mutex_;
     std::map<std::uint64_t, Range> ranges_;  // by title VA
+    gta6rt::RangeVersions range_versions_;   // raised with every change of ranges_, under mutex_
     std::atomic<std::size_t> count_{0};
     std::atomic<std::uint64_t> invalidations_{};
-    std::mutex hook_mutex_;
-    void* hook_context_ = nullptr;
-    void* maker_context_ = nullptr;
-    BufferMaker maker_ = nullptr;
-    Resolver resolver_ = nullptr;
-    TableScanner scanner_ = nullptr;
-    void* source_context_ = nullptr;
-    DescriptorSource source_ = nullptr;
+    std::mutex hook_mutex_;  // of those who change the hooks
+    Hooks no_hooks_;
+    std::atomic<const Hooks*> hooks_{&no_hooks_};
+    std::vector<std::unique_ptr<const Hooks>> hook_copies_;
     std::atomic<std::uint64_t> pulled_{0};
-    std::array<std::atomic<std::uint64_t>, kind_count> translated_{};
-    std::array<std::atomic<std::uint64_t>, kind_count> untranslated_{};
+    std::array<gta6rt::SpreadCount, kind_count> translated_{};
+    std::array<gta6rt::SpreadCount, kind_count> untranslated_{};
     std::atomic<std::uint64_t> scans_{0}, scan_ns_{0}, scan_max_ns_{0};
     bool find_title_memory(std::uint64_t va, std::uint64_t& lo, std::uint64_t& hi) const {
+        struct Memory {
+            std::uint64_t lo = 0, hi = 0;  // hi 0: not the title's
+        };
+        static thread_local gta6rt::RangeMemo<Memory> memo;
+        if (const Memory* known = memo.find(memory_versions_, va)) {
+            if (!known->hi) return false;
+            lo = known->lo;
+            hi = known->hi;
+            return true;
+        }
         std::shared_lock lock(memory_mutex_);
-        auto it = memory_.upper_bound(va);
-        if (it == memory_.begin()) return false;
-        --it;
-        if (va >= it->second) return false;
-        lo = it->first;
-        hi = it->second;
-        return true;
+        const auto next = memory_.upper_bound(va);
+        const std::uint64_t after = next == memory_.end() ? UINT64_MAX : next->first;
+        std::uint64_t before = 0;
+        if (next != memory_.begin()) {
+            const auto it = std::prev(next);
+            if (va < it->second) {
+                lo = it->first;
+                hi = it->second;
+                memo.keep(memory_versions_, va, lo, hi, {lo, hi});
+                return true;
+            }
+            before = it->second;
+        }
+        if (after > va) memo.keep(memory_versions_, va, before, after, {});
+        return false;
     }
 
     mutable std::shared_mutex memory_mutex_;
+    gta6rt::RangeVersions memory_versions_;          // raised with every change of memory_, under memory_mutex_
     std::map<std::uint64_t, std::uint64_t> memory_;  // the title's memory: base -> end
     std::vector<std::pair<std::uint64_t, std::uint64_t>> own_;  // port/: the layer's host mappings, [begin, end)
     std::uint64_t own_refused_ = 0;
@@ -387,8 +447,14 @@ public:
         if (!base || !bytes) return;
         std::unique_lock lock(memory_mutex_);
         own_.emplace_back(base, base + bytes);
-        for (auto it = memory_.begin(); it != memory_.end();)
-            it = it->first < base + bytes && base < it->second ? memory_.erase(it) : std::next(it);
+        for (auto it = memory_.begin(); it != memory_.end();) {
+            if (it->first >= base + bytes || base >= it->second) {
+                ++it;
+                continue;
+            }
+            memory_versions_.changed(it->first, it->second);
+            it = memory_.erase(it);
+        }
     }
     std::uint64_t own_refused() const {
         std::shared_lock lock(memory_mutex_);

@@ -73,13 +73,20 @@ int main() {
             return out;
         };
         Graphics g;
-        for (const char* size : {"360p", "480p", "540p", "720p"})
+        for (const char* size : {"240p", "270p", "360p", "480p", "540p", "720p"})
             for (const char* many : {"fewest", "few", "half", "all"})
                 for (const char* shadows : {"off", "near", "all"})
                     for (const char* far : {"simplest", "simple", "all"})
                         CHECK(g.choose(std::string("lightest;size=") + size + ";people=" + many + ";cars=" + many + ";sun_shadows=" + shadows + ";far_models=" + far).empty());
         CHECK(g.choose("size=360p") == "" && drawn_size(g.drawn_scale(), 1920, 1080) == std::pair(640, 368));  // at most three times enlarged
         CHECK(drawn_size(g.drawn_scale(), 1280, 720) == std::pair(640, 368) && g.summary() == "render_lines 360");
+        CHECK(g.choose("size=270p") == "" && drawn_size(g.drawn_scale(), 1280, 720) == std::pair(480, 272) && drawn_size(g.drawn_scale(), 1920, 1080) == std::pair(640, 368));
+        CHECK(g.choose("size=240p") == "" && drawn_size(g.drawn_scale(), 1280, 720) == std::pair(432, 240) && drawn_size(g.drawn_scale(), 1920, 1080) == std::pair(640, 368));
+        for (const auto& [w, h] : {std::pair(1280, 720), std::pair(1920, 1080), std::pair(2560, 1440), std::pair(1600, 736)})
+            for (int lines = 240; lines <= 1080; ++lines) {
+                const auto [width, height] = drawn_size(lines, w, h);
+                if (!(width * 3 >= w && height * 3 >= h && width <= w && height <= h && width % 16 == 0 && height % 16 == 0)) CHECK(!"a size MetalFX refuses");
+            }
         CHECK(g.choose("size=480p") == "" && drawn_size(g.drawn_scale(), 1920, 1080) == std::pair(848, 480) && drawn_size(g.drawn_scale(), 1280, 720) == std::pair(848, 480));
         CHECK(g.choose("size=540p") == "" && drawn_size(g.drawn_scale(), 1920, 1080) == std::pair(960, 544) && drawn_size(g.drawn_scale(), 1280, 720) == std::pair(960, 544));
         CHECK(g.choose("size=720p") == "" && drawn_size(g.drawn_scale(), 1920, 1080) == std::pair(1280, 720) && drawn_size(g.drawn_scale(), 1280, 720) == std::pair(1280, 720));
@@ -106,6 +113,10 @@ int main() {
         CHECK(lighter(g, 1).find("lod3 0.6") != std::string::npos && lighter(g, 1).find("people_lod 0.5") != std::string::npos);
         CHECK(lighter(g, 3).find("lod3 0.5") != std::string::npos && lighter(g, 3).find("lamp_views 1, lamp_distance 0,") != std::string::npos && lighter(g, 3).find("cascades 241") != std::string::npos);
         CHECK(g.choose("lighter=on;lighter=off") == "" && lighter(g, 2).empty() && g.choose("lighter=2") == "lighter=2");
+        CHECK(g.choose("lightest;cuts=off") == "" && g.summary().find("water_reflection_ssr") == std::string::npos);
+        CHECK(g.choose("lightest;cuts=on") == "" && g.summary().find("water_reflection_ssr 0") != std::string::npos &&
+              g.summary().find("directional_screen_space_shadow_quality 0") != std::string::npos && g.summary().find("texture_level_bias 1") != std::string::npos);
+        CHECK(g.choose("render_lines=239;cuts=2") == "render_lines=239; cuts=2");
         CHECK(g.choose("people=9;cars=some;traffic=0.5;size=100p") == "people=9; cars=some; size=100p" && held(g) == "traffic 0.5");
     }
     {  // back to the title's own while it runs

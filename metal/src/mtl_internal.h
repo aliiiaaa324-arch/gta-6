@@ -12,6 +12,8 @@
 #include "wire_ready.h"
 #include "work_order.h"
 
+#include <gta6rt/range_memo.hpp>
+
 #include <atomic>
 #include <condition_variable>
 #include <deque>
@@ -22,6 +24,7 @@
 #include <string>
 #include <span>
 #include <thread>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 #include <variant>
@@ -133,6 +136,7 @@ private:
     };
     mutable std::mutex mutex_;
     std::multimap<std::uint64_t, Entry> ranges_;
+    gta6rt::RangeVersions versions_;  // raised with every change of ranges_, under mutex_
     std::map<std::uint64_t, Freed> freed_;
     std::uint64_t base_ = 0, next_ = 0, end_ = 0, freed_bytes_ = 0, reused_ = 0, exhausted_ = 0;
 };
@@ -657,6 +661,9 @@ public:
 private:
     void push(Cmd&& cmd);
     DrawState& edit_state();
+    template <class T> void set_state(T DrawState::* member, const std::type_identity_t<T>& value) {
+        if (!((*state_).*member == value)) edit_state().*member = value;
+    }
     std::shared_ptr<const DrawState> snapshot();
     QueueType type_;
     std::vector<Cmd> commands_;

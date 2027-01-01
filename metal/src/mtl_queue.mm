@@ -1,4 +1,5 @@
 #include "mtl_internal.h"
+#include "bound_state.h"
 #include "poll_pace.h"
 
 #import <QuartzCore/QuartzCore.h>
@@ -2034,9 +2035,30 @@ private:
     void set_fixed_state(const DrawState& s, const RasterDesc& r, id<MTLDepthStencilState> ds, bool d24_fragment);
     bool bind_common(const DrawState& s, MetalRenderPipeline* p, bool rect);
     bool bind_tables(const DrawState& s, const StagePlan& plan, int stage);
-    std::vector<std::uint8_t> push_block(const DrawState& s, const RootLayout* fallback) const;
-    const std::uint8_t* stage_block(const std::vector<std::uint8_t>& block, const DrawState& s, const StagePlan& plan,
+    std::span<const std::uint8_t> push_block(const DrawState& s, const RootLayout* fallback);
+    const std::uint8_t* stage_block(std::span<const std::uint8_t> block, const DrawState& s, const StagePlan& plan,
                                     std::uint32_t stage, std::size_t& bytes);
+    // What the open encoder holds (bound_state.h): the pipeline, the fixed state, buffers and push data go to it only when they differ from
+    // what is there. GTA6RT_METAL_STATE_CACHE=0 sets everything for every draw, as before.
+    static bool state_cache_on() {
+        static const bool on = [] {
+            const char* v = std::getenv("GTA6RT_METAL_STATE_CACHE");
+            return !v || std::strcmp(v, "0") != 0;
+        }();
+        return on;
+    }
+    BoundState held_{state_cache_on()};
+    // False: the buffer was there already.
+    bool bind_buffer(BoundState::Stage stage, std::uint32_t index, id<MTLBuffer> buffer, std::uint64_t offset,
+                     std::uint64_t stride = BoundState::kNoStride);
+    void push_bytes(BoundState::Stage stage, std::uint32_t index, const void* data, std::size_t size);
+    bool bind_vertex_buffers(const DrawState& s, MetalRenderPipeline* p, const char* what);
+    // A kernel of the engine's own on the open compute encoder: it binds what it reads by itself, over what the title's dispatches left.
+    void own_kernel(id<MTLComputeCommandEncoder> e, id<MTLComputePipelineState> kernel) {
+        [e setComputePipelineState:kernel];
+        note_work(kernel);
+        held_.forget();
+    }
     bool discard_follows(const gpu::Resource* r) const;
     void forget_discards(bool compute);
     void dispatch(const CmdDispatch& c);
@@ -2080,6 +2102,7 @@ private:
         label_kind_ = kind;
         label_work_ = 0;
         label_first_ = label_last_ = nil;
+        label_pipeline_ = nullptr;
         label_first_name_.clear();
         label_last_name_.clear();
     }
@@ -2090,6 +2113,11 @@ private:
         label_last_ = pso;
     }
     void note_work(const PipelineCore* p, id pso) {
+        if (p && p == label_pipeline_ && pso == label_last_) {  // the pipeline of the draw before: noted then
+            ++label_work_;
+            return;
+        }
+        label_pipeline_ = p;
         note_work(pso);
         if (p && scratch_trace::on() && !p->trace_used.exchange(true))
             first_uses_.push_back(p->label_text + (p->trace_info.empty() ? "" : " {" + p->trace_info + "}"));
@@ -2121,6 +2149,7 @@ private:
     const char* label_kind_ = nullptr;
     std::uint32_t label_work_ = 0, label_index_ = 0;
     id label_first_ = nil, label_last_ = nil;
+    const PipelineCore* label_pipeline_ = nullptr;  // whose name label_last_name_ is
     std::string label_first_name_, label_last_name_;
     std::uint64_t scratch_total_ = 0, prepass_records_ = 0;
     std::uint32_t prepass_largest_ = 0;
@@ -2146,7 +2175,7 @@ private:
     leonida::WorkOrder::Slots prepass_ = 0;  // the encoder that made the next pass's indirect records
     std::vector<const void*> rp_targets_;
     std::vector<MetalDescriptorHeap*> cb_tables_;
-    std::vector<std::uint8_t> stage_block_;
+    std::vector<std::uint8_t> push_block_, stage_block_;
     MetalDevice::EncoderResources named_;
     std::uint64_t named_version_ = UINT64_MAX;
     template <class Name> void declare_named(Name name) {
@@ -2478,8 +2507,7 @@ void Encoder::copy_plane(const PlaneCopy& k) {
     };
     const auto convert_step = [&] {
         id<MTLComputeCommandEncoder> e = compute();
-        [e setComputePipelineState:kernel];
-        note_work(kernel);
+        own_kernel(e, kernel);
         const std::uint32_t n = w * h * layers;
         [e setBuffer:buffer offset:k.to_colour ? 0 : colour_at atIndex:0];
         [e setBuffer:buffer offset:k.to_colour ? colour_at : 0 atIndex:1];
@@ -2813,8 +2841,7 @@ void Encoder::visit(const Cmd& cmd) {
         } else {
             id<MTLComputeCommandEncoder> e = compute();
             id<MTLComputePipelineState> k = d_->builtin_kernel("gta6rt_fill_u32");
-            [e setComputePipelineState:k];
-            note_work(k);
+            own_kernel(e, k);
             const std::uint32_t words = std::uint32_t(c->size / 4);
             const std::uint32_t params[2] = {c->value, words};
             [e setBuffer:c->buffer->mtl() offset:c->offset atIndex:0];
@@ -2940,6 +2967,7 @@ id<MTLComputeCommandEncoder> Encoder::compute() {
         } else {
             compute_ = [cb_ computeCommandEncoderWithDispatchType:MTLDispatchTypeConcurrent];
         }
+        held_.forget();
         declare_named(compute_);
         work_ = q_->open_encoder(join_ || pass_serial() ? MetalQueue::Join::join : MetalQueue::Join::none);
         join_ = false;
@@ -3081,6 +3109,7 @@ void Encoder::begin_render(MTLRenderPassDescriptor* rp, std::uint32_t w, std::ui
         sa.endOfFragmentSampleIndex = local + 3;
     }
     render_ = [cb_ renderCommandEncoderWithDescriptor:rp];
+    held_.forget();
     declare_named(render_);
     pass_vis_ = vis;
     pass_w_ = w;
@@ -3290,11 +3319,57 @@ void Encoder::flush_clears() {
     active_ = saved;
 }
 
-std::vector<std::uint8_t> Encoder::push_block(const DrawState& s, const RootLayout* fallback) const {
+bool Encoder::bind_buffer(BoundState::Stage stage, std::uint32_t index, id<MTLBuffer> buffer, std::uint64_t offset, std::uint64_t stride) {
+    const BoundState::Set set = held_.buffer(stage, index, (__bridge const void*)buffer, offset, stride);
+    if (set == BoundState::Set::nothing) return false;
+    const bool all = set == BoundState::Set::all, strided = stride != BoundState::kNoStride;
+    switch (stage) {
+    case BoundState::vertex:
+        if (all && strided) [render_ setVertexBuffer:buffer offset:offset attributeStride:stride atIndex:index];
+        else if (all) [render_ setVertexBuffer:buffer offset:offset atIndex:index];
+        else if (strided) [render_ setVertexBufferOffset:offset attributeStride:stride atIndex:index];
+        else [render_ setVertexBufferOffset:offset atIndex:index];
+        break;
+    case BoundState::fragment:
+        if (all) [render_ setFragmentBuffer:buffer offset:offset atIndex:index];
+        else [render_ setFragmentBufferOffset:offset atIndex:index];
+        break;
+    case BoundState::kernel:
+        if (all) [compute_ setBuffer:buffer offset:offset atIndex:index];
+        else [compute_ setBufferOffset:offset atIndex:index];
+        break;
+    case BoundState::object:
+        if (all) [render_ setObjectBuffer:buffer offset:offset atIndex:index];
+        else [render_ setObjectBufferOffset:offset atIndex:index];
+        break;
+    case BoundState::mesh:
+        if (all) [render_ setMeshBuffer:buffer offset:offset atIndex:index];
+        else [render_ setMeshBufferOffset:offset atIndex:index];
+        break;
+    case BoundState::stages: break;
+    }
+    return true;
+}
+
+void Encoder::push_bytes(BoundState::Stage stage, std::uint32_t index, const void* data, std::size_t size) {
+    if (!held_.bytes(stage, index, data, size)) return;
+    switch (stage) {
+    case BoundState::vertex: [render_ setVertexBytes:data length:size atIndex:index]; break;
+    case BoundState::fragment: [render_ setFragmentBytes:data length:size atIndex:index]; break;
+    case BoundState::kernel: [compute_ setBytes:data length:size atIndex:index]; break;
+    case BoundState::object: [render_ setObjectBytes:data length:size atIndex:index]; break;
+    case BoundState::mesh: [render_ setMeshBytes:data length:size atIndex:index]; break;
+    case BoundState::stages: break;
+    }
+}
+
+// In push_block_, which stays: one is made for every draw.
+std::span<const std::uint8_t> Encoder::push_block(const DrawState& s, const RootLayout* fallback) {
     const MetalRootLayout* root = s.root ? s.root : static_cast<const MetalRootLayout*>(fallback);
     if (!root) return {};
     const RootLayoutDesc& rd = root->desc();
-    std::vector<std::uint8_t> block(rd.push_bytes, 0);
+    std::vector<std::uint8_t>& block = push_block_;
+    block.assign(rd.push_bytes, 0);
     std::memcpy(block.data(), s.user_data.data(), std::min<std::size_t>(rd.user_dwords * 4, rd.push_bytes));
     const std::size_t at = rd.user_dwords * 4;
     if (at + 16 <= block.size()) {
@@ -3306,7 +3381,7 @@ std::vector<std::uint8_t> Encoder::push_block(const DrawState& s, const RootLayo
 
 // A push struct longer than the root's block (a --draw-index library): the stage's draw-index words follow the block,
 // 0xFFFFFFFF where none were set (the library then takes its hash lookups).
-const std::uint8_t* Encoder::stage_block(const std::vector<std::uint8_t>& block, const DrawState& s, const StagePlan& plan,
+const std::uint8_t* Encoder::stage_block(std::span<const std::uint8_t> block, const DrawState& s, const StagePlan& plan,
                                          std::uint32_t stage, std::size_t& bytes) {
     bytes = block.size();
     if (plan.push_size <= block.size()) return block.data();
@@ -3326,34 +3401,46 @@ bool Encoder::bind_tables(const DrawState& s, const StagePlan& plan, int stage) 
             log("table binding %u is not set", binding);
             return false;
         }
-        switch (stage) {
-        case 0: [render_ setVertexBuffer:h->mtl() offset:0 atIndex:index]; break;
-        case 1: [render_ setFragmentBuffer:h->mtl() offset:0 atIndex:index]; break;
-        case 2: [compute_ setBuffer:h->mtl() offset:0 atIndex:index]; break;
-        case 3: [render_ setObjectBuffer:h->mtl() offset:0 atIndex:index]; break;
-        case 4: [render_ setMeshBuffer:h->mtl() offset:0 atIndex:index]; break;
+        // The command buffer names a table's memory once: a table the encoder holds already was noted when it was bound.
+        if (bind_buffer(BoundState::Stage(stage), index, h->mtl(), 0)) cb_tables_.push_back(h);
+    }
+    return true;
+}
+
+// The vertex buffers the pipeline's inputs read. `what` names the draw in the log when an address has no buffer (null: not logged).
+bool Encoder::bind_vertex_buffers(const DrawState& s, MetalRenderPipeline* p, const char* what) {
+    std::uint32_t done = 0;
+    for (const InputElement& e : p->desc().inputs) {
+        if (done >> e.slot & 1u) continue;
+        done |= 1u << e.slot;
+        const VertexBufferView& v = s.vertex_buffers[e.slot];
+        gpu::Buffer* b = nullptr;
+        std::uint64_t off = 0;
+        if (!d_->resolve_va(v.va, &b, &off)) {
+            if (what) log("%s: vertex buffer slot %u VA 0x%llx not resolved", what, e.slot, (unsigned long long)v.va);
+            return false;
         }
-        cb_tables_.push_back(h);
+        bind_buffer(BoundState::vertex, std::uint32_t(p->vertex_buffer_index(e.slot)), static_cast<MetalBuffer*>(b)->mtl(), off, v.stride);
     }
     return true;
 }
 
 void Encoder::set_fixed_state(const DrawState& s, const RasterDesc& r, id<MTLDepthStencilState> ds, bool d24_fragment) {
-    [render_ setDepthStencilState:ds];
-    [render_ setCullMode:r.cull == CullMode::none ? MTLCullModeNone
-                         : r.cull == CullMode::front ? MTLCullModeFront
-                                                     : MTLCullModeBack];
-    [render_ setFrontFacingWinding:r.front_ccw ? MTLWindingCounterClockwise : MTLWindingClockwise];
-    [render_ setTriangleFillMode:r.wireframe ? MTLTriangleFillModeLines : MTLTriangleFillModeFill];
-    if (d24_fragment)
-        [render_ setDepthBias:0 slopeScale:0 clamp:0];
-    else
-        [render_ setDepthBias:float(r.depth_bias) slopeScale:r.slope_scaled_depth_bias clamp:r.depth_bias_clamp];
-    [render_ setDepthClipMode:r.depth_clip ? MTLDepthClipModeClip : MTLDepthClipModeClamp];
+    if (held_.depth_state((__bridge const void*)ds)) [render_ setDepthStencilState:ds];
+    if (held_.cull(unsigned(r.cull)))
+        [render_ setCullMode:r.cull == CullMode::none ? MTLCullModeNone
+                             : r.cull == CullMode::front ? MTLCullModeFront
+                                                         : MTLCullModeBack];
+    if (held_.winding(r.front_ccw)) [render_ setFrontFacingWinding:r.front_ccw ? MTLWindingCounterClockwise : MTLWindingClockwise];
+    if (held_.fill(r.wireframe)) [render_ setTriangleFillMode:r.wireframe ? MTLTriangleFillModeLines : MTLTriangleFillModeFill];
+    BoundState::Bias bias;
+    if (!d24_fragment) bias = {float(r.depth_bias), r.slope_scaled_depth_bias, r.depth_bias_clamp};
+    if (held_.bias(bias)) [render_ setDepthBias:bias.constant slopeScale:bias.slope clamp:bias.clamp];
+    if (held_.clip(r.depth_clip)) [render_ setDepthClipMode:r.depth_clip ? MTLDepthClipModeClip : MTLDepthClipModeClamp];
     MTLViewport vp{0, 0, double(pass_w_), double(pass_h_), 0, 1};
     if (s.viewport_set)
         vp = {s.viewport.x, s.viewport.y, s.viewport.width, s.viewport.height, s.viewport.min_depth, s.viewport.max_depth};
-    [render_ setViewport:vp];
+    if (held_.viewport({vp.originX, vp.originY, vp.width, vp.height, vp.znear, vp.zfar})) [render_ setViewport:vp];
     MTLScissorRect sc{0, 0, pass_w_, pass_h_};
     if (s.scissor_set) {
         const std::int64_t l = std::clamp<std::int64_t>(s.scissor.left, 0, pass_w_);
@@ -3362,17 +3449,17 @@ void Encoder::set_fixed_state(const DrawState& s, const RasterDesc& r, id<MTLDep
         const std::int64_t b = std::clamp<std::int64_t>(s.scissor.bottom, t, pass_h_);
         sc = {NSUInteger(l), NSUInteger(t), NSUInteger(rr - l), NSUInteger(b - t)};
     }
-    [render_ setScissorRect:sc];
-    [render_ setBlendColorRed:s.blend_factor[0] green:s.blend_factor[1] blue:s.blend_factor[2] alpha:s.blend_factor[3]];
-    if (s.separate_stencil_refs)
-        [render_ setStencilFrontReferenceValue:s.stencil_ref backReferenceValue:s.stencil_back_ref];
-    else
-        [render_ setStencilReferenceValue:s.stencil_ref];
+    if (held_.scissor({sc.x, sc.y, sc.width, sc.height})) [render_ setScissorRect:sc];
+    if (held_.blend({s.blend_factor[0], s.blend_factor[1], s.blend_factor[2], s.blend_factor[3]}))
+        [render_ setBlendColorRed:s.blend_factor[0] green:s.blend_factor[1] blue:s.blend_factor[2] alpha:s.blend_factor[3]];
+    const std::uint32_t back = s.separate_stencil_refs ? s.stencil_back_ref : s.stencil_ref;
+    if (held_.stencil({s.stencil_ref, back})) [render_ setStencilFrontReferenceValue:s.stencil_ref backReferenceValue:back];
 }
 
 bool Encoder::bind_common(const DrawState& s, MetalRenderPipeline* p, bool rect) {
     const bool d24 = p->d24_mode() == D24Mode::fragment;
-    [render_ setRenderPipelineState:rect ? p->rect_pso() : p->pso()];
+    id<MTLRenderPipelineState> pso = rect ? p->rect_pso() : p->pso();
+    if (held_.pipeline((__bridge const void*)pso)) [render_ setRenderPipelineState:pso];
     note_work(p, p->pso());
     set_fixed_state(s, p->desc().raster, p->depth_state(), d24);
     if (d24) {
@@ -3382,23 +3469,23 @@ bool Encoder::bind_common(const DrawState& s, MetalRenderPipeline* p, bool rect)
         dp.slope = r.slope_scaled_depth_bias;
         dp.clamp = r.depth_bias_clamp;
         dp.flags = (r.depth_bias != 0 || r.slope_scaled_depth_bias != 0.0f) ? 1u : 0u;
-        [render_ setFragmentBytes:&dp length:sizeof(dp) atIndex:std::uint32_t(p->d24_params_index())];
+        push_bytes(BoundState::fragment, std::uint32_t(p->d24_params_index()), &dp, sizeof(dp));
     }
-    const std::vector<std::uint8_t> block = push_block(s, p->desc().root);
+    const std::span<const std::uint8_t> block = push_block(s, p->desc().root);
     if (!block.empty()) {
         std::size_t n = 0;
         if (p->vertex_plan().push_index >= 0) {
             const std::uint8_t* b = stage_block(block, s, p->vertex_plan(), 0, n);
-            [render_ setVertexBytes:b length:n atIndex:p->vertex_plan().push_index];
+            push_bytes(BoundState::vertex, std::uint32_t(p->vertex_plan().push_index), b, n);
         }
         if (p->fragment_plan().push_index >= 0) {
             const std::uint8_t* b = stage_block(block, s, p->fragment_plan(), 1, n);
-            [render_ setFragmentBytes:b length:n atIndex:p->fragment_plan().push_index];
+            push_bytes(BoundState::fragment, std::uint32_t(p->fragment_plan().push_index), b, n);
         }
     }
-    if (id<MTLBuffer> dbg = d_->debug_buffer()) [render_ setFragmentBuffer:dbg offset:0 atIndex:30];
+    if (id<MTLBuffer> dbg = d_->debug_buffer()) bind_buffer(BoundState::fragment, 30, dbg, 0);
     if (p->fragment_plan().ring_index >= 0)
-        [render_ setFragmentBuffer:d_->miss_ring_binding() offset:0 atIndex:NSUInteger(p->fragment_plan().ring_index)];
+        bind_buffer(BoundState::fragment, std::uint32_t(p->fragment_plan().ring_index), d_->miss_ring_binding(), 0);
     return bind_tables(s, p->vertex_plan(), 0) && bind_tables(s, p->fragment_plan(), 1);
 }
 
@@ -3528,8 +3615,7 @@ Prepared Encoder::groups_prepass(const IndirectDesc& d) {
     id<MTLComputeCommandEncoder> e = compute();
     auto* args = static_cast<MetalBuffer*>(d.arguments);
     auto* count = static_cast<MetalBuffer*>(d.count_buffer);
-    [e setComputePipelineState:k];
-    note_work(k);
+    own_kernel(e, k);
     [e setBuffer:args->mtl() offset:d.argument_offset atIndex:0];
     [e setBuffer:count ? count->mtl() : args->mtl() offset:count ? d.count_offset : 0 atIndex:1];
     [e setBuffer:out.buffer offset:out.offset atIndex:2];
@@ -3569,8 +3655,7 @@ Prepared Encoder::rect_indirect_prepass(const IndirectDesc& d, const DrawState& 
     id<MTLComputeCommandEncoder> e = compute();
     auto* args = static_cast<MetalBuffer*>(d.arguments);
     auto* count = static_cast<MetalBuffer*>(d.count_buffer);
-    [e setComputePipelineState:k];
-    note_work(k);
+    own_kernel(e, k);
     [e setBuffer:args->mtl() offset:d.argument_offset atIndex:0];
     [e setBuffer:count ? count->mtl() : args->mtl() offset:count ? d.count_offset : 0 atIndex:1];
     [e setBuffer:out.buffer offset:out.offset atIndex:2];
@@ -3600,7 +3685,7 @@ void Encoder::indirect_rect(const CmdIndirect& c, MetalRenderPipeline* p) {
         gpu::Buffer* b = nullptr;
         std::uint64_t off = 0;
         if (!d_->resolve_va(v.va, &b, &off)) continue;
-        [render_ setVertexBuffer:static_cast<MetalBuffer*>(b)->mtl() offset:off atIndex:w.vertex_buffer_index[slot]];
+        bind_buffer(BoundState::vertex, std::uint32_t(w.vertex_buffer_index[slot]), static_cast<MetalBuffer*>(b)->mtl(), off);
     }
     id<MTLBuffer> ib = p->rect_params_dummy();
     std::uint64_t ib_off = 0;
@@ -3612,11 +3697,11 @@ void Encoder::indirect_rect(const CmdIndirect& c, MetalRenderPipeline* p) {
         }
         ib = static_cast<MetalBuffer*>(b)->mtl();
     }
-    [render_ setVertexBuffer:ib offset:ib_off atIndex:w.index_buffer_index];
+    bind_buffer(BoundState::vertex, std::uint32_t(w.index_buffer_index), ib, ib_off);
     const std::uint64_t params_base =
         pr.offset + (std::uint64_t(d.max_count) * 16 + kRectParamsStride - 1) / kRectParamsStride * kRectParamsStride;
     for (std::uint32_t i = 0; i < d.max_count; ++i) {
-        [render_ setVertexBuffer:pr.buffer offset:params_base + std::uint64_t(i) * kRectParamsStride atIndex:w.params_index];
+        bind_buffer(BoundState::vertex, std::uint32_t(w.params_index), pr.buffer, params_base + std::uint64_t(i) * kRectParamsStride);
         [render_ drawPrimitives:MTLPrimitiveTypeTriangle indirectBuffer:pr.buffer indirectBufferOffset:pr.offset + i * 16];
     }
     d_->counters().indirect_commands += d.max_count;
@@ -3638,8 +3723,7 @@ Prepared Encoder::count_prepass(const IndirectDesc& d) {
     id<MTLComputeCommandEncoder> e = compute();
     auto* args = static_cast<MetalBuffer*>(d.arguments);
     auto* count = static_cast<MetalBuffer*>(d.count_buffer);
-    [e setComputePipelineState:k];
-    note_work(k);
+    own_kernel(e, k);
     [e setBuffer:args->mtl() offset:d.argument_offset atIndex:0];
     [e setBuffer:count ? count->mtl() : args->mtl() offset:count ? d.count_offset : 0 atIndex:1];
     [e setBuffer:out.buffer offset:out.offset atIndex:2];
@@ -3675,8 +3759,7 @@ Prepared Encoder::quad_prepass(const CmdDraw& d, const DrawState& s, bool* ok) {
     } params{std::uint32_t(first - bind), bytes, std::uint32_t(readable), quads};
     out.buffer = scratch(std::uint64_t(quads) * 24, &out.offset);
     id<MTLComputeCommandEncoder> e = compute();
-    [e setComputePipelineState:k];
-    note_work(k);
+    own_kernel(e, k);
     [e setBuffer:static_cast<MetalBuffer*>(ib)->mtl() offset:bind atIndex:0];
     [e setBuffer:out.buffer offset:out.offset atIndex:1];
     [e setBytes:&params length:sizeof(params) atIndex:2];
@@ -3729,22 +3812,9 @@ void Encoder::draw(const CmdDraw& d) {
         status_ = Status::invalid_argument;
         return;
     }
-    std::vector<bool> slot_done(8, false);
-    for (const InputElement& e : p->desc().inputs) {
-        if (slot_done[e.slot]) continue;
-        slot_done[e.slot] = true;
-        const VertexBufferView& v = s.vertex_buffers[e.slot];
-        gpu::Buffer* b = nullptr;
-        std::uint64_t off = 0;
-        if (!d_->resolve_va(v.va, &b, &off)) {
-            log("draw: vertex buffer slot %u VA 0x%llx not resolved", e.slot, (unsigned long long)v.va);
-            status_ = Status::invalid_argument;
-            return;
-        }
-        [render_ setVertexBuffer:static_cast<MetalBuffer*>(b)->mtl()
-                          offset:off
-                 attributeStride:v.stride
-                         atIndex:p->vertex_buffer_index(e.slot)];
+    if (!bind_vertex_buffers(s, p, "draw")) {
+        status_ = Status::invalid_argument;
+        return;
     }
     if (quads) {
         draw_quads(d, s, p);
@@ -3827,7 +3897,7 @@ void Encoder::draw_rect(const CmdDraw& d, const DrawState& s, MetalRenderPipelin
             std::uint64_t off = 0;
             if (!d_->resolve_va(v.va, &b, &off)) continue;
             params.strides[slot] = v.stride;
-            [render_ setVertexBuffer:static_cast<MetalBuffer*>(b)->mtl() offset:off atIndex:w.vertex_buffer_index[slot]];
+            bind_buffer(BoundState::vertex, std::uint32_t(w.vertex_buffer_index[slot]), static_cast<MetalBuffer*>(b)->mtl(), off);
         }
         id<MTLBuffer> ib = nil;
         std::uint64_t ib_off = 0;
@@ -3839,8 +3909,8 @@ void Encoder::draw_rect(const CmdDraw& d, const DrawState& s, MetalRenderPipelin
         } else {
             ib = p->rect_params_dummy();
         }
-        [render_ setVertexBuffer:ib offset:ib_off atIndex:w.index_buffer_index];
-        [render_ setVertexBytes:&params length:sizeof(params) atIndex:w.params_index];
+        bind_buffer(BoundState::vertex, std::uint32_t(w.index_buffer_index), ib, ib_off);
+        push_bytes(BoundState::vertex, std::uint32_t(w.params_index), &params, sizeof(params));
         [render_ drawPrimitives:MTLPrimitiveTypeTriangle
                     vertexStart:0
                     vertexCount:rects * 6
@@ -3897,7 +3967,7 @@ void Encoder::draw_rect(const CmdDraw& d, const DrawState& s, MetalRenderPipelin
     id<MTLBuffer> nib = [d_->mtl() newBufferWithBytes:ex.indices.data() length:ex.indices.size() * 4 options:MTLResourceStorageModeShared];
     keep(nvb);
     keep(nib);
-    [render_ setVertexBuffer:nvb offset:0 attributeStride:v.stride atIndex:p->vertex_buffer_index(0)];
+    bind_buffer(BoundState::vertex, std::uint32_t(p->vertex_buffer_index(0)), nvb, 0, v.stride);
     [render_ drawIndexedPrimitives:MTLPrimitiveTypeTriangle
                         indexCount:ex.indices.size()
                          indexType:MTLIndexTypeUInt32
@@ -3909,13 +3979,13 @@ void Encoder::draw_rect(const CmdDraw& d, const DrawState& s, MetalRenderPipelin
 }
 
 bool Encoder::bind_compute(const DrawState& s, MetalComputePipeline* p) {
-    [compute_ setComputePipelineState:p->pso()];
+    if (held_.pipeline((__bridge const void*)p->pso())) [compute_ setComputePipelineState:p->pso()];
     note_work(p, p->pso());
-    const std::vector<std::uint8_t> block = push_block(s, p->root());
+    const std::span<const std::uint8_t> block = push_block(s, p->root());
     if (!block.empty() && p->plan().push_index >= 0) {
         std::size_t n = 0;
         const std::uint8_t* b = stage_block(block, s, p->plan(), 2, n);
-        [compute_ setBytes:b length:n atIndex:p->plan().push_index];
+        push_bytes(BoundState::kernel, std::uint32_t(p->plan().push_index), b, n);
     }
     return bind_tables(s, p->plan(), 2);
 }
@@ -3966,29 +4036,29 @@ void Encoder::dispatch(const CmdDispatch& c) {
 }
 
 bool Encoder::bind_mesh(const DrawState& s, MetalMeshPipeline* p) {
-    [render_ setRenderPipelineState:p->pso()];
+    if (held_.pipeline((__bridge const void*)p->pso())) [render_ setRenderPipelineState:p->pso()];
     note_work(p, p->pso());
     set_fixed_state(s, p->desc().raster, p->depth_state(), false);
-    const std::vector<std::uint8_t> block = push_block(s, p->desc().root);
+    const std::span<const std::uint8_t> block = push_block(s, p->desc().root);
     if (!block.empty()) {
         std::size_t n = 0;
         if (p->object_plan().push_index >= 0) {
             const std::uint8_t* b = stage_block(block, s, p->object_plan(), 3, n);
-            [render_ setObjectBytes:b length:n atIndex:p->object_plan().push_index];
+            push_bytes(BoundState::object, std::uint32_t(p->object_plan().push_index), b, n);
         }
         if (p->mesh_plan().push_index >= 0) {
             const std::uint8_t* b = stage_block(block, s, p->mesh_plan(), 4, n);
-            [render_ setMeshBytes:b length:n atIndex:p->mesh_plan().push_index];
+            push_bytes(BoundState::mesh, std::uint32_t(p->mesh_plan().push_index), b, n);
         }
         if (p->fragment_plan().push_index >= 0) {
             const std::uint8_t* b = stage_block(block, s, p->fragment_plan(), 1, n);
-            [render_ setFragmentBytes:b length:n atIndex:p->fragment_plan().push_index];
+            push_bytes(BoundState::fragment, std::uint32_t(p->fragment_plan().push_index), b, n);
         }
     }
     if (id<MTLBuffer> dbg = d_->debug_buffer()) {
-        [render_ setObjectBuffer:dbg offset:0 atIndex:30];
-        [render_ setMeshBuffer:dbg offset:0 atIndex:30];
-        [render_ setFragmentBuffer:dbg offset:0 atIndex:30];
+        bind_buffer(BoundState::object, 30, dbg, 0);
+        bind_buffer(BoundState::mesh, 30, dbg, 0);
+        bind_buffer(BoundState::fragment, 30, dbg, 0);
         static std::mutex logged_mutex;
         static std::set<const void*> logged;
         const MeshPipelineDesc& md = p->desc();
@@ -4010,7 +4080,7 @@ bool Encoder::bind_mesh(const DrawState& s, MetalMeshPipeline* p) {
         }
     }
     if (p->fragment_plan().ring_index >= 0)
-        [render_ setFragmentBuffer:d_->miss_ring_binding() offset:0 atIndex:NSUInteger(p->fragment_plan().ring_index)];
+        bind_buffer(BoundState::fragment, std::uint32_t(p->fragment_plan().ring_index), d_->miss_ring_binding(), 0);
     return bind_tables(s, p->object_plan(), 3) && bind_tables(s, p->mesh_plan(), 4) &&
            bind_tables(s, p->fragment_plan(), 1);
 }
@@ -4201,19 +4271,9 @@ void Encoder::indirect(const CmdIndirect& c) {
         status_ = Status::invalid_argument;
         return;
     }
-    std::vector<bool> slot_done(8, false);
-    for (const InputElement& e : p->desc().inputs) {
-        if (slot_done[e.slot]) continue;
-        slot_done[e.slot] = true;
-        const VertexBufferView& v = s.vertex_buffers[e.slot];
-        gpu::Buffer* b = nullptr;
-        std::uint64_t off = 0;
-        if (!d_->resolve_va(v.va, &b, &off)) {
-            status_ = Status::invalid_argument;
-            return;
-        }
-        [render_ setVertexBuffer:static_cast<MetalBuffer*>(b)->mtl() offset:off attributeStride:v.stride
-                         atIndex:p->vertex_buffer_index(e.slot)];
+    if (!bind_vertex_buffers(s, p, nullptr)) {
+        status_ = Status::invalid_argument;
+        return;
     }
     const MTLPrimitiveType type = primitive(s.topology);
     if (pass_cb_ == 1 && record_open_) rec_.records.push_back({src, base, std::uint32_t(stride), d.max_count, false});
@@ -4329,6 +4389,7 @@ bool Encoder::timed_compute(const PipelineCore* p) {
     cpd.sampleBufferAttachments[0].startOfEncoderSampleIndex = timing_used_;
     cpd.sampleBufferAttachments[0].endOfEncoderSampleIndex = timing_used_ + 1;
     compute_ = [cb_ computeCommandEncoderWithDescriptor:cpd];
+    held_.forget();
     work_ = q_->open_encoder(join_ ? MetalQueue::Join::join : MetalQueue::Join::observe);
     join_ = false;
     q_->wait(compute_, work_.wait);

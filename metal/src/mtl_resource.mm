@@ -75,6 +75,7 @@ VaSpace::Stats VaSpace::stats() const {
 void VaSpace::add(std::uint64_t va, std::uint64_t size, MetalBuffer* buffer) {
     std::lock_guard lock(mutex_);
     ranges_.emplace(va, Entry{size, buffer});
+    versions_.changed(va, va + size);
 }
 
 void VaSpace::remove(std::uint64_t va, MetalBuffer* buffer) {
@@ -82,24 +83,33 @@ void VaSpace::remove(std::uint64_t va, MetalBuffer* buffer) {
     auto [lo, hi] = ranges_.equal_range(va);
     for (auto it = lo; it != hi; ++it) {
         if (it->second.buffer == buffer) {
+            versions_.changed(va, va + it->second.size);
             ranges_.erase(it);
             return;
         }
     }
 }
 
+// Asked for every vertex and index buffer of every draw: a thread remembers what it found (gta6rt/range_memo.hpp).
 bool VaSpace::resolve(std::uint64_t va, MetalBuffer** buffer, std::uint64_t* offset) const {
-    std::lock_guard lock(mutex_);
-    auto it = ranges_.upper_bound(va);
-    while (it != ranges_.begin()) {
-        --it;
-        if (va - it->first < it->second.size) {
-            *buffer = it->second.buffer;
-            *offset = va - it->first;
-            return true;
-        }
+    struct Held {
+        std::uint64_t start = 0;
+        MetalBuffer* buffer = nullptr;  // null: none there
+    };
+    static thread_local gta6rt::RangeMemo<Held> memo;
+    Held held;
+    if (const Held* known = memo.find(versions_, va)) {
+        held = *known;
+    } else {
+        std::lock_guard lock(mutex_);
+        const auto found = gta6rt::find_range(ranges_, va, UINT64_MAX, [](const auto& entry) { return entry.first + entry.second.size; });
+        if (found.at != ranges_.end()) held = {found.at->first, found.at->second.buffer};
+        if (va < found.hi) memo.keep(versions_, va, found.lo, found.hi, held);
     }
-    return false;
+    if (!held.buffer) return false;
+    *buffer = held.buffer;
+    *offset = va - held.start;
+    return true;
 }
 
 MetalBuffer::MetalBuffer(MetalDevice* device, id<MTLBuffer> buffer, std::uint64_t va, std::uint64_t size, bool placed,

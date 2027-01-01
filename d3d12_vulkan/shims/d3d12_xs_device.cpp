@@ -28,6 +28,7 @@
 #include "xmem.h"
 #include <gta6rt/frame_adapter.hpp>  // arm64: the thunks that make the tables below callable by a translated title
 #include <gta6rt/isa.h>
+#include <gta6rt/range_memo.hpp>
 #ifdef __APPLE__
 #include <dlfcn.h>  // dladdr: the slot census tells this layer's objects from the title's
 #include <os/os_sync_wait_on_address.h>
@@ -294,6 +295,22 @@ std::vector<DescriptorRange>& descriptor_ranges() {
 
 std::atomic<std::size_t> g_custom_range_count{0};
 
+// Raised with every change of the ranges, under their mutex: the title's recording threads remember what they found for a CPU handle
+// (every render target, depth buffer and clear) and that a table is in none of these heaps (every descriptor table they bind); see
+// gta6rt/range_memo.hpp.
+::gta6rt::RangeVersions g_custom_versions, g_table_versions;
+void descriptor_ranges_changed() {
+    g_custom_versions.changed(0, UINT64_MAX);
+    g_table_versions.changed(0, UINT64_MAX);
+}
+// Narrows [lo, hi), the addresses the answer for `address` is right for, to the side of [begin, end)'s edges that `address` is on.
+void narrow_to_edges(std::uint64_t address, std::uint64_t begin, std::uint64_t end, std::uint64_t& lo, std::uint64_t& hi) {
+    for (const std::uint64_t edge : {begin, end}) {
+        if (edge <= address) lo = (std::max)(lo, edge);
+        else hi = (std::min)(hi, edge);
+    }
+}
+
 std::mutex& heap_alloc_mutex() {
     static auto* m = new std::mutex;
     return *m;
@@ -312,6 +329,7 @@ bool register_descriptor_range(const DeviceProxy* device, const HeapProxy* heap,
         std::lock_guard lock(descriptor_range_mutex());
         descriptor_ranges().push_back({custom_start, custom_start + byte_size, real_start, stride, mapped, device, heap});
         g_custom_range_count.store(descriptor_ranges().size(), std::memory_order_release);
+        descriptor_ranges_changed();
         return true;
     } catch (const std::bad_alloc&) {
         return false;
@@ -330,19 +348,34 @@ void unregister_descriptor_range(const HeapProxy* heap) {
         }
     }
     g_custom_range_count.store(ranges.size(), std::memory_order_release);
+    descriptor_ranges_changed();
 }
 
 D3D12_CPU_DESCRIPTOR_HANDLE translate_cpu_handle(const DeviceProxy* device, D3D12_CPU_DESCRIPTOR_HANDLE handle) {
     if (handle.ptr == 0 || g_custom_range_count.load(std::memory_order_acquire) == 0) return handle;
+    struct Held {
+        const DeviceProxy* device = nullptr;             // the answer is for its ranges
+        std::uint64_t custom_start = 0, real_start = 0;  // both 0: in no range of the device
+    };
+    static thread_local ::gta6rt::RangeMemo<Held> memo;
+    if (const Held* known = memo.find(g_custom_versions, handle.ptr); known && known->device == device)
+        return D3D12_CPU_DESCRIPTOR_HANDLE{static_cast<SIZE_T>(known->real_start + (handle.ptr - known->custom_start))};
     std::lock_guard lock(descriptor_range_mutex());
     const auto& ranges = descriptor_ranges();
+    Held held{device, 0, 0};
+    bool found = false;
+    std::uint64_t lo = 0, hi = UINT64_MAX;
     for (auto it = ranges.rbegin(); it != ranges.rend(); ++it) {
         if (device && it->device != device) continue;
-        if (handle.ptr >= it->custom_start && handle.ptr < it->custom_end) {
-            return D3D12_CPU_DESCRIPTOR_HANDLE{it->real_start + (handle.ptr - it->custom_start)};
+        narrow_to_edges(handle.ptr, it->custom_start, it->custom_end, lo, hi);
+        if (!found && handle.ptr >= it->custom_start && handle.ptr < it->custom_end) {
+            held.custom_start = it->custom_start;
+            held.real_start = it->real_start;
+            found = true;
         }
     }
-    return handle;
+    if (handle.ptr < hi) memo.keep(g_custom_versions, handle.ptr, lo, hi, held);
+    return D3D12_CPU_DESCRIPTOR_HANDLE{static_cast<SIZE_T>(held.real_start + (handle.ptr - held.custom_start))};
 }
 
 // LOCAL (title-backed descriptor heaps): the title copies descriptors between its heaps' backing memory itself, with
@@ -468,11 +501,16 @@ D3D12_GPU_DESCRIPTOR_HANDLE local_real_gpu_start(const HeapProxy* heap);
 
 void local_mirror_table(const DeviceProxy* device, std::uint64_t gpu_handle) {
     if (!local_desc_mirror() || !gpu_handle || g_custom_range_count.load(std::memory_order_acquire) == 0) return;
+    // The device in none of whose heaps the table is.
+    static thread_local ::gta6rt::RangeMemo<const DeviceProxy*> memo;
+    if (const auto* known = memo.find(g_table_versions, gpu_handle); known && *known == device) return;
     std::lock_guard lock(descriptor_range_mutex());
+    std::uint64_t lo = 0, hi = UINT64_MAX;
     for (const DescriptorRange& range : descriptor_ranges()) {
         if ((device && range.device != device) || !range.heap) continue;
         const std::uint64_t gpu_start = local_real_gpu_start(range.heap).ptr;
         const std::uint64_t bytes = range.custom_end - range.custom_start;
+        if (gpu_start) narrow_to_edges(gpu_handle, gpu_start, gpu_start + bytes, lo, hi);
         if (!gpu_start || gpu_handle < gpu_start || gpu_handle >= gpu_start + bytes) continue;
         const std::uint64_t offset = (gpu_handle - gpu_start) / kLocalDescriptorBytes * kLocalDescriptorBytes;
         const std::uint64_t slots = (std::min<std::uint64_t>)(kLocalMirrorSlots, (bytes - offset) / kLocalDescriptorBytes);
@@ -487,6 +525,7 @@ void local_mirror_table(const DeviceProxy* device, std::uint64_t gpu_handle) {
                          static_cast<unsigned long long>(copied), static_cast<unsigned long long>(slots));
         return;
     }
+    if (gpu_handle < hi) memo.keep(g_table_versions, gpu_handle, lo, hi, device);
 }
 
 std::atomic<std::uint64_t> g_hits[kMaxSlots];
@@ -731,8 +770,9 @@ std::uint64_t forward_typed(const ::gta6rt::com::SlotList& table, unsigned slot,
 // proxy), which the registers the title passed do not show. The floats come from the title's frame; the integer words are laid out as
 // the handler reads them (rdx, r8, r9, then the stack past the shadow space). The objects among the words are host objects by now
 // (the code of the slot works on them, as it does on x86-64 where the title holds them), so the call runs in a HostObjects scope.
+// `known`: what the code of the slot found out about the call already (gta6rt::com::KnownCall), so that the handler does not again.
 std::uint64_t forward_words_typed(const ::gta6rt::com::SlotList& table, unsigned slot, const void* self,
-                                  const std::uint64_t* words) {
+                                  const std::uint64_t* words, ::gta6rt::com::KnownCall known = {}) {
     const gta6rt_guest_frame* frame = ::gta6rt::frame::word_frame();
     if (!frame) {
         static std::atomic<bool> logged{false};
@@ -748,6 +788,7 @@ std::uint64_t forward_words_typed(const ::gta6rt::com::SlotList& table, unsigned
         std::uint64_t stack[kStackWords];
     } laid;
     laid.frame = *frame;
+    laid.frame.rcx = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(self));
     laid.frame.rdx = words[0];
     laid.frame.r8 = words[1];
     laid.frame.r9 = words[2];
@@ -755,7 +796,8 @@ std::uint64_t forward_words_typed(const ::gta6rt::com::SlotList& table, unsigned
     for (unsigned k = 0; k < 11; ++k) laid.stack[::gta6rt::frame::kStackArgsOffset / 8 + k] = words[3 + k];
     laid.frame.rsp = reinterpret_cast<std::uintptr_t>(laid.stack);
     ::gta6rt::com::HostObjects host_objects;
-    return ::gta6rt::com::forward_frame(table[slot], laid.frame, self);
+    table[slot].frame(&laid.frame, &known);
+    return laid.frame.rax;
 }
 #endif
 
@@ -2925,8 +2967,10 @@ struct UploadChunk {
 };
 
 struct UploadArena {
-    UploadChunk* chunks = nullptr;
-    std::mutex lock;
+    // Chunks are only put in front, and stay until the device goes: upload_translate, called for every root view and buffer view the
+    // title binds, walks them without the lock.
+    std::atomic<UploadChunk*> chunks{nullptr};
+    std::mutex lock;  // of the allocations
 };
 
 constexpr std::size_t kUploadChunkMin = 8 << 20;  // one chunk serves a title's whole frame of uploads
@@ -3013,8 +3057,8 @@ std::uint64_t upload_alloc(DeviceProxy* device, std::uint64_t size, std::uint64_
                      static_cast<unsigned long long>(size), static_cast<unsigned long long>(alignment));
         return 0;
     }
-    chunk->next = arena->chunks;
-    arena->chunks = chunk;
+    chunk->next = arena->chunks.load(std::memory_order_relaxed);
+    arena->chunks.store(chunk, std::memory_order_release);
     const std::size_t aligned = (alignment - 1) & ~(static_cast<std::size_t>(alignment) - 1);  // 0-based
     chunk->used = aligned + need;
     return reinterpret_cast<std::uint64_t>(chunk->cpu_base + aligned);
@@ -3026,8 +3070,7 @@ std::uint64_t upload_translate(DeviceProxy* device, std::uint64_t va) {
     auto* arena = static_cast<UploadArena*>(
         device ? device->upload_state.load(std::memory_order_acquire) : nullptr);
     if (!arena) return va;
-    std::lock_guard<std::mutex> lock(arena->lock);
-    for (UploadChunk* chunk = arena->chunks; chunk; chunk = chunk->next) {
+    for (const UploadChunk* chunk = arena->chunks.load(std::memory_order_acquire); chunk; chunk = chunk->next) {
         const std::uint64_t base = reinterpret_cast<std::uint64_t>(chunk->cpu_base);
         if (va >= base && va < base + chunk->size) return chunk->gpu_base + (va - base);
     }
@@ -3120,6 +3163,10 @@ struct ListProxy {
     float depth_bounds_min = 0.0f;
     float depth_bounds_max = 1.0f;
     bool depth_bounds_narrow = false;
+    // `real` as the interface the COM layer's typed handlers call (list_forward), null when it is not one: found once for each real list.
+    ID3D12GraphicsCommandList* typed_of = nullptr;
+    void* typed = nullptr;
+    std::uint32_t calls[kListSlots] = {};  // calls of each slot since they were last added to ListStats::hits (count_list_call)
     bool has_values() const { return !parts.empty() || !gate.empty() || !writes.empty() || !pre_writes.empty(); }
 
     void pin_cursor_at_limit() {
@@ -3165,10 +3212,26 @@ const char* list_tail_name(unsigned slot, unsigned char console_layout) {
     return nullptr;
 }
 
-void note_list_slot(unsigned slot, std::uint64_t a1, std::uint64_t a2, std::uint64_t a3, std::uint64_t a4,
+// One more call of `slot`, counted in the list: a counter all of the title's recording threads raise at every call is a cache line they
+// wait for each other at. A list's counts join the shared ones when it is closed, reset or destroyed. A reader that asks for exact counts
+// (the tests: start_hit_counts) gets every call at once, and so do the slots below Close, which a thread that does not record the list
+// may call too.
+inline void count_list_call(ListProxy* self, unsigned slot) {
+    if (slot < 9 || g_count_hits.load(std::memory_order_relaxed)) ListStats::hits[slot].fetch_add(1, std::memory_order_relaxed);
+    else ++self->calls[slot];
+}
+void add_list_calls(ListProxy* self) {
+    for (unsigned slot = 0; slot < kListSlots; ++slot) {
+        if (!self->calls[slot]) continue;
+        ListStats::hits[slot].fetch_add(self->calls[slot], std::memory_order_relaxed);
+        self->calls[slot] = 0;
+    }
+}
+
+void note_list_slot(ListProxy* self, unsigned slot, std::uint64_t a1, std::uint64_t a2, std::uint64_t a3, std::uint64_t a4,
                     unsigned char console_layout = 0) {
     if (slot >= kListSlots) return;
-    ListStats::hits[slot].fetch_add(1, std::memory_order_relaxed);
+    count_list_call(self, slot);
     // A plain load first: a compare-exchange on a flag already set still takes its cache line exclusively, at every
     // list call from all of the title's recording threads.
     bool expected = false;
@@ -4109,7 +4172,7 @@ void WINAPI list_om_set_depth_bounds(ListProxy* self, FLOAT min_depth, FLOAT max
     std::memcpy(&lo, &min_depth, sizeof lo);
     std::memcpy(&hi, &max_depth, sizeof hi);
     const unsigned char layout = self->device->console_layout.load(std::memory_order_relaxed);
-    note_list_slot(kConsoleListDepthBounds, lo, hi, 0, 0, layout);
+    note_list_slot(self, kConsoleListDepthBounds, lo, hi, 0, 0, layout);
     const unsigned prev = self->last_slot;
     self->last_slot = kConsoleListDepthBounds;
     if (census_slot(prev)) SlotCensus::next_slot[prev][kConsoleListDepthBounds].fetch_add(1, std::memory_order_relaxed);
@@ -4160,6 +4223,7 @@ void destroy_list(ListProxy* self) {
     if (self->real && self->real != self->primary) self->real->Release();
     if (self->primary) self->primary->Release();
     DeviceProxy* device = self->device;
+    add_list_calls(self);
     delete self;
     if (device) proxy_release(device);
 }
@@ -4171,7 +4235,7 @@ unsigned long list_release(ListProxy* self) {
 }
 
 HRESULT list_query_interface(ListProxy* self, const IID* riid, void** out) {
-    note_list_slot(0, reinterpret_cast<std::uint64_t>(riid), reinterpret_cast<std::uint64_t>(out), 0, 0);
+    note_list_slot(self, 0, reinterpret_cast<std::uint64_t>(riid), reinterpret_cast<std::uint64_t>(out), 0, 0);
     if (!out) return E_POINTER;
     *out = nullptr;
     if (!riid) return E_POINTER;
@@ -4277,6 +4341,7 @@ void note_list_state(ListProxy* self, std::uint64_t a1, std::uint64_t a2, std::u
 // A new recording (Reset): the primary list records again; the other real lists of the last recording are closed and
 // wait with the spares for later cuts.
 void restart_recording(ListProxy* self) {
+    add_list_calls(self);
     for (const ListProxy::Part& part : self->parts)
         if (part.list != self->primary) self->spares.push_back(part.list);
     self->parts.clear();
@@ -4449,24 +4514,116 @@ void note_bundle_value_op(ConsoleValueOp op) {
                      op == ConsoleValueOp::write32 || op == ConsoleValueOp::write64 ? "write" : "wait");
 }
 
-// The PC method `pc` of the real list, called with these words (the title's, some replaced by the code of the slot: a translated
+#if !defined(__x86_64__)
+// arm64: GTA6RT_XS_FAST_LISTS=0 sends every list call through the COM layer's typed handler, as all of them went before.
+bool fast_lists() {
+    static const bool on = [] { const char* v = std::getenv("GTA6RT_XS_FAST_LISTS"); return !(v && *v == '0'); }();
+    return on;
+}
+
+// arm64: the methods a title calls thousands of times a frame (draws, dispatches, root arguments, vertex and index buffers, the fixed
+// state), called on the real list as C++ calls them. Their words are numbers and pointers to plain structs, which the typed handler
+// would read from a copy of the title's frame to make this same call, after finding out whose list it is once more. `host_words`: the
+// words that list_unwrap_words took back to host objects (gta6rt::com::KnownCall). False: the handler has to do it.
+template <unsigned Pc>
+inline bool list_call_direct(ID3D12GraphicsCommandList* real, std::uint32_t host_words, std::uint64_t w1, std::uint64_t w2,
+                             std::uint64_t w3, std::uint64_t w4, std::uint64_t w5) {
+    [[maybe_unused]] const auto n = [](std::uint64_t word) { return static_cast<UINT>(word); };
+    [[maybe_unused]] const auto pointer = [](std::uint64_t word) {
+        return reinterpret_cast<const void*>(static_cast<std::uintptr_t>(word));
+    };
+    [[maybe_unused]] const bool host = !w1 || (host_words & 1u);  // the first word is a host object, or none
+    if constexpr (Pc == 12) {
+        real->DrawInstanced(n(w1), n(w2), n(w3), n(w4));
+    } else if constexpr (Pc == 13) {
+        real->DrawIndexedInstanced(n(w1), n(w2), n(w3), static_cast<INT>(n(w4)), n(w5));
+    } else if constexpr (Pc == 14) {
+        real->Dispatch(n(w1), n(w2), n(w3));
+    } else if constexpr (Pc == 20) {
+        real->IASetPrimitiveTopology(static_cast<D3D12_PRIMITIVE_TOPOLOGY>(n(w1)));
+    } else if constexpr (Pc == 21) {
+        real->RSSetViewports(n(w1), static_cast<const D3D12_VIEWPORT*>(pointer(w2)));
+    } else if constexpr (Pc == 22) {
+        real->RSSetScissorRects(n(w1), static_cast<const D3D12_RECT*>(pointer(w2)));
+    } else if constexpr (Pc == 23) {
+        real->OMSetBlendFactor(static_cast<const FLOAT*>(pointer(w1)));
+    } else if constexpr (Pc == 24) {
+        real->OMSetStencilRef(n(w1));
+    } else if constexpr (Pc == 25) {
+        if (!host) return false;
+        real->SetPipelineState(reinterpret_cast<ID3D12PipelineState*>(static_cast<std::uintptr_t>(w1)));
+    } else if constexpr (Pc == 29) {
+        if (!host) return false;
+        real->SetComputeRootSignature(reinterpret_cast<ID3D12RootSignature*>(static_cast<std::uintptr_t>(w1)));
+    } else if constexpr (Pc == 30) {
+        if (!host) return false;
+        real->SetGraphicsRootSignature(reinterpret_cast<ID3D12RootSignature*>(static_cast<std::uintptr_t>(w1)));
+    } else if constexpr (Pc == 31) {
+        real->SetComputeRootDescriptorTable(n(w1), D3D12_GPU_DESCRIPTOR_HANDLE{w2});
+    } else if constexpr (Pc == 32) {
+        real->SetGraphicsRootDescriptorTable(n(w1), D3D12_GPU_DESCRIPTOR_HANDLE{w2});
+    } else if constexpr (Pc == 33) {
+        real->SetComputeRoot32BitConstant(n(w1), n(w2), n(w3));
+    } else if constexpr (Pc == 34) {
+        real->SetGraphicsRoot32BitConstant(n(w1), n(w2), n(w3));
+    } else if constexpr (Pc == 35) {
+        real->SetComputeRoot32BitConstants(n(w1), n(w2), pointer(w3), n(w4));
+    } else if constexpr (Pc == 36) {
+        real->SetGraphicsRoot32BitConstants(n(w1), n(w2), pointer(w3), n(w4));
+    } else if constexpr (Pc == 37) {
+        real->SetComputeRootConstantBufferView(n(w1), w2);
+    } else if constexpr (Pc == 38) {
+        real->SetGraphicsRootConstantBufferView(n(w1), w2);
+    } else if constexpr (Pc == 39) {
+        real->SetComputeRootShaderResourceView(n(w1), w2);
+    } else if constexpr (Pc == 40) {
+        real->SetGraphicsRootShaderResourceView(n(w1), w2);
+    } else if constexpr (Pc == 41) {
+        real->SetComputeRootUnorderedAccessView(n(w1), w2);
+    } else if constexpr (Pc == 42) {
+        real->SetGraphicsRootUnorderedAccessView(n(w1), w2);
+    } else if constexpr (Pc == 43) {
+        real->IASetIndexBuffer(static_cast<const D3D12_INDEX_BUFFER_VIEW*>(pointer(w1)));
+    } else if constexpr (Pc == 44) {
+        real->IASetVertexBuffers(n(w1), n(w2), static_cast<const D3D12_VERTEX_BUFFER_VIEW*>(pointer(w3)));
+    } else if constexpr (Pc == 46) {
+        real->OMSetRenderTargets(n(w1), static_cast<const D3D12_CPU_DESCRIPTOR_HANDLE*>(pointer(w2)), static_cast<BOOL>(n(w3)),
+                                 static_cast<const D3D12_CPU_DESCRIPTOR_HANDLE*>(pointer(w4)));
+    } else {
+        return false;
+    }
+    return true;
+}
+#endif
+
+// The PC method `Pc` of the real list, called with these words (the title's, some replaced by the code of the slot: a translated
 // descriptor handle, a copy of a view array, a proxy taken back to the real object). x86-64 hands them to the real vtable entry, as
-// the title would have called it; arm64 has the COM layer's typed handler of the method read them (forward_words_typed), which also
-// takes the floats of the title's frame, the packing of the stack arguments and the hidden result pointer the way the real method
-// wants them.
-inline std::uint64_t list_forward(ListProxy* self, unsigned pc, std::uint64_t w1, std::uint64_t w2, std::uint64_t w3,
-                                  std::uint64_t w4, std::uint64_t w5, std::uint64_t w6, std::uint64_t w7, std::uint64_t w8,
-                                  std::uint64_t w9, std::uint64_t w10, std::uint64_t w11, std::uint64_t w12,
+// the title would have called it; arm64 calls the most frequent methods itself (list_call_direct) and has the COM layer's typed handler
+// of the method read the words for the rest (forward_words_typed), which also takes the floats of the title's frame, the packing of the
+// stack arguments and the hidden result pointer the way the real method wants them.
+template <unsigned Pc>
+inline std::uint64_t list_forward(ListProxy* self, [[maybe_unused]] std::uint32_t host_words, std::uint64_t w1, std::uint64_t w2,
+                                  std::uint64_t w3, std::uint64_t w4, std::uint64_t w5, std::uint64_t w6, std::uint64_t w7,
+                                  std::uint64_t w8, std::uint64_t w9, std::uint64_t w10, std::uint64_t w11, std::uint64_t w12,
                                   std::uint64_t w13, std::uint64_t w14) {
 #if defined(__x86_64__)
     using ForwardFn = std::uint64_t(WINAPI*)(void*, std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t,
                                              std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t,
                                              std::uint64_t, std::uint64_t, std::uint64_t, std::uint64_t);
-    return reinterpret_cast<ForwardFn>((*reinterpret_cast<void***>(self->real))[pc])(self->real, w1, w2, w3, w4, w5, w6, w7, w8, w9,
+    return reinterpret_cast<ForwardFn>((*reinterpret_cast<void***>(self->real))[Pc])(self->real, w1, w2, w3, w4, w5, w6, w7, w8, w9,
                                                                                     w10, w11, w12, w13, w14);
 #else
+    ::gta6rt::com::KnownCall known;
+    if (fast_lists()) {
+        if (list_call_direct<Pc>(self->real, host_words, w1, w2, w3, w4, w5)) return 0;
+        if (self->typed_of != self->real) {
+            self->typed = static_cast<void*>(dynamic_cast<ID3D12GraphicsCommandList8*>(self->real));
+            self->typed_of = self->real;
+        }
+        known = {self->typed, host_words};
+    }
     const std::uint64_t words[14] = {w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14};
-    return forward_words_typed(::gta6rt::com::slots_of<ID3D12GraphicsCommandList8>(), pc, self, words);
+    return forward_words_typed(::gta6rt::com::slots_of<ID3D12GraphicsCommandList8>(), Pc, self, words, known);
 #endif
 }
 
@@ -4474,14 +4631,16 @@ inline std::uint64_t list_forward(ListProxy* self, unsigned pc, std::uint64_t w1
 // arm64: the objects among the words of a list slot that maps to a PC method. The title holds the COM layer's proxies for resources,
 // pipeline states, root signatures, query heaps and command signatures; the code of the slot (state tracking, replays on a spare real
 // list, the checks by what a host object is) works on host objects, as on x86-64 where the title holds them, so they are taken back
-// first. The proxies of this file (allocator, descriptor heap, bundle) are left to the slot's own code.
-inline void list_unwrap_words(unsigned pc, std::uint64_t& a1, std::uint64_t& a2, std::uint64_t& a3, std::uint64_t& a4,
-                              std::uint64_t& a5, std::uint64_t& a6, std::uint64_t& a7, std::uint64_t& a8) {
-    const ::gta6rt::com::SlotList& table = ::gta6rt::com::slots_of<ID3D12GraphicsCommandList8>();
-    if (pc >= table.size() || !table[pc].spec.in_objects) return;
+// first. The proxies of this file (allocator, descriptor heap, bundle) are left to the slot's own code. The answer names the words that
+// were taken back (gta6rt::com::KnownCall::host_words).
+inline std::uint32_t list_unwrap_words(unsigned pc, std::uint64_t& a1, std::uint64_t& a2, std::uint64_t& a3, std::uint64_t& a4,
+                                       std::uint64_t& a5, std::uint64_t& a6, std::uint64_t& a7, std::uint64_t& a8) {
+    static const ::gta6rt::com::SlotList& table = ::gta6rt::com::slots_of<ID3D12GraphicsCommandList8>();
+    if (pc >= table.size() || !table[pc].spec.in_objects) return 0;
     std::uint64_t words[8] = {a1, a2, a3, a4, a5, a6, a7, a8};
-    ::gta6rt::com::unwrap_words(table[pc].spec, words, 8);
+    const std::uint32_t taken_back = ::gta6rt::com::unwrap_words(table[pc].spec, words, 8);
     a1 = words[0], a2 = words[1], a3 = words[2], a4 = words[3], a5 = words[4], a6 = words[5], a7 = words[6], a8 = words[7];
+    return taken_back;
 }
 #endif
 
@@ -4498,7 +4657,7 @@ std::uint64_t WINAPI list_slot(ListProxy* self, std::uint64_t a1, std::uint64_t 
     } else if constexpr (Slot == 2) {
         return list_release(self);
     } else if constexpr (Slot == 7) {  // GetDevice: the Xbox-ABI device, as on the other proxies
-        note_list_slot(7, a1, a2, 0, 0);
+        note_list_slot(self, 7, a1, a2, 0, 0);
         if (a2) *reinterpret_cast<void**>(a2) = nullptr;
         if (!a1) return hr_to_u64(E_POINTER);
         if (!a2) {  // no output: the real object's own answer
@@ -4510,7 +4669,7 @@ std::uint64_t WINAPI list_slot(ListProxy* self, std::uint64_t a1, std::uint64_t 
                                                reinterpret_cast<void**>(a2)));
     } else {
         const unsigned char layout = self->device->console_layout.load(std::memory_order_relaxed);
-        note_list_slot(Slot, a1, a2, a3, a4, layout);
+        note_list_slot(self, Slot, a1, a2, a3, a4, layout);
         const unsigned prev = self->last_slot;
         self->last_slot = Slot;
         if (census_slot(prev)) SlotCensus::next_slot[prev][Slot].fetch_add(1, std::memory_order_relaxed);
@@ -4572,8 +4731,10 @@ std::uint64_t WINAPI list_slot(ListProxy* self, std::uint64_t a1, std::uint64_t 
                                  Slot, pc, self->pc_slot_count);
                 return hr_to_u64(E_NOTIMPL);
             }
+            std::uint32_t host_words = 0;  // the words that are host objects for certain
 #if !defined(__x86_64__)
-            list_unwrap_words(pc, a1, a2, a3, a4, a5, a6, a7, a8);  // the COM layer's proxies among the words, back to host objects
+            // The COM layer's proxies among the words, back to host objects.
+            host_words = list_unwrap_words(pc, a1, a2, a3, a4, a5, a6, a7, a8);
 #endif
             // LOCAL: console SetComputeRootDescriptorTable (35) and SetGraphicsRootDescriptorTable (36)
             if constexpr (Slot == 35 || Slot == 36) local_mirror_table(self->device, a2);
@@ -4584,7 +4745,7 @@ std::uint64_t WINAPI list_slot(ListProxy* self, std::uint64_t a1, std::uint64_t 
                 a2 = unwrap_object(a2);
                 restart_recording(self);
                 self->pin_cursor_at_limit();  // a reset list starts its records again: keep the title on the API path
-                const std::uint64_t result = list_forward(self, pc, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14);
+                const std::uint64_t result = list_forward<pc>(self, host_words, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14);
                 if (SUCCEEDED(static_cast<HRESULT>(result))) {
                     self->allocator = reinterpret_cast<ID3D12CommandAllocator*>(a1);
                     self->real_closed = false;
@@ -4598,7 +4759,7 @@ std::uint64_t WINAPI list_slot(ListProxy* self, std::uint64_t a1, std::uint64_t 
             }
             if constexpr (Slot == 9) {  // Close
                 self->deferred.clear();  // a query still open: the real list refuses itself anyway
-                const std::uint64_t result = list_forward(self, pc, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14);
+                const std::uint64_t result = list_forward<pc>(self, host_words, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14);
                 if (SUCCEEDED(static_cast<HRESULT>(result))) self->real_closed = true;
                 return result;
             }
@@ -4606,7 +4767,7 @@ std::uint64_t WINAPI list_slot(ListProxy* self, std::uint64_t a1, std::uint64_t 
             if constexpr (Slot == kConsoleBeginQuery) {
                 if (static_cast<UINT>(a2) != D3D12_QUERY_TYPE_TIMESTAMP) ++self->open_queries;
             } else if constexpr (Slot == kConsoleEndQuery) {
-                const std::uint64_t result = list_forward(self, pc, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14);
+                const std::uint64_t result = list_forward<pc>(self, host_words, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14);
                 if (static_cast<UINT>(a2) != D3D12_QUERY_TYPE_TIMESTAMP && self->open_queries &&
                     --self->open_queries == 0)
                     apply_deferred_waits(self);
@@ -4640,7 +4801,7 @@ std::uint64_t WINAPI list_slot(ListProxy* self, std::uint64_t a1, std::uint64_t 
                     view.BufferLocation = upload_translate(self->device, view.BufferLocation);
                     self->slot_index_view = view;
                     if (self->track_state) self->state.index_buffer(&view);
-                    return list_forward(self, pc, reinterpret_cast<std::uint64_t>(&view), a2, a3, a4, a5, a6, a7, a8, a9,
+                    return list_forward<pc>(self, host_words, reinterpret_cast<std::uint64_t>(&view), a2, a3, a4, a5, a6, a7, a8, a9,
                         a10, a11, a12, a13, a14);
                 }
             } else if constexpr (Slot == 48) {
@@ -4655,7 +4816,7 @@ std::uint64_t WINAPI list_slot(ListProxy* self, std::uint64_t a1, std::uint64_t 
                     if (self->track_state)
                         self->state.vertex_buffers(static_cast<UINT>(a1), static_cast<UINT>(a2),
                                                    self->vb_scratch.data());
-                    return list_forward(self, pc, a1, a2, reinterpret_cast<std::uint64_t>(self->vb_scratch.data()), a4, a5,
+                    return list_forward<pc>(self, host_words, a1, a2, reinterpret_cast<std::uint64_t>(self->vb_scratch.data()), a4, a5,
                         a6, a7, a8, a9, a10, a11, a12, a13, a14);
                 }
             } else if constexpr (Slot == 49) {
@@ -4670,7 +4831,7 @@ std::uint64_t WINAPI list_slot(ListProxy* self, std::uint64_t a1, std::uint64_t 
                     }
                     if (self->track_state)
                         self->state.so_targets(static_cast<UINT>(a1), static_cast<UINT>(a2), self->so_scratch.data());
-                    return list_forward(self, pc, a1, a2, reinterpret_cast<std::uint64_t>(self->so_scratch.data()), a4, a5,
+                    return list_forward<pc>(self, host_words, a1, a2, reinterpret_cast<std::uint64_t>(self->so_scratch.data()), a4, a5,
                         a6, a7, a8, a9, a10, a11, a12, a13, a14);
                 }
             } else if constexpr (Slot == kConsoleSetDescriptorHeaps) {
@@ -4679,7 +4840,7 @@ std::uint64_t WINAPI list_slot(ListProxy* self, std::uint64_t a1, std::uint64_t 
                 const std::uint64_t real_heaps = heaps.data() ? heaps.data() : a2;
                 if (self->track_state)
                     self->state.heaps(static_cast<UINT>(a1), reinterpret_cast<const std::uint64_t*>(real_heaps));
-                return list_forward(self, pc, a1, real_heaps, a3, a4, a5, a6,
+                return list_forward<pc>(self, host_words, a1, real_heaps, a3, a4, a5, a6,
                                                                   a7, a8, a9, a10, a11, a12, a13, a14);
             } else if constexpr (Slot == kConsoleOMSetRenderTargets) {
                 // OMSetRenderTargets(NumRenderTargetDescriptors, pRenderTargetDescriptors,
@@ -4707,7 +4868,7 @@ std::uint64_t WINAPI list_slot(ListProxy* self, std::uint64_t a1, std::uint64_t 
                     out_dsv = &dsv;
                 }
                 if (self->track_state) self->state.render_targets(count, out_rtvs, single_range, out_dsv);
-                return list_forward(self, pc, a1, reinterpret_cast<std::uint64_t>(out_rtvs), a3,
+                return list_forward<pc>(self, host_words, a1, reinterpret_cast<std::uint64_t>(out_rtvs), a3,
                     reinterpret_cast<std::uint64_t>(out_dsv), a5, a6, a7, a8, a9, a10, a11, a12, a13, a14);
             } else if constexpr (Slot == kConsoleClearRenderTargetView) {
                 // ClearRenderTargetView(RenderTargetView, ColorRGBA, NumRects, pRects): translate the RTV handle.
@@ -4734,7 +4895,7 @@ std::uint64_t WINAPI list_slot(ListProxy* self, std::uint64_t a1, std::uint64_t 
                 if (!resource_vtables_learned()) learn_resource_vtable(reinterpret_cast<const void*>(a3));
             }
 #endif
-            return list_forward(self, pc, a1, a2, a3, a4, a5, a6, a7, a8, a9,
+            return list_forward<pc>(self, host_words, a1, a2, a3, a4, a5, a6, a7, a8, a9,
                                                               a10, a11, a12, a13, a14);
         }
     }
@@ -4748,7 +4909,7 @@ void WINAPI list_clear_depth_stencil_view(ListProxy* self, D3D12_CPU_DESCRIPTOR_
                                           const D3D12_RECT* rects) {
     std::uint32_t depth_bits = 0;
     std::memcpy(&depth_bits, &depth, sizeof(depth_bits));
-    note_list_slot(kConsoleClearDepthStencilView, static_cast<std::uint64_t>(dsv.ptr),
+    note_list_slot(self, kConsoleClearDepthStencilView, static_cast<std::uint64_t>(dsv.ptr),
                    static_cast<std::uint64_t>(flags), depth_bits, stencil,
                    self->device->console_layout.load(std::memory_order_relaxed));
     const unsigned prev = self->last_slot;

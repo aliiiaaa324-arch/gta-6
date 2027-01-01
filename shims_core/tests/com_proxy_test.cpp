@@ -682,6 +682,77 @@ void test_override_words() {
     CHECK(g_live_objects == 0);
 }
 
+// KnownCall: the caller of forward_frame says which object takes the call and which words are host objects, and the handler looks
+// neither of them up again.
+void test_known_call() {
+    Combo* c = new Combo;
+    const void* foo = wrap<IFoo2>(static_cast<IFoo2*>(c), true);
+    const SlotList& foo_slots = slots_of<IFoo2>();
+    BazImpl* b = new BazImpl;
+    IBaz* host_baz = b;  // a host object: no proxy of it exists
+    uint64_t elsewhere[2] = {0, 0};  // `this` as the title passed it: no proxy of this layer
+
+    // the object is taken as given: `proxy` is never looked at
+    KnownCall self;
+    self.self = static_cast<IFoo2*>(c);
+    gta6rt_guest_frame f{};
+    f.rdx = 5;
+    const uint64_t foreign_before = Registry::get().foreign_count();
+    CHECK(forward_frame(foo_slots[kFoo2Extra], f, elsewhere, self) == 1005);
+    CHECK(Registry::get().foreign_count() == foreign_before);
+    CHECK(static_cast<int32_t>(forward_frame(foo_slots[kFoo2Extra], f, elsewhere)) == static_cast<int32_t>(0x80004003u));  // not known: as before
+
+    // a word that is known to be a host object goes through as it is, outside any HostObjects scope
+    gta6rt_guest_frame t{};
+    t.rdx = 9;
+    t.r8 = u(host_baz);
+    const uint64_t foreign_then = Registry::get().foreign_count();
+    KnownCall both = self;
+    both.host_words = 1u << 1;  // argument 1 of Take(int, IBaz*)
+    CHECK(forward_frame(foo_slots[kFooTake], t, elsewhere, both) == 11);
+    CHECK(c->seen_a == 9 && c->seen_baz == host_baz && Registry::get().foreign_count() == foreign_then);
+    // the bit is the argument's own: with another one set the word is looked up, and is foreign
+    both.host_words = 1u << 0;
+    CHECK(forward_frame(foo_slots[kFooTake], t, elsewhere, both) == 11);
+    CHECK(c->seen_baz == nullptr && Registry::get().foreign_count() == foreign_then + 1);
+    // the words without the object: `this` still comes from the proxy
+    KnownCall words;
+    words.host_words = 1u << 1;
+    CHECK(forward_frame(foo_slots[kFooTake], t, foo, words) == 11);
+    CHECK(c->seen_baz == host_baz);
+    // null stays null
+    t.r8 = 0;
+    CHECK(forward_frame(foo_slots[kFooTake], t, elsewhere, KnownCall{self.self, 1u << 1}) == 11);
+    CHECK(c->seen_baz == nullptr);
+
+    // unwrap_words names what it replaced: a proxy of this layer, and neither a host object nor null
+    const void* baz = wrap<IBaz>(b, false);
+    const SlotSpec& take = foo_slots[kFooTake].spec;
+    uint64_t in[3] = {7, u(baz), 3};
+    CHECK(unwrap_words(take, in, 3) == (1u << 1) && in[0] == 7 && in[1] == u(host_baz) && in[2] == 3);
+    CHECK(unwrap_words(take, in, 3) == 0 && in[1] == u(host_baz));
+    in[1] = 0;
+    CHECK(unwrap_words(take, in, 3) == 0 && in[1] == 0);
+
+    // a struct returned through the hidden pointer: a known object is not looked for in the two words that may be swapped
+    const SlotList& baz_slots = slots_of<IBaz>();
+    IBaz::Desc d{0, 0, 0};
+    float fl2 = 2.0f;
+    gta6rt_guest_frame g{};
+    g.rdx = u(&d);
+    g.r8 = 4;
+    std::memcpy(&g.xmm3, &fl2, 4);
+    KnownCall baz_self;
+    baz_self.self = host_baz;
+    CHECK(forward_frame(baz_slots[kBazDescribe], g, elsewhere, baz_self) == u(&d));
+    CHECK(d.a == 4 && d.b == 20 && d.c == 99);
+
+    CHECK(call_slot(baz, kRelease).rax == 0);
+    b->Release();
+    CHECK(call_slot(foo, kRelease).rax == 0);
+    CHECK(g_live_objects == 0);
+}
+
 // HostObjects: code that has already taken a call's proxies back to host objects hands the call to a typed handler; the host
 // pointers among the words are not foreign inside the scope, and are again outside it.
 void test_host_objects_scope() {
@@ -729,6 +800,7 @@ void test_host_objects_scope() {
 
 int main() {
     test_host_objects_scope();
+    test_known_call();
     test_wrap_and_methods();
     test_out_params();
     test_unregistered_out();

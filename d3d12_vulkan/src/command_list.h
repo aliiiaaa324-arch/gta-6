@@ -9,8 +9,10 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <utility>
 #include <cstdint>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <memory>
@@ -731,8 +733,110 @@ inline DrawCommandView draw_command(const Command& command) noexcept {
     return {};
 }
 
+// What a list records into. A closed list never changes, so a submission that is held for later shares the list's storage, and the list
+// takes another one when it is reset: nothing is copied. A storage nobody holds any more waits here, empty, for the next recording. Its
+// size is hundreds of kilobytes, and a fresh one of that size costs system calls and a page fault for every 16 KiB, at every submission.
+class CommandStorage {
+public:
+    using Commands = std::vector<Command>;
+    static constexpr std::size_t kMost = 128, kMostBytes = 16u << 20;  // kept empty at a time; what is beyond goes back to the system
+
+    CommandStorage() = default;
+    CommandStorage(const CommandStorage& other) noexcept : block_(other.block_) {
+        if (block_) block_->holders.fetch_add(1, std::memory_order_relaxed);
+    }
+    CommandStorage(CommandStorage&& other) noexcept : block_(std::exchange(other.block_, nullptr)) {}
+    CommandStorage& operator=(CommandStorage other) noexcept {
+        std::swap(block_, other.block_);
+        return *this;
+    }
+    ~CommandStorage() {
+        if (block_ && block_->holders.fetch_sub(1, std::memory_order_acq_rel) == 1) give_back(block_);
+    }
+
+    // An empty storage with room for `room` commands. trim: never one with room for more than twice as many and 64 more.
+    static CommandStorage take(std::size_t room = 0, bool trim = false) {
+        std::unique_ptr<Block> found;
+        {
+            Kept& kept = self();
+            std::lock_guard lock(kept.mutex);
+            std::size_t best = kept.count, larger = kept.count;  // the smallest that has the room, the largest that has not
+            for (std::size_t i = 0; i < kept.count; ++i) {
+                const std::size_t has = kept.free[i].room;
+                if (has < room) {
+                    if (larger == kept.count || has > kept.free[larger].room) larger = i;
+                } else if ((!trim || has <= 2 * room + 64) && (best == kept.count || has < kept.free[best].room)) {
+                    best = i;
+                }
+            }
+            if (best == kept.count) best = larger;
+            if (best != kept.count) {
+                found = std::move(kept.free[best].block);
+                kept.bytes -= kept.free[best].room * sizeof(Command);
+                if (best != --kept.count) kept.free[best] = std::move(kept.free[kept.count]);
+            }
+        }
+        if (!found) found = std::make_unique<Block>();
+        found->commands.reserve(room);
+        CommandStorage out;
+        out.block_ = found.release();
+        return out;
+    }
+
+    explicit operator bool() const { return block_ != nullptr; }
+    Commands& operator*() const { return block_->commands; }
+    Commands* operator->() const { return &block_->commands; }
+    // Whether anybody else holds it. Once this says no, what the others read of it has been read.
+    bool shared() const { return block_->holders.load(std::memory_order_acquire) != 1; }
+
+private:
+    struct Block {
+        std::atomic<std::uint32_t> holders{1};
+        Commands commands;
+    };
+    struct Entry {
+        std::size_t room = 0;
+        std::unique_ptr<Block> block;
+    };
+    struct Kept {
+        std::mutex mutex;
+        std::array<Entry, kMost> free;
+        std::size_t count = 0, bytes = 0;
+    };
+    static Kept& self() {
+        static Kept* const kept = new Kept;  // never destroyed: a queue's thread may give one back while the process exits
+        return *kept;
+    }
+    static void give_back(Block* block) {
+        std::unique_ptr<Block> mine(block);  // before the lock: what is not kept is freed after it
+        mine->commands.clear();
+        const std::size_t room = mine->commands.capacity(), bytes = room * sizeof(Command);
+        if (!room) return;
+        mine->holders.store(1, std::memory_order_relaxed);
+        Kept& kept = self();
+        std::lock_guard lock(kept.mutex);
+        if (kept.count == kMost || kept.bytes + bytes > kMostBytes) return;
+        kept.bytes += bytes;
+        kept.free[kept.count++] = {room, std::move(mine)};
+    }
+
+    Block* block_ = nullptr;
+};
+
 class CommandList {
 public:
+    CommandList() = default;
+    // A copy of a closed list shares its commands. Both lists of an open one go on recording, so its commands are copied.
+    CommandList(const CommandList& other) : commands_(other.commands_), active_(other.active_), closed_(other.closed_) {
+        if (!closed_ && other.commands_) {
+            commands_ = CommandStorage::take(other.commands_->size());
+            commands_->assign(other.commands_->begin(), other.commands_->end());
+        }
+    }
+    CommandList& operator=(const CommandList& other) { return *this = CommandList(other); }
+    CommandList(CommandList&&) noexcept = default;
+    CommandList& operator=(CommandList&&) noexcept = default;
+
     // D3D12 split barriers: the begin half only marks the resource unusable until the end half, so the transition
     // is recorded once, at the end. A full barrier (flags 0) is recorded where it is issued.
     bool transition(const TransitionBarrier& barrier, std::uint32_t flags = 0) {
@@ -740,8 +844,7 @@ public:
         if (flags & ~(barrier_begin_only | barrier_end_only)) return false;
         if (flags == (barrier_begin_only | barrier_end_only)) return false;
         if (flags & barrier_begin_only) return true;
-        commands_.push_back(barrier);
-        return true;
+        return append(barrier);
     }
 
     bool uav_barrier(const UavBarrier& barrier) { return append(barrier); }
@@ -906,10 +1009,12 @@ public:
     // bundle's deferred state calls and draws (d3d12_com.cpp, GraphicsCommandList::ExecuteBundle).
     bool execute_bundle(const CommandList& bundle, std::size_t first = 0, std::size_t last = std::size_t(-1)) {
         if (this == &bundle || closed_ || !bundle.closed_) return false;
-        last = std::min(last, bundle.commands_.size());
-        if (first < last)
-            commands_.insert(commands_.end(), bundle.commands_.begin() + std::ptrdiff_t(first),
-                             bundle.commands_.begin() + std::ptrdiff_t(last));
+        const std::span<const Command> from = bundle.commands();
+        last = std::min(last, from.size());
+        if (first < last) {
+            Commands& to = storage();
+            to.insert(to.end(), from.begin() + std::ptrdiff_t(first), from.begin() + std::ptrdiff_t(last));
+        }
         return true;
     }
 
@@ -995,12 +1100,17 @@ public:
     // for as many commands as the last one), so a list that once recorded a long frame does not keep that much.
     bool reset(bool trim = false) {
         if (!closed_) return false;
-        if (trim && commands_.capacity() > 2 * commands_.size() + 64) {
-            std::vector<Command> fresh;
-            fresh.reserve(commands_.size());
-            commands_.swap(fresh);
-        } else {
-            commands_.clear();
+        if (commands_) {
+            const std::size_t last = commands_->size();
+            if (commands_.shared()) {
+                commands_ = CommandStorage::take(last, trim);  // a held submission still reads the old ones
+            } else if (trim && commands_->capacity() > 2 * last + 64) {
+                Commands fresh;
+                fresh.reserve(last);
+                commands_->swap(fresh);
+            } else {
+                commands_->clear();
+            }
         }
         active_.clear();
         closed_ = false;
@@ -1008,9 +1118,16 @@ public:
     }
 
     bool closed() const { return closed_; }
-    std::span<const Command> commands() const { return commands_; }
+    std::span<const Command> commands() const { return commands_ ? std::span<const Command>(*commands_) : std::span<const Command>(); }
 
 private:
+    using Commands = CommandStorage::Commands;
+
+    Commands& storage() {
+        if (!commands_) commands_ = CommandStorage::take();
+        return *commands_;
+    }
+
     static bool valid(const TargetView& target) { return target.resource && target.layer_count; }
 
     // A placed footprint needs aligned offsets and pitches and a non-empty size.
@@ -1027,15 +1144,11 @@ private:
         return !(before == d3d12_sync::split && after == d3d12_sync::split);
     }
 
-    bool append(const Command& command) {
+    // Built in its place from what the recording call passes: a draw is a third of a kilobyte, and a rectangle list is not copied when
+    // the call hands over a temporary.
+    template<class C> bool append(C&& command) {
         if (closed_) return false;
-        commands_.push_back(command);
-        return true;
-    }
-    // The recording calls pass a temporary: moved, so a command's rectangles are not copied a second time.
-    bool append(Command&& command) {
-        if (closed_) return false;
-        commands_.push_back(std::move(command));
+        storage().emplace_back(std::forward<C>(command));
         return true;
     }
 
@@ -1044,7 +1157,7 @@ private:
                             [&](const BeginQuery& q) { return q.heap == heap && q.index == index; });
     }
 
-    std::vector<Command> commands_;
+    CommandStorage commands_;         // none: nothing recorded yet
     std::vector<BeginQuery> active_;  // queries begun and not yet ended
     bool closed_ = false;
 };

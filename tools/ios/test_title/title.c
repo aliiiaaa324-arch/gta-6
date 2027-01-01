@@ -9,11 +9,13 @@
 // and 70), a frame in many small submissions with its views in the title's own memory (device slot 14), and PresentX with a frame token.
 //
 // The scene "load" is the app's frame test: about as many commands as one picture of the retail title takes, 4,608 draws in 24 lists of
-// several threads, 1,024 dispatches and 27 submissions, but hardly any work for the graphics chip.
+// several threads, 1,024 dispatches and 27 submissions, but hardly any work for the graphics chip. "world" is the same with the memory that
+// the retail title has beside it: views and constants in one heap of 38 MiB, of which each list changes some 7,000 places, and 64 MiB of its
+// pages in an order of their own. An engine that keeps copies for the GPU has to look all of it through before a submission.
 //
-// Command line, all optional: "scene=clear|draw|native|texture|memory|compute|threads|burst|levels|load|all" (all, which is each but burst,
-// load and levels: that one needs a graphics chip that reads BC1), "frames=N" and "seconds=N" (0: until the window closes). The exit code is
-// 0, or the number of the step that failed (enum Step); the last step is also in the log.
+// Command line, all optional: "scene=clear|draw|native|texture|memory|compute|threads|burst|levels|load|world|all" (all, which is each but
+// burst, load, world and levels: that one needs a graphics chip that reads BC1), "frames=N" and "seconds=N" (0: until the window closes). The
+// exit code is 0, or the number of the step that failed (enum Step); the last step is also in the log.
 typedef unsigned char u8;
 typedef unsigned short u16;
 typedef unsigned int u32;
@@ -119,12 +121,13 @@ enum Step {
     kStepTexture, kStepCompute, kStepInterval, kStepFrame, kStepPresent, kStepWait, kStepThreads, kStepOrder, kStepLevels,
 };
 enum { kWidth = 1280, kHeight = 720, kTextW = 256, kTextH = 64, kPitch = 1024, kFrames = 2, kRgba8 = 28 };
-enum { kClear = 0, kDraw = 1, kNative = 2, kTexture = 4, kCompute = 8, kMemory = 16, kThreads = 32, kAll = 63, kLevels = 64, kBurst = 128, kLoad = 256 };
+enum { kClear = 0, kDraw = 1, kNative = 2, kTexture = 4, kCompute = 8, kMemory = 16, kThreads = 32, kAll = 63, kLevels = 64, kBurst = 128, kLoad = 256, kWorld = 512 };
 enum { kWorkers = 4, kJobs = 8, kTile = 32, kTurns = 2 * kFrames };
 enum { kSide = 1024, kPiece = 256, kBc1 = 71, kNextAt = 10, kLargestAt = 20, kCopyAt = 30 };  // pictures with levels, and what comes when
 enum { kSrvText = 0, kSrvWaves = 1, kUavWaves = 2, kSrvTiles = 3, kSrvLevels = kSrvTiles + kFrames * kJobs, kSrvTurns = kSrvLevels + 7 };
 enum { kFields = 24, kRowsOfField = 2, kColumns = 96, kDots = 8, kSrvDots = kSrvTurns + kTurns * kJobs };  // of the scene load
 enum { kViews = kSrvDots + kDots, kViewBytes = 32 };
+enum { kWorldHeap = 38 << 20, kWorldViews = 11 << 20, kOfAList = 224 << 10, kViewsOfAList = 512, kApart = 4, kPagesApart = 256 };  // of the scene world
 
 int _fltused = 0;
 void* memset(void* to, int value, u64 n) { u8* p = to; while (n--) *p++ = (u8)value; return to; }
@@ -446,9 +449,10 @@ static void make_content(u32 scene) {
     if (!(scene & (kTexture | kCompute | kThreads | kLevels | kBurst))) return;
 
     struct { u32 type, count, visible, node; void* memory; u64 bytes; } view_desc = {0, kViews, 1, 0, 0, 0};
-    if (scene & kBurst) {  // as the retail title's: in its own memory, whose place and size follow the PC's description
-        view_desc.memory = XMemVirtualAlloc(0, 0x10000, 0x3000, 1, 4);
-        view_desc.bytes = kViews * kViewBytes;
+    if (scene & (kBurst | kWorld)) {  // as the retail title's: in its own memory, whose place and size follow the PC's description
+        if (scene & kWorld) view_desc.count = kWorldHeap / kViewBytes;
+        view_desc.memory = XMemVirtualAlloc(0, scene & kWorld ? kWorldHeap : 0x10000, 0x3000, 1, 4);
+        view_desc.bytes = view_desc.count * kViewBytes;
         need(view_desc.memory != 0, kStepTexture, "memory for the views", 0);
     }
     hr = CALL(i32, g_device, kDevHeap, const void*, const Guid*, void**)(g_device, &view_desc, &kHeap, &g_view_heap);
@@ -648,9 +652,58 @@ static void copy_dots(void* list) {
     }
 }
 
+// ---- world: what the lists of the load change in memory besides. The heap's first 11 MiB are views, the rest holds constants, as the retail
+// title's does; its pages apart hold what the views name.
+static u8 *g_constants, *g_apart[kApart];
+
+static void make_world(void) {
+    g_constants = (u8*)g_view_cpu + kWorldViews;
+    for (u64 i = 0; i < (kWorldHeap - kWorldViews) / 4; ++i) ((f32*)g_constants)[i] = (f32)(i % 977) * 0.013f - 4;
+    const ResourceDesc all = {1, 0, kWorldHeap - kWorldViews, 1, 1, 1, 0, 1, 0, 1, 0};
+    void* made = 0;
+    i32 hr = CALL(i32, g_device, kDevPlacedX, void*, const ResourceDesc*, u32, const void*, const Guid*, void**)(
+        g_device, g_constants, &all, (u32)kAnyLayout, 0, &kResource, &made);
+    need(hr >= 0 && made, kStepTexture, "a buffer over the constants (device slot 133)", hr);
+    for (u32 i = 0; i < kApart; ++i) {
+        static u64 pages[kPagesApart], turned[kPagesApart];
+        u64 count = kPagesApart;
+        need(XMemAllocatePhysicalPages(0, &count, pages) && count == kPagesApart, kStepTexture, "XMemAllocatePhysicalPages", (i32)i);
+        for (u32 p = 0; p < kPagesApart; ++p) turned[p] = pages[kPagesApart - 1 - p];
+        void* const window = XMemVirtualAlloc(0, kPagesApart * kTilePage, 0x20402000, 1, 4);
+        need(window && XMemMapPhysicalPages(window, kPagesApart, turned), kStepTexture, "XMemMapPhysicalPages", (i32)i);
+        const ResourceDesc desc = {1, 0, kPagesApart * kTilePage, 1, 1, 1, 0, 1, 0, 1, 0};
+        hr = CALL(i32, g_device, kDevPlacedX, void*, const ResourceDesc*, u32, const void*, const Guid*, void**)(
+            g_device, window, &desc, (u32)kAnyLayout, 0, &kResource, &made);
+        need(hr >= 0 && made, kStepTexture, "a buffer on pages apart (device slot 133)", hr);
+        g_apart[i] = window;
+    }
+    say("the world's memory made", 0, 0);
+}
+
+// The constants of a list, most of them others than the last time, and views of the pages apart: {address, its rest and the stride, how many,
+// where the parts come from and the format}.
+static void change_world(u32 id) {
+    const u64 turn = g_now.frame * kFields + id, lists = (kWorldHeap - kWorldViews) / kOfAList;
+    f32* const to = (f32*)(g_constants + turn % lists * kOfAList);
+    const f32 t = g_now.seconds;
+    for (u32 i = 0; i < kOfAList / 64; ++i) {  // a matrix, or as good as
+        const f32 a = (f32)(i % 359) * 0.0175f + t, b = (f32)(i % 83) * 0.03f - 1;
+        const f32 m[16] = {1 - a * a * 0.5f, a, b, 0, -a, 1 - a * a * 0.5f, a * b, 0, b, -b, 1, 0, 1000 + a, 2000 + b, 3 * a, 1};
+        for (u32 k = 0; k < 16; ++k) to[i * 16 + k] = m[k];
+    }
+    const u64 first = kViews + turn * kViewsOfAList % (kWorldViews / kViewBytes - kViews - kViewsOfAList);
+    for (u32 i = 0; i < kViewsOfAList; ++i) {
+        const u64 at = (u64)g_apart[i % kApart] + (turn * 7919 + i * 131) * 256 % ((kPagesApart - 1) * kTilePage);
+        const u32 view[8] = {(u32)at, (u32)(at >> 32) | 16u << 16, 64, 0x01000FAC | 77u << 12, 0, 0, 0, 0};
+        for (u32 k = 0; k < 8; ++k) ((u32*)(g_view_cpu + (first + i) * kViewBytes))[k] = view[k];
+    }
+    for (u32 i = 0; i < 64; ++i) g_apart[id % kApart][(turn * 4099 + i * 65536) % (kPagesApart * kTilePage)] = (u8)turn;
+}
+
 // Two rows of the sea, the farthest first. Row and column stand on a plane under the eye; the height of the waves gives the colour.
 static void record_field(u32 id) {
     void* const list = g_field[id].list;
+    if (g_constants) change_world(id);
     begin(list, g_field[id].allocator[g_now.slot]);
     draw_on(list, g_rtv_start + g_now.slot * g_rtv_step);
     Constants c = {g_now.seconds, (f32)kWidth / kHeight, {0, 0, 0, 0}, 0, (u32)g_now.frame};
@@ -908,13 +961,15 @@ void start(void) {
     const u32 scene = is(name, "clear") ? kClear : is(name, "draw") ? kDraw : is(name, "native") ? kDraw | kNative
                       : is(name, "texture") ? kDraw | kTexture : is(name, "memory") ? kDraw | kTexture | kMemory
                       : is(name, "compute") ? kDraw | kCompute : is(name, "threads") ? kDraw | kCompute | kThreads
-                      : is(name, "levels") ? kDraw | kLevels : is(name, "burst") ? kDraw | kBurst : is(name, "load") ? kAll | kLoad : kAll;
+                      : is(name, "levels") ? kDraw | kLevels : is(name, "burst") ? kDraw | kBurst : is(name, "load") ? kAll | kLoad
+                      : is(name, "world") ? kAll | kLoad | kWorld : kAll;
     const u64 frames = number_of(line, "frames="), milliseconds = number_of(line, "seconds=") * 1000;
     say("scene ", scene, 10);
     make_device();
     make_content(scene);
     if (scene & kThreads) make_threads();
     if (scene & kLoad) make_dots();
+    if (scene & kWorld) make_world();
     if (scene & kBurst) make_burst();
 
     i32 hr = CALL(i32, g_device, kDevInterval, void*, u32, u32, u32)(g_device, 0, 16667, 1, 0);

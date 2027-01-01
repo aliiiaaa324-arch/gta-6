@@ -52,6 +52,7 @@
 #include "guarded_copy.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
@@ -59,6 +60,7 @@
 #include <cstring>
 #include <functional>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <new>
 #include <shared_mutex>
@@ -232,22 +234,33 @@ struct View {
     bool independent_pages;  // queue slot 31 maps physical pages at the GPU address itself
 };
 
+// Every vertex and index buffer view the title binds is looked for here, from all of its recording threads, and the pairs are made once,
+// while it starts. So a reader takes no lock: it reads the copy published last. A copy stays when a newer one replaces it (a thread may
+// still read it; there are as many as there are pairs).
 struct State {
-    std::shared_mutex mutex;
+    std::mutex mutex;  // of those who change the pairs
     std::vector<View> views;
-    std::atomic<std::size_t> count{0};
+    std::atomic<const std::vector<View>*> published{nullptr};  // null: no pair
+    std::vector<std::unique_ptr<const std::vector<View>>> copies;
     std::uintptr_t last_cpu = 0, last_cpu_size = 0;  // the last CPU-mappable reservation
+
+    void publish() {
+        copies.push_back(std::make_unique<const std::vector<View>>(views));
+        published.store(copies.back().get(), std::memory_order_release);
+    }
 };
 
 inline State& state() {
     static State s;
     return s;
 }
+// The pairs, null when there is none.
+inline const std::vector<View>* pairs() { return state().published.load(std::memory_order_acquire); }
 
 // xmem: a reservation the title made, GPU-only or not. Returns true when it paired a GPU-only one.
 inline bool note_reservation(std::uintptr_t base, std::uintptr_t size, bool gpu_only, bool independent_pages = false) {
     State& s = state();
-    std::unique_lock lock(s.mutex);
+    std::lock_guard lock(s.mutex);
     if (!gpu_only) {
         s.last_cpu = base;
         s.last_cpu_size = size;
@@ -255,7 +268,7 @@ inline bool note_reservation(std::uintptr_t base, std::uintptr_t size, bool gpu_
     }
     if (!s.last_cpu || s.last_cpu_size != size) return false;
     s.views.push_back({base, s.last_cpu, size, independent_pages});
-    s.count.store(s.views.size(), std::memory_order_release);
+    s.publish();
     s.last_cpu = s.last_cpu_size = 0;
     return true;
 }
@@ -267,10 +280,11 @@ inline bool note_reservation(std::uintptr_t base, std::uintptr_t size, bool gpu_
 // makes is the legacy kind, read at its CPU view), so only tests that model an independent window call it.
 inline bool set_independent_pages(std::uintptr_t gpu, bool independent = true) {
     State& s = state();
-    std::unique_lock lock(s.mutex);
+    std::lock_guard lock(s.mutex);
     for (View& v : s.views) {
         if (v.gpu != gpu) continue;
         v.independent_pages = independent;
+        s.publish();
         return true;
     }
     return false;
@@ -278,10 +292,9 @@ inline bool set_independent_pages(std::uintptr_t gpu, bool independent = true) {
 
 // Where the host reads a GPU address. Slot 31 maps its window directly; legacy pairs use the CPU view.
 inline std::uintptr_t to_cpu(std::uintptr_t va, std::uintptr_t bytes = 1) {
-    State& s = state();
-    if (!s.count.load(std::memory_order_acquire)) return va;
-    std::shared_lock lock(s.mutex);
-    for (const View& v : s.views)
+    const std::vector<View>* views = pairs();
+    if (!views) return va;
+    for (const View& v : *views)
         if (va >= v.gpu && va - v.gpu < v.size && bytes <= v.size - (va - v.gpu))
             return v.independent_pages ? va : va - v.gpu + v.cpu;
     return va;
@@ -290,10 +303,9 @@ inline std::uintptr_t to_cpu(std::uintptr_t va, std::uintptr_t bytes = 1) {
 // A host-pointer import would pin the old physical pages across a queue remap. Use the
 // ordinary dirty-page shadow for buffers in these GPU windows.
 inline bool independently_mapped(std::uintptr_t va, std::uint64_t bytes) {
-    State& s = state();
-    if (!bytes || !s.count.load(std::memory_order_acquire)) return false;
-    std::shared_lock lock(s.mutex);
-    for (const View& v : s.views)
+    const std::vector<View>* views = pairs();
+    if (!bytes || !views) return false;
+    for (const View& v : *views)
         if (v.independent_pages && (va >= v.gpu ? va - v.gpu < v.size : v.gpu - va < bytes)) return true;
     return false;
 }
@@ -306,10 +318,9 @@ struct Range {
 
 // The paired reservation that holds [va, va + bytes), from either of its addresses. False outside every pair.
 inline bool view_at(std::uintptr_t va, std::uintptr_t bytes, Range& out) {
-    State& s = state();
-    if (!s.count.load(std::memory_order_acquire)) return false;
-    std::shared_lock lock(s.mutex);
-    for (const View& v : s.views) {
+    const std::vector<View>* views = pairs();
+    if (!views) return false;
+    for (const View& v : *views) {
         if ((va >= v.gpu && va - v.gpu < v.size && bytes <= v.size - (va - v.gpu)) ||
             (va >= v.cpu && va - v.cpu < v.size && bytes <= v.size - (va - v.cpu))) {
             out = {v.gpu, v.cpu, v.size, v.independent_pages};
@@ -322,10 +333,9 @@ inline bool view_at(std::uintptr_t va, std::uintptr_t bytes, Range& out) {
 // The other address of memory in a paired range: the CPU view's address for a GPU-only one and the GPU-only
 // address for a CPU view's; 0 outside every pair.
 inline std::uintptr_t other_view(std::uintptr_t va) {
-    State& s = state();
-    if (!s.count.load(std::memory_order_acquire)) return 0;
-    std::shared_lock lock(s.mutex);
-    for (const View& v : s.views) {
+    const std::vector<View>* views = pairs();
+    if (!views) return 0;
+    for (const View& v : *views) {
         if (va >= v.gpu && va - v.gpu < v.size) return va - v.gpu + v.cpu;
         if (va >= v.cpu && va - v.cpu < v.size) return va - v.cpu + v.gpu;
     }
@@ -343,9 +353,21 @@ inline std::uintptr_t to_host_view(std::uintptr_t va, std::uintptr_t bytes = 1) 
     const auto offset = va >= range.gpu && va - range.gpu < range.size ? va - range.gpu : va - range.cpu;
     const auto cpu = range.cpu + offset, gpu = range.gpu + offset;
     const auto readable = [](std::uintptr_t address) {
+        // A byte of it, read with the copy that survives a fault: asking the system about the page is a call into the kernel for the
+        // title's pool memory, at every vertex buffer it binds. A fault costs more than asking, so a page whose read faulted is asked
+        // about from then on, until it is said to be there.
+        static thread_local std::array<std::uintptr_t, 64> faulted{};
+        const std::uintptr_t page = address >> 16;
+        std::uintptr_t& last = faulted[page % faulted.size()];
+        if (last != page) {
+            unsigned char byte;
+            if (rthost::guarded_copy(&byte, reinterpret_cast<const void*>(address), 1)) return true;
+        }
         MEMORY_BASIC_INFORMATION region{};
-        return VirtualQuery(reinterpret_cast<const void*>(address), &region, sizeof(region)) &&
-               region.State == MEM_COMMIT && region.Protect && !(region.Protect & (PAGE_NOACCESS | PAGE_GUARD));
+        const bool there = VirtualQuery(reinterpret_cast<const void*>(address), &region, sizeof(region)) &&
+                           region.State == MEM_COMMIT && region.Protect && !(region.Protect & (PAGE_NOACCESS | PAGE_GUARD));
+        last = there ? 0 : page;
+        return there;
     };
     if (cpu != va && readable(cpu)) return cpu;
     return readable(gpu) ? gpu : va;

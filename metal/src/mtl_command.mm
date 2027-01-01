@@ -1,5 +1,8 @@
 #include "mtl_internal.h"
 
+#include <algorithm>
+#include <cstring>
+
 namespace gta6rt::metal {
 
 void MetalCommandList::reset() {
@@ -29,6 +32,8 @@ void MetalCommandList::push(Cmd&& cmd) {
     commands_.push_back(std::move(cmd));
 }
 
+// The state is one block that every draw since the last change shares, and changing it after a draw copies the whole of it. A title sets
+// again what is set already, so each setter looks first.
 DrawState& MetalCommandList::edit_state() {
     if (state_shared_) {
         state_ = std::make_shared<DrawState>(*state_);
@@ -72,24 +77,27 @@ void MetalCommandList::clear_depth_stencil(const TargetView& target, bool depth,
 void MetalCommandList::discard(gpu::Resource* resource) { push(CmdDiscard{resource}); }
 
 void MetalCommandList::set_pipeline(gpu::RenderPipeline* pipeline) {
-    edit_state().pipeline = static_cast<MetalRenderPipeline*>(pipeline);
+    set_state(&DrawState::pipeline, static_cast<MetalRenderPipeline*>(pipeline));
 }
 
 void MetalCommandList::set_root_layout(const gpu::RootLayout* layout) {
-    edit_state().root = static_cast<const MetalRootLayout*>(layout);
+    set_state(&DrawState::root, static_cast<const MetalRootLayout*>(layout));
 }
 
 void MetalCommandList::set_user_data(std::uint32_t first, std::span<const std::uint32_t> dwords) {
-    auto& s = edit_state();
-    for (std::size_t i = 0; i < dwords.size() && first + i < s.user_data.size(); ++i) s.user_data[first + i] = dwords[i];
+    if (first >= state_->user_data.size()) return;
+    const std::size_t n = std::min<std::size_t>(dwords.size(), state_->user_data.size() - first);
+    if (!n || !std::memcmp(state_->user_data.data() + first, dwords.data(), n * sizeof(std::uint32_t))) return;
+    std::memcpy(edit_state().user_data.data() + first, dwords.data(), n * sizeof(std::uint32_t));
 }
 
-void MetalCommandList::set_heap_base(std::uint64_t value) { edit_state().heap_base = value; }
-void MetalCommandList::set_code_base(std::uint64_t value) { edit_state().code_base = value; }
+void MetalCommandList::set_heap_base(std::uint64_t value) { set_state(&DrawState::heap_base, value); }
+void MetalCommandList::set_code_base(std::uint64_t value) { set_state(&DrawState::code_base, value); }
 
 void MetalCommandList::set_draw_index(std::uint32_t stage, std::span<const std::uint32_t> words) {
     if (stage >= 5) return;
-    if (words.empty() && !state_->draw_index[stage]) return;
+    const auto& have = state_->draw_index[stage];
+    if (words.empty() ? !have : have && std::equal(words.begin(), words.end(), have->begin(), have->end())) return;
     edit_state().draw_index[stage] =
         words.empty() ? nullptr : std::make_shared<const std::vector<std::uint32_t>>(words.begin(), words.end());
 }
@@ -99,43 +107,39 @@ void MetalCommandList::set_descriptor_table(std::uint32_t binding, gpu::Descript
         error_ = "table binding above 31";
         return;
     }
-    edit_state().tables[binding] = static_cast<MetalDescriptorHeap*>(heap);
+    auto* const table = static_cast<MetalDescriptorHeap*>(heap);
+    if (state_->tables[binding] != table) edit_state().tables[binding] = table;
 }
 
 void MetalCommandList::set_vertex_buffers(std::uint32_t first_slot, std::span<const VertexBufferView> views) {
-    auto& s = edit_state();
-    for (std::size_t i = 0; i < views.size() && first_slot + i < s.vertex_buffers.size(); ++i)
-        s.vertex_buffers[first_slot + i] = views[i];
+    for (std::size_t i = 0; i < views.size() && first_slot + i < state_->vertex_buffers.size(); ++i)
+        if (!(state_->vertex_buffers[first_slot + i] == views[i])) edit_state().vertex_buffers[first_slot + i] = views[i];
 }
 
-void MetalCommandList::set_index_buffer(const IndexBufferView& view) { edit_state().index = view; }
-void MetalCommandList::set_topology(std::uint32_t d3d_topology) { edit_state().topology = d3d_topology; }
+void MetalCommandList::set_index_buffer(const IndexBufferView& view) { set_state(&DrawState::index, view); }
+void MetalCommandList::set_topology(std::uint32_t d3d_topology) { set_state(&DrawState::topology, d3d_topology); }
 
 void MetalCommandList::set_viewport(const Viewport& viewport) {
-    auto& s = edit_state();
-    s.viewport = viewport;
-    s.viewport_set = true;
+    set_state(&DrawState::viewport, viewport);
+    set_state(&DrawState::viewport_set, true);
 }
 
 void MetalCommandList::set_scissor(const Rect& rect) {
-    auto& s = edit_state();
-    s.scissor = rect;
-    s.scissor_set = true;
+    set_state(&DrawState::scissor, rect);
+    set_state(&DrawState::scissor_set, true);
 }
 
-void MetalCommandList::set_blend_factor(const std::array<float, 4>& factor) { edit_state().blend_factor = factor; }
+void MetalCommandList::set_blend_factor(const std::array<float, 4>& factor) { set_state(&DrawState::blend_factor, factor); }
 void MetalCommandList::set_stencil_ref(std::uint32_t ref) {
-    auto& s = edit_state();
-    s.stencil_ref = ref;
-    s.stencil_back_ref = ref;
-    s.separate_stencil_refs = false;
+    set_state(&DrawState::stencil_ref, ref);
+    set_state(&DrawState::stencil_back_ref, ref);
+    set_state(&DrawState::separate_stencil_refs, false);
 }
 
 void MetalCommandList::set_stencil_refs(std::uint32_t front, std::uint32_t back) {
-    auto& s = edit_state();
-    s.stencil_ref = front;
-    s.stencil_back_ref = back;
-    s.separate_stencil_refs = true;
+    set_state(&DrawState::stencil_ref, front);
+    set_state(&DrawState::stencil_back_ref, back);
+    set_state(&DrawState::separate_stencil_refs, true);
 }
 
 std::shared_ptr<const DrawState> MetalCommandList::snapshot() {
@@ -249,7 +253,7 @@ void MetalCommandList::begin_event(const char* label) { push(CmdBeginEvent{label
 void MetalCommandList::end_event() { push(CmdEndEvent{}); }
 
 void MetalCommandList::set_compute_pipeline(gpu::ComputePipeline* pipeline) {
-    edit_state().compute = static_cast<MetalComputePipeline*>(pipeline);
+    set_state(&DrawState::compute, static_cast<MetalComputePipeline*>(pipeline));
 }
 
 void MetalCommandList::dispatch(std::uint32_t x, std::uint32_t y, std::uint32_t z, std::uint32_t flags) {
@@ -262,7 +266,7 @@ void MetalCommandList::dispatch(std::uint32_t x, std::uint32_t y, std::uint32_t 
 }
 
 void MetalCommandList::set_mesh_pipeline(gpu::MeshPipeline* pipeline) {
-    edit_state().mesh = static_cast<MetalMeshPipeline*>(pipeline);
+    set_state(&DrawState::mesh, static_cast<MetalMeshPipeline*>(pipeline));
 }
 
 void MetalCommandList::draw_mesh(std::uint32_t x, std::uint32_t y, std::uint32_t z) {

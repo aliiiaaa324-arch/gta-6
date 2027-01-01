@@ -19,6 +19,7 @@
 #include "uav_clear.h"
 #include "vk_run_counters.h"
 
+#include <gta6rt/range_memo.hpp>
 #include <gta6rt_metal/gpu.h>
 
 #include <array>
@@ -367,6 +368,15 @@ private:
     std::unordered_map<ResourceId, MetalBinding> resources_;
     std::multimap<std::uint64_t, VaRange> vas_;
     std::uint64_t max_range_ = 0;
+    gta6rt::RangeVersions va_versions_;  // raised with every change of vas_, under resource_mutex_
+
+    // The range a search from `va` downwards meets first, as a thread keeps it (gta6rt/range_memo.hpp); no buffer: none holds it.
+    struct HeldVa {
+        std::uint64_t start = 0, end = 0;
+        gpu::Buffer* buffer = nullptr;
+        std::uint64_t offset = 0;
+    };
+    HeldVa held_va(std::uint64_t va) const;
     mutable std::shared_mutex pipeline_mutex_;
     std::unordered_map<std::uintptr_t, MetalComputePipeline> compute_;
     std::unordered_map<std::uintptr_t, MetalGraphicsPipeline> graphics_;

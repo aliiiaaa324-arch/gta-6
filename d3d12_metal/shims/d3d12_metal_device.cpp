@@ -1511,27 +1511,35 @@ public:
         std::unique_lock lock(mutex_);
         ranges_.push_back({console_va, bytes, shader_va});
         count_.store(ranges_.size(), std::memory_order_release);
+        versions_.changed(0, UINT64_MAX);
     }
     void remove(std::uint64_t console_va) {
         std::unique_lock lock(mutex_);
         std::erase_if(ranges_, [console_va](const Range& r) { return r.console_va == console_va; });
         count_.store(ranges_.size(), std::memory_order_release);
+        versions_.changed(0, UINT64_MAX);
     }
     std::uint64_t shader_va(std::uint64_t va) const {
         if (!count_.load(std::memory_order_acquire)) return va;
+        static thread_local gta6rt::RangeMemo<Range> memo;  // the title's threads bind table after table in the same heap
+        if (const Range* r = memo.find(versions_, va)) return r->shader_va + (va - r->console_va);
         std::shared_lock lock(mutex_);
         for (const Range& r : ranges_)
-            if (va >= r.console_va && va - r.console_va < r.bytes) return r.shader_va + (va - r.console_va);
+            if (va >= r.console_va && va - r.console_va < r.bytes) {
+                memo.keep(versions_, va, r.console_va, r.console_va + r.bytes, r);
+                return r.shader_va + (va - r.console_va);
+            }
         return va;
     }
 
 private:
     struct Range {
-        std::uint64_t console_va, bytes, shader_va;
+        std::uint64_t console_va = 0, bytes = 0, shader_va = 0;
     };
     mutable std::shared_mutex mutex_;
     std::vector<Range> ranges_;
     std::atomic<std::size_t> count_{0};
+    gta6rt::RangeVersions versions_;  // raised with every change of ranges_
 };
 
 ConsoleHeapRanges& console_heap_ranges() {

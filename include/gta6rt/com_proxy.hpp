@@ -95,8 +95,16 @@ struct SlotSpec {
     const Guid* out_iid = nullptr;  // for `T**`: the iid of T
 };
 
+// What the code that hands a call to a typed handler (forward_frame) knows of it already, so that the handler does not find it out
+// again. For the title's own calls there is none: a guest-callable slot passes null. Every look-up that is left out is a mutex, a hash
+// table, a guarded read and a dynamic_cast, on a path that runs for every state change and draw the title records.
+struct KnownCall {
+    void* self = nullptr;     // the object that takes the call, as a pointer to the very interface whose table the handler is from
+    uint32_t host_words = 0;  // bit K: argument K (0-based, `this` not counted) is a host object already, of the parameter's interface
+};
+
 struct SlotInfo {
-    gta6rt_frame_handler frame;
+    gta6rt_frame_handler frame;  // its second parameter: a const KnownCall*, or null
     const char* name;
     SlotSpec spec;
 };
@@ -354,12 +362,18 @@ inline int32_t publish_object(void** out, const Guid& riid) {
 // The argument words of a call (`words[0]` is the first argument after `this`) with every proxy of this layer among the
 // interface pointers the spec names replaced by the host object it stands for: the way into code that handles a call by itself
 // on host objects. Whatever is not one of this layer's proxies (a host object, a hand-built proxy of another layer, null) stays.
-inline void unwrap_words(const SlotSpec& spec, uint64_t* words, unsigned count) {
+// The answer names the arguments that were replaced, as KnownCall::host_words does.
+inline uint32_t unwrap_words(const SlotSpec& spec, uint64_t* words, unsigned count) {
     const unsigned shift = spec.hidden_return ? 1u : 0u;
+    uint32_t replaced = 0;
     for (unsigned k = 0; k < 32 && k + shift < count; ++k) {
         if (!(spec.in_objects & (1u << k))) continue;
-        if (void* host = host_pointer(words[k + shift])) words[k + shift] = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(host));
+        if (void* host = host_pointer(words[k + shift])) {
+            words[k + shift] = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(host));
+            replaced |= 1u << k;
+        }
     }
+    return replaced;
 }
 
 // The way out of that code: it wrote the object it made through the out-parameter the spec names (the call's result is `hr`).
@@ -575,8 +589,18 @@ inline bool is_object_word(uint64_t guest) {
     return reg.resolve_foreign(guest) != nullptr;
 }
 
+// The holder of the argument in slot `index`, which is argument `k` of the method. An interface pointer the caller has taken back to the
+// host object is used as it is (KnownCall::host_words); every other holder reads the frame by itself.
+template <class Holder>
+Holder make_holder(const gta6rt_guest_frame* f, unsigned index, unsigned k, uint32_t host_words) {
+    if constexpr (std::is_constructible_v<Holder, const gta6rt_guest_frame*, unsigned, bool>)
+        return Holder(f, index, k < 32 && ((host_words >> k) & 1u) != 0);
+    else
+        return Holder(f, index);
+}
+
 template <class Leaf, auto PMF, size_t... K>
-void method_invoke(gta6rt_guest_frame* f, std::index_sequence<K...>) {
+void method_invoke(gta6rt_guest_frame* f, const KnownCall* known, std::index_sequence<K...>) {
     using Tr = MethodTraits<decltype(PMF)>;
     using Ret = typename Tr::Ret;
     using Args = typename Tr::Args;
@@ -589,17 +613,19 @@ void method_invoke(gta6rt_guest_frame* f, std::index_sequence<K...>) {
         // result buffer in RCX and the device in RDX (the console's C convention; d3d12_xs_device.h, slot 26), and a method of another
         // object that returns a struct is called the same way by the same compiler. Only the first two words differ (the rest of the
         // arguments follow in R8, R9 and the stack either way), so whichever of the two is one of our proxies is `this`.
-        if (!is_object_word(f->rcx) && is_object_word(f->rdx)) std::swap(f->rcx, f->rdx);
+        if (!(known && known->self) && !is_object_word(f->rcx) && is_object_word(f->rdx)) std::swap(f->rcx, f->rdx);
     }
-    Leaf* self = unwrap<Leaf>(f->rcx);
+    Leaf* self = known && known->self ? static_cast<Leaf*>(known->self) : unwrap<Leaf>(f->rcx);
+    const uint32_t host_words = known ? known->host_words : 0;
     if (!self) {
         // `this` is not one of our proxies: fail the way COM does for a bad pointer instead of crashing the host.
         ::gta6rt::frame::frame_return<uint64_t>(f, (std::is_same_v<Ret, void> || kHidden) ? 0 : static_cast<uint32_t>(kEPointer));
         return;
     }
     std::tuple<::gta6rt::frame::ArgHolder<std::tuple_element_t<K, Args>, typename ::gta6rt::frame::PrevArg<K, Args>::type>...>
-        holders{::gta6rt::frame::ArgHolder<std::tuple_element_t<K, Args>, typename ::gta6rt::frame::PrevArg<K, Args>::type>(
-            f, static_cast<unsigned>(K) + kBase)...};
+        holders{make_holder<::gta6rt::frame::ArgHolder<std::tuple_element_t<K, Args>, typename ::gta6rt::frame::PrevArg<K, Args>::type>>(
+            f, static_cast<unsigned>(K) + kBase, static_cast<unsigned>(K), host_words)...};
+    (void)host_words;
     if constexpr (std::is_same_v<Ret, void>) {
         (self->*PMF)(std::get<K>(holders).get()...);
         (std::get<K>(holders).finish(), ...);
@@ -623,9 +649,9 @@ void method_invoke(gta6rt_guest_frame* f, std::index_sequence<K...>) {
 }
 
 template <class Leaf, auto PMF>
-void method_handler(gta6rt_guest_frame* f, void*) {
+void method_handler(gta6rt_guest_frame* f, void* known) {
     static_assert(MethodTraits<decltype(PMF)>::adaptable, "no adapter for this COM method type");
-    method_invoke<Leaf, PMF>(f, std::make_index_sequence<MethodTraits<decltype(PMF)>::kCount>{});
+    method_invoke<Leaf, PMF>(f, static_cast<const KnownCall*>(known), std::make_index_sequence<MethodTraits<decltype(PMF)>::kCount>{});
 }
 
 // A slot whose arguments need a translation this layer does not have yet: the guest gets E_NOTIMPL (or 0) and the first
@@ -697,10 +723,11 @@ const SlotList& slots_of() {
 // word. It is how a call that arrived through another object's table, with the registers the guest passed, reaches these
 // translators: interface-pointer arguments become host objects, structs with pointers inside are rebuilt, out-parameters come
 // back as proxies. `f` itself is left as it was. The answer is the integer register: no COM method here returns a float.
-inline uint64_t forward_frame(const SlotInfo& slot, const gta6rt_guest_frame& f, const void* proxy) {
+// `known`: what the caller found out about the call before (KnownCall).
+inline uint64_t forward_frame(const SlotInfo& slot, const gta6rt_guest_frame& f, const void* proxy, KnownCall known = {}) {
     gta6rt_guest_frame g = f;
     g.rcx = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(proxy));
-    slot.frame(&g, nullptr);
+    slot.frame(&g, &known);
     return g.rax;
 }
 
@@ -716,8 +743,10 @@ struct ArgCodec<T*, Prev, std::enable_if_t<com::IsCom<std::remove_cv_t<T>>>> {
     static constexpr bool kCustom = true;
     struct Holder {
         T* value;
-        Holder(const gta6rt_guest_frame* f, unsigned index)
-            : value(com::unwrap<std::remove_cv_t<T>>(int_slot(f, index))) {}
+        // `host`: the word is the host object already (com::KnownCall)
+        Holder(const gta6rt_guest_frame* f, unsigned index, bool host = false)
+            : value(host ? reinterpret_cast<T*>(static_cast<uintptr_t>(int_slot(f, index)))
+                         : com::unwrap<std::remove_cv_t<T>>(int_slot(f, index))) {}
         T* get() { return value; }
         void finish() {}
     };

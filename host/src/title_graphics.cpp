@@ -110,12 +110,14 @@ constexpr const char* kLightest =
     "imposter_quality=low;people_texture_limit=low;people_props_texture_limit=low;vehicle_texture_limit=low;weapon_texture_limit=low;"
     "lamp_views=1;lamp_distance=0;decal_dist=0.3;far_faces=5;people_lod=0.5;vehicle_lod=0.5;queue_mask=0;sun_half=1";
 
-// The choices of the app's menu, a word for a group of values. MetalFX enlarges a picture at most three times: 360 lines to 1080.
+// The choices of the app's menu, a word for a group of values.
 struct Word {
     std::string_view word;
     const char* stands_for;
 };
 constexpr Word kWords[] = {
+    {"size=240p", "render_lines=240"},
+    {"size=270p", "render_lines=270"},
     {"size=360p", "render_lines=360"},
     {"size=480p", "render_lines=480"},
     {"size=540p", "render_lines=540"},
@@ -142,6 +144,11 @@ constexpr Word kWords[] = {
     {"far_models=simple", "lod0=title;lod1=title;lod2=title;lod3=title;lod4=title;lod5=title;lod6=title;object_detail_distance=0.4"},
     {"far_models=all",
      "lod0=title;lod1=title;lod2=title;lod3=title;lod4=title;lod5=title;lod6=title;people_lod=title;vehicle_lod=title;object_detail_distance=title"},
+    // What "lightest" leaves as it is, at the least the title's own settings know. Not seen on a phone yet.
+    {"cuts=off", ""},
+    {"cuts=on",
+     "directional_screen_space_shadow_quality=0;water_reflection_ssr=off;lens_flares_screen_res_div_exponent=4;world_height_shadow_quality=0;"
+     "hair_gpu_memory_budget=low;timecycle_quality=low;volumetrics_raymarch_resolution_unclamped=off;texture_level_bias=1"},
 };
 
 // Each step whole. BareMetalVI-iOS measured 5.17 to 7.61 pictures a second on an iPhone 17 Pro Max with the far models at about the second
@@ -242,7 +249,7 @@ std::string Graphics::choose(std::string_view text) {
         } else if (key == "lighter" && value && (*value == 0 || *value == 1)) lighter_ = *value != 0;
         else if (key == "render_scale" && text == "title") scale_ = 0;
         else if (value && key == "render_scale" && *value >= 0.25 && *value <= 1) scale_ = *value;
-        else if (value && key == "render_lines" && *value >= 360 && *value <= 1080) scale_ = *value;
+        else if (value && key == "render_lines" && *value >= 240 && *value <= 1080) scale_ = *value;
         else if (s && text == "title") {
             if (const auto it = words_.find(std::string_view(s->key)); it != words_.end()) it->second.chosen.reset();
         }
@@ -354,7 +361,8 @@ std::vector<Held> Graphics::held(int step) const {
 std::pair<std::int32_t, std::int32_t> drawn_size(double scale, std::int32_t out_width, std::int32_t out_height) {
     const auto side = [&](std::int32_t out) {
         const double drawn = scale > 1 ? out * scale / std::max(out_height, 1) : out * scale;
-        return std::clamp(static_cast<std::int32_t>(std::floor(drawn / 16 + 0.5)), 1, std::max(out / 16, 1)) * 16;
+        const std::int32_t most = std::max(out / 16, 1), least = scale > 1 ? std::clamp((out + 47) / 48, 1, most) : 1;
+        return std::clamp(static_cast<std::int32_t>(std::floor(drawn / 16 + 0.5)), least, most) * 16;
     };
     return {side(out_width), side(out_height)};
 }

@@ -93,6 +93,7 @@ jobs:
           clang++ -std=c++20 -O1 -Wall -Wextra -pthread metal/tests/pair_queue_test.cpp -o /tmp/pair_queue_test && /tmp/pair_queue_test
           clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror -pthread -fsanitize=thread -Imetal/include metal/tests/frames_ahead_test.cpp -o /tmp/frames_ahead_test && /tmp/frames_ahead_test
           clang++ -std=c++20 -O2 -Wall -Wextra metal/tests/work_order_test.cpp -o /tmp/work_order_test && /tmp/work_order_test
+          clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined metal/tests/bound_state_test.cpp -o /tmp/bound_state_test && /tmp/bound_state_test
           clang++ -std=c++20 -O1 -Wall -Wextra metal/tests/compile_again_test.cpp -o /tmp/compile_again_test && /tmp/compile_again_test
           clang++ -std=c++20 -O1 -Id3d12_metal/src d3d12_metal/tests/frame_pacer_console_test.cpp -o /tmp/frame_pacer_console_test
           env -u GTA6RT_FRAME_STATS /tmp/frame_pacer_console_test
@@ -117,6 +118,14 @@ jobs:
           /tmp/footprint_cap_test
           clang++ -std=c++20 -Wall -Wextra -Werror -Id3d12_metal/src -Id3d12_vulkan/src -Imetal/include d3d12_metal/tests/barrier_stages_test.cpp -o /tmp/barrier_stages_test
           /tmp/barrier_stages_test
+      - name: Recorded commands test (a submission shares a closed list's commands, and no list ever changes them under it)
+        run: |
+          clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror -pthread -fsanitize=thread -Id3d12_vulkan/src d3d12_vulkan/tests/command_storage_test.cpp -o /tmp/command_storage_test
+          /tmp/command_storage_test
+      - name: Address memo test (what a thread remembers of a range is forgotten with every change of it)
+        run: |
+          clang++ -std=c++20 -O1 -g -Wall -Wextra -Werror -pthread -fsanitize=thread -Iinclude shims_core/tests/range_memo_test.cpp -o /tmp/range_memo_test
+          /tmp/range_memo_test
       - name: COM proxy test
         run: |
           clang++ -std=c++17 -Wall -Wextra -Wno-unused-parameter -Iinclude shims_core/tests/com_proxy_test.cpp -o /tmp/com_proxy_test

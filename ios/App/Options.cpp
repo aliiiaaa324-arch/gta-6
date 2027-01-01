@@ -48,8 +48,10 @@ const std::vector<Option>& options() {
          .hint = "Keeps the game's code as the phone translated it, so that later starts stutter less. Takes storage, 768 MB at most. "
                  "Experimental: switch it off if the game starts to close.",
          .values = {{"0", "Off"}, {"1", "On"}}, .usual = "0", .variable = "GTA6RT_FEX_CODE_CACHE"},
-        {.key = "size", .group = "Performance", .title = "Picture size", .hint = "What the game draws before it is made as large as the screen.",
-         .values = {{"360p", "360p"}, {"480p", "480p"}, {"540p", "540p"}, {"720p", "720p"}}, .usual = "480p", .word = "size"},
+        {.key = "size", .group = "Performance", .title = "Picture size",
+         .hint = "What the game draws before it is made as large as the screen. 270p and 240p are for the fewest milliseconds, blurry, and new: go "
+                 "back to 360p if the game does not start.",
+         .values = {{"240p", "240p"}, {"270p", "270p"}, {"360p", "360p"}, {"480p", "480p"}, {"540p", "540p"}, {"720p", "720p"}}, .usual = "480p", .word = "size"},
         {.key = "enlarged", .group = "Performance", .title = "Enlarged to", .hint = "What MetalFX makes of that picture. 720p costs less in every frame, 1080p is sharper.",
          .values = {{"720", "720p"}, {"1080", "1080p"}}, .usual = "720", .variable = "GTA6RT_TITLE_LINES"},
         {.key = "menus", .group = "Performance", .title = "Menus and text", .hint = "Of the game itself. 1080p leaves far more memory for the city and shows them larger.",
@@ -72,6 +74,9 @@ const std::vector<Option>& options() {
          .hint = "The game collects it in every frame, though this app draws without it. Off saves that work; light in the shade may look different.",
          .values = {{"on", "On"}, {"off", "Off"}}, .usual = "on", .live = true, .word = "rays"},
 
+        {.key = "cuts", .group = "Performance", .title = "Extra cuts",
+         .hint = "Small shadows at contacts, the scene's reflections in water, lens flares and the finest textures at their least. Saves the graphics chip a little more.",
+         .values = {{"off", "Off"}, {"on", "On"}}, .usual = "off", .live = true, .word = "cuts"},
         {.key = "indirect", .group = "Performance", .title = "Indirect light",
          .hint = "Light that comes back from walls and the ground. Off saves its passes; places in the shade may look flatter and darker.",
          .values = {{"on", "On"}, {"off", "Off"}}, .usual = "on", .live = true, .word = "indirect_light"},
@@ -181,7 +186,8 @@ const std::vector<Preset>& presets() {
     static const std::vector<Preset> all = {
         {"Recommended", "An even picture of 480p that MetalFX enlarges, quiet streets, the shadows of the sun and of the lamps.", {}},
         {"Fastest", "As many frames as the phone can make: 360p, no limit, no shadows, no indirect light, the simplest models, details only from very near.",
-         {{"fps", "max"}, {"size", "360p"}, {"sun_shadows", "off"}, {"lamps", "off"}, {"far_models", "simplest"}, {"detail", "0.25"}, {"rays", "off"}, {"indirect", "off"}}},
+         {{"fps", "max"}, {"size", "360p"}, {"sun_shadows", "off"}, {"lamps", "off"}, {"far_models", "simplest"}, {"detail", "0.25"}, {"rays", "off"}, {"cuts", "on"},
+          {"indirect", "off"}}},
         {"Balanced", "A 540p picture that MetalFX enlarges, a few more people and cars, far models as the game has them.",
          {{"size", "540p"}, {"people", "few"}, {"cars", "few"}, {"far_models", "all"}}},
         {"Best quality", "The game as it was made: full streets, all shadows, its own graphics. Far fewer frames.",
@@ -210,10 +216,11 @@ const Preset* preset_in_use(const ValueOf& value_of) {
 }
 
 std::string in_force(const std::string& key, const ValueOf& value_of) {
+    const std::string own = checked_value(option(key), value_of(key));
     if (checked_value(option("boost"), value_of("boost")) == "on" && key != "upscaler")
         for (const auto& [name, value] : all_values(presets()[1]))
-            if (name == key) return value;
-    return checked_value(option(key), value_of(key));
+            if (name == key) return key == "size" ? std::min(own, value) : value;  // never larger than chosen; three digits each
+    return own;
 }
 
 std::string title_graphics(const ValueOf& value_of) {

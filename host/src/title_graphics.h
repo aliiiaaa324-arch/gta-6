@@ -55,7 +55,8 @@ private:
     std::vector<Held> held_;
 };
 
-// In whole tiles of 16, as the title's render targets are.
+// In whole tiles of 16, as the title's render targets are. A number of lines gives no less than a third of the output each way: MetalFX
+// enlarges a picture at most three times.
 std::pair<std::int32_t, std::int32_t> drawn_size(double scale, std::int32_t out_width, std::int32_t out_height);
 
 }  // namespace host::title

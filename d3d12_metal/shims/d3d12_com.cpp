@@ -92,23 +92,53 @@ static bool append_tile_regions(const D3D12_TILED_RESOURCE_COORDINATE* start, co
     return true;
 }
 
+// The texts stub() and note_once() have printed, by the address of the text (they are literals): some of these calls stand on the
+// path of every draw (a root signature that indexes the descriptor heap directly is noted at each), where the mutex, the copy of the
+// text and the search in the set cost more than the rest of the draw, and stop the title's recording threads at one lock.
+class SaidTexts {
+public:
+    bool said(const char* text) const {
+        for (std::size_t i = 0, at = slot(text); i < kProbe; ++i)
+            if (texts_[(at + i) % kSlots].load(std::memory_order_relaxed) == text) return true;
+        return false;
+    }
+    // Two threads may both store: a text is then found twice, or (with every slot taken) not at all and goes through the set.
+    void note(const char* text) {
+        for (std::size_t i = 0, at = slot(text); i < kProbe; ++i) {
+            const char* empty = nullptr;
+            if (texts_[(at + i) % kSlots].compare_exchange_strong(empty, text, std::memory_order_relaxed) || empty == text) return;
+        }
+    }
+
+private:
+    static constexpr std::size_t kSlots = 256, kProbe = 8;
+    static std::size_t slot(const char* text) { return std::size_t(reinterpret_cast<std::uintptr_t>(text) * 0x9e3779b97f4a7c15ull >> 56); }
+    std::array<std::atomic<const char*>, kSlots> texts_{};
+};
+
 void stub(const char* method) {
     // Generated API stubs pass a bare method name; explanatory diagnostics are not separate calls.
     if (!std::strchr(method, '(')) d3d12_trace::record(method, "unsupported");
+    static SaidTexts said;
+    if (said.said(method)) return;
     static std::mutex mutex;
     static std::set<std::string> seen;
     std::lock_guard lock(mutex);
     if (seen.insert(method).second) std::fprintf(stderr, "[rt] d3d12: unimplemented %s\n", method);
+    said.note(method);
 }
 
 namespace {
 
 // Reports a deliberate simplification once (unlike stub, which reports a method not implemented).
 void note_once(const char* what) {
+    static SaidTexts said;
+    if (said.said(what)) return;
     static std::mutex mutex;
     static std::set<std::string> seen;
     std::lock_guard lock(mutex);
     if (seen.insert(what).second) std::fprintf(stderr, "[rt] d3d12: %s\n", what);
+    said.note(what);
 }
 
 const char* name(leonida::ReplayResult result) {
@@ -1635,6 +1665,7 @@ private:
     leonida::IndexBufferView index_{};
     // SetGraphicsRootDescriptorTable / SetComputeRootDescriptorTable: VA, CBV/SRV/UAV slots the signature declares
     std::vector<std::pair<std::uint64_t, std::uint32_t>> tables_;
+    std::array<std::uint32_t, 32> table_at_{};  // where in tables_ a table was last seen, by its address (checked before it is used)
     bool directly_indexed_ = false;
     // The span a root view may read: D3D12's largest constant buffer (4096 x 16 bytes).
     static constexpr std::uint64_t kRootViewBytes = 65536;
@@ -1660,6 +1691,7 @@ private:
     // layout it reads and the pipeline ExecuteCommandLists looks up still exist. (Keeping them alive while the GPU
     // runs the submission stays the application's job, as in D3D12.)
     std::vector<IUnknown*> held_;
+    std::array<std::uint32_t, 64> held_at_{};  // where in held_ an object was last seen, by its address (checked before it is used)
 
     // A bundle keeps its state calls and draws instead of applying them: it has no render targets, viewport or root
     // signature of its own to resolve them against, and what it sets belongs to the list that executes it.
@@ -1676,18 +1708,26 @@ private:
     // the application makes the call, and not again at each ExecuteBundle. After Close nothing is appended, since
     // another list may be executing the bundle: a state call is ignored, and a draw or dispatch (`command`) makes
     // the list invalid.
-    bool defer(std::function<void(GraphicsCommandList&)> run, bool command = false) {
+    // `run` becomes a std::function (with room of its own on the heap) for a bundle only: every state call and draw of
+    // every other list comes through here too.
+    template<class Run> bool defer(Run&& run, bool command = false) {
         if (type_ != D3D12_COMMAND_LIST_TYPE_BUNDLE) return false;
         if (list_.closed()) {
             if (command) check(false);
             return true;
         }
-        calls_.push_back({list_.commands().size(), std::move(run)});
+        calls_.push_back({list_.commands().size(), std::forward<Run>(run)});
         return true;
     }
 
     void hold(IUnknown* object) {
-        if (!object || std::find(held_.begin(), held_.end(), object) != held_.end()) return;
+        if (!object) return;
+        // A title sets the same pipelines over and over: where this one was last seen first, then the whole list.
+        std::uint32_t& seen = held_at_[reinterpret_cast<std::uintptr_t>(object) * 0x9e3779b97f4a7c15ull >> 58];
+        if (seen < held_.size() && held_[seen] == object) return;
+        const auto it = std::find(held_.begin(), held_.end(), object);
+        seen = std::uint32_t(it - held_.begin());  // its place in the list, or the one it gets now
+        if (it != held_.end()) return;
         object->AddRef();
         held_.push_back(object);
     }
@@ -1724,11 +1764,16 @@ private:
         if ((cbv && cbv != cbv_srv_uav_heap_) || (smp && smp != sampler_heap_)) check(false);
     }
 
+    // Every table bound, and the heap a draw indexes directly, at every draw: the submission looks at each entry, so one that is there
+    // is found again (the same few alternate for thousands of draws) and not added once more.
     void remember_table(uint64_t base, uint32_t slots) {
-        if (!tables_.empty() && tables_.back().first == base)
-            tables_.back().second = std::max(tables_.back().second, slots);
-        else
-            tables_.emplace_back(base, slots);
+        std::uint32_t& seen = table_at_[base * 0x9e3779b97f4a7c15ull >> 59];
+        if (seen < tables_.size() && tables_[seen].first == base) {
+            tables_[seen].second = std::max(tables_[seen].second, slots);
+            return;
+        }
+        seen = std::uint32_t(tables_.size());
+        tables_.emplace_back(base, slots);
     }
 
     void note_direct_heap_indexing(const RootArgumentLayout* layout) {

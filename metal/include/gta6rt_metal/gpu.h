@@ -726,19 +726,27 @@ struct RenderPassDesc {
     std::uint8_t clear_stencil = 0;
 };
 
-struct Viewport { float x = 0, y = 0, width = 0, height = 0, min_depth = 0, max_depth = 1; };
-struct Rect { std::int32_t left = 0, top = 0, right = 0, bottom = 0; };
+struct Viewport {
+    float x = 0, y = 0, width = 0, height = 0, min_depth = 0, max_depth = 1;
+    bool operator==(const Viewport&) const = default;
+};
+struct Rect {
+    std::int32_t left = 0, top = 0, right = 0, bottom = 0;
+    bool operator==(const Rect&) const = default;
+};
 
 struct VertexBufferView {
     std::uint64_t va = 0;  // console VA (Resource::gpu_va)
     std::uint32_t size = 0;
     std::uint32_t stride = 0;
+    bool operator==(const VertexBufferView&) const = default;
 };
 
 struct IndexBufferView {
     std::uint64_t va = 0;
     std::uint32_t size = 0;
     std::uint32_t format = format::r16_uint;  // r16_uint or r32_uint
+    bool operator==(const IndexBufferView&) const = default;
 };
 
 enum class BarrierType : std::uint32_t { transition, uav, aliasing };

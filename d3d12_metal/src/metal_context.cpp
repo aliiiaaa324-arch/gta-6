@@ -38,6 +38,7 @@ void MetalContext::add_resource(ResourceId id, const MetalBinding& binding) {
         auto [lo, hi] = vas_.equal_range(old->second.va);
         for (auto it = lo; it != hi; ++it)
             if (it->second.id == id) {
+                va_versions_.changed(it->first, it->second.end);
                 vas_.erase(it);
                 break;
             }
@@ -46,6 +47,7 @@ void MetalContext::add_resource(ResourceId id, const MetalBinding& binding) {
     if (binding.buffer && binding.va && binding.size) {
         vas_.emplace(binding.va, VaRange{binding.va + binding.size, binding.buffer, binding.buffer_offset, id});
         max_range_ = std::max(max_range_, binding.size);
+        va_versions_.changed(binding.va, binding.va + binding.size);
     }
 }
 
@@ -57,6 +59,7 @@ void MetalContext::remove_resource(ResourceId id) {
         auto [lo, hi] = vas_.equal_range(it->second.va);
         for (auto v = lo; v != hi; ++v)
             if (v->second.id == id) {
+                va_versions_.changed(v->first, v->second.end);
                 vas_.erase(v);
                 break;
             }
@@ -84,8 +87,34 @@ void MetalContext::title_buffer_bindings(std::uint64_t min_va, std::vector<std::
         if (b.buffer && !b.texture && b.size && b.va >= min_va) out.emplace_back(id, b);
 }
 
+// Asked for every buffer of every draw by the submission thread, and by the title's recording threads.
+MetalContext::HeldVa MetalContext::held_va(std::uint64_t va) const {
+    static thread_local gta6rt::RangeMemo<HeldVa> memo;
+    if (const HeldVa* known = memo.find(va_versions_, va)) return *known;
+    std::shared_lock lock(resource_mutex_);
+    const auto found = gta6rt::find_range(vas_, va, max_range_, [](const auto& entry) { return entry.second.end; });
+    HeldVa held;
+    if (found.at != vas_.end()) held = {found.at->first, found.at->second.end, found.at->second.buffer, found.at->second.offset};
+    if (va < found.hi) memo.keep(va_versions_, va, found.lo, found.hi, held);
+    return held;
+}
+
 bool MetalContext::buffer_at(std::uint64_t va, std::uint64_t& bytes, gpu::Buffer*& buffer,
                              std::uint64_t& offset) const {
+    const HeldVa held = held_va(va);
+    if (held.buffer && bytes <= held.end - va) {
+        buffer = held.buffer;
+        offset = held.offset + (va - held.start);
+        return true;
+    }
+    if (!held.buffer) {
+        if (!arena_buffer_ || va >= arena_size_) return false;
+        buffer = arena_buffer_;
+        offset = va;
+        bytes = std::min(bytes, arena_size_ - va);
+        return true;
+    }
+    // A range holds the address and not all of the bytes: another one below may.
     std::shared_lock lock(resource_mutex_);
     auto it = vas_.upper_bound(va);
     const VaRange* best = nullptr;
@@ -135,6 +164,9 @@ bool MetalContext::host_at(std::uint64_t va, std::uint64_t bytes, const std::uin
 }
 
 bool MetalContext::knows_buffer_va(std::uint64_t va, std::uint64_t bytes) const {
+    const HeldVa held = held_va(va);
+    if (!held.buffer) return false;
+    if (bytes <= held.end - va) return true;
     std::shared_lock lock(resource_mutex_);
     auto it = vas_.upper_bound(va);
     while (it != vas_.begin()) {
@@ -167,6 +199,7 @@ void MetalContext::add_va_range(std::uint64_t va, std::uint64_t bytes, gpu::Buff
     std::unique_lock lock(resource_mutex_);
     vas_.emplace(va, VaRange{va + bytes, buffer, offset, 0});
     max_range_ = std::max(max_range_, bytes);
+    va_versions_.changed(va, va + bytes);
 }
 
 void MetalContext::remove_va_range(std::uint64_t va, gpu::Buffer* buffer) {
@@ -174,6 +207,7 @@ void MetalContext::remove_va_range(std::uint64_t va, gpu::Buffer* buffer) {
     auto [lo, hi] = vas_.equal_range(va);
     for (auto it = lo; it != hi; ++it)
         if (it->second.buffer == buffer && !it->second.id) {
+            va_versions_.changed(it->first, it->second.end);
             vas_.erase(it);
             return;
         }
