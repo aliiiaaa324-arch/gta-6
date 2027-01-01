@@ -721,8 +721,8 @@ def compile_one(spv_path, stage, cas, translator, opts=None, tmp=None, keep_msl=
         object_key = compile_task(task_w, cas, tmp0, as_text)
     else:
         object_key = None
-    if os.path.exists(meta_path) and not opts.get("force"):
-        r = json.load(open(meta_path))
+    r = None if opts.get("force") else known_result(meta_path)
+    if r:
         r["cached"] = True
         return r
     tmp = tmp or os.path.join(cas, "..", "tmp", str(os.getpid()))
@@ -902,6 +902,15 @@ def output_variant_air(w, code, base, passes, extra, plan):
     vr["status"] = "ok"
     vr["air"] = vb + ".air"
     return vr
+
+
+def known_result(meta_path):
+    """What an earlier compile said, or None. The phone's shader maker deletes these files as it goes, perhaps right now in another worker."""
+    try:
+        with open(meta_path) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return None
 
 
 def _finish(r, meta_path, base, t_start):

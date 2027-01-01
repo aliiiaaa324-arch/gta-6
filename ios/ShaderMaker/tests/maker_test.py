@@ -17,6 +17,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import unittest.mock
 import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -266,6 +267,30 @@ def several_workers(work, done):
     check(rows_of(store.metal) == rows_of(done.metal), "three workers make the same store")
 
 
+def same_program_at_once(work):
+    """Two workers make shaders of one program: the first is done, and deletes its note right when the second opens it."""
+    game, store = os.path.join(work, "game"), maker.Store(os.path.join(work, "same_program"))
+    maker.prepare(game, os.path.join(game, synth_game.EXE), store.folder)
+    name, unlink, gone = text_of(store.order).split()[0], os.unlink, []
+
+    def first_keeps(path, **more):
+        if not str(path).endswith(".json"):
+            unlink(path, **more)
+
+    def second_comes_late(path, *more, **named):
+        if str(path).endswith(".json") and not more and os.path.exists(path):
+            gone.append(path)
+            unlink(path)
+        return open(path, *more, **named)
+
+    with unittest.mock.patch.object(maker.os, "unlink", first_keeps):
+        first = maker.Maker(store.folder, 0).make(name)
+    with unittest.mock.patch.object(maker.shaderc_msl, "open", second_comes_late, create=True):
+        second = maker.Maker(store.folder, 1).make(name)
+    check(gone and first["status"] == second["status"] == "ok" and first["row"] == second["row"],
+          "a worker whose note another one deletes makes the shader itself", gone, second)
+
+
 def in_the_app(work, done, programs):
     """tests/shader_maker_test.cpp and scripts_test.cpp: the same maker inside a program, as the app has it."""
     game, store, other = os.path.join(work, "game"), maker.Store(os.path.join(work, "app")), maker.Store(os.path.join(work, "scripts"))
@@ -318,6 +343,7 @@ def main():
         unfit_files(work)
         format_tables()
         several_workers(work, store)
+        same_program_at_once(work)
         changed_texture_script(work)
         if a.app:
             in_the_app(work, store, os.path.abspath(a.app))

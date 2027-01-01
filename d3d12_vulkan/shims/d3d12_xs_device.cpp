@@ -5338,14 +5338,17 @@ HRESULT proxy_create_command_list_x(DeviceProxy* self, std::uint64_t desc_word, 
                                                  initial_state_word, &__uuidof(ID3D12GraphicsCommandList), &list);
     if (FAILED(hr)) return hr;
     if (!list) return E_FAIL;
-    auto* unknown = static_cast<IUnknown*>(list);
     if (IsEqualIID(*riid, __uuidof(ID3D12GraphicsCommandList))) {
         *out = list;
         return S_OK;
     }
+    // Never through the proxy's own table: on arm64 it holds the title's entries, which host code cannot run.
     void* asked = nullptr;
-    if (SUCCEEDED(unknown->QueryInterface(*riid, &asked)) && asked) {
-        unknown->Release();
+    const bool proxy = is_list_proxy_impl(list);
+    if (SUCCEEDED(proxy ? list_query_interface(static_cast<ListProxy*>(list), riid, &asked)
+                        : static_cast<IUnknown*>(list)->QueryInterface(*riid, &asked)) && asked) {
+        if (proxy) list_release(static_cast<ListProxy*>(list));
+        else static_cast<IUnknown*>(list)->Release();
         *out = asked;
         return S_OK;
     }

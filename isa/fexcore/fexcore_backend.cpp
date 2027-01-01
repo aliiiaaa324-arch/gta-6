@@ -52,6 +52,7 @@ extern "C" {
 void gta6rt_fex_exception_entry(void);
 [[noreturn]] void gta6rt_fex_resume(FEXCore::Core::CpuStateFrame* frame, uint64_t pc, uint64_t sp);
 void gta6rt_fex_thunk_entry(void* rec);
+void gta6rt_fex_host_called_title(void);
 gta6rt_status emit_thunk(void* rec, gta6rt_gva* out);
 }
 
@@ -461,6 +462,15 @@ void on_signal(int sig, siginfo_t* si, void* ucv) {
             g_callret_resets.fetch_add(1, std::memory_order_relaxed);
             return;
         }
+    }
+    // Host code called an address that holds x86 code: a method of an object made for the title, or a function of the title's. The
+    // processor refuses to run it, and nothing of the call has happened yet: it is made again the way host code enters the title.
+    if ((sig == SIGSEGV || sig == SIGBUS) && g_ctx && (mc->__es.__esr >> 26) == 0x20 /* instruction abort */ &&
+        reinterpret_cast<uint64_t>(si->si_addr) == pc && !(ft && CodeHandover::in_guest(ft->seat)) &&
+        (gta6rt_isa_is_stub(pc) || guest_code_contains(pc, false))) {
+        mc->__ss.__x[16] = pc;
+        mc->__ss.__pc = reinterpret_cast<uint64_t>(&gta6rt_fex_host_called_title);
+        return;
     }
     // In host code the thread has no say over its code buffer: another thread may be replacing it right now.
     if (!ft || !g_ctx || !CodeHandover::in_guest(ft->seat) || !g_ctx->IsAddressInCodeBuffer(ft->thread, pc)) {
@@ -1173,6 +1183,31 @@ gta6rt_status gta6rt_isa_call_guest(gta6rt_gva target, const gta6rt_guest_args* 
     s.rip = saved_rip;
     ft->frame->ReturningStackLocation = saved_level;
     return GTA6RT_OK;
+}
+
+// From gta6rt_fex_host_called_title, on the caller's stack: `regs` holds x0-x7, `stack` what the caller put there for the arguments
+// after them. Floats and a struct as the result are not carried over. Each place is a mistake of ours that the log names.
+uint64_t gta6rt_fex_host_called_title_c(uint64_t target, const uint64_t* regs, const uint64_t* stack, uint64_t from) {
+    static std::atomic<uint32_t> calls{0};
+    const uint32_t n = calls.fetch_add(1, std::memory_order_relaxed);
+    if (n < 32 || (n & 0xffff) == 0) {
+        char what[160] = "code of the title's";
+        gta6rt_isa_describe_address(target, what, sizeof what);
+        Dl_info d{};
+        const bool known = dladdr(reinterpret_cast<void*>(from), &d) && d.dli_fbase;
+        const uint64_t base = known ? reinterpret_cast<uint64_t>(d.dli_sname ? d.dli_saddr : d.dli_fbase) : 0;
+        log_line("host code called %s, from %.120s+0x%llx: the call was made through the translator instead (call %u of this kind)", what,
+                 known ? d.dli_sname ? d.dli_sname : "this app" : "?", (unsigned long long)(from - base), n + 1);
+    }
+    gta6rt_guest_args a{};
+    memcpy(a.args, regs, 8 * sizeof a.args[0]);
+    memcpy(a.args + 8, stack, 4 * sizeof a.args[0]);
+    a.count = 12;
+    gta6rt_guest_ret r{};
+    const gta6rt_status st = gta6rt_isa_call_guest(target, &a, &r);
+    if (st == GTA6RT_OK) return r.rax;
+    log_line("that call could not be made: %s", gta6rt_status_name(st));
+    return 0x80004005;  // E_FAIL
 }
 
 uint64_t gta6rt_isa_call_guest4(gta6rt_gva target, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4) {

@@ -71,3 +71,22 @@ _gta6rt_fex_resume:
     mov x29, #0
     mov x1, #0
     br x16
+
+// Where the signal handler continues a call that host code made to x86 code (x16: its address). The state is that of a function just
+// entered. gta6rt_fex_host_called_title_c makes the call; its result goes back to the caller.
+.globl _gta6rt_fex_host_called_title
+.p2align 4
+_gta6rt_fex_host_called_title:
+    stp x29, x30, [sp, #-80]!
+    mov x29, sp
+    stp x0, x1, [sp, #16]
+    stp x2, x3, [sp, #32]
+    stp x4, x5, [sp, #48]
+    stp x6, x7, [sp, #64]
+    mov x0, x16
+    add x1, sp, #16
+    add x2, sp, #80
+    mov x3, x30
+    bl _gta6rt_fex_host_called_title_c
+    ldp x29, x30, [sp], #80
+    ret

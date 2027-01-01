@@ -348,6 +348,11 @@ void test_thunks() {
     const uint64_t want = 1 + 20 + 300 + 4000 + 50000 + 100000 * 0x66 + 7;
     CHECK(r.rax == want, "6-arg thunk got 0x%llx want 0x%llx", (unsigned long long)r.rax, (unsigned long long)want);
 
+    // Host code that calls the thunk itself, as it would a method of a host object.
+    using Six = uint64_t (*)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+    const uint64_t direct = reinterpret_cast<Six>(six)(1, 2, 3, 4, 5, 0x66);
+    CHECK(direct == want, "a direct call from host code got 0x%llx want 0x%llx", (unsigned long long)direct, (unsigned long long)want);
+
     d.fn = reinterpret_cast<const void*>(&h_float);
     d.user = nullptr;
     gta6rt_gva fl = 0;

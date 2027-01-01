@@ -1,4 +1,5 @@
 #include <gta6rt/d3d12_backend.h>
+#include <gta6rt/isa.h>
 #include <gta6rt/mach_vm_compat.h>
 #include <gta6rt/os.h>
 #include <gta6rt/shims.h>
@@ -207,13 +208,16 @@ struct sigaction g_prev_segv{}, g_prev_bus{};
 
 #if defined(__arm64__)
 // An atomic access to an unaligned address in translated guest code (it lies in no image). The processor backend's handler repairs
-// each such place, and a title has thousands of them.
-bool unaligned_guest_access(void* uc, std::uint64_t pc) {
+// each such place, and a title has thousands of them. It also makes a call of host code to a method written for the title, and says so.
+bool answered_by_translator(void* uc, std::uint64_t pc) {
     Dl_info info{};
-    return uc && (static_cast<ucontext_t*>(uc)->uc_mcontext->__es.__esr & 0x3f) == 0x21 && !dladdr(reinterpret_cast<void*>(pc), &info);
+    if (!uc) return false;
+    const auto esr = static_cast<ucontext_t*>(uc)->uc_mcontext->__es.__esr;
+    if (esr >> 26 == 0x20 && gta6rt_isa_is_stub(pc)) return true;
+    return (esr & 0x3f) == 0x21 && !dladdr(reinterpret_cast<void*>(pc), &info);
 }
 #else
-bool unaligned_guest_access(void*, std::uint64_t) { return false; }
+bool answered_by_translator(void*, std::uint64_t) { return false; }
 #endif
 
 void on_fault(int sig, siginfo_t* si, void* uc) {
@@ -230,7 +234,7 @@ void on_fault(int sig, siginfo_t* si, void* uc) {
         print_thread(sig == SIGSEGV ? "SIGSEGV near 0 in host code" : "SIGBUS near 0 in host code");
         walk_context(uc);
         std::fflush(stderr);
-    } else if (sig == SIGBUS && !unaligned_guest_access(uc, pc) && g_in_crash.exchange(1) == 0) {
+    } else if (sig == SIGBUS && !answered_by_translator(uc, pc) && g_in_crash.exchange(1) == 0) {
         if (pc && !info.dli_fname) dladdr(reinterpret_cast<void*>(pc), &info);
         char line[256];
         const int n = std::snprintf(line, sizeof line, "[d3m-crash] SIGBUS at address %p, pc 0x%llx (%s+0x%llx), code %d\n",

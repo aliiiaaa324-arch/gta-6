@@ -705,6 +705,8 @@ jobs:
             last=$(ls "$DUMP"/*.png 2>/dev/null | tail -1)
             [ -n "$last" ] && sips -s format png "$last" --out "shots-engine/title-$scene.png" > /dev/null
           done | tee title-sim.txt
+          # The translator answers such a call, but it is a mistake in our code and slow.
+          if grep "host code called" title-sim.txt; then echo "FAIL   host code called the title's own entries" | tee -a title-sim.txt; fi
           set -e
           { echo "### Test title through the iPhone entry (iOS Simulator)"; echo '```'; grep -E "^(---- scene|exit status|ok |FAIL|[a-z]+: [0-9]+ frames|scene )|test title: (FAILED|PASSED)|title pool: (one|no) " title-sim.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Run the engine-linked app in the simulator and screenshot its self-test card

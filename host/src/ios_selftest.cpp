@@ -222,6 +222,23 @@ public:
         out->xmm0 = r.xmm0_lo;
         return true;
     }
+    // Host code calls an entry made for the title, and a function of the title's, as if they were its own: the translator has to answer.
+    void run_host_call_cases(Report& rep) {
+        using Three = uint64_t (*)(uint64_t, uint64_t, uint64_t);
+        marker_.stage("host code calls the title's entries");
+        const auto one = [&](const char* name, gta6rt_gva at, uint64_t want) {
+            uint64_t sum = 0;
+            for (int i = 0; i < 100; ++i) sum += reinterpret_cast<Three>(at)(5, 6, 7);
+            CaseResult cr;
+            cr.name = name;
+            cr.status = sum == want * 100 ? Status::Pass : Status::Fail;
+            if (sum != want * 100) cr.detail = strf("100 calls gave %#llx, want %#llx", static_cast<unsigned long long>(sum), static_cast<unsigned long long>(want * 100));
+            rep.cases.push_back(std::move(cr));
+        };
+        one("host call: a method made for the title", triple_, 3 * 5 + 1);
+        one("host call: one that calls the title again", reenter_, 1 + 2 * 2 + 4 * 3);
+        one("host call: a function of the title's", reinterpret_cast<gta6rt_gva>(blob_) + kGuestOff_st_add3, 5 + 2 * 6 + 4 * 7);
+    }
     // ---- structured exception handling (seh/ on FEXCore) --------------------------------------------------------------------
     // The blob's st_seh_* functions are the compiled form of __try/__except/__finally; their RUNTIME_FUNCTION and UNWIND_INFO
     // records are made here, inside the blob's own region (RVAs relative to it), and registered like a loader does for an image.
@@ -530,6 +547,7 @@ void* run_on_thread(void* p) {
     }
 
     Report rep = run_cases(runner);
+    runner.run_host_call_cases(rep);
     mk.stage("seh setup");
     std::string seh_why;
     if (runner.setup_seh(&seh_why)) {
