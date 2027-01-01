@@ -69,8 +69,9 @@ private:
 // one batch and waits for it is not made to wait longer. Times in nanoseconds of any one clock.
 class PassPace {
 public:
-    static constexpr std::int64_t kMost = 6'000'000;  // an average pass counts for no more
-    static constexpr std::uint64_t kBatches = 3;      // so the longest anyone waits is this many times as much
+    static constexpr std::int64_t kLeast = 4'000'000;  // an average pass counts for no less: short ones would only come more often
+    static constexpr std::int64_t kMost = 6'000'000;   // and for no more
+    static constexpr std::uint64_t kBatches = 3;       // so the longest anyone waits is this many times as much
 
     void began() { running_.fetch_add(1, std::memory_order_relaxed); }
     void ended(std::int64_t began, std::int64_t now) {
@@ -82,7 +83,7 @@ public:
     // When the next one may begin, as things are `now` (a pass that runs now ends at a time of its own: to be asked again).
     std::int64_t due(std::int64_t now, std::uint64_t in_flight) const {
         if (!in_flight) return now;
-        const std::int64_t rest = std::min(average_.load(std::memory_order_relaxed), kMost) * std::int64_t(std::min(in_flight, kBatches));
+        const std::int64_t rest = std::clamp(average_.load(std::memory_order_relaxed), kLeast, kMost) * std::int64_t(std::min(in_flight, kBatches));
         return (running_.load(std::memory_order_relaxed) > 0 ? now : ended_.load(std::memory_order_relaxed)) + rest;
     }
     std::int64_t average() const { return average_.load(std::memory_order_relaxed); }

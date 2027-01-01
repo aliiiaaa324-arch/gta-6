@@ -318,20 +318,26 @@ void in_threads(bool paced) {
 }
 
 void pace() {
-    leonida::PassPace p;
-    check(p.due(50, 5) <= 50, "the first pass waits for nothing");
+    using leonida::PassPace;
+    constexpr std::int64_t kUs = 1000;
+    PassPace p;
+    check(p.due(50'000 * kUs, 5) <= 50'000 * kUs, "the first pass waits for nothing");
     p.began();
-    check(p.due(150, 1) >= 150, "one that runs is asked about again");
-    p.ended(100, 1100);
-    check(p.average() == 1000, "the first one's time is the average");
-    check(p.due(1200, 0) == 1200, "nobody waits when the GPU has nothing to do");
-    check(p.due(1200, 1) == 2100 && p.due(1200, 2) == 3100 && p.due(1200, 3) == 4100 && p.due(1200, 9) == 4100, "the rest after a pass");
+    check(p.due(50'000 * kUs, 1) >= 50'000 * kUs, "one that runs is asked about again");
+    p.ended(50'000 * kUs, 55'000 * kUs);
+    check(p.average() == 5000 * kUs, "the first one's time is the average");
+    check(p.due(55'100 * kUs, 0) == 55'100 * kUs, "nobody waits when the GPU has nothing to do");
+    check(p.due(55'100 * kUs, 1) == 60'000 * kUs && p.due(55'100 * kUs, 2) == 65'000 * kUs && p.due(55'100 * kUs, 3) == 70'000 * kUs &&
+              p.due(55'100 * kUs, 9) == 70'000 * kUs,
+          "the rest after a pass");
     p.began();
-    check(p.due(5000, 1) == 6000, "while one runs its rest is still to come");
-    p.ended(4000, 4000 + 9000);
-    check(p.average() == 2000, "the average follows");
-    for (int i = 0; i < 200; ++i) p.began(), p.ended(0, 90'000'000);
-    check(p.due(0, 9) == 90'000'000 + 3 * leonida::PassPace::kMost, "no rest is longer than that of three batches");
+    check(p.due(71'000 * kUs, 1) == 76'000 * kUs, "while one runs its rest is still to come");
+    p.ended(70'000 * kUs, 78'000 * kUs);
+    check(p.average() == 5375 * kUs, "the average follows");
+    for (int i = 0; i < 200; ++i) p.began(), p.ended(0, 90'000 * kUs);
+    check(p.due(0, 9) == 90'000 * kUs + 3 * PassPace::kMost, "no rest is longer than that of three batches");
+    for (int i = 0; i < 200; ++i) p.began(), p.ended(89'900 * kUs, 90'000 * kUs);
+    check(p.average() < 1000 * kUs && p.due(0, 1) == 90'000 * kUs + PassPace::kLeast, "short passes do not come closer for it");
 }
 
 }  // namespace
