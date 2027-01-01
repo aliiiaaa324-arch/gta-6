@@ -76,7 +76,7 @@ UIView* VIaProgrammingMenuChoice(BOOL hint) {
     return s;
 }
 
-// The presets, and beside them what the one in use means.
+// The presets, and under them what the one in use means.
 - (UIView*)presets {
     NSMutableArray<NSString*>* names = [NSMutableArray new];
     for (const Preset& p : via::app::presets()) [names addObject:ns_of(p.name)];
@@ -89,13 +89,11 @@ UIView* VIaProgrammingMenuChoice(BOOL hint) {
     pills.tapped = ^(NSInteger i) { [VIaSettings.shared usePreset:via::app::presets()[static_cast<size_t>(i)]]; };
     [pills setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     UILabel* text = [VIaRows caption:boost ? @"FPS Boost is on. A preset turns it off." : used ? ns_of(used->hint) : @"Your own mixture. A preset replaces it."];
-    text.numberOfLines = 2;
-    text.adjustsFontSizeToFitWidth = YES;
-    text.minimumScaleFactor = 0.8;
-    [text setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    text.numberOfLines = 0;
     UIStackView* row = [[UIStackView alloc] initWithArrangedSubviews:@[ pills, text ]];
-    row.spacing = U(14);
-    row.alignment = UIStackViewAlignmentCenter;
+    row.axis = UILayoutConstraintAxisVertical;
+    row.spacing = U(8);
+    row.alignment = UIStackViewAlignmentLeading;
     return row;
 }
 

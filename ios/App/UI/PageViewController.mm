@@ -174,8 +174,13 @@ static CGFloat U(CGFloat n) { return n * VIaTheme.unit; }
     [super viewDidLayoutSubviews];
     const CGSize s = self.view.bounds.size;
     const UIEdgeInsets safe = self.view.safeAreaInsets;
-    const CGFloat margin = [VIaPageViewController marginOf:self.view], top = safe.top + (_close ? U(52) : _head ? U(44) : U(2));
-    const CGFloat left = _list ? margin + U(164) : margin;
+    const CGFloat margin = [VIaPageViewController marginOf:self.view], left = _list ? margin + U(164) : margin;
+    CGFloat headHeight = U(35);
+    if (UIStackView* lines = [_head isKindOfClass:UIStackView.class] ? static_cast<UIStackView*>(_head) : nil; lines.axis == UILayoutConstraintAxisVertical)
+        headHeight = MAX(headHeight, ceil([lines systemLayoutSizeFittingSize:CGSizeMake(s.width - margin - left, 0)
+                                               withHorizontalFittingPriority:UILayoutPriorityRequired
+                                                     verticalFittingPriority:UILayoutPriorityFittingSizeLevel].height));
+    const CGFloat top = safe.top + (_close ? U(52) : _head ? U(44) : U(2)) + headHeight - U(35);
     _list.frame = CGRectMake(margin, safe.top + U(2), U(148), s.height - safe.top - U(2));
     [_list setNeedsLayout];
     _listArea.frame = CGRectMake(left, top, s.width - margin - left, s.height - top);
@@ -195,7 +200,7 @@ static CGFloat U(CGFloat n) { return n * VIaTheme.unit; }
         _headEnd.frame = CGRectMake(right - e.width, middle - e.height / 2, e.width, e.height);
         right -= e.width + U(20);
     }
-    _head.frame = CGRectMake(left, middle - U(17.5), right - left, U(35));
+    _head.frame = CGRectMake(left, middle - U(17.5), right - left, headHeight);
     [self coveredChanged:nil];
 }
 

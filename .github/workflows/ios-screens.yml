@@ -16,7 +16,7 @@ jobs:
       matrix:
         mac: [macos-15-intel, macos-26-intel, macos-26, macos-15]  # each kind of Mac has a queue of its own: whichever is free first has the pictures first
     runs-on: ${{ matrix.mac }}
-    timeout-minutes: 30
+    timeout-minutes: 50
     permissions:
       contents: write
     steps:
