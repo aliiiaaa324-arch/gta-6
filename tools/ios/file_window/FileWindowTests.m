@@ -62,27 +62,17 @@
 - (void)testFilesInPlace { [self file:0]; }
 - (void)testFilesCopied { [self file:1]; }
 
-- (void)testFolderInPlace {
-    [self open:@"folder" way:0];
-    [self goToPhone];
-    [[self named:@"Pick me"] tap];
-    sleep(2);
-    [self pressOpen:@"41-window-folder-way-1"];
-}
-
-- (void)testFolderCopied {
-    [self open:@"folder" way:1];
-    [self goToPhone];
-    [self show:@"42-window-folder-copied-start"];
-    for (NSString* name in @[ @"More", @"Select" ]) {
-        XCUIElement* e = [self named:name];
-        if (!e.exists) continue;
-        [e tap];
+// The window opens where it was closed the last time, which may be the folder itself. With nothing ticked, Open takes the folder one is in.
+- (void)folder:(int)way {
+    [self open:@"folder" way:way];
+    sleep(3);
+    if (![self named:@"test_title"].exists) {
+        [self goToPhone];
+        [[self named:@"Pick me"] tap];
         sleep(2);
-        [self show:[@"42-window-folder-copied-" stringByAppendingString:name]];
     }
-    [[self named:@"Pick me"] tap];
-    sleep(1);
-    [self pressOpen:@"42-window-folder-way-2"];
+    [self pressOpen:[NSString stringWithFormat:@"41-window-folder-way-%d", way + 1]];
 }
+- (void)testFolderInPlace { [self folder:0]; }
+- (void)testFolderCopied { [self folder:1]; }
 @end

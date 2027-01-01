@@ -56,7 +56,7 @@ static BOOL Doubtful(void) {
 }
 
 // A folder begins where it lies: that window needs no more than Open. Files begin as copies when the names differ.
-BOOL VIaPickerCopies(VIaPicking what) {
+static BOOL Copies(VIaPicking what) {
     const NSInteger way = WayOf(what);
     return what == VIaPickingFolder || !Doubtful() ? way == 1 : way < 2;
 }
@@ -65,7 +65,7 @@ void VIaNextPickerWay(VIaPicking what) { [NSUserDefaults.standardUserDefaults se
 
 UIDocumentPickerViewController* VIaFilePicker(VIaPicking what, NSArray<UTType*>* types) {
     const NSInteger way = WayOf(what);
-    const BOOL copies = VIaPickerCopies(what);
+    const BOOL copies = Copies(what);
     g_name = way == (what == VIaPickingFolder ? 2 : 1) ? nil : OtherName();
     // A window for folders alone that hands over copies ends the app; one for everything does not.
     UIDocumentPickerViewController* (^const make)(void) = ^{

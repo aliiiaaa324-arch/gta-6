@@ -297,14 +297,6 @@ static NSArray<NSURL*>* UrlsOf(NSArray<NSString*>* paths) {
     _page = page;
     _done = [done copy];
     _picking = what;
-    // A folder is entered and opened in the one window, and ticked in the other.
-    if (what == VIaPickingFolder && VIaPickerCopies(what)) {
-        UIAlertController* a = [UIAlertController alertControllerWithTitle:@"Tick your game's folder"
-                                                                   message:@"Do not go into the folder. Touch the ••• button at the top, then Select, tick the folder and touch Open. The app gets a copy of it in its storage."
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-        [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) { [self whenFree:page tries:30 then:^{ [self showPicker]; }]; }]];
-        return [self whenFree:page tries:30 then:^{ [page presentViewController:a animated:YES completion:nil]; }];
-    }
     [self whenFree:page tries:30 then:^{ [self showPicker]; }];
 }
 
