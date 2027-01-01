@@ -58,6 +58,10 @@ inline std::vector<std::pair<std::string, std::string>> metal_env(const std::str
         // The title hands a frame over in some 27 batches, each of which waited for a comparison and a copy of its memory (5 ms on the Mac).
         // They go to a thread of their own instead, where the ones that wait share one.
         {"GTA6RT_METAL_SUBMIT_AHEAD", "1"},
+        // The thread that goes over the title's memory does so alone: one core can keep the memory busy with that, and the phone's six have the
+        // title's threads to run. On a runner with three cores of an M1, three helpers made it no shorter, and a picture of the test title's
+        // scene "rhythm" took 156.8 ms of processor time with them and 129.7 without.
+        {"LEONIDA_COPY_THREADS", "0"},
         // How long a queue waits for a value that another one is about to write. After 3 s, the renderer's own, it went on without it, and
         // after two such waits it never again waited for that value; a first run that compiles its shaders can take that long.
         {"GTA6RT_METAL_WAIT_WRITER", "10000"},

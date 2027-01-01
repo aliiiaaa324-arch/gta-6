@@ -41,6 +41,7 @@ int main(int argc, char** argv) {
     CHECK(value(env, "GTA6RT_TITLE_LINES") == "720" && value(env, "GTA6RT_TITLE_MENU_LINES") == "1080");
     CHECK(value(env, "GTA6RT_METAL_TEXTURE_TRIM") == "2");
     CHECK(value(env, "GTA6RT_METAL_SUBMIT_AHEAD") == "1");
+    CHECK(value(env, "LEONIDA_COPY_THREADS") == "0");
     CHECK(value(env, "GTA6RT_METAL_FOOTPRINT_CAP_MB") == std::to_string(12 * 1024 - 300));
     CHECK(value(env, "GTA6RT_METAL_FOOTPRINT_MARGIN_MB") == "300");
     CHECK(value(metal_env(want, home, gib, 0), "GTA6RT_METAL_FOOTPRINT_MARGIN_MB") == "<none>");

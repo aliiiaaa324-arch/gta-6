@@ -246,7 +246,7 @@ jobs:
       - name: iOS renderer choice test (Metal when its shader texts are there, and every setting one the engine reads)
         run: |
           clang++ -std=c++20 -Wall -Wextra -Werror host/tests/ios_metal_route_test.cpp -o /tmp/ios_metal_route_test
-          /tmp/ios_metal_route_test d3d12_metal/platform/backend_select.cpp d3d12_metal/shims/d3d12_metal_device.cpp d3d12_metal/src/metal_context.cpp shims_core/src/xmem.cpp host/src/title_fixes.cpp metal/src/mtl_queue.mm d3d12_metal/shims/d3d12_xs_list_values.h
+          /tmp/ios_metal_route_test d3d12_metal/platform/backend_select.cpp d3d12_metal/shims/d3d12_metal_device.cpp d3d12_metal/src/metal_context.cpp shims_core/src/xmem.cpp host/src/title_fixes.cpp metal/src/mtl_queue.mm d3d12_metal/shims/d3d12_xs_list_values.h d3d12_vulkan/src/copy_pool.h
       - name: iOS launch arguments test (the overlay mapping, the title's hang watchdog kept kicked, every option one main.cpp parses)
         run: |
           clang++ -std=c++17 -Wall -Wextra -Werror host/tests/ios_launch_args_test.cpp -o /tmp/ios_launch_args_test
