@@ -3,6 +3,7 @@
 
 #include "isa_internal.h"
 
+#include <dlfcn.h>
 #include <pthread.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -411,7 +412,14 @@ int gta6rt_isa_is_guest_code(gta6rt_gva addr) {
     const int n = g_nranges.load(std::memory_order_acquire);
     for (int i = 0; i < n; ++i)
         if (addr >= g_ranges[i][0] && addr < g_ranges[i][1]) return 1;
+#if defined(__x86_64__)
     return 0;
+#else
+    // What the title holds of ours (imports, GetProcAddress, the methods of our objects) is x86 code in plain memory, and so is what it
+    // writes itself: called like a host function, the processor refuses to run it. A host function is in an image.
+    Dl_info info{};
+    return addr >= 0x10000 && dladdr(reinterpret_cast<void*>(addr), &info) == 0 ? 1 : 0;
+#endif
 }
 
 }  // extern "C"

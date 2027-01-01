@@ -4,6 +4,8 @@
 #include "display_info.h"
 
 
+#include <gta6rt/host_object.h>
+
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
@@ -82,6 +84,8 @@ public:
 
     HRESULT set_interface(REFGUID guid, const IUnknown* object) {
         IUnknown* held = const_cast<IUnknown*>(object);
+        // One the title made, or holds, cannot be called from here: its address is kept, without a reference, and read back as it is.
+        if (held && !gta6rt::callable_host_object(held)) return set(guid, sizeof held, &held);
         if (held) held->AddRef();
         store(Entry{guid, {}, held}, held != nullptr);
         return S_OK;

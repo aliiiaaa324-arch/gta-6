@@ -5,6 +5,8 @@
 #include <windows.h>
 #include <d3d12.h>
 
+#include <gta6rt/host_object.h>
+
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
@@ -124,6 +126,8 @@ public:
 
     HRESULT STDMETHODCALLTYPE SetPrivateDataInterface(REFGUID guid, const IUnknown* object) override {
         IUnknown* held = const_cast<IUnknown*>(object);
+        // One the title made, or holds, cannot be called from here: its address is kept, without a reference, and read back as it is.
+        if (held && !gta6rt::callable_host_object(held)) return SetPrivateData(guid, sizeof held, &held);
         if (held) held->AddRef();
         store(PrivateData{guid, {}, held, true});
         return S_OK;

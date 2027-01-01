@@ -49,7 +49,7 @@ void AddLastErrors(const std::string& log, NSString* from) {
     };
     splitter.feed(log, keep);
     splitter.flush(keep);
-    const size_t first = errors.size() > 8 ? errors.size() - 8 : 0;
+    const size_t first = errors.size() > 16 ? errors.size() - 16 : 0;
     for (size_t i = first; i < errors.size(); ++i) [VIaLog error:@"%@: %@", from, @(errors[i].c_str()) ?: @""];
 }
 

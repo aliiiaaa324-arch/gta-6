@@ -45,6 +45,7 @@
 #include <vector>
 
 #include <gta6rt/frame_adapter.hpp>
+#include <gta6rt/host_object.h>
 
 // The GUID type of the including TU (REFIID is a reference to it). The compat headers declare ::GUID.
 #ifndef GTA6RT_COM_GUID_TYPE
@@ -314,7 +315,9 @@ T* unwrap(uint64_t guest) {
                 return dynamic_cast<T*>(hand_built);  // null when the object behind it is not of that interface
             }
         }
-        if (Registry::host_objects_open()) return reinterpret_cast<T*>(static_cast<uintptr_t>(guest));  // a host object already
+        // A host object already; or one of the title's own, which host code cannot call.
+        const void* const object = reinterpret_cast<const void*>(static_cast<uintptr_t>(guest));
+        if (Registry::host_objects_open() && callable_host_object(object)) return reinterpret_cast<T*>(static_cast<uintptr_t>(guest));
         reg.note_foreign(reinterpret_cast<const void*>(static_cast<uintptr_t>(guest)));
         return nullptr;
     }

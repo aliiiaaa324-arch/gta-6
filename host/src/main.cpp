@@ -484,6 +484,41 @@ void print_fatal_frames(void* uc) {
     }
 }
 
+#if defined(__aarch64__)
+// What the address is that could not be run, and who jumped there: a function that was never entered has no frame, so the chain of
+// frames starts behind its caller.
+void print_fatal_place(uint64_t pc, uint64_t lr) {
+    char what[160], buf[512];
+    Dl_info d{};
+    if (!gta6rt_isa_describe_address(pc, what, sizeof what)) {
+        mach_vm_address_t at = pc;
+        mach_vm_size_t size = 0;
+        vm_region_basic_info_data_64_t info{};
+        mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
+        mach_port_t object = MACH_PORT_NULL;
+        if (dladdr(reinterpret_cast<void*>(pc), &d) && d.dli_sname) std::snprintf(what, sizeof what, "host code");
+        else if (mach_vm_region(mach_task_self(), &at, &size, VM_REGION_BASIC_INFO_64, reinterpret_cast<vm_region_info_t>(&info), &count,
+                                &object) != KERN_SUCCESS || at > pc)
+            std::snprintf(what, sizeof what, "no memory at all");
+        else
+            std::snprintf(what, sizeof what, "memory of the process (%s%s%s, %llu KiB from %#llx)", info.protection & VM_PROT_READ ? "r" : "-",
+                          info.protection & VM_PROT_WRITE ? "w" : "-", info.protection & VM_PROT_EXECUTE ? "x" : "-",
+                          static_cast<unsigned long long>(size >> 10), static_cast<unsigned long long>(at));
+    }
+    char from[160] = "";
+    lr &= 0x7fffffffffffull;  // without a pointer signature
+    d = {};
+    if (gta6rt_isa_describe_address(lr, from, sizeof from)) {
+    } else if (dladdr(reinterpret_cast<void*>(lr), &d) && d.dli_fname) {
+        const uint64_t base = reinterpret_cast<uint64_t>(d.dli_sname ? d.dli_saddr : d.dli_fbase);
+        std::snprintf(from, sizeof from, "%.120s+%#" PRIx64, d.dli_sname ? d.dli_sname : "this app", lr - base);
+    }
+    const int len = std::snprintf(buf, sizeof buf, "[host] fatal: that address is %s; the last call came from %#" PRIx64 " (%s)\n", what, lr,
+                                  from[0] ? from : "no code of ours");
+    if (len > 0) write(2, buf, static_cast<size_t>(std::min(len, static_cast<int>(sizeof buf) - 1)));
+}
+#endif
+
 void fatal_handler(int sig, siginfo_t* si, void* uc) {
     if (g_in_fatal.exchange(1) == 0) {
         char buf[256];
@@ -496,6 +531,9 @@ void fatal_handler(int sig, siginfo_t* si, void* uc) {
         const int len = std::snprintf(buf, sizeof buf, "[host] fatal signal %d (%s) addr=%p pc=%#" PRIx64 " exe+%#" PRIx64 "\n",
                                       sig, strsignal(sig), si ? si->si_addr : nullptr, pc, pc - g_exe_info.base);
         write(2, buf, static_cast<size_t>(len));
+#if defined(__aarch64__)
+        print_fatal_place(pc, static_cast<ucontext_t*>(uc)->uc_mcontext->__ss.__lr);
+#endif
         print_fatal_frames(uc);
         host::trace::dump_fatal("fatal signal");
         host::governor::summary();

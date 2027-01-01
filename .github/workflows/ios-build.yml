@@ -142,6 +142,8 @@ jobs:
         run: |
           clang++ -std=c++17 -Wall -Wextra -Wno-unused-parameter -Iinclude shims_core/tests/com_proxy_test.cpp -o /tmp/com_proxy_test
           /tmp/com_proxy_test
+          clang++ -std=c++17 -Wall -Wextra -Werror -Iinclude shims_core/tests/host_object_test.cpp -ldl -o /tmp/host_object_test
+          /tmp/host_object_test
       - name: COM slot tables are current (generated from the headers)
         run: |
           python3 -I -B tools/gen_com_slots.py --guard D3D12 --header third_party/DirectX-Headers/include/directx/d3d12.h --define '<gta6rt/com_d3d12_structs.hpp>' --out /tmp/com_tables_d3d12.hpp

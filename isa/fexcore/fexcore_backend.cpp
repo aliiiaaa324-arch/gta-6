@@ -1260,6 +1260,40 @@ gta6rt_status emit_thunk(void* rec, gta6rt_gva* out) {
     return GTA6RT_OK;
 }
 
+int gta6rt_isa_describe_address(gta6rt_gva addr, char* out, size_t size) {
+    if (!out || !size) return 0;
+    if (gta6rt_isa_is_stub(addr)) {
+        static const uint8_t kThunkStart[5] = {0x4C, 0x8B, 0xDF, 0x48, 0xBF};  // emit_thunk
+        const auto* code = reinterpret_cast<const uint8_t*>(addr);
+        if (gta6rt_isa_is_stub(addr + 12) && !memcmp(code, kThunkStart, sizeof kThunkStart)) {
+            const ThunkRec* t;
+            memcpy(&t, code + sizeof kThunkStart, sizeof t);
+            snprintf(out, size, "the title's entry of %s, which host code cannot call", t->name[0] ? t->name : "a function of ours");
+        } else {
+            snprintf(out, size, "a stub for the title, which host code cannot call");
+        }
+        return 1;
+    }
+    const auto& split = FEXCore::Allocator::SplitJIT;
+    if (split.Size) {
+        const uint64_t write = split.RunBase + split.WriteDelta;
+        if (addr - split.RunBase < split.Size) {
+            snprintf(out, size, "translated code, %llu KiB into the %llu MiB prepared", (unsigned long long)((addr - split.RunBase) >> 10),
+                     (unsigned long long)(split.Size >> 20));
+            return 1;
+        }
+        if (addr - write < split.Size) {
+            snprintf(out, size, "translated code where it is written, not where it runs (%llu KiB in)", (unsigned long long)((addr - write) >> 10));
+            return 1;
+        }
+    }
+    if (guest_code_contains(addr, false)) {
+        snprintf(out, size, "the title's own code");
+        return 1;
+    }
+    return 0;
+}
+
 gta6rt_status gta6rt_isa_set_guest_fault_handler(gta6rt_guest_fault_handler fn, void* user) {
     g_fault_user = user;
     g_fault_handler.store(fn);
