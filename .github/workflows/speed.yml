@@ -1,0 +1,29 @@
+name: What a picture costs the engine
+
+# The engine as an arm64 program with FEXCore and the Metal renderer, the parts an iPhone runs, on the GPU of the runner: a scene of ours with
+# as many commands as a picture of the game, its rate, and where the processor's time goes. Not a phone, and nothing from a game.
+# The job stays for a while: it builds and measures every new commit of probe/speed-next too, and puts what came out on ci-speed.
+on:
+  push:
+    branches: ["probe/speed"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: speed
+  cancel-in-progress: true
+
+jobs:
+  measure:
+    name: Measure
+    runs-on: macos-26
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 5
+      - name: Build and measure
+        env:
+          MINUTES: 0
+        run: bash .github/speed/session.sh
