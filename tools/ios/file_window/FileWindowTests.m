@@ -53,6 +53,7 @@
 - (void)file:(int)way {
     [self open:@"files" way:way];
     [self goToPhone];
+    for (int i = 0; i < 30 && ![self named:@"Whole"].exists && ![self named:@"Whole.zip"].exists; ++i) sleep(1);  // a slow machine still loads the list
     XCUIElement* zip = [self named:@"Whole"].exists ? [self named:@"Whole"] : [self named:@"Whole.zip"];
     if (!zip.exists) [self show:@"no-zip"];
     [zip tap];
@@ -72,6 +73,7 @@
     sleep(3);
     if (![self named:@"shaders.rpf"].exists) {
         [self goToPhone];
+        (void)[[self named:@"Pick me"] waitForExistenceWithTimeout:30];
         [[self named:@"Pick me"] tap];
         sleep(2);
     }
