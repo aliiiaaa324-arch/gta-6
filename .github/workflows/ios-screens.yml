@@ -174,7 +174,9 @@ jobs:
           UDID=$(xcrun simctl list devices available | grep -E "iPhone 1[67] Pro Max" | tail -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
           echo "UDID=$UDID" >> "$GITHUB_ENV"
           (xcrun simctl boot "$UDID" || true) &
-          (HOMEBREW_NO_AUTO_UPDATE=1 brew install -q xcodegen > brew.txt 2>&1 || cat brew.txt) &
+          curl -sfL --retry 4 -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.45.3/xcodegen.zip
+          echo "0c90f4d28ca57335f9fa78cf5bf6dabfe20a232036dabe36de2eef79cb7c0878  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
           cmake -S ios -B build/ios-sim -G Xcode -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphonesimulator -DCMAKE_OSX_ARCHITECTURES="$(uname -m)" \
             -DCMAKE_OSX_DEPLOYMENT_TARGET=18.0 > configure.txt || { cat configure.txt; exit 1; }
           cmake --build build/ios-sim --config Release --target PortBeta -- -quiet -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
@@ -194,7 +196,7 @@ jobs:
           mkdir -p "$PHONE"; cp -R fixture/ExamplePackage "$PHONE/Pick me"; (cd fixture && zip -qr "$PHONE/Whole.zip" ExamplePackage); ls -l "$PHONE"
       - name: Choose it in the file window
         run: |
-          (cd tools/ios/file_window && xcodegen generate)
+          (cd tools/ios/file_window && "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate)
           mkdir -p shots; export TEST_RUNNER_SHOTS="$PWD/shots"
           DATA="$(xcrun simctl get_app_container "$UDID" com.portbeta.app data)"
           xcodebuild build-for-testing -quiet -project tools/ios/file_window/FileWindow.xcodeproj -scheme FileWindow -destination "id=$UDID" -derivedDataPath build/fw
