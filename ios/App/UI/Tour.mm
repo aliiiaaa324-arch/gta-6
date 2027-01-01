@@ -233,7 +233,7 @@ static UIScrollView* ScrollOf(UIView* v) {
         return [self take:0.6 moving:nil then:^{ [self next]; }];
     }
     if ([verb isEqualToString:@"import"]) {
-        [VIaGame.shared importArchiveAtPath:rest from:_root.childViewControllers.lastObject];
+        [VIaGame.shared pickPaths:@[ rest ] from:_root.childViewControllers.lastObject];
         return [self waitFor:^BOOL { return VIaGame.shared.name != nil; } atMost:60];
     }
     if ([verb isEqualToString:@"shaders"])

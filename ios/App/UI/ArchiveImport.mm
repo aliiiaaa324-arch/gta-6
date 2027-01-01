@@ -366,7 +366,8 @@ uint64_t FreeBytes(NSString* path) {
         [self finishWithRel:nil];
         return;
     }
-    if (scan->not_a_game && scan->has_archives) {  // packed twice: the game comes out in the next step (VIaGame, unpackInnerFrom:)
+    // Packed twice: the game comes out in the next step (VIaGame, unpackInnerFrom:). A game that is there is not deleted for that.
+    if (scan->not_a_game && scan->has_archives && !_replace) {
         _inPart = YES;
         [self startScan];
         return;

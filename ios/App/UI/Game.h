@@ -46,7 +46,7 @@ extern NSNotificationName const VIaGameDidChange;  // another game or none, anot
 #if TARGET_OS_SIMULATOR
 // For the screenshot run, which has no Files picker.
 - (void)useFolderAtPath:(NSString*)path;
-- (void)importArchiveAtPath:(NSString*)path from:(UIViewController*)page;
+- (void)pickPaths:(NSArray<NSString*>*)paths from:(UIViewController*)page;
 #endif
 @end
 

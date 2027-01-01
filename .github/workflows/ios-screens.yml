@@ -81,7 +81,49 @@ jobs:
           shot 13-support -via-tab 1 $FOLDER
           publish
 
+      # Each way to add a game, from an app without one, and what has to lie in its storage afterwards.
+      - name: Every way to add a game
+        run: |
+          source shots.sh
+          MADE="$PWD/made"; mkdir -p "$MADE/parts"
+          (cd fixture && zip -qr "$MADE/Whole.zip" ExamplePackage)
+          (cd "$MADE" && zip -q0 Twice.zip Whole.zip)
+          (cd fixture/ExamplePackage && zip -qr "$MADE/parts/A.zip" shaders.rpf && zip -qr "$MADE/parts/B.zip" . -x shaders.rpf)
+          ls -lR "$MADE" fixture | head -60
+          DATA="$(xcrun simctl get_app_container "$UDID" "$BID" data)"; DOCUMENTS="$DATA/Documents"
+          fresh() { xcrun simctl terminate "$UDID" "$BID" 2>/dev/null || true; sleep 1; rm -rf "$DOCUMENTS"; mkdir -p "$DOCUMENTS"; xcrun simctl spawn "$UDID" defaults delete "$BID" 2>/dev/null || true; }
+          game() { [ "$(find "$DOCUMENTS/Games" -name shaders.rpf -size +0 2>/dev/null | wc -l)" -eq 1 ] && [ "$(find "$DOCUMENTS/Games" -name '*.exe' 2>/dev/null | wc -l)" -ge 1 ]; }
+          check() { if "${@:2}"; then echo "ok: $1"; else echo "WRONG: $1" | tee -a wrong.txt; find "$DOCUMENTS" | head -40; fi; }
+          none() { [ -z "$(find "$DOCUMENTS" -name "$1")" ]; }
+          fresh; SHOT_WAIT=14 shot 30-add-zip -via-import-archive "$MADE/Whole.zip" -via-sure 1
+          check "a ZIP" game
+          fresh; SHOT_WAIT=18 shot 31-add-zip-in-zip -via-import-archive "$MADE/Twice.zip" -via-sure 1
+          check "a ZIP in a ZIP" game; check "its inner ZIP makes room" none '*.zip'
+          fresh; SHOT_WAIT=18 shot 32-add-two-zips -via-import-archive "$MADE/parts/A.zip|$MADE/parts/B.zip" -via-sure 1
+          check "two ZIPs of one game" game
+          fresh; SHOT_WAIT=14 shot 33-add-folder -via-import-archive "$PWD/fixture" -via-sure 1
+          check "a folder is not copied" none shaders.rpf
+          fresh; cp -R fixture/ExamplePackage "$DOCUMENTS/My game"
+          SHOT_WAIT=12 shot 34-dropped-asks
+          SHOT_WAIT=16 shot 35-dropped-folder -via-sure 1
+          check "a folder put in with the Files app" game; check "it moved" [ ! -e "$DOCUMENTS/My game" ]
+          fresh; mkdir "$DOCUMENTS/Down"; cp "$MADE/Twice.zip" "$DOCUMENTS/Down/"
+          SHOT_WAIT=24 shot 36-dropped-folder-with-zip -via-sure 1
+          check "a folder with a ZIP in it" game
+          fresh; cp "$MADE/Whole.zip" "$DOCUMENTS/"
+          SHOT_WAIT=20 shot 37-dropped-zip -via-sure 1
+          check "a ZIP put in with the Files app" game; check "a ZIP is the person's to delete" [ -e "$DOCUMENTS/Whole.zip" ]
+          fresh; mkdir -p "$DOCUMENTS/Games"; cp -R fixture/ExamplePackage "$DOCUMENTS/Games/Mine"
+          SHOT_WAIT=12 shot 38-put-into-games
+          check "a game in Games is taken as it is" [ "$(xcrun simctl spawn "$UDID" defaults read "$BID" via.extractedGameRel 2>/dev/null)" = "Games/Mine" ]
+          fresh; head -c 5000 /dev/urandom > "$MADE/Broken.zip"; cp "$MADE/Broken.zip" "$DOCUMENTS/"
+          SHOT_WAIT=14 shot 39-broken-zip -via-sure 1
+          check "a broken ZIP leaves no game behind" [ -z "$(ls "$DOCUMENTS/Games" 2>/dev/null)" ]
+          fresh
+          [ ! -s wrong.txt ]
+
       - name: Take the others
+        if: always()
         env:
           MAC: ${{ matrix.mac }}
         run: |

@@ -33,6 +33,11 @@ static NSString* const kPassedOverKey = @"via.droppedPassedOver";  // the key of
 static NSString* const kLeftKey = @"via.gamesLeft";                 // unpacked games that were removed from the app with their files kept
 // The package can lie deeper than the folder that was picked or unpacked (Release/Game/...).
 static const int kScanDepth = 6;
+#if TARGET_OS_SIMULATOR
+static NSString* const kSureKey = @"via-sure";  // a launch argument of the tests: nobody is there to answer
+#endif
+// Tenths of a second to wait for the person to close what an import told them, before the next step asks for the screen.
+static const int kUntilRead = 6000;
 
 // The ZIP and RAR files of a folder that really are some.
 static NSArray<NSString*>* ArchivesIn(NSString* folder) {
@@ -85,7 +90,7 @@ static NSArray<NSURL*>* UrlsOf(NSArray<NSString*>* paths) {
     NSString* _dropped;  // the key of what lay in the app's folder a moment ago
     BOOL _lookingForDropped;
     BOOL _allUnpacked;                // every archive of the last adding
-    NSMutableArray<NSURL*>* _open;    // a picked folder whose archives are being unpacked
+    NSMutableArray<NSURL*>* _open;    // picked folders that are read until the end of the adding
 }
 
 + (instancetype)shared {
@@ -305,7 +310,7 @@ static NSArray<NSURL*>* UrlsOf(NSArray<NSString*>* paths) {
 
 // A folder of the person's own: read where it is.
 - (void)takeFolder:(NSURL*)url from:(UIViewController*)page {
-    const BOOL scoped = [url startAccessingSecurityScopedResource];
+    if ([url startAccessingSecurityScopedResource]) [_open addObject:url];  // until the end
     NSMutableArray<NSString*>* archives = [NSMutableArray new];
     __block BOOL ready = NO, files = NO;
     [self wait:@"Looking for the game" from:page work:^{
@@ -318,16 +323,11 @@ static NSArray<NSURL*>* UrlsOf(NSArray<NSString*>* paths) {
         }];
     } then:^{
         if (!ready && self->_folder && !archives.count) {  // the game that is there stays
-            if (scoped) [url stopAccessingSecurityScopedResource];
             if (files && self->_rel) return [self addPicked:@[ url ] from:page];
             return [self tell:@"No game in this folder" text:@"Pick the folder that holds the game's .exe and shaders.rpf, however deep they lie in it." from:page then:^{ [self end:NO]; }];
         }
-        if (!ready && archives.count) {
-            if (scoped) [self->_open addObject:url];
-            return [self offer:archives from:page];
-        }
+        if (!ready && archives.count) return [self offer:archives from:page];
         [self use:url unpacked:nil];
-        if (scoped) [url stopAccessingSecurityScopedResource];
         NSError* error = nil;
         NSData* bookmark = [url bookmarkDataWithOptions:0 includingResourceValuesForKeys:nil relativeToURL:nil error:&error];
         if (!bookmark) [VIaLog error:@"This folder cannot be remembered for the next launch: %@", error.localizedDescription];
@@ -370,7 +370,7 @@ static NSArray<NSURL*>* UrlsOf(NSArray<NSString*>* paths) {
     // What was there and cannot be played waits for the rest of its files.
     [self importSets:SetsOf(urls) merge:_rel && !_scan.ready() sure:sure clean:NO from:page then:^(BOOL added) {
         if (!added) return [self end:NO];
-        if (others.count) return [self whenFree:page tries:30 then:^{ [self addPicked:others from:page]; }];
+        if (others.count) return [self whenFree:page tries:kUntilRead then:^{ [self addPicked:others from:page]; }];
         [self unpackInnerFrom:page rounds:3 always:NO then:^{ [self end:YES]; }];
     }];
 }
@@ -387,7 +387,7 @@ static NSArray<NSURL*>* UrlsOf(NSArray<NSString*>* paths) {
         if (![self useStored:rel]) return then(NO);
         NSArray* rest = [sets subarrayWithRange:NSMakeRange(1, sets.count - 1)];
         if (!rest.count) return then(YES);
-        [self whenFree:page tries:30 then:^{ [self importSets:rest merge:YES sure:YES clean:clean from:page then:^(BOOL) { then(YES); }]; }];
+        [self whenFree:page tries:kUntilRead then:^{ [self importSets:rest merge:YES sure:YES clean:clean from:page then:^(BOOL) { then(YES); }]; }];
     }];
 }
 
@@ -401,7 +401,7 @@ static NSArray<NSURL*>* UrlsOf(NSArray<NSString*>* paths) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (!archives.count) return then();
             [VIaLog add:@"Packed twice: %lu more archive files in the game", (unsigned long)archives.count];
-            [self whenFree:page tries:30 then:^{
+            [self whenFree:page tries:kUntilRead then:^{
                 [self importSets:SetsOf(UrlsOf(archives)) merge:YES sure:YES clean:YES from:page then:^(BOOL added) {
                     if (added) [self unpackInnerFrom:page rounds:rounds - 1 always:NO then:then];
                     else then();
@@ -429,6 +429,11 @@ static NSArray<NSURL*>* UrlsOf(NSArray<NSString*>* paths) {
     NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
     [d setObject:rel forKey:kUnpackedKey];
     [d removeObjectForKey:kBookmarkKey];
+    if (NSArray<NSString*>* left = [d stringArrayForKey:kLeftKey]; [left containsObject:rel]) {
+        NSMutableArray<NSString*>* rest = [left mutableCopy];
+        [rest removeObject:rel];
+        [d setObject:rest forKey:kLeftKey];
+    }
     return YES;
 }
 
@@ -529,13 +534,19 @@ static NSArray<NSURL*>* UrlsOf(NSArray<NSString*>* paths) {
     };
     const auto looked = ^(dispatch_block_t then) {
         if (!added.files) return then();
-        [self unpackInnerFrom:page rounds:added.ok() ? 3 : 0 always:NO then:^{ [self whenFree:page tries:30 then:^{ [self checkFilesThen:then]; }]; }];
+        [self unpackInnerFrom:page rounds:added.ok() ? 3 : 0 always:NO then:^{ [self whenFree:page tries:kUntilRead then:^{ [self checkFilesThen:then]; }]; }];
     };
     if (sheet.presentingViewController && !sheet.isBeingDismissed) [sheet dismissViewControllerAnimated:YES completion:^{ looked(say); }];
     else [self whenFree:page tries:30 then:^{ looked(say); }];
 }
 
 - (void)tell:(NSString*)title text:(NSString*)text from:(UIViewController*)page then:(dispatch_block_t)then {
+#if TARGET_OS_SIMULATOR
+    if ([NSUserDefaults.standardUserDefaults boolForKey:kSureKey]) {
+        [VIaLog add:@"%@: %@", title, text];
+        return then();
+    }
+#endif
     UIAlertController* a = [UIAlertController alertControllerWithTitle:title message:text preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) { then(); }]];
     [page presentViewController:a animated:YES completion:nil];
@@ -543,7 +554,7 @@ static NSArray<NSURL*>* UrlsOf(NSArray<NSString*>* paths) {
 
 #if TARGET_OS_SIMULATOR
 - (void)useFolderAtPath:(NSString*)path { [self use:[NSURL fileURLWithPath:path isDirectory:YES] unpacked:nil]; }
-- (void)importArchiveAtPath:(NSString*)path from:(UIViewController*)page { [self take:@[ [NSURL fileURLWithPath:path] ] from:page sure:YES]; }
+- (void)pickPaths:(NSArray<NSString*>*)paths from:(UIViewController*)page { [self take:UrlsOf(paths) from:page sure:YES]; }
 #endif
 
 #pragma mark - put into the app's folder
@@ -596,7 +607,7 @@ static NSArray<NSURL*>* UrlsOf(NSArray<NSString*>* paths) {
                                                             (items.firstObject ?: archives.firstObject).lastPathComponent, count > 1 ? [NSString stringWithFormat:@" and %lu more", (unsigned long)count - 1] : @"",
                                                             [VIaTheme formatBytes:found.bytes], @"The app moves them into the game and unpacks a ZIP or RAR, which needs room for what comes out. An archive inside a folder is deleted once it is unpacked."]
                   preferredStyle:UIAlertControllerStyleAlert];
-    [a addAction:[UIAlertAction actionWithTitle:@"Use them" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+    dispatch_block_t const use = ^{
         __weak VIaGame* weak = self;
         self->_done = ^(BOOL added) {
             if (added) [weak clearDropped:items archives:archives from:page];
@@ -605,7 +616,11 @@ static NSArray<NSURL*>* UrlsOf(NSArray<NSString*>* paths) {
             if (archives.count) [self importArchives:UrlsOf(archives) with:UrlsOf(items) from:page sure:NO];
             else [self addPicked:UrlsOf(items) from:page];
         }];
-    }]];
+    };
+#if TARGET_OS_SIMULATOR
+    if ([d boolForKey:kSureKey]) return use();
+#endif
+    [a addAction:[UIAlertAction actionWithTitle:@"Use them" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) { use(); }]];
     [a addAction:[UIAlertAction actionWithTitle:@"Not now" style:UIAlertActionStyleCancel handler:^(UIAlertAction*) { [d setObject:key forKey:kPassedOverKey]; }]];
     [page presentViewController:a animated:YES completion:nil];
 }
@@ -628,7 +643,7 @@ static NSArray<NSURL*>* UrlsOf(NSArray<NSString*>* paths) {
         for (NSString* p in archives) [NSFileManager.defaultManager removeItemAtPath:p error:nil];
     }]];
     [a addAction:[UIAlertAction actionWithTitle:@"Keep" style:UIAlertActionStyleCancel handler:nil]];
-    [self whenFree:page tries:30 then:^{ [page presentViewController:a animated:YES completion:nil]; }];
+    [self whenFree:page tries:kUntilRead then:^{ [page presentViewController:a animated:YES completion:nil]; }];
 }
 
 // What still lies there now is not asked about again.
@@ -667,7 +682,7 @@ static NSArray<NSURL*>* UrlsOf(NSArray<NSString*>* paths) {
     NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
     [d removeObjectForKey:kBookmarkKey];
     [d removeObjectForKey:kUnpackedKey];
-    if (rel && !deleting) {
+    if (rel) {  // also while it is being deleted, which takes a while
         NSArray* left = [d stringArrayForKey:kLeftKey] ?: @[];
         if (![left containsObject:rel]) [d setObject:[left arrayByAddingObject:rel] forKey:kLeftKey];
     }

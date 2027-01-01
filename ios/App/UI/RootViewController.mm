@@ -72,6 +72,7 @@ static const VIaPage kOrder[] = {VIaPagePlay, VIaPageSettings, VIaPageControls, 
     NSNotificationCenter* center = NSNotificationCenter.defaultCenter;
     [center addObserver:self selector:@selector(showPages) name:VIaConsoleDidChange object:nil];
     for (NSNotificationName each in @[ VIaSetupDidChange, UIApplicationDidBecomeActiveNotification ]) [center addObserver:self selector:@selector(showCount) name:each object:nil];
+    [center addObserver:self selector:@selector(lookForDropped) name:UIApplicationDidBecomeActiveNotification object:nil];  // back from the Files app
     [self showCount];
     [VIaLog add:@"Started " VIA_APP_NAME];
     [self greet];
@@ -184,7 +185,8 @@ static const VIaPage kOrder[] = {VIaPagePlay, VIaPageSettings, VIaPageControls, 
 #if TARGET_OS_SIMULATOR
 // For the screenshot run:
 //   -via-fixture PATH          a game folder opened as if it had been picked
-//   -via-import-archive PATH   a ZIP or RAR taken through the real import
+//   -via-import-archive PATH   what was picked, taken through the real import: archives, files or a folder, with a | between several
+//   -via-sure 1                what is asked and told while a game is added is answered with yes
 //   -via-tab N                 the page: 0 Play, 1 Support, 2 Settings, 3 Controls, 4 Code
 //   -via-section NAME          its section
 //   -via-page NAME             over it: details, layers, game, menu (the menu over the game screen)
@@ -206,7 +208,7 @@ static const VIaPage kOrder[] = {VIaPagePlay, VIaPageSettings, VIaPageControls, 
 - (void)followLaunchArguments {
     NSUserDefaults* d = NSUserDefaults.standardUserDefaults;
     if (NSString* folder = [d stringForKey:@"via-fixture"]; folder.length) [VIaGame.shared useFolderAtPath:folder];
-    if (NSString* archive = [d stringForKey:@"via-import-archive"]; archive.length) [VIaGame.shared importArchiveAtPath:archive from:_play];
+    if (NSString* archive = [d stringForKey:@"via-import-archive"]; archive.length) [VIaGame.shared pickPaths:[archive componentsSeparatedByString:@"|"] from:_play];
     if ([d objectForKey:@"via-tab"]) self.page = static_cast<VIaPage>([d integerForKey:@"via-tab"]);
     if (NSString* section = [d stringForKey:@"via-section"]; section.length) [(VIaPageViewController*)_shown openSection:section];
     if (NSString* button = [d stringForKey:@"via-edit"]; button.length)
