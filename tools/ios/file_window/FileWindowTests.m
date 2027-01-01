@@ -70,7 +70,8 @@
 }
 
 - (void)openFolderAs:(NSString*)shot {
-    sleep(3);
+    // Either the folder itself or the place it lies in: until one of them is there, a slow machine still loads the list.
+    for (int i = 0; i < 20 && ![self named:@"shaders.rpf"].exists && ![self named:@"Whole.zip"].exists; ++i) sleep(1);
     if (![self named:@"shaders.rpf"].exists) {
         [self goToPhone];
         (void)[[self named:@"Pick me"] waitForExistenceWithTimeout:30];
