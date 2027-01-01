@@ -1,8 +1,11 @@
 #ifdef __APPLE__
 #include <mach/mach.h>
 #include <mach/task_policy.h>
-#include <objc/message.h>
-#include <objc/runtime.h>
+extern "C" {
+void* objc_getClass(const char*);
+void* sel_registerName(const char*);
+void objc_msgSend(void);
+}
 #endif
 #include <atomic>
 #include "xbox_present.h"
@@ -113,10 +116,10 @@ XboxPresentation::XboxPresentation(std::unique_ptr<WindowPresenter> presenter, l
 #ifdef __APPLE__
     if (const char* way = std::getenv("PROBE_WAIT")) {
         if (*way == 'a') {
-            id info = reinterpret_cast<id (*)(Class, SEL)>(objc_msgSend)(objc_getClass("NSProcessInfo"), sel_registerName("processInfo"));
-            id why = reinterpret_cast<id (*)(Class, SEL, const char*)>(objc_msgSend)(objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), "a game");
-            id held = reinterpret_cast<id (*)(id, SEL, std::uint64_t, id)>(objc_msgSend)(info, sel_registerName("beginActivityWithOptions:reason:"), 0x00FFFFFFull | 0xFF00000000ull, why);
-            reinterpret_cast<id (*)(id, SEL)>(objc_msgSend)(held, sel_registerName("retain"));
+            void* info = reinterpret_cast<void* (*)(void*, void*)>(objc_msgSend)(objc_getClass("NSProcessInfo"), sel_registerName("processInfo"));
+            void* why = reinterpret_cast<void* (*)(void*, void*, const char*)>(objc_msgSend)(objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), "a game");
+            void* held = reinterpret_cast<void* (*)(void*, void*, std::uint64_t, void*)>(objc_msgSend)(info, sel_registerName("beginActivityWithOptions:reason:"), 0x00FFFFFFull | 0xFF00000000ull, why);
+            reinterpret_cast<void* (*)(void*, void*)>(objc_msgSend)(held, sel_registerName("retain"));
             std::fprintf(stderr, "[rt] probe wait: activity %p\n", reinterpret_cast<void*>(held));
         }
         if (*way == 'p') {
