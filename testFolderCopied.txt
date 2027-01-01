@@ -1,0 +1,382 @@
+Command line invocation:
+    /Applications/Xcode_16.4.app/Contents/Developer/usr/bin/xcodebuild test-without-building -project tools/ios/file_window/FileWindow.xcodeproj -scheme FileWindow -destination id=A66857B3-93B2-4247-BE12-745766188F35 -derivedDataPath build/fw "-only-testing:FileWindowTests/FileWindowTests/testFolderCopied"
+
+--- xcodebuild: WARNING: Using the first of multiple matching destinations:
+{ platform:iOS Simulator, arch:arm64, id:A66857B3-93B2-4247-BE12-745766188F35, OS:26.2, name:iPhone 16 Pro Max }
+{ platform:iOS Simulator, arch:x86_64, id:A66857B3-93B2-4247-BE12-745766188F35, OS:26.2, name:iPhone 16 Pro Max }
+2027-01-01 20:26:55.490695+0000 FileWindowTests-Runner[35305:93421] [UIKit App Config] `UIScene` lifecycle will soon be required. Failure to adopt will result in an assert in the future.
+2027-01-01 20:26:55.520588+0000 FileWindowTests-Runner[35305:93421] [Default] Running tests...
+    t =      nans Interface orientation changed to Portrait
+Test Suite 'Selected tests' started at 2027-01-01 20:26:57.203.
+Test Suite 'FileWindowTests.xctest' started at 2027-01-01 20:26:57.204.
+Test Suite 'FileWindowTests' started at 2027-01-01 20:26:57.204.
+Test Case '-[FileWindowTests testFolderCopied]' started.
+    t =     0.00s Start Test at 2027-01-01 20:26:57.205
+    t =     0.16s Set Up
+    t =     0.17s Open com.portbeta.app
+    t =     0.17s     Launch com.portbeta.app
+    t =     0.84s         Setting up automation session
+    t =     0.88s             Interface orientation changed to Landscape Right
+    t =     2.16s         Wait for com.portbeta.app to idle
+    t =     4.17s Waiting 5.0s for "OK" Button to exist
+    t =     5.21s     Checking `Expect predicate `existsNoRetry == 1` for object "OK" Button`
+    t =     5.22s         Checking existence of `"OK" Button`
+    t =     5.28s         Capturing element debug description
+    t =     6.22s     Checking `Expect predicate `existsNoRetry == 1` for object "OK" Button`
+    t =     6.22s         Checking existence of `"OK" Button`
+    t =     6.25s         Capturing element debug description
+    t =     7.24s     Checking `Expect predicate `existsNoRetry == 1` for object "OK" Button`
+    t =     7.24s         Checking existence of `"OK" Button`
+    t =     7.27s         Capturing element debug description
+    t =     8.24s     Checking `Expect predicate `existsNoRetry == 1` for object "OK" Button`
+    t =     8.24s         Checking existence of `"OK" Button`
+    t =     8.25s         Capturing element debug description
+    t =     9.18s     Checking `Expect predicate `existsNoRetry == 1` for object "OK" Button`
+    t =     9.18s         Checking existence of `"OK" Button`
+    t =     9.45s         Capturing element debug description
+    t =     9.46s     Checking existence of `"OK" Button`
+    t =    13.94s Collecting debug information to assist test failure triage
+    t =    13.94s     Requesting snapshot of accessibility hierarchy for app with pid 35687
+    t =    14.26s Checking existence of `Any (First Match)`
+    t =    14.46s Checking existence of `Any (First Match)`
+    t =    14.67s Requesting snapshot of accessibility hierarchy for app with pid 35687
+    t =    15.50s Requesting snapshot of accessibility hierarchy for app with pid 35687
+2027-01-01 20:27:12.898013+0000 FileWindowTests-Runner[35305:93421] == 41-window-folder-way-2
+Attributes: Application, 0x103c54720, pid: 35687, label: 'Leonida'
+Element subtree:
+ →Application, 0x103c54720, pid: 35687, label: 'Leonida'
+    Window (Main), 0x103c17210, {{0.0, 0.0}, {956.0, 440.0}}
+      Other, 0x103c3a340, {{0.0, 0.0}, {956.0, 440.0}}
+        Other, 0x103c40b40, {{0.0, 0.0}, {956.0, 440.0}}
+          Other, 0x103c400b0, {{-956.0, -440.0}, {2868.0, 1320.0}}
+          Other, 0x103c407a0, {{0.0, 0.0}, {956.0, 440.0}}
+            Other, 0x103c40430, {{0.0, 0.0}, {956.0, 440.0}}
+              StaticText, 0x103c41210, {{71.4, 79.7}, {435.1, 63.4}}, identifier: 'headline', label: 'Story Mode'
+              Button, 0x103c3fd30, {{537.0, 79.7}, {347.6, 327.5}}, identifier: 'play', label: 'Play', Disabled
+                StaticText, 0x103c3ef30, {{560.4, 356.7}, {300.7, 32.9}}, label: 'Play'
+              StaticText, 0x103c40eb0, {{71.4, 146.6}, {435.1, 40.0}}, label: 'This build of the app has no engine in it, so it cannot start a game.'
+              Other, 0x103c3f290, {{71.4, 205.3}, {435.1, 201.8}}
+                Button, 0x103c3f5f0, {{89.0, 205.3}, {399.9, 50.5}}, label: 'Game files: Found'
+                Other, 0x103c39c20, {{89.0, 255.8}, {399.9, 1.0}}
+                Button, 0x103c3e870, {{89.0, 255.8}, {399.9, 50.5}}, label: 'Shaders: Ready'
+                Other, 0x103c3ebd0, {{89.0, 306.2}, {399.9, 1.0}}
+                Button, 0x103c3d790, {{89.0, 306.2}, {399.9, 50.5}}, label: 'JIT: To do'
+                Other, 0x103c3de50, {{89.0, 356.7}, {399.9, 1.0}}
+                Other, 0x103c3cd90, {{89.0, 356.7}, {399.9, 50.5}}
+                  StaticText, 0x103c3d450, {{89.0, 371.7}, {71.3, 20.7}}, label: 'FPS Boost'
+                  StaticText, 0x103c3d0e0, {{171.0, 373.4}, {258.3, 17.3}}, label: 'Lighter picture, more frames'
+                  Switch, 0x103c3c280, {{440.0, 366.4}, {51.0, 31.0}}, identifier: 'boost', label: 'FPS Boost', value: 0
+            Image, 0x103c3b4b0, {{71.4, 15.8}, {121.0, 44.6}}, label: 'Leonida'
+              Image, 0x103c3aa40, {{71.4, 15.8}, {121.0, 44.6}}, identifier: 'Name'
+            Other, 0x103c3a6e0, {{536.3, 19.9}, {348.3, 36.3}}
+              Other, 0x103c3adc0, {{539.3, 22.9}, {342.3, 30.3}}
+                Button, 0x103c3b850, {{539.3, 22.9}, {59.0, 30.3}}, label: 'Play', Selected
+                  StaticText, 0x103c3b140, {{554.5, 28.3}, {28.3, 19.3}}, label: 'Play'
+                Button, 0x103c3bbd0, {{601.9, 22.9}, {84.7, 30.3}}, label: 'Settings'
+                  StaticText, 0x103c39fc0, {{617.2, 28.3}, {54.0, 19.3}}, label: 'Settings'
+                Button, 0x103c3e510, {{690.3, 22.9}, {89.0, 30.3}}, label: 'Controls'
+                  StaticText, 0x103c3bf30, {{705.5, 28.3}, {58.3, 19.3}}, label: 'Controls'
+                Button, 0x103c3dae0, {{782.9, 22.9}, {98.7, 30.3}}, label: 'Support'
+                  StaticText, 0x103c3e1c0, {{798.2, 28.3}, {68.0, 19.3}}, label: 'Support  1'
+            StaticText, 0x103c3f990, {{202.9, 28.3}, {107.0, 21.1}}, label: 'by osama  ·  0.8.4'
+      Other, 0x103c552d0, {{0.0, 0.0}, {956.0, 440.0}}
+        Other, 0x103c553f0, {{-956.0, -440.0}, {2868.0, 1320.0}}
+        Other, 0x103c501f0, {{0.0, 0.0}, {956.0, 440.0}}
+          Other, 0x103c50310, {{0.0, 0.0}, {956.0, 440.0}}
+            Other, 0x103c52850, {{0.0, 0.0}, {956.0, 440.0}}
+              Other, 0x103c52970, {{0.0, 0.0}, {956.0, 440.0}}
+                Other, 0x103c56020, {{0.0, 0.0}, {956.0, 440.0}}
+                  Other, 0x103b3ed30, {{0.0, 0.0}, {956.0, 440.0}}
+                    Other, 0x103b28360, {{856.0, 24.0}, {1.0, 114.0}}, label: 'Cancel'
+                  Other, 0x103b3fd40, {{0.0, 0.0}, {956.0, 440.0}}
+                    Other, 0x103b49d10, {{0.0, 0.0}, {956.0, 440.0}}
+                      Other, 0x103b40730, {{0.0, 0.0}, {956.0, 440.0}}
+                        Other, 0x103b40850, {{0.0, 0.0}, {956.0, 440.0}}
+                          Other, 0x103b14d70, {{0.0, 0.0}, {956.0, 440.0}}
+                            Other, 0x103b14e90, {{0.0, 0.0}, {956.0, 440.0}}
+                              Other, 0x103b3f6c0, {{0.0, 0.0}, {956.0, 440.0}}
+                                Other, 0x103b3f7e0, {{0.0, 0.0}, {956.0, 440.0}}
+                                  Other, 0x103b3f900, {{0.0, 0.0}, {956.0, 440.0}}
+                                    Other, 0x103b3fa20, {{0.0, 0.0}, {956.0, 440.0}}
+                                      Other, 0x103b51150, {{0.0, 0.0}, {956.0, 440.0}}
+                                        Other, 0x103b51270, {{0.0, 0.0}, {956.0, 440.0}}
+                                          Other, 0x103b51390, {{0.0, 0.0}, {956.0, 440.0}}
+                                          Other, 0x103c56140, {{0.0, 0.0}, {956.0, 440.0}}
+                                            Other, 0x103c56260, {{0.0, 0.0}, {956.0, 440.0}}
+                                              Other, 0x103c56380, {{0.0, 0.0}, {956.0, 440.0}}
+                                                Other, 0x103c564a0, {{0.0, 0.0}, {956.0, 440.0}}, identifier: 'Browse View (Picker)'
+                                                  Other, 0x103c565c0, {{0.0, 0.0}, {956.0, 440.0}}
+                                                    Other, 0x103c566e0, {{62.0, 10.0}, {320.0, 376.0}}
+                                                      Other, 0x103c57720, {{62.0, 10.0}, {320.0, 376.0}}
+                                                        Other, 0x103c57840, {{62.0, 10.0}, {320.0, 376.0}}
+                                                          NavigationBar, 0x103c57960, {{62.0, 24.0}, {320.0, 54.0}}, identifier: 'DOCSidebarView'
+                                                            Button, 0x103c57a80, {{66.0, 28.0}, {46.7, 36.0}}, label: 'Cancel'
+                                                            Button, 0x103c57ba0, {{269.3, 28.0}, {48.0, 36.0}}, label: 'More'
+                                                            Button, 0x103c57cc0, {{323.3, 28.0}, {54.7, 36.0}}, label: 'Hide Sidebar'
+                                                          Other, 0x103c57de0, {{62.0, 10.0}, {320.0, 376.0}}
+                                                            Other, 0x103c57f00, {{62.0, 10.0}, {320.0, 376.0}}
+                                                              Other, 0x103c58020, {{62.0, 10.0}, {320.0, 376.0}}, identifier: 'Browse View'
+                                                                CollectionView, 0x103c58140, {{62.0, 10.0}, {320.0, 376.0}}, identifier: 'Browse View'
+                                                                  Other, 0x103c58260, {{46.0, -674.0}, {352.0, 752.0}}
+                                                                  Other, 0x103c58380, {{62.0, 10.0}, {320.0, 376.0}}
+                                                                    Other, 0x103c584a0, {{62.0, 10.0}, {320.0, 122.8}}
+                                                                    Other, 0x103c56b00, {{62.0, 311.2}, {320.0, 74.8}}
+                                                                  Other, 0x103c56c20, {{62.0, 10.0}, {320.0, 376.0}}
+                                                                    Other, 0x103c56d40, {{62.0, 311.2}, {320.0, 74.8}}
+                                                                      Image, 0x103c56e60, {{-58.0, 316.0}, {560.0, 140.0}}, identifier: 'AdditionalDimmingOverlay'
+                                                                      Other, 0x103c56f80, {{62.0, 311.2}, {320.0, 74.8}}
+                                                                        Other, 0x103c570a0, {{62.0, 311.2}, {320.0, 74.8}}
+                                                                      Other, 0x103c571c0, {{62.0, 311.2}, {320.0, 74.8}}
+                                                                        Other, 0x103c572e0, {{62.0, 311.2}, {320.0, 74.8}}
+                                                                        Other, 0x103c57400, {{62.0, 311.2}, {320.0, 74.8}}
+                                                                  Other, 0x103c4f140, {{46.0, 78.0}, {352.0, 142.0}}
+                                                                  Cell, 0x103c4f260, {{78.0, 78.0}, {288.0, 44.0}}, identifier: 'DOC.sidebar.header.Locations', label: 'Locations'
+                                                                    Other, 0x103c4f380, {{78.0, 78.0}, {288.0, 44.0}}
+                                                                    Other, 0x103c4db40, {{78.0, 78.0}, {258.0, 44.0}}
+                                                                      StaticText, 0x103c4dc60, {{94.0, 90.0}, {75.7, 20.3}}, label: 'Locations'
+                                                                    Other, 0x103c4dd80, {{321.0, 78.0}, {44.0, 44.0}}, identifier: 'DOC.sidebar.header.Locations', label: 'Locations'
+                                                                      Image, 0x103c4dea0, {{336.2, 94.8}, {14.0, 10.3}}, identifier: 'chevron.forward', label: 'Forward'
+                                                                    Other, 0x103c54c90, {{321.0, 78.0}, {44.0, 44.0}}, identifier: 'DOC.sidebar.header.Locations', label: 'Locations'
+                                                                      Image, 0x103c54db0, {{336.2, 94.8}, {14.0, 10.3}}, identifier: 'chevron.forward', label: 'Forward'
+                                                                  Cell, 0x103c54ed0, {{78.0, 122.0}, {288.0, 44.0}}, identifier: 'DOC.sidebar.item.iCloud Drive', label: 'iCloud Drive'
+                                                                    Other, 0x103c54ff0, {{78.0, 122.0}, {288.0, 44.0}}
+                                                                    Other, 0x103c5da00, {{78.0, 122.0}, {288.0, 44.0}}
+                                                                      Image, 0x103c5db20, {{92.7, 133.0}, {30.7, 22.3}}, identifier: 'icloud', label: 'iCloud'
+                                                                      StaticText, 0x103c5dc40, {{132.0, 134.0}, {92.3, 20.3}}, label: 'iCloud Drive'
+                                                                  Cell, 0x103c5e020, {{78.0, 166.0}, {288.0, 44.0}}, identifier: 'DOC.sidebar.item.On My iPhone', label: 'On My iPhone'
+                                                                    Other, 0x103c5e140, {{78.0, 166.0}, {288.0, 44.0}}
+                                                                    Other, 0x103c5e260, {{78.0, 166.0}, {288.0, 44.0}}
+                                                                      Image, 0x103c5e380, {{97.3, 175.0}, {21.3, 26.3}}, identifier: 'iphone', label: 'iphone'
+                                                                      StaticText, 0x103c5e4a0, {{132.0, 178.0}, {106.3, 20.3}}, label: 'On My iPhone'
+                                                                  Other, 0x103c5e5c0, {{46.0, 220.0}, {352.0, 1302.0}}
+                                                                  Cell, 0x103c5e6e0, {{78.0, 220.0}, {288.0, 44.0}}, identifier: 'DOC.sidebar.header.Tags', label: 'Tags'
+                                                                    Other, 0x103c5e800, {{78.0, 220.0}, {288.0, 44.0}}
+                                                                    Other, 0x103c5e920, {{78.0, 220.0}, {258.0, 44.0}}
+                                                                      StaticText, 0x103c5ea40, {{94.0, 232.0}, {37.0, 20.3}}, label: 'Tags'
+                                                                    Other, 0x103c5eb60, {{321.0, 220.0}, {44.0, 44.0}}, identifier: 'DOC.sidebar.header.Tags', label: 'Tags'
+                                                                      Image, 0x103c5ec80, {{336.2, 236.8}, {14.0, 10.3}}, identifier: 'chevron.forward', label: 'Forward'
+                                                                    Other, 0x103c5eda0, {{321.0, 220.0}, {44.0, 44.0}}, identifier: 'DOC.sidebar.header.Tags', label: 'Tags'
+                                                                      Image, 0x103c5eec0, {{336.2, 236.8}, {14.0, 10.3}}, identifier: 'chevron.forward', label: 'Forward'
+                                                                  Cell, 0x103c5efe0, {{78.0, 264.0}, {288.0, 44.0}}, identifier: 'DOC.sidebar.item.Red', label: 'Red'
+                                                                    Other, 0x103c5f100, {{78.0, 264.0}, {288.0, 44.0}}
+                                                                    Other, 0x103c5f220, {{78.0, 264.0}, {288.0, 44.0}}
+                                                                      Image, 0x103c5f340, {{99.0, 277.0}, {18.0, 18.0}}
+                                                                      StaticText, 0x103c5f460, {{132.0, 276.0}, {30.0, 20.3}}, label: 'Red'
+                                                                  Cell, 0x103c5f580, {{78.0, 308.0}, {288.0, 44.0}}, identifier: 'DOC.sidebar.item.Orange', label: 'Orange'
+                                                                    Other, 0x103c5f6a0, {{78.0, 308.0}, {288.0, 44.0}}
+                                                                    Other, 0x103c5f7c0, {{78.0, 308.0}, {288.0, 44.0}}
+                                                                      Image, 0x103c5f8e0, {{99.0, 321.0}, {18.0, 18.0}}
+                                                                      StaticText, 0x103c5fa00, {{132.0, 320.0}, {56.7, 20.3}}, label: 'Orange'
+                                                                  Cell, 0x103c5fb20, {{78.0, 352.0}, {288.0, 44.0}}, identifier: 'DOC.sidebar.item.Yellow', label: 'Yellow'
+                                                                    Other, 0x103c5fc40, {{78.0, 352.0}, {288.0, 44.0}}
+                                                                    Other, 0x103c5fd60, {{78.0, 352.0}, {288.0, 44.0}}
+                                                                      Image, 0x103c5fe80, {{99.0, 365.0}, {18.0, 18.0}}
+                                                                      StaticText, 0x103c5ffa0, {{132.0, 364.0}, {48.3, 20.3}}, label: 'Yellow'
+                                                                  Other, 0x103c600c0, {{349.0, 78.0}, {30.0, 286.0}}, label: 'Vertical scroll bar, 3 pages', value: 0%
+                                                                    Other, 0x103c601e0, {{376.0, 354.0}, {3.0, 7.0}}
+                                                                  Other, 0x103c60300, {{84.0, 343.0}, {276.0, 30.0}}, label: 'Horizontal scroll bar, 1 page', value: 0%
+                                                                    Other, 0x103c60420, {{350.0, 370.0}, {7.0, 3.0}}
+                                                                  Other, 0x103c60540, {{349.0, 78.0}, {30.0, 286.0}}, label: 'Vertical scroll bar, 3 pages', value: 0%
+                                                                    Other, 0x103c60660, {{376.0, 354.0}, {3.0, 7.0}}
+                                                                  Other, 0x103c60780, {{84.0, 343.0}, {276.0, 30.0}}, label: 'Horizontal scroll bar, 1 page', value: 0%
+                                                                    Other, 0x103c608a0, {{350.0, 370.0}, {7.0, 3.0}}
+                                                          Other, 0x103c609c0, {{62.0, 10.0}, {320.0, 376.0}}
+                                                            Other, 0x103c60ae0, {{62.0, 10.0}, {320.0, 376.0}}
+                                                      Other, 0x103c60c00, {{62.0, 10.0}, {320.0, 376.0}}
+                                                        Other, 0x103c60d20, {{62.0, 10.0}, {320.0, 376.0}}
+                                                          Other, 0x103c60e40, {{62.0, 10.0}, {320.0, 376.0}}
+                                                            Other, 0x103c60f60, {{62.0, 10.0}, {320.0, 376.0}}
+                                                              Other, 0x103c61080, {{62.0, 10.0}, {320.0, 376.0}}
+                                                                Other, 0x103c611a0, {{62.0, 10.0}, {320.0, 376.0}}
+                                                            Other, 0x103c612c0, {{62.0, 10.0}, {320.0, 376.0}}
+                                                              Other, 0x103c613e0, {{62.0, 10.0}, {320.0, 376.0}}
+                                                    Other, 0x103c61500, {{0.0, 0.0}, {956.0, 440.0}}
+                                                      Other, 0x103c61620, {{0.0, 0.0}, {956.0, 440.0}}
+                                                        Other, 0x103c61740, {{0.0, 0.0}, {956.0, 440.0}}
+                                                        Other, 0x103c61860, {{0.0, 0.0}, {956.0, 440.0}}, identifier: 'DOC.browsingRoot Source: com.apple.FileProvider.LocalStorage, Title: On My iPhone'
+                                                          NavigationBar, 0x103c61980, {{0.0, 24.0}, {956.0, 114.0}}, identifier: 'FullDocumentManagerViewControllerNavigationBar'
+                                                            Button, 0x103c61aa0, {{398.0, 24.0}, {44.0, 44.0}}, identifier: 'BackButton', label: 'On My iPhone'
+                                                            Button, 0x103c61bc0, {{613.7, 35.7}, {62.7, 20.7}}, label: 'Pick me, Actions Menu'
+                                                            Button, 0x103c61ce0, {{791.0, 28.0}, {36.0, 36.0}}, identifier: 'DOC.itemCollectionMenuButton.Icons', label: 'Icons'
+                                                            Button, 0x103c61e00, {{847.0, 28.0}, {67.0, 36.0}}, label: 'Open'
+                                                            SearchField, 0x103c61f20, {{398.0, 79.0}, {480.0, 44.0}}, label: 'Search', placeholderValue: 'Search'
+                                                              Image, 0x103c62040, {{410.0, 91.0}, {20.7, 19.3}}, identifier: 'magnifyingglass', label: 'Search'
+                                                          Other, 0x103c62160, {{0.0, 0.0}, {956.0, 440.0}}
+                                                            Other, 0x103c62280, {{0.0, 0.0}, {956.0, 440.0}}
+                                                              Other, 0x103c623a0, {{0.0, 0.0}, {956.0, 440.0}}
+                                                                Other, 0x103c624c0, {{0.0, 0.0}, {956.0, 440.0}}
+                                                                  ScrollView, 0x103c625e0, {{0.0, 0.0}, {956.0, 440.0}}
+                                                                    Other, 0x103c62700, {{0.0, 0.0}, {956.0, 440.0}}
+                                                                      Other, 0x103c62820, {{0.0, 0.0}, {956.0, 187.8}}
+                                                                      Other, 0x103c62940, {{0.0, 311.2}, {956.0, 128.8}}
+                                                                    Other, 0x103c62a60, {{0.0, 0.0}, {956.0, 440.0}}
+                                                                      Other, 0x103c62b80, {{0.0, 0.0}, {956.0, 187.8}}
+                                                                        Image, 0x103c62ca0, {{-120.0, -183.0}, {1196.0, 366.0}}, identifier: 'AdditionalDimmingOverlay'
+                                                                        Other, 0x103c62dc0, {{0.0, 0.0}, {956.0, 123.0}}
+                                                                        Other, 0x103c62ee0, {{0.0, 0.0}, {956.0, 187.8}}
+                                                                          Other, 0x103c63000, {{0.0, 0.0}, {956.0, 187.8}}
+                                                                        Other, 0x103c63120, {{0.0, 0.0}, {956.0, 187.8}}
+                                                                          Other, 0x103c63240, {{0.0, 0.0}, {956.0, 187.8}}
+                                                                        Other, 0x103c63360, {{0.0, 0.0}, {956.0, 187.8}}
+                                                                          Other, 0x103c63480, {{0.0, 0.0}, {956.0, 187.8}}
+                                                                          Other, 0x103c635a0, {{0.0, 0.0}, {956.0, 187.8}}
+                                                                      Other, 0x103c636c0, {{0.0, 311.2}, {956.0, 128.8}}
+                                                                        Image, 0x103c637e0, {{-120.0, 316.0}, {1196.0, 248.0}}, identifier: 'AdditionalDimmingOverlay'
+                                                                        Other, 0x103c63900, {{0.0, 311.2}, {956.0, 128.8}}
+                                                                          Other, 0x103c63a20, {{0.0, 311.2}, {956.0, 128.8}}
+                                                                        Other, 0x103c63b40, {{0.0, 311.2}, {956.0, 128.8}}
+                                                                          Other, 0x103c63c60, {{0.0, 311.2}, {956.0, 128.8}}
+                                                                          Other, 0x103c63d80, {{0.0, 311.2}, {956.0, 128.8}}
+                                                                    CollectionView, 0x103c63ea0, {{0.0, 0.0}, {956.0, 440.0}}, identifier: 'File View', value: Icon Mode
+                                                                      Cell, 0x103c63fc0, {{392.0, 148.0}, {117.0, 189.7}}, identifier: 'shaders.rpf, rpf', label: 'shaders.rpf, rpf, 8:21 PM, 22 KB'
+                                                                        Other, 0x103c640e0, {{392.0, 148.0}, {117.0, 189.7}}
+                                                                        Other, 0x103c64200, {{392.0, 148.0}, {117.0, 189.7}}
+                                                                          Other, 0x103c64320, {{408.7, 152.0}, {84.0, 84.0}}
+                                                                            Image, 0x103c64440, {{408.7, 152.0}, {84.0, 84.0}}
+                                                                          Image, 0x103c64560, {{435.7, 196.2}, {30.0, 30.0}}
+                                                                          Image, 0x103c64680, {{436.7, 197.7}, {28.0, 28.0}}, identifier: 'circle', label: 'circle'
+                                                                          Other, 0x103c647a0, {{395.0, 241.0}, {111.0, 55.7}}
+                                                                            StaticText, 0x103c648c0, {{395.0, 241.0}, {111.0, 20.0}}, label: 'shaders.rpf'
+                                                                            StaticText, 0x103c649e0, {{395.0, 264.0}, {111.0, 14.3}}, label: '8:21 PM'
+                                                                            StaticText, 0x103c64b00, {{395.0, 282.3}, {111.0, 14.3}}, label: '22 KB'
+                                                                      Cell, 0x103c64c20, {{517.0, 148.0}, {117.0, 189.7}}, identifier: 'test_title.exe, exe', label: 'test_title.exe, exe, 8:21 PM, 51 KB'
+                                                                        Other, 0x103c64d40, {{517.0, 148.0}, {117.0, 189.7}}
+                                                                        Other, 0x103c64e60, {{517.0, 148.0}, {117.0, 189.7}}
+                                                                          Other, 0x103c64f80, {{533.7, 152.0}, {84.0, 84.0}}
+                                                                            Image, 0x103c650a0, {{533.7, 152.0}, {84.0, 84.0}}
+                                                                          Image, 0x103c651c0, {{560.7, 196.2}, {30.0, 30.0}}
+                                                                          Image, 0x103b514b0, {{561.7, 197.7}, {28.0, 28.0}}, identifier: 'circle', label: 'circle'
+                                                                          Other, 0x103b515d0, {{520.0, 241.0}, {111.0, 55.7}}
+                                                                            StaticText, 0x103b516f0, {{520.0, 241.0}, {111.0, 20.0}}, label: 'test_title.exe'
+                                                                            StaticText, 0x103b51810, {{520.0, 264.0}, {111.0, 14.3}}, label: '8:21 PM'
+                                                                            StaticText, 0x103b51930, {{520.0, 282.3}, {111.0, 14.3}}, label: '51 KB'
+                                                                      Other, 0x103b51a50, {{0.0, 357.7}, {956.0, 38.0}}
+                                                                        Other, 0x103b51b70, {{0.0, 357.7}, {956.0, 38.0}}, identifier: 'DOCItemCollectionViewFooterViewIdentifier'
+                                                                          StaticText, 0x103b51c90, {{611.0, 357.7}, {54.0, 18.0}}, label: '2 items'
+                                                                      Other, 0x103b51db0, {{923.0, 138.0}, {30.0, 238.0}}, label: 'Vertical scroll bar, 2 pages', value: 0%
+                                                                        Other, 0x103b51ed0, {{950.0, 141.0}, {3.0, 219.3}}
+                                                                      Other, 0x103b51ff0, {{923.0, 138.0}, {30.0, 238.0}}, label: 'Vertical scroll bar, 2 pages', value: 0%
+                                                                        Other, 0x103b52110, {{950.0, 141.0}, {3.0, 219.3}}
+                                                                    Other, 0x103b52230, {{923.0, 138.0}, {30.0, 238.0}}, label: 'Vertical scroll bar, 1 page', value: 0%
+                                                                      Other, 0x103b52350, {{950.0, 366.0}, {3.0, 7.0}}
+                                                                    Other, 0x103b52470, {{382.0, 343.0}, {512.0, 30.0}}, label: 'Horizontal scroll bar, 1 page', value: 0%
+                                                                      Other, 0x103b52590, {{884.0, 370.0}, {7.0, 3.0}}
+                                                                    Other, 0x103b526b0, {{923.0, 138.0}, {30.0, 238.0}}, label: 'Vertical scroll bar, 1 page', value: 0%
+                                                                      Other, 0x103b527d0, {{950.0, 366.0}, {3.0, 7.0}}
+                                                                    Other, 0x103b528f0, {{382.0, 343.0}, {512.0, 30.0}}, label: 'Horizontal scroll bar, 1 page', value: 0%
+                                                                      Other, 0x103b52a10, {{884.0, 370.0}, {7.0, 3.0}}
+                                                          Other, 0x103b52b30, {{0.0, 0.0}, {956.0, 440.0}}
+                                                            Other, 0x103b52c50, {{0.0, 0.0}, {956.0, 440.0}}
+                                                  Other, 0x103b52d70, {{0.0, 0.0}, {956.0, 440.0}}
+                                                    Other, 0x103b52e90, {{0.0, 0.0}, {956.0, 440.0}}
+                                            Other, 0x103b52fb0, {{0.0, 376.0}, {956.0, 64.0}}
+                                              Other, 0x103b530d0, {{0.0, 0.0}, {956.0, 440.0}}
+                                                TabBar, 0x103b531f0, {{0.0, 376.0}, {956.0, 64.0}}, identifier: 'DOC.browsingModeTabBar', label: 'Tab Bar'
+                                                  Other, 0x103b53310, {{333.0, 376.0}, {290.3, 44.0}}
+                                                    Other, 0x103b53430, {{333.0, 376.0}, {91.0, 36.0}}
+                                                    Other, 0x103b53550, {{333.0, 376.0}, {290.3, 44.0}}
+                                                      Button, 0x103b53670, {{337.0, 380.0}, {91.7, 36.0}}, label: 'Recents'
+                                                        Image, 0x103b53790, {{343.0, 388.3}, {20.0, 20.0}}, identifier: 'clock.fill', label: 'clock'
+                                                      Button, 0x103b538b0, {{432.7, 380.0}, {91.7, 36.0}}, label: 'Shared'
+                                                        Image, 0x103b539d0, {{438.7, 387.7}, {25.7, 19.7}}, identifier: 'folder.fill.badge.person.crop', label: 'Shared Folder'
+                                                      Button, 0x103b53af0, {{528.3, 380.0}, {91.0, 36.0}}, label: 'Browse', Selected
+                                                        Image, 0x103b53c10, {{534.3, 389.0}, {23.3, 18.3}}, identifier: 'folder.fill', label: 'move'
+                                                    Other, 0x103b53d30, {{528.3, 380.0}, {91.0, 36.0}}
+                                                      Other, 0x103b53e50, {{528.3, 380.0}, {91.0, 36.0}}
+                                                        Other, 0x103b53f70, {{528.3, 380.0}, {91.0, 36.0}}
+                                                        Other, 0x103b54090, {{528.3, 380.0}, {91.0, 36.0}}
+                                                          Other, 0x103b541b0, {{528.3, 380.0}, {91.0, 36.0}}
+                                                            Other, 0x103b542d0, {{528.3, 380.0}, {91.0, 36.0}}
+                                                              Other, 0x103b543f0, {{528.3, 380.0}, {91.0, 36.0}}
+                                                            Other, 0x103b54510, {{528.3, 380.0}, {91.0, 36.0}}
+                                                          Other, 0x103b54630, {{528.3, 380.0}, {91.0, 36.0}}
+                                              Other, 0x103b54750, {{0.0, 376.0}, {956.0, 64.0}}
+                                                Other, 0x103b54870, {{0.0, 376.0}, {956.0, 64.0}}
+                                                  Other, 0x103b54990, {{0.0, 376.0}, {956.0, 64.0}}
+                                                    Other, 0x103b54ab0, {{0.0, 376.0}, {956.0, 64.0}}
+                                                      Other, 0x103b54bd0, {{0.0, 376.0}, {956.0, 64.0}}
+                                                        Other, 0x103b54cf0, {{0.0, 376.0}, {956.0, 64.0}}
+                                                    Other, 0x103b54e10, {{0.0, 376.0}, {956.0, 64.0}}
+                                                      Other, 0x103b54f30, {{0.0, 376.0}, {956.0, 64.0}}
+Path to element:
+ →Application, 0x103c54720, pid: 35687, label: 'Leonida'
+Query chain:
+ →Find: Application 'com.portbeta.app'
+  Output: {
+    Application, 0x103c6e820, pid: 35687, label: 'Leonida'
+  }
+    t =    15.99s Waiting 5.0s for "Open" Button to exist
+    t =    17.02s     Checking `Expect predicate `existsNoRetry == 1` for object "Open" Button`
+    t =    17.02s         Checking existence of `"Open" Button`
+    t =    17.18s Find the "Open" Button
+    t =    17.31s Tap "Open" Button
+    t =    17.31s     Wait for com.portbeta.app to idle
+    t =    17.32s     Find the "Open" Button
+    t =    17.44s     Check for interrupting elements affecting "Open" Button
+    t =    17.58s     Synthesize event
+    t =    17.93s     Wait for com.portbeta.app to idle
+    t =    31.97s Requesting snapshot of accessibility hierarchy for app with pid 35687
+    t =    32.08s Requesting snapshot of accessibility hierarchy for app with pid 35687
+2027-01-01 20:27:29.314858+0000 FileWindowTests-Runner[35305:93421] == 41-window-folder-way-2-after
+Attributes: Application, 0x103a5cde0, pid: 35687, label: 'Leonida'
+Element subtree:
+ →Application, 0x103a5cde0, pid: 35687, label: 'Leonida'
+    Window (Main), 0x103a60450, {{0.0, 0.0}, {956.0, 440.0}}
+      Other, 0x103a6ecc0, {{0.0, 0.0}, {956.0, 440.0}}
+        Other, 0x103a6f760, {{0.0, 0.0}, {956.0, 440.0}}
+          Other, 0x103a71010, {{0.0, 0.0}, {956.0, 440.0}}
+            Other, 0x103a70c90, {{0.0, 0.0}, {956.0, 440.0}}
+              StaticText, 0x103a70570, {{71.4, 79.7}, {435.1, 63.4}}, identifier: 'headline', label: 'Story Mode'
+              Button, 0x103a70910, {{537.0, 79.7}, {347.6, 327.5}}, identifier: 'play', label: 'Play', Disabled
+                StaticText, 0x103a6fe60, {{560.4, 356.7}, {300.7, 32.9}}, label: 'Play'
+              StaticText, 0x103a6fae0, {{71.4, 146.6}, {435.1, 40.0}}, label: 'This build of the app has no engine in it, so it cannot start a game.'
+              Other, 0x103a6f3d0, {{71.4, 205.3}, {435.1, 201.8}}
+                Button, 0x103a69280, {{89.0, 205.3}, {399.9, 50.5}}, label: 'Game files: Found'
+                Other, 0x103a6c690, {{89.0, 255.8}, {399.9, 1.0}}
+                Button, 0x103a6d220, {{89.0, 255.8}, {399.9, 50.5}}, label: 'Shaders: Ready'
+                Other, 0x103a6d930, {{89.0, 306.2}, {399.9, 1.0}}
+                Button, 0x103a6f040, {{89.0, 306.2}, {399.9, 50.5}}, label: 'JIT: To do'
+                Other, 0x103a6dcc0, {{89.0, 356.7}, {399.9, 1.0}}
+                Other, 0x103a6e750, {{89.0, 356.7}, {399.9, 50.5}}
+                  StaticText, 0x103a6e030, {{89.0, 371.7}, {71.3, 20.7}}, label: 'FPS Boost'
+                  StaticText, 0x103a6e3c0, {{171.0, 373.4}, {258.3, 17.3}}, label: 'Lighter picture, more frames'
+                  Switch, 0x103a6d5b0, {{440.0, 366.4}, {51.0, 31.0}}, identifier: 'boost', label: 'FPS Boost', value: 0
+            Image, 0x103a6a670, {{71.4, 15.8}, {121.0, 44.6}}, label: 'Leonida'
+              Image, 0x103a6b7d0, {{71.4, 15.8}, {121.0, 44.6}}, identifier: 'Name'
+            Other, 0x103a6bb50, {{536.3, 19.9}, {348.3, 36.3}}
+              Other, 0x103a6b0d0, {{539.3, 22.9}, {342.3, 30.3}}
+                Button, 0x103a6b450, {{539.3, 22.9}, {59.0, 30.3}}, label: 'Play', Selected
+                  StaticText, 0x103a6a9c0, {{554.5, 28.3}, {28.3, 19.3}}, label: 'Play'
+                Button, 0x103a6ad50, {{601.9, 22.9}, {84.7, 30.3}}, label: 'Settings'
+                  StaticText, 0x103a695d0, {{617.2, 28.3}, {54.0, 19.3}}, label: 'Settings'
+                Button, 0x103a59990, {{690.3, 22.9}, {89.0, 30.3}}, label: 'Controls'
+                  StaticText, 0x103a8b400, {{705.5, 28.3}, {58.3, 19.3}}, label: 'Controls'
+                Button, 0x103a5a750, {{782.9, 22.9}, {98.7, 30.3}}, label: 'Support'
+                  StaticText, 0x103a71390, {{798.2, 28.3}, {68.0, 19.3}}, label: 'Support  1'
+            StaticText, 0x103a71710, {{202.9, 28.3}, {107.0, 21.1}}, label: 'by osama  ·  0.8.4'
+Path to element:
+ →Application, 0x103a5cde0, pid: 35687, label: 'Leonida'
+Query chain:
+ →Find: Application 'com.portbeta.app'
+  Output: {
+    Application, 0x103c54720, pid: 35687, label: 'Leonida'
+  }
+    t =    32.34s Checking existence of `"Open" Button`
+    t =    32.38s Tear Down
+Test Case '-[FileWindowTests testFolderCopied]' passed (32.960 seconds).
+Test Suite 'FileWindowTests' passed at 2027-01-01 20:27:30.165.
+	 Executed 1 test, with 0 failures (0 unexpected) in 32.960 (32.961) seconds
+Test Suite 'FileWindowTests.xctest' passed at 2027-01-01 20:27:30.166.
+	 Executed 1 test, with 0 failures (0 unexpected) in 32.960 (32.962) seconds
+Test Suite 'Selected tests' passed at 2027-01-01 20:27:30.167.
+	 Executed 1 test, with 0 failures (0 unexpected) in 32.960 (32.964) seconds
+2027-01-01 20:27:31.497 xcodebuild[34596:91482] [MT] IDETestOperationsObserverDebug: 54.636 elapsed -- Testing started completed.
+2027-01-01 20:27:31.497 xcodebuild[34596:91482] [MT] IDETestOperationsObserverDebug: 0.000 sec, +0.000 sec -- start
+2027-01-01 20:27:31.497 xcodebuild[34596:91482] [MT] IDETestOperationsObserverDebug: 54.636 sec, +54.636 sec -- end
+
+Test session results, code coverage, and logs:
+	/Users/runner/work/gta-6/gta-6/build/fw/Logs/Test/Test-FileWindow-2027.01.01_20-26-36-+0000.xcresult
+
+** TEST EXECUTE SUCCEEDED **
+
+Testing started
