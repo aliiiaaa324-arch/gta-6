@@ -17,5 +17,8 @@ typedef NS_ENUM(NSInteger, VIaPicking) { VIaPickingFolder, VIaPickingFiles };
 UIDocumentPickerViewController* VIaFilePicker(VIaPicking what, NSArray<UTType*>* types);
 // The next time this kind is opened another way. Remembered.
 void VIaNextPickerWay(VIaPicking what);
+// Whether the window has ever handed over something of this kind.
+BOOL VIaPickerAnswered(VIaPicking what);
+void VIaPickerDidAnswer(VIaPicking what);
 
 NS_ASSUME_NONNULL_END

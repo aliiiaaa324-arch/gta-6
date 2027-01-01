@@ -30,7 +30,6 @@ static NSString* const kBookmarkKey = @"via.gameFolderBookmark";
 // signed again.
 static NSString* const kUnpackedKey = @"via.extractedGameRel";
 static NSString* const kPassedOverKey = @"via.droppedPassedOver";  // the key of what lies in the app's folder and was not wanted
-static NSString* const kPickedKey = @"via.pickerAnswered";          // the file window has handed over something once
 static NSString* const kLeftKey = @"via.gamesLeft";                 // unpacked games that were removed from the app with their files kept
 // The package can lie deeper than the folder that was picked or unpacked (Release/Game/...).
 static const int kScanDepth = 6;
@@ -40,6 +39,10 @@ static BOOL Sure(void) { return [NSUserDefaults.standardUserDefaults boolForKey:
 #else
 static BOOL Sure(void) { return NO; }
 #endif
+// The steps of adding a game happen half in iOS's own window, which speaks the phone's language.
+static NSString* Say(NSString* english, NSString* arabic) { return [NSLocale.preferredLanguages.firstObject hasPrefix:@"ar"] ? arabic : english; }
+// The name the Files app shows the app's folder under: the developer build has one of its own, and a signing tool may give another.
+static NSString* AppName(void) { return [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleDisplayName"] ?: @VIA_APP_NAME; }
 // Tenths of a second to wait for the person to close what an import told them, before the next step asks for the screen.
 static const int kUntilRead = 6000;
 
@@ -244,16 +247,17 @@ static NSArray<NSURL*>* UrlsOf(NSArray<NSString*>* paths) {
 }
 
 - (void)addFrom:(UIViewController*)page done:(void (^)(BOOL))done {
-    UIAlertController* a = [UIAlertController alertControllerWithTitle:@"Add game files"
-                                                               message:@"For the whole folder: tap your game's folder, then Open at the top. Tick nothing in it, the app finds every file by itself and makes the shaders. The folder stays where it is. A ZIP, a RAR or single files go into this app's storage."
+    UIAlertController* a = [UIAlertController alertControllerWithTitle:Say(@"Add game files", @"أضف ملفات اللعبة")
+                                                               message:Say(@"For the whole folder: tap your game's folder, then Open at the top. Tick nothing in it, the app finds every file by itself and makes the shaders. A ZIP, a RAR or single files go into this app's storage.",
+                                                                           @"للمجلد كامل: اضغط على مجلد اللعبة عشان تدخله، ثم اضغط «فتح» فوق. لا تحدد ولا ملف، التطبيق يلقاها كلها بنفسه.")
                                                         preferredStyle:UIAlertControllerStyleActionSheet];
-    [a addAction:[UIAlertAction actionWithTitle:@"The whole game folder" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+    [a addAction:[UIAlertAction actionWithTitle:Say(@"The whole game folder", @"مجلد اللعبة كامل") style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
         [self pick:VIaPickingFolder from:page done:done];
     }]];
-    [a addAction:[UIAlertAction actionWithTitle:@"A ZIP, a RAR or single files" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+    [a addAction:[UIAlertAction actionWithTitle:Say(@"A ZIP, a RAR or single files", @"ملف ZIP أو RAR أو ملفات مفردة") style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
         [self pick:VIaPickingFiles from:page done:done];
     }]];
-    [a addAction:[UIAlertAction actionWithTitle:@"With the Files app" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+    [a addAction:[UIAlertAction actionWithTitle:Say(@"With the Files app", @"من تطبيق الملفات، بدون زر «فتح»") style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
         [self whenFree:page tries:30 then:^{ [self tellOfFilesAppFrom:page done:done]; }];
     }]];
     [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction*) { done(NO); }]];
@@ -262,10 +266,11 @@ static NSArray<NSURL*>* UrlsOf(NSArray<NSString*>* paths) {
 
 - (void)tellOfFilesAppFrom:(UIViewController*)page done:(void (^)(BOOL))done {
     [VIaArchiveImporter gamesRootPath];  // the Files app shows no folder of an app that is empty
-    UIAlertController* a = [UIAlertController alertControllerWithTitle:@"With the Files app"
-                                                               message:@"Move your game into On My iPhone, " VIA_APP_NAME ": its folder, its files, or the ZIP or RAR as it is. Then come back here, and the app takes it from there. Or hold your finger on the ZIP or RAR, then Share, then " VIA_APP_NAME "."
+    UIAlertController* a = [UIAlertController alertControllerWithTitle:Say(@"With the Files app", @"من تطبيق الملفات")
+                                                               message:Say([NSString stringWithFormat:@"Move your game into On My iPhone, %@: its folder, its files, or the ZIP or RAR as it is. Then come back here, and the app takes it from there. Or hold your finger on the ZIP or RAR, then Share, then %@.", AppName(), AppName()],
+                                                                           [NSString stringWithFormat:@"اضغط مطوّل على مجلد اللعبة، ثم «نقل»، ثم «على الـ iPhone»، ثم %@. بعدها ارجع هنا، والتطبيق ياخذه بنفسه.", AppName()])
                                                         preferredStyle:UIAlertControllerStyleAlert];
-    [a addAction:[UIAlertAction actionWithTitle:@"Open Files" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+    [a addAction:[UIAlertAction actionWithTitle:Say(@"Open Files", @"افتح الملفات") style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
         [NSUserDefaults.standardUserDefaults removeObjectForKey:kPassedOverKey];
         NSURLComponents* place = [NSURLComponents componentsWithURL:[NSURL fileURLWithPath:[VIaArchiveImporter documentsPath] isDirectory:YES] resolvingAgainstBaseURL:NO];
         place.scheme = @"shareddocuments";
@@ -313,21 +318,22 @@ static NSArray<NSURL*>* UrlsOf(NSArray<NSString*>* paths) {
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController*)picker {
     UIViewController* page = _page;
     [VIaLog add:@"File window: closed after %.0f seconds with nothing chosen", CACurrentMediaTime() - _pickerOpened];
-    if (!page || [NSUserDefaults.standardUserDefaults boolForKey:kPickedKey]) return [self end:NO];
+    if (!page || VIaPickerAnswered(_picking)) return [self end:NO];
     void (^const done)(BOOL) = _done;
     const VIaPicking what = _picking;
-    UIAlertController* a = [UIAlertController alertControllerWithTitle:@"Did Open not answer?"
-                                                               message:@"Some signing tools leave an app whose Open button does nothing. There are other ways to ask iOS for your files, and the app remembers the one that works."
+    if (CACurrentMediaTime() - _pickerOpened > 4) VIaNextPickerWay(what);  // long enough to have pressed Open: the next window asks another way
+    UIAlertController* a = [UIAlertController alertControllerWithTitle:Say(@"Did Open not answer?", @"زر «فتح» ما رد؟")
+                                                               message:Say(@"Some signing tools leave an app whose Open button does nothing. There are other ways to ask iOS for your files, and the app remembers the one that works.",
+                                                                           @"بعض برامج التوقيع تخلي زر «فتح» ما يشتغل. التطبيق يجرب طريقة ثانية الحين، ويحفظ اللي تضبط.")
                                                         preferredStyle:UIAlertControllerStyleAlert];
-    [a addAction:[UIAlertAction actionWithTitle:@"Try another way" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
-        VIaNextPickerWay(what);
+    [a addAction:[UIAlertAction actionWithTitle:Say(@"Try another way", @"جرب طريقة ثانية") style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
         [self pick:what from:page done:done];
     }]];
-    [a addAction:[UIAlertAction actionWithTitle:@"Without that button" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
+    [a addAction:[UIAlertAction actionWithTitle:Say(@"Without that button", @"بدون زر «فتح»") style:UIAlertActionStyleDefault handler:^(UIAlertAction*) {
         self->_done = nil;
         [self whenFree:page tries:30 then:^{ [self tellOfFilesAppFrom:page done:done]; }];
     }]];
-    [a addAction:[UIAlertAction actionWithTitle:@"I closed it myself" style:UIAlertActionStyleCancel handler:^(UIAlertAction*) { [self end:NO]; }]];
+    [a addAction:[UIAlertAction actionWithTitle:Say(@"I closed it myself", @"أنا سكرتها") style:UIAlertActionStyleCancel handler:^(UIAlertAction*) { [self end:NO]; }]];
     [self whenFree:page tries:30 then:^{ [page presentViewController:a animated:YES completion:nil]; }];
 }
 
@@ -335,7 +341,7 @@ static NSArray<NSURL*>* UrlsOf(NSArray<NSString*>* paths) {
     UIViewController* page = _page;
     [VIaLog add:@"File window: %lu chosen", (unsigned long)urls.count];
     if (!urls.count || !page) return [self end:NO];
-    [NSUserDefaults.standardUserDefaults setBool:YES forKey:kPickedKey];
+    VIaPickerDidAnswer(_picking);
     [self noteCopies:urls];
     // UIKit drops what is presented while the picker still slides away.
     [self whenFree:page tries:30 then:^{ [self take:urls from:page sure:Sure()]; }];
@@ -698,7 +704,7 @@ static NSArray<NSURL*>* UrlsOf(NSArray<NSString*>* paths) {
     for (const std::string& p : found.items) [items addObject:ns_of(p)];
     const NSUInteger count = archives.count + items.count;
     UIAlertController* a = [UIAlertController
-        alertControllerWithTitle:@"Game files found"
+        alertControllerWithTitle:Say(@"Game files found", @"لقينا ملفات اللعبة")
                          message:[NSString stringWithFormat:@"“%@”%@ (%@) in the app's folder. %@ Wait until the Files app has finished copying.",
                                                             (items.firstObject ?: archives.firstObject).lastPathComponent, count > 1 ? [NSString stringWithFormat:@" and %lu more", (unsigned long)count - 1] : @"",
                                                             [VIaTheme formatBytes:found.bytes], @"The app moves them into the game and unpacks a ZIP or RAR, which needs room for what comes out. An archive inside a folder is deleted once it is unpacked."]
@@ -716,7 +722,7 @@ static NSArray<NSURL*>* UrlsOf(NSArray<NSString*>* paths) {
 #if TARGET_OS_SIMULATOR
     if ([d boolForKey:kSureKey]) return use();
 #endif
-    [a addAction:[UIAlertAction actionWithTitle:@"Use them" style:UIAlertActionStyleDefault handler:^(UIAlertAction*) { use(); }]];
+    [a addAction:[UIAlertAction actionWithTitle:Say(@"Use them", @"استخدمها") style:UIAlertActionStyleDefault handler:^(UIAlertAction*) { use(); }]];
     [a addAction:[UIAlertAction actionWithTitle:@"Not now" style:UIAlertActionStyleCancel handler:^(UIAlertAction*) { [d setObject:key forKey:kPassedOverKey]; }]];
     [page presentViewController:a animated:YES completion:nil];
 }

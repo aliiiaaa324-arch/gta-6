@@ -21,7 +21,7 @@
 
 - (void)open:(NSString*)what way:(int)way {
     _app = [[XCUIApplication alloc] initWithBundleIdentifier:@"com.portbeta.app"];
-    _app.launchArguments = @[ @"-via-open-picker", what, @"-via.pickerWayFolder", @(way).stringValue, @"-via.pickerWayFiles", @(way).stringValue, @"-via-sure", @"1" ];
+    _app.launchArguments = @[ @"-via-open-picker", what, @"-via.pickerWayWhole", @(way).stringValue, @"-via.pickerWayFiles", @(way).stringValue, @"-via-sure", @"1" ];
     [_app launch];
     XCUIElement* ok = _app.alerts.buttons[@"OK"];
     if ([ok waitForExistenceWithTimeout:5]) [ok tap];
@@ -86,6 +86,26 @@
     [line tap];
     [self openFolderAs:@"42-menu-folder"];
     XCTAssertTrue([self named:@"Game files: Found"].exists, @"the game was not found in the folder");
+}
+- (void)testMenuInArabic {
+    _app = [[XCUIApplication alloc] initWithBundleIdentifier:@"com.portbeta.app"];
+    _app.launchArguments = @[ @"-via-open-picker", @"menu", @"-AppleLanguages", @"(ar)" ];
+    [_app launch];
+    XCUIElement* line = _app.buttons[@"مجلد اللعبة كامل"].firstMatch;
+    XCTAssertTrue([line waitForExistenceWithTimeout:15], @"the question is not in Arabic");
+    [self show:@"44-menu-arabic"];
+    [line tap];
+    sleep(5);
+    [self show:@"44-window-arabic"];
+}
+
+// What iOS offers for a folder that is held: for the pictures, nothing is checked.
+- (void)testFolderHeld {
+    [self open:@"folder" way:0];
+    [self goToPhone];
+    [[self named:@"Pick me"] pressForDuration:1.5];
+    sleep(2);
+    [self show:@"43-folder-held"];
 }
 - (void)testFolderInPlace { [self folder:0]; }
 - (void)testFolderCopied { [self folder:1]; }

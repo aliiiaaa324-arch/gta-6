@@ -200,7 +200,7 @@ jobs:
           mkdir -p shots; export TEST_RUNNER_SHOTS="$PWD/shots"
           DATA="$(xcrun simctl get_app_container "$UDID" com.portbeta.app data)"
           xcodebuild build-for-testing -quiet -project tools/ios/file_window/FileWindow.xcodeproj -scheme FileWindow -destination "id=$UDID" -derivedDataPath build/fw
-          for t in testFilesInPlace testFilesCopied testFolderInPlace testFolderCopied testFolderFromTheMenu; do
+          for t in testFilesInPlace testFilesCopied testFolderInPlace testFolderCopied testFolderFromTheMenu testMenuInArabic testFolderHeld; do
             xcrun simctl terminate "$UDID" com.portbeta.app 2>/dev/null || true; rm -rf "$DATA/Documents"/* "$DATA/tmp"/*
             xcrun simctl spawn "$UDID" defaults delete com.portbeta.app 2>/dev/null || true
             echo "#### $t"

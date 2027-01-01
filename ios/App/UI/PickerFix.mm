@@ -42,7 +42,7 @@ static NSString* OtherName(void) {
     return other;
 }
 
-static NSString* KeyOf(VIaPicking what) { return what == VIaPickingFolder ? @"via.pickerWayFolder" : @"via.pickerWayFiles"; }
+static NSString* KeyOf(VIaPicking what) { return what == VIaPickingFolder ? @"via.pickerWayWhole" : @"via.pickerWayFiles"; }
 static NSInteger WayOf(VIaPicking what) { return MAX(0, [NSUserDefaults.standardUserDefaults integerForKey:KeyOf(what)]) % 3; }
 
 // The names differ, or nobody can say that they do not.
@@ -55,18 +55,23 @@ static BOOL Doubtful(void) {
 #endif
 }
 
-// A folder begins where it lies: that window needs no more than Open. Files begin as copies when the names differ.
+// Way 1, 2, 3. When the names differ: copies in the signature's name, copies in iOS's own, in place in the signature's name, which is
+// what did not help on a phone. Otherwise only the second way copies.
 static BOOL Copies(VIaPicking what) {
     const NSInteger way = WayOf(what);
-    return what == VIaPickingFolder || !Doubtful() ? way == 1 : way < 2;
+    return Doubtful() ? way < 2 : way == 1;
 }
 
 void VIaNextPickerWay(VIaPicking what) { [NSUserDefaults.standardUserDefaults setInteger:(WayOf(what) + 1) % 3 forKey:KeyOf(what)]; }
 
+static NSString* AnswerKeyOf(VIaPicking what) { return [KeyOf(what) stringByAppendingString:@"Answered"]; }
+BOOL VIaPickerAnswered(VIaPicking what) { return [NSUserDefaults.standardUserDefaults boolForKey:AnswerKeyOf(what)]; }
+void VIaPickerDidAnswer(VIaPicking what) { [NSUserDefaults.standardUserDefaults setBool:YES forKey:AnswerKeyOf(what)]; }
+
 UIDocumentPickerViewController* VIaFilePicker(VIaPicking what, NSArray<UTType*>* types) {
     const NSInteger way = WayOf(what);
     const BOOL copies = Copies(what);
-    g_name = way == (what == VIaPickingFolder ? 2 : 1) ? nil : OtherName();
+    g_name = way == 1 ? nil : OtherName();
     // A window for folders alone that hands over copies ends the app; one for everything does not.
     UIDocumentPickerViewController* (^const make)(void) = ^{
         UIDocumentPickerViewController* p = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:copies ? @[ UTTypeItem, UTTypeFolder ] : types asCopy:copies];
